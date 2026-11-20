@@ -6,6 +6,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Citi graphic provenance and remaining shared roles](docs/work/2026-11-19-citi-graphic-provenance.md)
+is implemented and agent-verified: bounded caption-art/geometry proof and fully
+typed Wells public context clear 31 more files, 254 to 223 (originally 275), with
+zero new review/failure cases. Exact financial parity, native details and independent
+checks pass. New graphic evidence requires a fresh revision-29 development profile;
+remaining context/date/empty proofs and owner/platform/release gates stay explicit.
+
 [Shared Wells sections and HSA/loan warning proofs](docs/work/2026-11-19-shared-statement-warning-rules.md)
 is implemented and agent-verified: shared typed Wells roles and ten HSA/loan cases
 preserve exact financial evidence. Same945-source audit reduces review275→254,
@@ -15,8 +22,9 @@ change or owner/release acceptance claimed.
 
 [Family-level import-warning review](docs/work/2026-11-18-import-warning-family-review.md)
 is complete: shared Wells and small-family candidates were selected for the
-implementation above; Citi graphic-caption/provenance/extraction work remains
-proposed. The review records proof requirements rather than per-file exceptions.
+implementation above; Citi graphic-caption/provenance is now implemented in the
+continuation, while dated/remaining context proofs stay open. The review records
+proof requirements rather than per-file exceptions.
 
 [Bounded parallel import preparation](docs/work/2026-11-18-parallel-import-preparation.md)
 is implemented and agent-verified: up to four concurrent source preparations,

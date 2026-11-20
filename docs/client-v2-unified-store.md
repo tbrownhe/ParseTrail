@@ -31,12 +31,19 @@ evidence belong in [packet records](work/README.md).
 
 ## Profile format and lifecycle
 
-The current pre-release profile schema is revision 28; check `SCHEMA_VERSION`
+The current pre-release profile schema is revision 29; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
 are refused. Earlier pilot profiles are recreated without migration or aliases.
 Ordinary migrations apply only between released 2.x revisions.
+
+Revision 29 admits evidence-envelope version 3 with explicit graphic provenance.
+Version 2 snapshots remain readable without rewriting their stored bytes; version
+2 cannot acquire image/region locations or supporting graphic proof. An older
+revision-28 binary cannot read these new location types, so earlier disposable
+profiles remain pinned to their existing runtime and new development uses a fresh
+profile. This is no migration or daily-profile activation.
 
 Imports atomically retain source bytes and digest, exact declaration, immutable
 strict evidence, and source observation identities. An identical source retry

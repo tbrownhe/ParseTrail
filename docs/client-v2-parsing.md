@@ -306,6 +306,39 @@ not activity extraction. The financial observation identity namespace remains at
 revision 4 so unchanged rows retain their IDs; a later financial extraction change
 must reconsider that namespace independently of the source-role output version.
 
+Older Citi source-role engine revision 6 retains graphic benefit-caption proof in
+evidence envelope version 3. A fixed bounded worker recognizes only reviewed
+static public caption artwork under a versioned image fingerprint recipe, valid
+page/image geometry and the caption's indicated continuation page. The exact
+printed lifetime amount must agree with that page's independently labelled total;
+period benefit components require their unique printed billing-period header and
+retain that separate period meaning. Exact text-line
+identity and its raw digest bind the disposition to the ordinary text inventory.
+The caption is image evidence, not text observed by the line decoder or generic
+OCR. Unknown artwork, incomplete labels, ambiguous placement, extra money and
+mismatched totals remain unresolved. Complete financial account evidence and the
+revision-4 occurrence namespace stay unchanged.
+This is a finite client-owned supplementary source-role check for the existing
+admitted Citi operation; declarations cannot choose image templates, workers,
+paths or executable code. Declaration bytes and revision remain unchanged.
+
+Envelope version 3 adds explicit PDF image/region locations and bounded supporting
+locations on source dispositions. Regions use `(x0, top, x1, bottom)` in PDF points.
+The image fingerprint includes its declared
+recipe, and the saved original remains authoritative. Version 2 snapshots keep
+their shape and cannot carry these new provenance fields. Source-line details show
+the supporting locations/fingerprint beside their primary line; selecting a line
+also exposes the full proof in the copyable Evidence details area. Profile revision
+29 prevents an older reader from accepting the new evidence types. Exact-source
+retries still return their immutable saved snapshot without another decode.
+
+The graphic amount check retains actual glyph boxes and requires full horizontal
+extent plus every supported glyph baseline inside the known field. Some embedded
+fonts have an oversized nominal vertical box; this is a baseline/field proof,
+not an assertion about the visible ink bounds. Unsupported and malformed currency
+stays in the exclusion inventory, rather than disappearing because it cannot
+receive a source role.
+
 The HealthEquity cash engine has a finite empty-table convenience rule: an exact
 printed table header, adjacent beginning/ending balances with no intervening rows,
 equal observed cash endpoints, and an observed ordered period. The empty source's
@@ -316,7 +349,7 @@ The empty-table warning is informational only for the audited engine and complet
 proof; it never certifies page capture, calendar coverage or an arbitrary empty
 statement. Other families retain their existing no-activity review policy.
 
-Wells personal source-role engine v2 and the business statement-v3 wrapper share
+Wells personal source-role engine v3 and the business statement-v4 wrapper share
 a bounded tail/section auditor. Exact ending/totals comparisons, complete public
 balance explanations and typed labelled fee/waiver/eligibility fields remain
 separate from activity. Auxiliary fee cycles retain their own validated dates;
@@ -327,6 +360,12 @@ Finite raw legacy annotations stay uninterpreted context, never observed eligibi
 or fee-correctness facts. Personal financial row IDs keep namespace v1; business
 rows retain their original table identities. Only explicitly reviewed business
 wrapper versions can supply printed-product defaults.
+
+Complete print-production footer captions and scoped control identifiers remain
+uninterpreted metadata; their sheet counts do not certify decoded page coverage.
+Finite complete savings-limit, business-transfer timing and linked-product waiver
+notes remain auxiliary context. Missing frames, unknown extra numeric/date content
+and incomplete or changed paragraphs continue to require review.
 
 The HSA cash source-role engine v3 retains financial-ID namespace v2 and extends
 the complete empty-cash rate/fee frame for its interleaved heading variant. A

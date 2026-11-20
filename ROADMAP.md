@@ -135,6 +135,14 @@ keeps confirmed imports. Read-only auditing shares the queue. Synthetic benchmar
 show preparation gains with exact evidence parity; archive-wide throughput and
 other-platform/owner/release gates remain separate. No profile schema change.
 
+[Citi graphic provenance and remaining shared roles](docs/work/2026-11-19-citi-graphic-provenance.md)
+implements the continuation under V2-3/P2-4: bounded image/region proof and complete
+shared Wells context preserve exact financial identities. The same 945-source audit
+reduces review files from 254 to 223 (originally 275), with no new review/failure cases.
+Graphic envelope evolution uses fresh profile revision 29; no owner profile is
+migrated or activated. Remaining unknown context and owner/platform/release gates
+remain separate.
+
 [Family-level import-warning review](docs/work/2026-11-18-import-warning-family-review.md)
 identifies pending V2-3/P2-4 refinements from the owner-selected audit: 17 strong
 text/proof candidates, a shared Wells fee-section auditor and Citi benefit-caption
