@@ -32,7 +32,7 @@ from parsetrail.core.v2_pdf_lines import ADAPTER_VERSION, PageLine, PDFLineEvide
 from parsetrail.core.v2_table_continuations import ContinuationError, RawTableRow, assemble
 from parsetrail.core.v2_wells_dispositions import classify_wells_dispositions
 
-ENGINE_VERSION = "wells-personal-source-pilot-2"
+ENGINE_VERSION = "wells-personal-source-pilot-3"
 # Source-role refinement does not create another financial occurrence. Reconsider
 # this namespace only when the financial extraction semantics themselves change.
 OBSERVATION_ID_VERSION = "wells-personal-source-pilot-1"

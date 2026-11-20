@@ -53,7 +53,10 @@ def catalog_for(evidence):
         ("Business Market Rate Savings", "savings"),
     ],
 )
-@pytest.mark.parametrize("engine", ["wells-table-pilot-2+statement-v2", "wells-table-pilot-2+statement-v3"])
+@pytest.mark.parametrize(
+    "engine",
+    ["wells-table-pilot-2+statement-v2", "wells-table-pilot-2+statement-v3", "wells-table-pilot-2+statement-v4"],
+)
 def test_printed_product_defaults_without_changing_the_evidence(label, product, engine):
     evidence = printed_business(label)
     evidence = evidence.model_copy(update={"engine_version": engine})

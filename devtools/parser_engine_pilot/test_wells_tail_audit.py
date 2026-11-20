@@ -260,3 +260,114 @@ def test_contact_notice_needs_complete_public_paragraph_and_typed_phone():
         assert audit(changed)[0].code == "unresolved_after_stop"
     # An isolated phone, even with equal digits, does not gain the paragraph's role.
     assert audit(notice, ["(1-800-555-0100)"])[0].code == "unresolved_after_stop"
+
+
+def test_printed_production_footer_retains_only_complete_captioned_fields():
+    footer = ["Sheet Seq = 00000012", "Sheet 00001 of 00002", "RC/RC"]
+    output = audit(footer)
+    assert all(item.code == "wells_statement_context" for item in output)
+    # These are printed identifiers, not an assertion of two decoded PDF pages.
+    assert all(item.location.page == 1 for item in output)
+    assert audit(footer, ["00000012"])[0].code == "unresolved_after_stop"
+    assert audit(footer, ["Sheet 00002 of 00003"])[0].code == "unresolved_after_stop"
+
+
+@pytest.mark.parametrize(
+    "footer",
+    [
+        ["Sheet Seq = 00000012"],
+        ["Sheet 00001 of 00002"],
+        ["Sheet Seq = 00000012", "Sheet 00000 of 00002"],
+        ["Sheet Seq = 00000012", "Sheet 00002 of 00001"],
+        ["Sheet Seq = 00000012", "Sheet 00001 of 00101"],
+        ["Sheet Seq = 00000012 $9.00", "Sheet 00001 of 00002"],
+        ["Sheet Seq = 00000012", "Sheet 00001 of 00002 11/30/2026"],
+        ["Sheet Seq = 00000012", "Sheet Seq = 00000013", "Sheet 00001 of 00002"],
+        ["Sheet Seq = 00000012", "Sheet 00001 of 00002", "Sheet 00001 of 00002"],
+    ],
+)
+def test_missing_duplicate_malformed_or_extra_footer_fields_stay_unresolved(footer):
+    assert all(item.code == "unresolved_after_stop" for item in audit(footer))
+
+
+def test_production_fields_outside_bottom_context_and_unframed_controls_stay_unknown():
+    footer = ["Sheet Seq = 00000012", "Sheet 00001 of 00002"]
+    source = footer + ["Other unrelated text"] * 7
+    assert audit(source)[0].code == "unresolved_after_stop"
+    assert audit(["RC/RC"])[0].code == "unresolved_after_stop"
+    assert audit(footer + ["RC/RC $9.00"])[-1].code == "unresolved_after_stop"
+    assert audit(frame(("Important account information", "RC/RC")))[-1].code == "wells_statement_context"
+    for marker in ("1/2", "RC/RD", "RC/RC 11/30/2026"):
+        assert audit(footer + [marker])[-1].code == "unresolved_after_stop"
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    [
+        [
+            "S Indicates transaction counts toward the Regulation D and Wells Fargo savings withdrawal and transfer limit. Except outgoing wire transfers, there is no limit",
+            "on the number of withdrawals or transfers made in person at an ATM or Wells Fargo location or on any types of deposits. For more information, please refer to",
+            "your Account Agreement.",
+        ],
+        [
+            "< Business to Business ACH : If this is a business account, this transaction has a return time frame of one business day from post date. This time frame does not",
+            "apply to consumer accounts.",
+        ],
+    ],
+)
+def test_auxiliary_transfer_notes_need_complete_public_wording_and_no_extra_values(paragraph):
+    assert all(item.code == "wells_statement_context" for item in audit(paragraph))
+    for changed in (
+        paragraph[:-1],
+        paragraph[:-1] + [paragraph[-1] + " Unknown $9.00"],
+        paragraph[:-1] + [paragraph[-1] + " 11/30/2026"],
+    ):
+        assert audit(changed)[0].code == "unresolved_after_stop"
+
+
+def test_conditional_linked_product_waiver_note_requires_the_verified_fee_frame():
+    note = [
+        "· The fee is waived when the account is linked to a Wells Fargo Campus ATM or",
+        "Campus Debit Card",
+    ]
+    assert all(item.code == "wells_service_fee_information" for item in audit(frame(note)))
+    assert audit(note)[0].code == "unresolved_after_stop"
+    assert audit(note + frame())[0].code == "unresolved_after_stop"
+    for suffix in (" $9.00", " 11/30/2026"):
+        changed = note[:-1] + [note[-1] + suffix]
+        assert audit(frame(changed))[-2].code == "unresolved_after_stop"
+
+
+def test_exact_information_heading_accepts_colon_without_hiding_suffix_values():
+    assert audit(["IMPORTANT ACCOUNT INFORMATION:"])[0].code == "wells_statement_context"
+    for suffix in (" $9.00", " 11/30/2026", " extra"):
+        assert audit(["IMPORTANT ACCOUNT INFORMATION:" + suffix])[0].code == "unresolved_after_stop"
+
+
+def test_wrapped_criterion_label_requires_verified_adjacent_packet():
+    criterion = "• Total automatic transfers from an eligible Wells Fargo business checking $100.00 $200.00"
+    source = frame((criterion, "account"))
+    assert audit(source)[-1].code == "wells_service_fee_information"
+    for changed in (
+        frame(("account", criterion)),
+        frame((criterion, "Other text", "account")),
+        frame((criterion + " Unknown $9.00", "account")),
+        frame((criterion, "account $9.00")),
+    ):
+        index = next(i for i, line in enumerate(changed) if line.startswith("account"))
+        assert audit(changed)[index].code == "unresolved_after_stop"
+    assert audit([criterion, "account"])[-1].code == "unresolved_after_stop"
+
+
+def test_isolated_bullet_binds_only_to_verified_adjacent_fee_note():
+    note = ["· The fee is waived when the account is linked to a Wells Fargo Campus ATM or", "Campus Debit Card"]
+    source = frame(note)
+    cropped = frame(("·", note[0].removeprefix("· "), note[1]))
+    assert audit(source, cropped)[-3].code == "wells_statement_context"
+    for changed in (
+        frame(("·", "Unknown adjustment $9.00")),
+        frame(("·", "Other text", *note)),
+    ):
+        index = changed.index("·")
+        assert audit(changed)[index].code == "unresolved_after_stop"
+    assert audit(["·", *note])[0].code == "unresolved_after_stop"

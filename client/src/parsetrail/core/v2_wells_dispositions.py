@@ -97,6 +97,21 @@ _CONTACT_PARAGRAPH = re.compile(
     r"newyorkcitycustomersonly--pursuanttonewyorkcityregulations,werequestthatyoucontactusat"
     r"1-[2-9]\d{2}-towells\(1-[2-9]\d{2}-[2-9]\d{2}-\d{4}\)toshareyourlanguagepreference\."
 )
+_SAVINGS_LIMIT_NOTE = re.compile(
+    r"s?indicatestransactioncountstowardtheregulationdandwellsfargosavingswithdrawalandtransferlimit\."
+    r"exceptoutgoingwiretransfers,thereisnolimitonthenumberofwithdrawalsortransfersmadeinperson"
+    r"atanatmorwellsfargolocationoronanytypesofdeposits\.formoreinformation,pleaserefertoyouraccountagreement\."
+)
+_BUSINESS_RETURN_NOTE = re.compile(
+    r"<?businesstobusinessach:ifthisisabusinessaccount,thistransactionhasareturntimeframeofonebusinessday"
+    r"frompostdate\.thistimeframedoesnotapplytoconsumeraccounts\."
+)
+_CAMPUS_WAIVER_NOTE = re.compile(
+    r"[\u2022\u00b7]?thefeeiswaivedwhentheaccountislinkedtoawellsfargocampusatmorcampusdebitcard\.?"
+)
+_PRINT_SEQUENCE = re.compile(r"sheetseq=[0-9]{1,18}")
+_SHEET_COUNT = re.compile(r"sheet(?P<number>[0-9]{1,9})of(?P<total>[0-9]{1,9})")
+_PRINT_CONTROL = re.compile(r"(?:rc/rc|c[0-9]{1,2}/c[0-9]{1,2})")
 
 
 def _normal(raw: str) -> str:
@@ -169,6 +184,25 @@ def _paragraph_lines(lines, known):
     return admitted
 
 
+def _printed_footer(lines):
+    """Require neighbouring, complete production captions at the page bottom.
+
+    Sheet numbering is retained as printed metadata, never asserted to equal
+    the decoded PDF page count. Bare numbers never acquire a caption here.
+    """
+    selected = [(index, line) for index, line in enumerate(lines) if line.strip()]
+    selected = selected[-6:]
+    sequences = [(index, line) for index, line in selected if _PRINT_SEQUENCE.fullmatch(_normal(line))]
+    sheets = []
+    for index, line in selected:
+        match = _SHEET_COUNT.fullmatch(_normal(line))
+        if match and 1 <= int(match["number"]) <= int(match["total"]) <= 100:
+            sheets.append((index, line))
+    if len(sequences) != 1 or len(sheets) != 1 or abs(sequences[0][0] - sheets[0][0]) > 3:
+        return ()
+    return sequences[0][1], sheets[0][1]
+
+
 def _heading_like(raw, heading):
     raw, heading = _normal(raw), _normal(heading)
     return any(raw.startswith(heading[cut:]) for cut in range(9) if len(heading) - cut >= 12)
@@ -222,7 +256,9 @@ def _fee_line_frames(page_lines, *, end, statement_start):
                 and ("totalautomatictransfersfromaneligiblewellsfargobusinesschecking" in _normal(frame[index - 1]))
             ):
                 admitted.append(line)
-        admitted.extend(_paragraph_lines(frame, lambda value: value in _FEE_PARAGRAPHS))
+        admitted.extend(
+            _paragraph_lines(frame, lambda value: value in _FEE_PARAGRAPHS or _CAMPUS_WAIVER_NOTE.fullmatch(value))
+        )
         result.append(tuple(admitted))
     return result
 
@@ -313,15 +349,29 @@ def classify_wells_tail(
         printed = page_text.get(page, [])
         balance_lines = _paragraph_lines(printed, _BALANCE_PARAGRAPH.fullmatch)
         contact_lines = _paragraph_lines(printed, _CONTACT_PARAGRAPH.fullmatch)
+        auxiliary_lines = _paragraph_lines(
+            printed, lambda value: _SAVINGS_LIMIT_NOTE.fullmatch(value) or _BUSINESS_RETURN_NOTE.fullmatch(value)
+        )
+        footer = _printed_footer(printed)
+        fee_frames = _fee_line_frames(printed, end=end, statement_start=statement_start)
+        controls = {
+            _normal(line)
+            for line in printed[-8:]
+            if _PRINT_CONTROL.fullmatch(_normal(line)) and (footer or any(fee_frames))
+        }
         for row in tail:
             if any(_crop_matches("".join(row.raw_cells), line) for line in balance_lines):
                 codes[row.row_id] = "wells_balance_disclosure"
             elif any(_crop_matches("".join(row.raw_cells), line) for line in contact_lines):
                 codes[row.row_id] = "wells_statement_context"
+            elif any(_crop_matches("".join(row.raw_cells), line) for line in auxiliary_lines):
+                codes[row.row_id] = "wells_statement_context"
+            elif _normal("".join(row.raw_cells)) in {_normal(line) for line in footer} | controls:
+                codes[row.row_id] = "wells_statement_context"
         # The cropped headings are accepted only with their complete printed
         # source headings and the monetary table's complete finite frame.
         if any(_normal(line) == "monthlyservicefeesummary" for line in printed):
-            frames = _fee_line_frames(printed, end=end, statement_start=statement_start)
+            frames = fee_frames
             segments = _fee_segments(tail)
             if len(frames) == len(segments):
                 for frame, segment in zip(frames, segments, strict=True):
@@ -363,6 +413,8 @@ def classify_wells_tail(
                             and (any(_normal(line) == _normal(text) for line in printed))
                         ):
                             codes[row.row_id] = "wells_statement_context"
+                    if frame:
+                        _fee_wrapped_fragments(segment, frame, codes)
         if any(_normal(line) == "accounttransactionfeessummary" for line in printed):
             fee_rows = [
                 row
@@ -396,7 +448,8 @@ def classify_wells_tail(
                         codes[row.row_id] = "wells_transaction_fee_information"
         for row in tail:
             text = _normal("".join(row.raw_cells))
-            if text == "importantaccountinformation" and any(_normal(line) == text for line in printed):
+            heading = [line for line in printed if re.fullmatch(r"importantaccountinformation:?", _normal(line))]
+            if any(_crop_matches("".join(row.raw_cells), line) for line in heading):
                 codes[row.row_id] = "wells_statement_context"
     return tuple(
         SourceDisposition(
@@ -407,6 +460,39 @@ def classify_wells_tail(
         for row in rows
         if row.disposition in {"terminator", "unresolved_after_stop"}
     )
+
+
+def _fee_wrapped_fragments(segment, frame, codes):
+    """Bind short fragments to a verified adjacent labelled row, never numbers."""
+    for index, row in enumerate(segment):
+        text = _normal("".join(row.raw_cells))
+        if text == "account" and index and "account" in {_normal(line) for line in frame}:
+            previous = segment[index - 1]
+            if codes.get(previous.row_id) != "wells_service_fee_information":
+                continue
+            matches = {
+                _normal(line)
+                for line in frame
+                if _criterion(line)
+                and "totalautomatictransfersfromaneligiblewellsfargobusinesschecking" in _normal(line)
+                and _crop_matches("".join(previous.raw_cells), line)
+            }
+            if len(matches) == 1:
+                codes[row.row_id] = "wells_service_fee_information"
+        elif text in {"\u00b7", "\u2022"} and index + 1 < len(segment):
+            following = segment[index + 1]
+            following_text = "".join(following.raw_cells)
+            if codes.get(following.row_id) != "wells_service_fee_information" or _normal(following_text).startswith(
+                text
+            ):
+                continue
+            matches = {
+                _normal(line)
+                for line in frame
+                if _normal(line).startswith(text) and _crop_matches(following_text, line)
+            }
+            if len(matches) == 1:
+                codes[row.row_id] = "wells_statement_context"
 
 
 def classify_wells_dispositions(dispositions, lines, **context):
