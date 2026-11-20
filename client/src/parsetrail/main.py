@@ -175,6 +175,10 @@ def main() -> int:
             from parsetrail.core.v2_citi_table_worker import main as worker_main
 
             return worker_main(args[2:])
+        if args[1:2] == ["citi-benefits"]:
+            from parsetrail.core.v2_citi_benefit_worker import main as worker_main
+
+            return worker_main(args[2:])
         from parsetrail.core.v2_pdf_text_worker import main as worker_main
 
         return worker_main(args[1:])

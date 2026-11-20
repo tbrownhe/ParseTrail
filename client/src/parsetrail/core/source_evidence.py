@@ -68,6 +68,41 @@ class PdfAnnotation(EvidenceModel):
     ordinal: int = Field(ge=1, le=1000)
 
 
+class PdfRegion(EvidenceModel):
+    """A decoded visual region in PDF points; not an observed text line."""
+
+    kind: Literal["pdf_region"]
+    page: int = Field(ge=1, le=100)
+    region: tuple[float, float, float, float]
+
+    @model_validator(mode="after")
+    def valid_region(self) -> PdfRegion:
+        import math
+
+        x0, y0, x1, y1 = self.region
+        if not all(math.isfinite(value) for value in self.region) or not (
+            0 <= x0 < x1 <= 20_000 and 0 <= y0 < y1 <= 20_000
+        ):
+            raise ValueError("invalid PDF region")
+        return self
+
+
+class PdfImage(EvidenceModel):
+    """Located image identity under an explicit decoder fingerprint recipe."""
+
+    kind: Literal["pdf_image"]
+    page: int = Field(ge=1, le=100)
+    ordinal: int = Field(ge=1, le=1000)
+    region: tuple[float, float, float, float]
+    sha256: str = Field(pattern=SHA256)
+    fingerprint_version: str = Field(pattern=IDENTIFIER)
+
+    @model_validator(mode="after")
+    def valid_region(self) -> PdfImage:
+        PdfRegion(kind="pdf_region", page=self.page, region=self.region)
+        return self
+
+
 class CsvCell(EvidenceModel):
     kind: Literal["csv_cell"]
     row: int = Field(ge=1, le=100_000)
@@ -93,7 +128,7 @@ class XlsxRow(EvidenceModel):
 
 
 SourceLocation = Annotated[
-    PdfLine | PdfTableRow | PdfChars | PdfAnnotation | CsvCell | CsvRow | XlsxCell | XlsxRow,
+    PdfLine | PdfTableRow | PdfChars | PdfAnnotation | PdfRegion | PdfImage | CsvCell | CsvRow | XlsxCell | XlsxRow,
     Field(discriminator="kind"),
 ]
 
@@ -177,6 +212,9 @@ class SourceDisposition(EvidenceModel):
     code: str = Field(pattern=IDENTIFIER)
     location: SourceLocation
     raw_values: tuple[str, ...] = Field(default=(), max_length=16)
+    supporting_locations: tuple[SourceLocation, ...] = Field(
+        default=(), max_length=16, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def bounded(self) -> SourceDisposition:
@@ -330,7 +368,7 @@ SourcePayload = Annotated[StatementPayload | ActivityExportPayload, Field(discri
 
 
 class SourceEvidence(EvidenceModel):
-    schema_version: Literal[2]
+    schema_version: Literal[2, 3]
     source_sha256: str = Field(pattern=SHA256)
     definition_sha256: str = Field(pattern=SHA256)
     parser_id: str = Field(pattern=IDENTIFIER)
@@ -341,6 +379,20 @@ class SourceEvidence(EvidenceModel):
 
     @model_validator(mode="after")
     def unique_rows(self) -> SourceEvidence:
+        if self.schema_version == 2:
+            # Old snapshots keep their original shape and cannot silently acquire
+            # provenance that an envelope-v2 reader could not understand.
+            pending = [self.payload]
+            while pending:
+                value = pending.pop()
+                if isinstance(value, (PdfImage, PdfRegion)) or (
+                    isinstance(value, SourceDisposition) and value.supporting_locations
+                ):
+                    raise ValueError("graphic provenance requires evidence version 3")
+                if isinstance(value, EvidenceModel):
+                    pending.extend(value.__dict__.values())
+                elif isinstance(value, tuple):
+                    pending.extend(value)
         if isinstance(self.payload, StatementPayload):
             rows = (row for account in self.payload.accounts for row in account.rows)
         else:

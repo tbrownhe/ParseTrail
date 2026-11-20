@@ -8,7 +8,10 @@ from parsetrail.core.source_evidence import (
     DateValue,
     MoneyValue,
     ObservationEvidence,
+    PdfImage,
     PdfLine,
+    PdfRegion,
+    SourceDisposition,
     SourceEvidence,
     SourceFragment,
     StatementAccount,
@@ -174,9 +177,71 @@ def test_saved_schema_refuses_accounting_fields_and_unknown_versions() -> None:
     with pytest.raises(ValidationError, match="extra_forbidden"):
         SourceEvidence.model_validate_json(json.dumps(raw))
     raw.pop("category")
-    raw["schema_version"] = 3
+    raw["schema_version"] = 4
     with pytest.raises(ValidationError):
         SourceEvidence.model_validate_json(json.dumps(raw))
+
+
+def test_graphic_proof_is_versioned_and_retains_exact_legacy_shape() -> None:
+    original = statement(closing=100, verified=True)
+    legacy = SourceDisposition(code="source_context", location=line(3), raw_values=("Public context",))
+    assert "supporting_locations" not in legacy.model_dump(mode="json")
+    image = PdfImage(
+        kind="pdf_image",
+        page=1,
+        ordinal=1,
+        region=(10.0, 20.0, 40.0, 60.0),
+        sha256="c" * 64,
+        fingerprint_version="citi-image-stream-v1",
+    )
+    region = PdfRegion(kind="pdf_region", page=2, region=(10.0, 20.0, 50.0, 30.0))
+    raw = original.model_dump(mode="json")
+    raw["payload"]["dispositions"] = [
+        SourceDisposition(
+            code="citi_savings_information",
+            location=line(3),
+            raw_values=("$1.00",),
+            supporting_locations=(image, region),
+        ).model_dump(mode="json")
+    ]
+    with pytest.raises(ValidationError, match="graphic provenance requires"):
+        SourceEvidence.model_validate_json(json.dumps(raw))
+    raw["schema_version"] = 3
+    saved = SourceEvidence.model_validate_json(json.dumps(raw))
+    assert saved.payload.dispositions[0].supporting_locations == (image, region)
+    assert saved.payload.accounts == original.payload.accounts
+    assert saved.payload.capture_verified is False
+    assert SourceEvidence.model_validate_json(saved.model_dump_json()) == saved
+    # New kinds are forbidden anywhere within a v2 envelope, even without support.
+    raw["schema_version"] = 2
+    raw["payload"]["dispositions"] = [legacy.model_dump(mode="json")]
+    raw["payload"]["accounts"][0]["identity_locations"] = [image.model_dump(mode="json")]
+    with pytest.raises(ValidationError, match="graphic provenance requires"):
+        SourceEvidence.model_validate_json(json.dumps(raw))
+
+
+@pytest.mark.parametrize(
+    "region",
+    [
+        (0.0, 0.0, 1.0, float("inf")),
+        (0.0, 0.0, float("nan"), 1.0),
+        (-1.0, 0.0, 1.0, 1.0),
+        (0.0, 0.0, 0.0, 1.0),
+        (0.0, 0.0, 20_001.0, 1.0),
+    ],
+)
+def test_graphic_regions_refuse_nonfinite_unordered_or_unbounded_coordinates(region) -> None:
+    with pytest.raises(ValidationError, match="invalid PDF region"):
+        PdfRegion(kind="pdf_region", page=1, region=region)
+    with pytest.raises(ValidationError, match="invalid PDF region"):
+        PdfImage(
+            kind="pdf_image",
+            page=1,
+            ordinal=1,
+            region=region,
+            sha256="c" * 64,
+            fingerprint_version="citi-image-stream-v1",
+        )
 
 
 def test_period_summary_cannot_masquerade_as_posted_activity() -> None:

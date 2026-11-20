@@ -23,6 +23,7 @@ WorkerModule = Literal[
     "pdf_anchored_table",
     "pdf_wells_table",
     "pdf_citi_table",
+    "pdf_citi_benefits",
 ]
 PDF_TEXT_LAYOUTS = {
     "pdf_text_simple": "simple",
@@ -35,6 +36,7 @@ FIXED_WORKERS = {
     "pdf_anchored_table": ("anchored-table", "parsetrail.core.v2_anchored_table_worker"),
     "pdf_wells_table": ("wells-table", "parsetrail.core.v2_wells_table_worker"),
     "pdf_citi_table": ("citi-table", "parsetrail.core.v2_citi_table_worker"),
+    "pdf_citi_benefits": ("citi-benefits", "parsetrail.core.v2_citi_benefit_worker"),
 }
 
 

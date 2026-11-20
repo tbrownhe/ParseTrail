@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from pathlib import Path
 
 import pytest
+from parsetrail.core.source_evidence import PdfImage, PdfRegion, SourceDisposition, SourceEvidence
 from parsetrail.core.v2_citi_source_output import from_citi
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -48,8 +50,61 @@ def test_one_database_reopens_csv_and_statement_without_reparse(tmp_path: Path) 
             reopened.import_source(CSV, CSV_DEFINITION, csv_evidence, suffix=".csv")
 
 
+def test_graphic_evidence_and_legacy_bytes_survive_reopen_and_snapshot(tmp_path: Path) -> None:
+    profile, backup = tmp_path / "graphic.db", tmp_path / "snapshot.dbb"
+    original = build_source_evidence(CSV, CSV_DEFINITION, suffix=".csv")
+    pdf = b"public synthetic graphic source"
+    evidence = from_citi(sample(), DEFINITION_BYTES)
+    raw = evidence.model_dump(mode="json")
+    raw["schema_version"] = 3
+    raw["source_sha256"] = hashlib.sha256(pdf).hexdigest()
+    proof = SourceDisposition(
+        code="citi_savings_information",
+        location=PdfRegion(kind="pdf_region", page=1, region=(10.0, 20.0, 60.0, 30.0)),
+        raw_values=("$1.00",),
+        supporting_locations=(
+            PdfImage(
+                kind="pdf_image",
+                page=1,
+                ordinal=1,
+                region=(10.0, 10.0, 60.0, 50.0),
+                sha256="d" * 64,
+                fingerprint_version="citi-image-stream-v1",
+            ),
+        ),
+    )
+    raw["payload"]["dispositions"].append(proof.model_dump(mode="json"))
+    graphic = SourceEvidence.model_validate_json(json.dumps(raw))
+    with V2ProfileStore.create(profile) as store:
+        store.import_source(CSV, CSV_DEFINITION, original, suffix=".csv")
+        store.import_source(pdf, DEFINITION_BYTES, graphic, suffix=".pdf")
+        snapshots = store.connection.execute("SELECT * FROM EvidenceSnapshots ORDER BY rowid").fetchall()
+        assert store.load_import(graphic.source_sha256).evidence == graphic
+        assert not store.import_source(pdf, DEFINITION_BYTES, graphic, suffix=".pdf")
+    V2ProfileStore.snapshot_to(profile, backup)
+    for selected in (profile, backup):
+        before = selected.read_bytes()
+        with V2ProfileStore.open(selected, read_only=True) as store:
+            assert store.load_import(original.source_sha256).evidence == original
+            assert store.load_import(graphic.source_sha256).evidence == graphic
+            assert store.connection.execute("SELECT * FROM EvidenceSnapshots ORDER BY rowid").fetchall() == snapshots
+            assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+        assert selected.read_bytes() == before
+
+
 @pytest.mark.parametrize(
-    "kind", ["legacy", "old_pilot_4", "old_pilot_5", "old_pilot_6", "old_pilot_7", "newer", "unknown", "corrupt"]
+    "kind",
+    [
+        "legacy",
+        "old_pilot_4",
+        "old_pilot_5",
+        "old_pilot_6",
+        "old_pilot_7",
+        "old_pilot_28",
+        "newer",
+        "unknown",
+        "corrupt",
+    ],
 )
 def test_unsupported_profile_is_refused_before_write(tmp_path: Path, kind: str) -> None:
     path = tmp_path / "profile.db"
@@ -62,9 +117,9 @@ def test_unsupported_profile_is_refused_before_write(tmp_path: Path, kind: str) 
             if kind == "newer":
                 connection.execute("PRAGMA application_id=1347691056")
                 connection.execute("PRAGMA user_version=99")
-            elif kind in {"old_pilot_4", "old_pilot_5", "old_pilot_6", "old_pilot_7"}:
+            elif kind.startswith("old_pilot_"):
                 connection.execute("PRAGMA application_id=1347691056")
-                connection.execute(f"PRAGMA user_version={kind[-1]}")
+                connection.execute(f"PRAGMA user_version={int(kind.rsplit('_', 1)[1])}")
             elif kind == "legacy":
                 connection.execute("PRAGMA user_version=1")
     original = path.read_bytes()

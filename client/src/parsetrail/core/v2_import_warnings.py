@@ -311,6 +311,10 @@ def _disposition_warning(code: str, raw_values: tuple[str, ...]) -> tuple[Warnin
         "citi_apr_information": "Printed interest calculation details are retained separately from activity",
         "citi_interest_charge_detail": "Printed interest charge detail is retained separately from activity",
         "citi_savings_information": "Printed card benefit savings are retained separately from account activity",
+        "citi_benefit_spotlight": "The graphic savings caption and labelled lifetime total agree; this is card benefit context",
+        "citi_benefit_lifetime_total": "Printed lifetime benefit savings are retained separately from account activity",
+        "citi_benefit_interest": "Printed benefit interest savings are retained separately from account activity",
+        "citi_benefit_waived_fee": "Printed benefit waived-fee savings are retained separately from account activity",
     }
     if code in citi_roles:
         return "informational", citi_roles[code]

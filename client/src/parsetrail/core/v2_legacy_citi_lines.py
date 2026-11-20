@@ -22,6 +22,7 @@ from parsetrail.core.source_evidence import (
     StatementPayload,
     TextValue,
 )
+from parsetrail.core.v2_citi_benefits import classify_benefit_dispositions
 from parsetrail.core.v2_legacy_citi_dispositions import classify_legacy_citi_money
 from parsetrail.core.v2_monetary_line_inventory import MonetaryLineRule, inventory_monetary_lines
 from parsetrail.core.v2_money_operations import usd_symbol_minor_v1
@@ -29,7 +30,7 @@ from parsetrail.core.v2_partial_dates import PartialDateError, resolve_month_day
 from parsetrail.core.v2_pdf_lines import ADAPTER_VERSION, PageLine, PDFLineEvidence
 from parsetrail.core.v2_pdf_routing import PDFRouting
 
-ENGINE_VERSION = "legacy-citi-lines-pilot-5"
+ENGINE_VERSION = "legacy-citi-lines-pilot-6"
 # Non-activity source-role refinements do not create new financial occurrences.
 # Keep the existing observation namespace while identifying the newer engine.
 # Financial extraction changes must explicitly reconsider this namespace.
@@ -175,7 +176,7 @@ def _rows(
     return found, dispositions
 
 
-def parse_legacy_citi(definition_bytes: bytes, lines: PDFLineEvidence) -> SourceEvidence:
+def parse_legacy_citi(definition_bytes: bytes, lines: PDFLineEvidence, *, benefits=None) -> SourceEvidence:
     """Bind a located Citi layout row to its first dated start and amount."""
     definition, definition_hash = load_definition(definition_bytes)
     if lines.adapter_version != ADAPTER_VERSION or lines.extraction_library != "pdfplumber-bounded-layout-default-v1":
@@ -298,14 +299,18 @@ def parse_legacy_citi(definition_bytes: bytes, lines: PDFLineEvidence) -> Source
         ),
         lines,
     )
+    monetary_dispositions = classify_benefit_dispositions(monetary_dispositions, lines, benefits)
+    graphical = any(item.supporting_locations for item in monetary_dispositions)
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3 if graphical else 2,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,
         definition_revision=definition.revision,
         engine_version=ENGINE_VERSION,
-        extractor_version="pdfplumber-bounded-layout-default-v1+" + lines.adapter_version,
+        extractor_version="pdfplumber-bounded-layout-default-v1+"
+        + lines.adapter_version
+        + ("+citi-benefit-geometry-v1" if graphical else ""),
         payload=StatementPayload(
             kind="statement",
             start=DateValue(

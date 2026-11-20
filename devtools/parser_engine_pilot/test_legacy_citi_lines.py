@@ -210,7 +210,7 @@ def test_finite_summary_and_interest_detail_roles_preserve_source() -> None:
         assert disposition.raw_values == (line.raw,)
     assert len(output.payload.accounts[0].rows) == 2
     assert output.payload.capture_verified is False
-    assert output.engine_version == "legacy-citi-lines-pilot-5"
+    assert output.engine_version == "legacy-citi-lines-pilot-6"
     assert not [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
 
 

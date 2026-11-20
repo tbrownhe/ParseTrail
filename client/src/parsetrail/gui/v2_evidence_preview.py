@@ -42,6 +42,10 @@ def _location(location) -> str:
         return f"Page {location.page}, characters {location.start}–{location.end}"
     if location.kind == "pdf_annotation":
         return f"Page {location.page}, annotation {location.ordinal}"
+    if location.kind in {"pdf_image", "pdf_region"}:
+        bounds = ", ".join(f"{value:g}" for value in location.region)
+        label = f"image {location.ordinal}" if location.kind == "pdf_image" else "region"
+        return f"Page {location.page}, {label} ({bounds} pt)"
     if location.kind in {"csv_cell", "xlsx_cell"}:
         prefix = f"{location.sheet}, " if location.kind == "xlsx_cell" else ""
         return f"{prefix}row {location.row}, column {location.column}"
@@ -133,8 +137,26 @@ class _DispositionsModel(QAbstractTableModel):
         if not index.isValid() or role not in {Qt.DisplayRole, Qt.ToolTipRole}:
             return None
         item = self.dispositions[index.row()]
-        values = (item.code.replace("_", " "), _location(item.location), " | ".join(item.raw_values))
+        supporting = "\n".join(
+            _location(location)
+            + (
+                f"\nImage fingerprint: {location.fingerprint_version} / {location.sha256}"
+                if location.kind == "pdf_image"
+                else ""
+            )
+            for location in item.supporting_locations
+        )
+        location_text = _location(item.location)
+        if supporting:
+            location_text += (
+                "\nSupporting proof:\n" + supporting
+                if role == Qt.ToolTipRole
+                else f" · {len(item.supporting_locations)} supporting locations"
+            )
+        values = (item.code.replace("_", " "), location_text, " | ".join(item.raw_values))
         value = values[index.column()]
+        if index.column() == 1 and role == Qt.ToolTipRole:
+            return value
         return value[:240] + "…" if role == Qt.DisplayRole and len(value) > 240 else value[:1000]
 
 
@@ -209,19 +231,22 @@ class V2EvidencePreview(QDialog):
             layout.addWidget(date_warning)
         self.details_button = QPushButton("Evidence details")
         self.details_button.setCheckable(True)
-        self.details = QPlainTextEdit(
+        self._evidence_details_text = (
             f"Parser: {evidence.parser_id} · Definition: {evidence.definition_revision}\n"
             f"Source SHA-256: {evidence.source_sha256}\n"
             f"Source accounts: {', '.join(accounts) if accounts else 'Not identified'}\n"
             f"Other source lines: {len(payload.dispositions)}. Assumed posting dates are parser guesses; "
-            "Settings controls whether review may use them. Source dates and original bytes stay unchanged."
+            "Settings controls whether review may use them. Source dates and original bytes stay unchanged. "
+            "Select a source line to inspect its supporting proof here, or hover its location."
         )
+        self.details = QPlainTextEdit(self._evidence_details_text)
         self.details.setReadOnly(True)
         self.details.setTabChangesFocus(True)
         self.details.setMaximumHeight(120)
         self.details.hide()
         self.details_button.toggled.connect(self.details.setVisible)
         tabs = QTabWidget()
+        self.tabs = tabs
         self.rows_model = _RowsModel(rows, self)
         self.dispositions_model = _DispositionsModel(payload.dispositions, self)
         models = [("Observations", self.rows_model), ("Other source lines", self.dispositions_model)]
@@ -233,6 +258,7 @@ class V2EvidencePreview(QDialog):
             view.setModel(model)
             view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            view.selectionModel().currentRowChanged.connect(self._source_row_selected)
             header = view.horizontalHeader()
             header.setStretchLastSection(False)
             for column in range(model.columnCount()):
@@ -243,6 +269,7 @@ class V2EvidencePreview(QDialog):
                     else QHeaderView.ResizeMode.ResizeToContents,
                 )
             tabs.addTab(view, title)
+        tabs.currentChanged.connect(self._evidence_tab_changed)
         layout.addWidget(tabs)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.addButton(self.details_button, QDialogButtonBox.ActionRole)
@@ -257,6 +284,23 @@ class V2EvidencePreview(QDialog):
         self.original_status = QLabel()
         self.original_status.setWordWrap(True)
         layout.addWidget(self.original_status)
+
+    def _source_row_selected(self, current: QModelIndex, _previous: QModelIndex) -> None:
+        model = current.model()
+        text = self._evidence_details_text
+        if current.isValid() and isinstance(model, _DispositionsModel):
+            item = model.dispositions[current.row()]
+            text += (
+                f"\n\nSelected source line: {item.code}\n"
+                + model.data(model.index(current.row(), 1), Qt.ToolTipRole)
+                + "\nSource text: "
+                + " | ".join(item.raw_values)
+            )
+        self.details.setPlainText(text)
+
+    def _evidence_tab_changed(self, index: int) -> None:
+        view = self.tabs.widget(index)
+        self._source_row_selected(view.currentIndex(), QModelIndex())
 
     def _open_original(self) -> None:
         self.original_button.setEnabled(False)

@@ -11,12 +11,14 @@ from typing import Literal
 
 from parsetrail.core.source_evidence import SourceEvidence
 from parsetrail.core.v2_bounded_anchored_table import extract_bounded_anchored_table
+from parsetrail.core.v2_bounded_citi_benefits import decode_citi_benefits
 from parsetrail.core.v2_bounded_pdf_annotations import decode_pdf_period_annotations
 from parsetrail.core.v2_bounded_pdf_text import decode_pdf, decode_pdf_default_layout, decode_pdf_layout
 from parsetrail.core.v2_bounded_wells import extract_bounded_wells
 from parsetrail.core.v2_card_lines import parse_card_lines
 from parsetrail.core.v2_card_source_output import from_card
 from parsetrail.core.v2_catalog_admission import admit_pilot_definition
+from parsetrail.core.v2_citi_benefits import legacy_citi_benefit_candidate
 from parsetrail.core.v2_citi_evidence import read_recent_citi
 from parsetrail.core.v2_citi_source_output import from_citi
 from parsetrail.core.v2_dual_text_card_lines import parse_dual_text_card
@@ -153,7 +155,10 @@ def build_source_evidence(
             elif parser_id == "pdf_citicc_201505":
                 pages = decode_pdf_default_layout(source, cancelled=cancelled).pages
                 lines = page_lines(source, pages, extraction_library="pdfplumber-bounded-layout-default-v1")
-                output = parse_legacy_citi(definition, lines)
+                benefits = (
+                    decode_citi_benefits(source, cancelled=cancelled) if legacy_citi_benefit_candidate(lines) else None
+                )
+                output = parse_legacy_citi(definition, lines, benefits=benefits)
             elif parser_id == "pdf_citicc_202506":
                 pages = decode_pdf_default_layout(source, cancelled=cancelled).pages
                 lines = page_lines(source, pages, extraction_library="pdfplumber-bounded-layout-default-v1")

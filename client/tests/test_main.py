@@ -59,6 +59,7 @@ raise SystemExit(main())
         ("anchored-table", "v2_anchored_table_worker"),
         ("wells-table", "v2_wells_table_worker"),
         ("citi-table", "v2_citi_table_worker"),
+        ("citi-benefits", "v2_citi_benefit_worker"),
         ("simple", "v2_pdf_text_worker"),
     ],
 )
