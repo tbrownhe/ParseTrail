@@ -223,25 +223,37 @@ certify coverage. The owner-approved incomplete-capture presentation keeps
 `capture_verified` false where complete capture is unverified; it does not add a
 blanket balance-reconciliation blocker.
 
-The import convenience decision uses two warning classes. Estimated dates and
-generic unverified capture are Informational; unverified monetary statement balances,
-actual mismatch, unknown monetary fields and unexplained amount-bearing content
-normally Require review. The audited Capital loan-history engine v2 qualifies an
-absent opening principal as Informational for a single supported payment with
-observed complete principal/interest/gross arithmetic and printed closing principal.
-It also qualifies a single observed Amount Financed origination whose positive
-principal equals gross and printed closing, with an observed activity date inside
-the printed period. Origination still needs separate financial posting review;
-opening stays unknown and both complete-capture and independent-balance verification
-remain false. Unexplained exterior monetary/date
-content still Requires review; recognized labeled summary, due-date and coupon
-fields are retained separately from activity. Older unaudited evidence does not
-qualify for the exception. Check equations use the declared account/component scope, including
-principal separately from gross loan payments. Unavailable endpoints are described
-as unverified rather than failed arithmetic, and activity exports do not invent
-statement balance checks. Warnings consider all rows, preserve bounded locations
-and occurrence counts, and leave original complete dispositions unchanged. Requiring
-preview does not create a source-repair override or modify posting-date permission.
+The import-preview decision uses explicit financial defects, not unfamiliar source
+content. Printed arithmetic/total mismatches, identified transaction-row defects,
+conflicting financial interpretations and unknown required transaction amounts or
+dates require review. Existing parser/admission failures still refuse before
+preview. No severity is inferred from substrings in an unfamiliar disposition code.
+Unclassified money, prose, footer/date context, additional summary columns,
+estimated dates, optional unknown running balances, zero captured rows and
+unavailable/unverified balances are Informational by themselves. These remain
+qualifications, not proof of complete capture, zero activity or correct accounting.
+Account creation, ambiguous format/account assignment and recovery remain separate
+required decisions. CSV is not a blanket review trigger.
+
+New preferences default to Only when attention is needed; explicit saved Always
+and when-needed choices are preserved. Automatic matching and financial posting
+preferences remain independent. Warnings retain bounded locations/counts and full
+codes, while complete dispositions remain immutable in source evidence. Preview
+cannot repair source values or change accounting-date permission.
+
+Shared source findings retain the former conservative classifications separately
+from preview policy. Loan-payment and statement-value automation consult
+`automation_source_blockers`, preserving their previous source eligibility. A
+quieter preview cannot enable another automatic financial action. The finite Capital
+payment/origination missing-opening and HSA/loan empty-frame qualifications remain
+part of this conservative guard; missing source facts stay unknown. Check equations
+use account/cash/principal scope, never gross loan payments as principal. New retained
+financial defect codes must be considered in both policies; current row/ambiguity
+failures are refused upstream.
+
+The finite source-role examples below govern interpretation, retained provenance
+and conservative automation qualification. Unclassified exterior content does not
+force preview solely because its role has not been established.
 
 Interactive preparation scopes bounded PDF decode reuse to recognition, ending
 before user review. Exact source bytes, worker mode and resource limits identify
@@ -271,8 +283,8 @@ summary, credit-term, bounded repayment-example, interest-detail and APR-table
 shapes as informational source dispositions. It preserves values and locations
 and creates no additional activity.
 Extra monetary tokens (including truncated dollar amounts) on otherwise recognized
-closing/total lines remain unresolved. Unlabelled coupon/disclosure amounts do not
-become benign merely through proximity or an equal amount. Engine identity records
+closing/total lines remain unresolved. Unlabelled coupon/disclosure amounts do not acquire a semantic role merely
+through proximity or an equal amount. Engine identity records
 the policy revision; declarations and retained snapshots remain unchanged. Exact
 source retry still reuses its original evidence. No complete-capture or missing
 transfer claim follows from reclassifying known non-activity text.
@@ -280,13 +292,13 @@ transfer claim follows from reclassifying known non-activity text.
 Vanguard summaries distinguish a complete, adjacent chart-axis frame from summary
 amounts: the exact paired chart header and five decreasing, equally spaced
 whole-dollar ticks are required. A standalone dollar line without that frame, an
-incomplete frame or unexplained money/date text still requires review. Fidelity HSA
+incomplete frame or unexplained money/date text retains its conservative source qualification. Fidelity HSA
 summary tails retain a finite accrued-interest/inclusive-value pair separately from
 the statement closing value; their exact equation must agree. Recognized footnotes
 and contact headings do not become activity. Unknown monetary/date tails remain
 unresolved. Recent Citi percentage-only page text is informational only within its
-existing bounded non-activity role; currency and unexplained monetary content still
-require review. These source roles never certify complete capture or invent a
+existing bounded non-activity role; currency and unexplained monetary content
+retain their conservative automation qualification. These source roles never certify complete capture or invent a
 transaction, counterpart, date or balancing amount.
 
 Additional audited variants retain explicitly labelled Vanguard current-period/YTD
@@ -294,8 +306,8 @@ columns separately, the finite merged Fidelity HSA contact/footnote line, Citi
 benefit-savings sidebars with matching components/total and exact legal clauses,
 and Wells business footer summaries. Wells closing/totals must match admitted
 activity; fee tables need their complete labelled frame. Unlabelled Citi amounts
-remain unresolved. A malformed optional sidebar amount remains source evidence
-requiring review rather than preventing otherwise valid activity import.
+remain unresolved. A malformed optional sidebar amount remains uninterpreted source evidence and
+may block automation without interrupting otherwise valid activity import.
 
 Older Citi source-role engine revision 5 also handles complete repayment examples
 with known parallel revolving-credit limits/availability, labelled month-duration
@@ -339,15 +351,16 @@ not an assertion about the visible ink bounds. Unsupported and malformed currenc
 stays in the exclusion inventory, rather than disappearing because it cannot
 receive a source role.
 
-The HealthEquity cash engine has a finite empty-table convenience rule: an exact
+The HealthEquity cash engine has a finite empty-table source qualification: an exact
 printed table header, adjacent beginning/ending balances with no intervening rows,
 equal observed cash endpoints, and an observed ordered period. The empty source's
 exterior monetary/date content is audited separately; rate/fee totals need their
-complete finite frame and unexplained money/dates still require review. Prefixed
+complete finite frame and unexplained money/dates retain their source qualification. Prefixed
 header whitespace is normalized for recognition while exact raw text is retained.
-The empty-table warning is informational only for the audited engine and complete
-proof; it never certifies page capture, calendar coverage or an arbitrary empty
-statement. Other families retain their existing no-activity review policy.
+The conservative automation guard qualifies an empty table only for the audited
+engine and complete proof; it never certifies page capture, calendar coverage or
+an arbitrary empty statement. Import preview treats zero captured rows alone as
+information for every family, without asserting that its table is empty.
 
 Wells personal source-role engine v3 and the business statement-v4 wrapper share
 a bounded tail/section auditor. Exact ending/totals comparisons, complete public
@@ -365,7 +378,7 @@ Complete print-production footer captions and scoped control identifiers remain
 uninterpreted metadata; their sheet counts do not certify decoded page coverage.
 Finite complete savings-limit, business-transfer timing and linked-product waiver
 notes remain auxiliary context. Missing frames, unknown extra numeric/date content
-and incomplete or changed paragraphs continue to require review.
+and incomplete or changed paragraphs retain their unresolved source qualification.
 
 The HSA cash source-role engine v3 retains financial-ID namespace v2 and extends
 the complete empty-cash rate/fee frame for its interleaved heading variant. A
@@ -374,7 +387,7 @@ authored account. Empty-table qualification remains available for admitted v2/v3
 proofs; missing frames, invalid dates and unexplained/nonzero current fees stay
 reviewable. Wells personal-loan source-role engine v2 retains financial namespace
 v1 and may record explicit no-transactions proof only with a complete bounded
-register and exterior audit. That proof can qualify the empty warning without
+register and exterior audit. That proof can qualify the conservative guard without
 inventing the unprinted period start. Equal endpoints alone are insufficient.
 
 The evidence envelope excludes categories, verification flags, journals and

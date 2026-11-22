@@ -6,6 +6,15 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Import review for concrete defects](docs/work/2026-11-22-import-review-policy.md)
+is implemented and agent-verified: unfamiliar content, absent verification and
+zero activity become information; explicit financial defects still interrupt.
+The same 945-source audit reduces source-review requirements from 223 to 0,
+preserving metadata and the same two extraction failures. Financial automation
+retains separate prior eligibility; new preferences use when-needed preview and
+saved choices remain intact. Native/independent checks and fresh pinned startup
+pass. Continuity/remediation is deferred; owner/platform/release gates remain.
+
 [Citi graphic provenance and remaining shared roles](docs/work/2026-11-19-citi-graphic-provenance.md)
 is implemented and agent-verified: bounded caption-art/geometry proof and fully
 typed Wells public context clear 31 more files, 254 to 223 (originally 275), with

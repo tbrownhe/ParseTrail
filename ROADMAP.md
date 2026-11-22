@@ -143,6 +143,16 @@ Graphic envelope evolution uses fresh profile revision 29; no owner profile is
 migrated or activated. Remaining unknown context and owner/platform/release gates
 remain separate.
 
+[Import review for concrete defects](docs/work/2026-11-22-import-review-policy.md)
+implements the approved V2-3/UX/P2-4 policy: unfamiliar source content and missing
+verification are information, explicit financial defects still interrupt, and
+new preferences default to when-needed preview while saved choices are preserved.
+Financial automation retains its separate prior source eligibility. The same
+945-source audit moves from 223 to 0 source-review cases with metadata and the
+two extraction failures unchanged. Schema 29 remains; continuity/integrity
+remediation is deferred below. Agent checks do not attest owner/platform/release
+acceptance.
+
 [Family-level import-warning review](docs/work/2026-11-18-import-warning-family-review.md)
 identifies pending V2-3/P2-4 refinements from the owner-selected audit: 17 strong
 text/proof candidates, a shared Wells fee-section auditor and Citi benefit-caption
@@ -269,6 +279,8 @@ automatically approve or complete an older proposal's broader/1.x scope.
 
 | ID | State and disposition |
 | --- | --- |
+| Statement continuity | **Deferred November 22:** compare printed closing/opening balances across unambiguous adjacent statements for the same assigned account, currency and balance scope. Gaps, overlaps and competing sources leave the check unavailable. Later derived anchors remain separate calculations; never overwrite source evidence or create journals. Present continuity separately from internal transaction arithmetic and routine import preview. |
+| Source integrity remediation | **Deferred November 22:** a focused issue/comparison workflow with linked originals and meaningful account/source recovery actions. Routine transaction preview is not a substitute for remediation. This does not select editable parser evidence or manual balancing entries. |
 | R2 | **Remaining platform check:** Intel operation on a machine physically lacking build tools when available; prior system-only PATH acceptance remains historical evidence. |
 | C2b | **Proposed legacy responsive-import work:** V2 already has worker/batch cancellation slices; reassess remaining need under V2-3 rather than open a duplicate implementation. |
 | C3 | **Proposed:** measure frozen dependency graph, separate extras and improve scripts/migration lint; preserve devtools and native offline behavior before dependency removal. |

@@ -176,24 +176,33 @@ Developer commit DTOs lacking session authority require independent recognition
 and complete payload equality. Schema and ordinary saved-evidence reads remain
 unchanged; this does not implement multiple extraction revisions per source.
 
-Import previews default to Always. The global Only when attention is needed mode
-skips display only for one recognized interpretation whose complete account groups
-uniquely match existing accounts, without recovery notices or material monetary
-warnings. It retains unreviewed evidence and creates no financial entries. The final
+New import preferences default to Only when attention is needed; explicit saved
+Always and when-needed choices remain unchanged. That mode skips display only for
+one recognized interpretation whose complete account groups uniquely match
+existing accounts, without recovery notices or explicit financial defects. It retains unreviewed evidence and creates no financial entries. The final
 write rechecks live preferences, source, catalog and account state; changed inputs
 return to review. Confirmed partial-identifier associations remain partial, require
 the abbreviated-matching preference and cannot override a conflicting current match.
 Unknown, new or ambiguous assignments require confirmation. Pre-import originals
 are bounded, digest-checked, read-only in-memory views, separate from saved evidence.
 
-Warnings have two classes. Estimated dates and generic unverified full-page capture
-are Informational. Unverified statement monetary balances, actual balance mismatch,
-unknown amounts and unexplained amount-bearing content Require review. Missing
-verification is not presented as failed arithmetic; checks respect principal/cash/
-account-total scope and exports do not manufacture missing statement checks. Full
-codes and source locations remain discoverable. Posting-date permission is separate.
-A uniquely confirmed account can skip account setup even when monetary content
-requires the transaction preview. No source-defect repair override is introduced.
+Warnings have two preview classes. Unclassified money/prose/footer/date context,
+additional summary columns, estimated dates, missing verification, zero captured
+rows and optional unknown running balances are Informational by themselves.
+Explicit arithmetic/total mismatch, retained transaction defects or conflicting
+financial interpretations and unknown required amounts/dates Require review.
+Parser/admission failures still refuse upstream. Missing verification is not failed
+arithmetic or complete capture; checks respect principal/cash/account-total scope.
+Full codes, counts and source locations remain discoverable, and original evidence
+is unchanged. A uniquely confirmed account can skip account setup even when a
+concrete defect requires preview. CSV account/format uncertainty still requires a
+choice. No source-repair override is introduced.
+
+Financial automation uses separate conservative source blockers, preserving its
+prior eligibility rather than consulting preview severity. Importing with less
+interruption does not expand standing financial authorization. Schema 29 and
+saved source snapshots remain unchanged. Adjacent-statement continuity/derived
+anchors and a focused integrity-remediation workflow remain deferred.
 
 New PDF-import accounts retain an immutable source-linked institution/product lock,
 created after account binding inside the atomic import. Values chosen during import
@@ -615,7 +624,7 @@ Enabling it explicitly authorizes lender-only posting for eligible future import
 it never sweeps existing evidence, changes an existing posting or revives a withdrawn
 event. The initial admitted shape is one audited Capital loan-history engine v2
 payment bound to a compatible loan-principal account that existed before import.
-Complete printed principal/interest/gross arithmetic, no material import warning,
+Complete printed principal/interest/gross arithmetic, no automation source blocker,
 permitted accounting date and no overlap, prior use or payment history are required.
 The existing narrow missing-opening informational exception remains applicable;
 unknown opening and unverified reconciliation remain unchanged. Origination,
@@ -824,7 +833,7 @@ The separate **Automatically record supported statement values** global preferen
 defaults off. It explicitly authorizes nonposting closing-value recording after
 eligible future imports from the finite Fidelity 401(k), Vanguard and Fidelity HSA
 account-total summary families. The HSA cash-activity family remains separate. One
-bound compatible section, exact supported closing/date, no material import warning,
+bound compatible section, exact supported closing/date, no automation source blocker,
 conflict or prior value history for that source are required. Account creation may
 qualify after its import assignment is explicitly confirmed. Agreeing manual or
 other-source points do not replace the new source proof and are never summed.
