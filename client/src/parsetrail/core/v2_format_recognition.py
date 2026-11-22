@@ -20,6 +20,7 @@ from parsetrail.core.source_evidence import (
     SourceLocation,
     StatementPayload,
 )
+from parsetrail.core.v2_account_creation import AccountCreationDraft, suggest_account_creation
 from parsetrail.core.v2_account_products import AccountProductProfile
 from parsetrail.core.v2_data_catalog import VerifiedCatalog, VerifiedDefinition
 from parsetrail.core.v2_import_warnings import ImportWarning, evidence_import_warnings
@@ -100,6 +101,7 @@ class FormatCandidate:
     identifying_product_type: str | None = None
     attention_codes: tuple[str, ...] = ()
     warnings: tuple[ImportWarning, ...] = ()
+    account_creation_drafts: tuple[AccountCreationDraft, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +267,7 @@ def candidate_from_evidence(
     attention = tuple(
         dict.fromkeys(warning.code for warning in warnings if warning.classification == "requires_review")
     )
+    source_accounts = _source_accounts(evidence, profiles)
     return FormatCandidate(
         item.identity.parser_id,
         item.identity.revision,
@@ -282,11 +285,17 @@ def candidate_from_evidence(
         money_format,
         evidence.engine_version,
         evidence.extractor_version,
-        _source_accounts(evidence, profiles),
+        source_accounts,
         profiles,
         context.product_type if context is not None else None,
         attention,
         warnings,
+        tuple(
+            suggest_account_creation(
+                evidence, catalog=catalog, source_identity=account.source_identity, source_form=account.source_form
+            )
+            for account in source_accounts
+        ),
     )
 
 

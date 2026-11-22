@@ -130,7 +130,7 @@ from parsetrail.core.v2_statement_summary_review import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -676,6 +676,7 @@ class DocumentSummary:
     assigned_row_count: int = 0
     pending_summary_values: int = 0
     reviewed_summary_values: int = 0
+    pending_loan_setups: int = 0
 
 
 @dataclass(frozen=True)
@@ -2607,6 +2608,40 @@ class V2ProfileStore:
         finally:
             self.connection.execute("ROLLBACK")
 
+    def loan_setup_snapshot(self, source_sha256=None):
+        from parsetrail.core.v2_loan_setup import snapshot
+
+        if self.connection.in_transaction:
+            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
+        self.connection.execute("BEGIN")
+        try:
+            return snapshot(self, source_sha256)
+        finally:
+            self.connection.execute("ROLLBACK")
+
+    def preview_loan_setup_funding(self, setup_id, bank_row_id, *, expected_basis_sha256, reason):
+        from parsetrail.core.v2_loan_setup import build_preview
+
+        if self.connection.in_transaction:
+            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
+        self.connection.execute("BEGIN")
+        try:
+            return build_preview(
+                self, setup_id, bank_row_id, expected_basis_sha256=expected_basis_sha256, reason=reason
+            )
+        finally:
+            self.connection.execute("ROLLBACK")
+
+    def post_loan_setup_funding(self, preview):
+        from parsetrail.core.v2_loan_setup import post
+
+        return post(self, preview)
+
+    def withdraw_loan_setup_funding(self, event_id, *, expected_version, reason):
+        from parsetrail.core.v2_loan_setup import withdraw
+
+        return withdraw(self, event_id, expected_version=expected_version, reason=reason)
+
     def preview_loan_origination(
         self,
         row_id,
@@ -3221,6 +3256,8 @@ class V2ProfileStore:
 
     def _require_ordinary_binding_change(self, target: BindingCorrectionTarget) -> None:
         _evidence, rows = self._binding_target_rows(target)
+        if self._binding_loan_setup_anchor(target):
+            raise ProfileFormatError("account_binding_source_backed_borrowing_anchor")
         self._require_unposted_rows(rows)
         for record in self._read_binding_corrections():
             if record.target.source_sha256 != target.source_sha256:
@@ -3232,6 +3269,19 @@ class V2ProfileStore:
             raise ProfileFormatError("account_binding_source_backed_opening_anchor")
         if self._binding_dated_value_anchors(target):
             raise ProfileFormatError("account_binding_source_backed_dated_value_anchor")
+
+    def _binding_loan_setup_anchor(self, target: BindingCorrectionTarget) -> bool:
+        if target.mode != "source":
+            return False
+        for (manifest,) in self.connection.execute(
+            "SELECT e.manifest FROM LoanOriginationEvents e LEFT JOIN LoanOriginationActions a "
+            "ON a.event_id=e.event_id WHERE e.source_sha256=? AND a.event_id IS NULL",
+            (target.source_sha256,),
+        ):
+            data = json.loads(manifest)
+            if data.get("mode") == "bank_funding" and data["proof"]["source_identity"] == target.source_identity:
+                return True
+        return False
 
     def _binding_dated_value_anchors(self, target: BindingCorrectionTarget) -> tuple[ReviewedDatedValue, ...]:
         return tuple(
@@ -8956,6 +9006,8 @@ class V2ProfileStore:
         value_anchors = self._binding_dated_value_anchors(target)
         if value_anchors:
             blockers.append("source_backed_dated_value_anchor")
+        if self._binding_loan_setup_anchor(target):
+            blockers.append("source_backed_borrowing_anchor")
         ordinary_blockers = ()
         try:
             self._require_ordinary_binding_change(target)
@@ -8968,6 +9020,7 @@ class V2ProfileStore:
                 "account_binding_has_correction_history",
                 "account_binding_source_backed_opening_anchor",
                 "account_binding_source_backed_dated_value_anchor",
+                "account_binding_source_backed_borrowing_anchor",
             }:
                 raise
             ordinary_blockers = (str(exc),)
@@ -9756,6 +9809,12 @@ class V2ProfileStore:
             r.row_id for r in {r.row_id: r for r in zero_history(self)}.values() if r.action == "reviewed"
         }
         source_accounts = {}
+        from parsetrail.core.v2_loan_setup import discover
+
+        pending_setups = {}
+        for setup in discover(self):
+            if setup.status == "waiting_for_funding":
+                pending_setups[setup.source_sha256] = pending_setups.get(setup.source_sha256, 0) + 1
         for source_id, identity, form, account_id in self.connection.execute(
             "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
         ):
@@ -9872,6 +9931,7 @@ class V2ProfileStore:
                 assigned_row_count=sum(binding.ledger_account_id in accounts for binding in bindings),
                 pending_summary_values=pending_summary_values,
                 reviewed_summary_values=reviewed_summary_values,
+                pending_loan_setups=pending_setups.get(source_id, 0),
             )
         overlaps = {}
         for account_periods in periods.values():
@@ -12337,6 +12397,15 @@ class V2ProfileStore:
         if current is None:
             self._require_active_account_identity(account_id)
         if state == "active":
+            from parsetrail.core.v2_origination import history as origination_history
+
+            if any(
+                event.status == "active"
+                and event.mode == "bank_funding"
+                and event.account_id in self.account_members(account_id)
+                for event in origination_history(self)
+            ):
+                raise ProfileFormatError("loan_setup_borrowing_already_established")
             for member in self.account_members(account_id):
                 other = self.opening_decision(member)
                 if member != account_id and other is not None and other.state == "active":

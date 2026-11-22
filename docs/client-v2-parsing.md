@@ -81,7 +81,8 @@ worker is released. Completion waits for the worker's actual outcome, preserves
 confirmed writes and disposes resources on the GUI thread. A final report gives
 per-file outcomes; cancellation never reports an already committed file as cancelled.
 
-Batch preparation uses up to four coordinator threads for independent sources and
+Batch preparation uses an initial CPU/available-memory budget capped at eight
+coordinator threads, with an explicit 1–8 override in Settings/audit, for independent sources and
 their existing isolated decoder processes. The ordered queue includes the current
 consumer in its worker-sized slot bound; it does not enqueue or retain the full
 archive. Raw decode caches are operation-local and released before handoff. Account
@@ -91,6 +92,18 @@ prepared files. Source/catalog freshness is checked before using speculative
 successes or failures and again at the existing confirmation/commit boundaries.
 Cancellation joins all producers and decoder children and disposes unused proof;
 confirmed writes remain saved. One-worker mode retains the same admission rules.
+
+Wells account suggestions use finite first-page account-product headings retained
+as located `wells_account_product` evidence. The business and personal adapters
+normalize known trademark/spacing variants for Initiate Business Checking,
+Business Market Rate Savings, Everyday Checking and Way2Save Savings. Missing,
+conflicting or promotional-only text does not supply a product. Recognition carries
+bounded account-creation drafts from that same evidence into the form; it does not
+decode again. Editable names include the recognized product. Wells loan names use
+`Wells Fargo Loan` plus a distinguishing printed segment when the full 14-digit
+number ends in the shared `0001`; the full unchanged identity alone remains the
+matching key. This family never falls back to abbreviated-number automatic matching,
+even when the global preference is enabled.
 
 Institution identity comes only from reliable signed parser context or separately
 authored account metadata. Generic column compatibility does not identify a bank.
@@ -437,7 +450,7 @@ period/count and warning-location metadata without raw source text or activity r
 Account choices, saved evidence, complete capture, reconciliation and posting
 eligibility remain separate from this source-level diagnostic result.
 
-The audit shares the bounded queue and supports `--workers 1..4`; metadata is
+The audit shares the bounded queue and supports Auto or `--workers 1..8`; metadata is
 consumed in selection order regardless of preparation completion order. Each
 preparation has its own decode-operation cache. Concurrency does not broaden
 catalog trust, warning policy, report fields or account/posting claims.

@@ -80,7 +80,7 @@ def test_unresolved_prefix_or_wrong_printed_balance_refuses() -> None:
 def test_disposition_output_version_preserves_original_financial_occurrence_namespace():
     table, text = evidence()
     output = from_wells_personal(DEFINITION, table, text)
-    assert output.engine_version == "wells-personal-source-pilot-3"
+    assert output.engine_version == "wells-personal-source-pilot-4"
     expected = hashlib.sha256(
         f"{table.source_sha256}:{table.definition_sha256}:wells-personal-source-pilot-1:1:1:1:2".encode()
     ).hexdigest()

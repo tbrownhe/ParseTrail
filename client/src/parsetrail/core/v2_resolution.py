@@ -299,7 +299,7 @@ def origination_items(store):
 
     result = []
     for event in history(store):
-        if event.mode != "funding" or event.tangible_allocation_date is not None:
+        if event.mode not in {"funding", "bank_funding"} or event.tangible_allocation_date is not None:
             continue
         name = store.connection.execute("SELECT name FROM Accounts WHERE id=?", (event.account_id,)).fetchone()[0]
         result.append(
@@ -596,6 +596,13 @@ def withdraw_leg(store, event_id, *, expected_version, reason):
         item = require_unmatched(store, event_id)
         if item is None or item.kind != "transfer" or item.version != expected_version:
             raise error("resolution_leg_changed")
+        from parsetrail.core.v2_origination import history as origination_history
+
+        if any(
+            event.status == "active" and event.mode == "bank_funding" and event.row_id in item.row_ids
+            for event in origination_history(store)
+        ):
+            raise error("loan_setup_withdraw_borrowing_before_receipt")
         prior = store.connection.execute(
             "SELECT reason FROM UnresolvedTransferActions WHERE event_id=?", (event_id,)
         ).fetchone()

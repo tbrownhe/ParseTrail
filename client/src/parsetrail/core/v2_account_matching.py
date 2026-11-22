@@ -13,6 +13,16 @@ AccountForm = Literal["full", "last_four", "opaque"]
 FinancialKind = Literal["asset", "liability"]
 
 
+def requires_full_source_identity(parser_id: str) -> bool:
+    """The Wells principal register prints full identities with shared suffixes."""
+    return parser_id == "pdf_wfloanper_202306"
+
+
+def valid_full_source_identity(identity: str, form: AccountForm) -> bool:
+    """Accept only the complete numeric identity printed by the loan register."""
+    return form == "full" and identity.isascii() and identity.isdigit() and 8 <= len(identity) <= 20
+
+
 class MatchPreferences(Protocol):
     allow_abbreviated_account_matching: bool
 
@@ -41,10 +51,15 @@ def match_source_account(
     kind: FinancialKind,
     candidates: tuple[LedgerAccountCandidate, ...],
     preferences: MatchPreferences,
+    require_full_identity: bool = False,
 ) -> AccountMatch:
     """Auto-select only one eligible account; otherwise leave a review decision."""
     if not source_identity or source_form not in {"full", "last_four", "opaque"} or kind not in {"asset", "liability"}:
         raise ValueError("invalid_source_account_identity")
+    if type(require_full_identity) is not bool:
+        raise ValueError("invalid_full_identity_policy")
+    if require_full_identity and not valid_full_source_identity(source_identity, source_form):
+        return AccountMatch("review", None, (), False)
     if institution_key is None:
         return AccountMatch("review", None, (), False)
     if not institution_key:
@@ -106,4 +121,5 @@ def match_verified_source_account(
         kind=context.kind,
         candidates=candidates,
         preferences=preferences,
+        require_full_identity=requires_full_source_identity(evidence.parser_id),
     )

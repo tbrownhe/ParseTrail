@@ -31,8 +31,9 @@ from parsetrail.core.v2_partial_dates import PartialDateError, resolve_slash_mon
 from parsetrail.core.v2_pdf_lines import ADAPTER_VERSION, PageLine, PDFLineEvidence
 from parsetrail.core.v2_table_continuations import ContinuationError, RawTableRow, assemble
 from parsetrail.core.v2_wells_dispositions import classify_wells_dispositions
+from parsetrail.core.v2_wells_products import wells_product_disposition
 
-ENGINE_VERSION = "wells-personal-source-pilot-3"
+ENGINE_VERSION = "wells-personal-source-pilot-4"
 # Source-role refinement does not create another financial occurrence. Reconsider
 # this namespace only when the financial extraction semantics themselves change.
 OBSERVATION_ID_VERSION = "wells-personal-source-pilot-1"
@@ -277,6 +278,7 @@ def from_wells_personal(
         credits=sum(row.amount.minor for row in rows if row.amount.minor > 0),
         debits=-sum(row.amount.minor for row in rows if row.amount.minor < 0),
     )
+    dispositions += wells_product_disposition(lines, business=False)
     return SourceEvidence(
         schema_version=2,
         source_sha256=table.source_sha256,

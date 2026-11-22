@@ -13,7 +13,6 @@ from parsetrail.core.source_evidence import (
     ObservationEvidence,
     PdfLine,
     PdfTableRow,
-    SourceDisposition,
     SourceEvidence,
     SourceFragment,
     StatementAccount,
@@ -25,6 +24,7 @@ from parsetrail.core.v2_partial_dates import PartialDateError, resolve_slash_mon
 from parsetrail.core.v2_pdf_lines import PageLine, PDFLineEvidence
 from parsetrail.core.v2_table_continuations import RawTableRow, assemble
 from parsetrail.core.v2_wells_dispositions import classify_wells_tail
+from parsetrail.core.v2_wells_products import wells_product_disposition
 from parsetrail.core.v2_wells_table import TableRow, WellsTableEvidence, load_definition
 
 END_DATE = re.compile(r"(?P<date>[A-Z][a-z]+\s+\d{1,2},\s+\d{4})")
@@ -193,25 +193,7 @@ def from_wells_business(
         credits=sum(row.amount.minor for row in rows if row.amount.minor > 0),
         debits=-sum(row.amount.minor for row in rows if row.amount.minor < 0),
     )
-    products = [
-        line
-        for line in first_page
-        if line.normalized.casefold()
-        in {
-            "initiate business checking",
-            "initiate business checking sm",
-            "business market rate savings",
-            "business market rate savings sm",
-        }
-    ]
-    if len(products) == 1:
-        dispositions += (
-            SourceDisposition(
-                code="wells_account_product",
-                location=_location(products[0]),
-                raw_values=(products[0].raw,),
-            ),
-        )
+    dispositions += wells_product_disposition(lines, business=True)
     payload = StatementPayload(
         kind="statement",
         start=DateValue(
@@ -254,7 +236,7 @@ def from_wells_business(
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,
         definition_revision=definition.revision,
-        engine_version=table.engine_version + "+statement-v4",
+        engine_version=table.engine_version + "+statement-v5",
         extractor_version=table.extraction_library + "+" + lines.adapter_version,
         payload=payload,
     )

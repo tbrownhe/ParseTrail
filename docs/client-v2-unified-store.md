@@ -31,7 +31,7 @@ evidence belong in [packet records](work/README.md).
 
 ## Profile format and lifecycle
 
-The current pre-release profile schema is revision 29; check `SCHEMA_VERSION`
+The current pre-release profile schema is revision 30; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -44,6 +44,11 @@ Version 2 snapshots remain readable without rewriting their stored bytes; versio
 revision-28 binary cannot read these new location types, so earlier disposable
 profiles remain pinned to their existing runtime and new development uses a fresh
 profile. This is no migration or daily-profile activation.
+
+Revision 30 adds an explicit `bank_funding` borrowing-proof codec to existing
+origination history. Revision-29 readers must refuse this profile rather than
+interpret the new proof as a Capital Amount Financed event. New development uses
+a fresh profile; existing disposable tests remain pinned to their own runtime.
 
 Imports atomically retain source bytes and digest, exact declaration, immutable
 strict evidence, and source observation identities. An identical source retry
@@ -679,7 +684,22 @@ The separate finite full-acquisition API still admits an exact independently aut
 cost and evidenced bank downpayment, with each own date, when that complete shape is
 available. Physical profile identity and exact proof bind previews before retry.
 Withdrawal preserves inverses/source history; matched funding must first be unlinked.
-Other origination source shapes, including unestablished Wells formats, remain unsupported.
+Other printed-origination source shapes remain unsupported.
+
+For the finite zero-activity Wells personal-loan statement, equal observed nonzero
+opening/closing principal is a position, not a printed borrowing transaction.
+The earliest unambiguous bound source derives durable pending setup without a
+journal or accounting date. The printed as-of date stays separate from unknown
+legal origination. A user may explicitly confirm one equal positive asset-account
+receipt with observed/derived posting date no later than that balance date. An
+unposted receipt is posted once as transfer; an existing unmatched transfer is
+reused. Borrowing, any missing receipt leg and their exact transfer link commit
+atomically from fresh source/binding/profile proof. No income or balancing plug
+is created. Conflicting openings, prior borrowing, used/matched receipts, assumed
+dates, changed inputs or unequal amounts block confirmation. Whole setup withdrawal
+retires its own link/loan leg and its own created receipt leg together; a pre-existing
+independent receipt remains posted and unmatched. Other links must be resolved
+before correction. History and inverses remain intact.
 
 The managed `tangible_asset` product describes vehicles, precious metals, property,
 jewelry or equipment through an authored nickname. Creation requires no valuation.

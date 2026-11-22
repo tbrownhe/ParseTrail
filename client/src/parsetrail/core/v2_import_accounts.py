@@ -6,11 +6,16 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from parsetrail.core.v2_account_creation import AccountCreationDraft, suggest_account_creation
-from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_source_account
+from parsetrail.core.v2_account_matching import (
+    LedgerAccountCandidate,
+    match_source_account,
+    requires_full_source_identity,
+    valid_full_source_identity,
+)
 from parsetrail.core.v2_format_recognition import (
     FormatCandidate,
     FormatRecognition,
@@ -54,6 +59,7 @@ class ImportAccountReview:
     allow_abbreviated_account_matching: bool = False
     import_preview_mode: str = DEFAULT_IMPORT_PREVIEW_MODE
     operation_id: str | None = None
+    show_original_for_new_accounts: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +175,7 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
             # CSV headers/profile options never establish the user's identity.
             if recognition.suffix == ".pdf" and len(recognition.candidates) == 1:
                 candidate, _section = occurrences[0]
+                full_required = requires_full_source_identity(candidate.parser_id)
                 if identity is not None and form in {"full", "last_four", "opaque"} and candidate.institution_key:
                     eligible = tuple(account for account in accounts if _compatible(candidate, _section, account))
                     match = match_source_account(
@@ -182,6 +189,7 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
                             for number in (store.account_numbers(a.id) or (None,))
                         ),
                         preferences=preferences,
+                        require_full_identity=full_required,
                     )
                     suggested = match.ledger_account_id or (
                         match.suggestions[0] if len(match.suggestions) == 1 else None
@@ -190,7 +198,11 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
                     offer_abbreviated = match.offer_enable_abbreviated_matching or (
                         form == "last_four" and match.status == "automatic"
                     )
-                    remembered = _remembered_accounts(store, catalog, identity, form, eligible, candidate, _section)
+                    remembered = (
+                        ()
+                        if full_required and not valid_full_source_identity(identity, form)
+                        else _remembered_accounts(store, catalog, identity, form, eligible, candidate, _section)
+                    )
                     possibilities = set(match.suggestions) | set(remembered)
                     if len(possibilities) > 1:
                         suggested, automatic, offer_abbreviated, ambiguous = None, False, False, True
@@ -199,7 +211,7 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
                         automatic = match.status == "automatic" or (
                             bool(remembered) and (form != "last_four" or preferences.allow_abbreviated_account_matching)
                         )
-                        offer_abbreviated = form == "last_four"
+                        offer_abbreviated = form == "last_four" and not full_required
             first = occurrences[0][1]
             groups.append(
                 ImportAccountGroup(
@@ -227,6 +239,7 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
             _profile_identity(store),
             allow_abbreviated_account_matching=preferences.allow_abbreviated_account_matching,
             import_preview_mode=preferences.import_preview_mode,
+            show_original_for_new_accounts=preferences.show_original_for_new_accounts,
         )
     finally:
         if owns:
@@ -361,6 +374,23 @@ def import_account_creation_draft(review, group_id, profile):
     group = next((group for group in review.groups if group.group_id == group_id), None)
     if group is None:
         raise ProfileFormatError("import_account_group_missing")
+    retained = tuple(
+        draft
+        for candidate in review.recognition.candidates
+        if profile in candidate.account_profiles
+        for draft in candidate.account_creation_drafts
+        if (draft.source_identity, draft.source_form) == (group.source_identity, group.source_form)
+        and draft.verified_context
+        and (draft.institution_key, draft.kind) == (profile.institution_key, profile.kind)
+    )
+    if retained and all(draft == retained[0] for draft in retained):
+        return replace(
+            retained[0],
+            institution_key=profile.institution_key,
+            kind=profile.kind,
+            tracking_scope=profile.tracking_scope,
+            product_type=profile.product_type,
+        )
     runs = re.findall(r"[0-9]+", group.source_identity or "")
     tail = runs[-1][-4:] if runs else ""
     label = institution_label(profile.institution_key, review.institutions) if profile.institution_key else ""

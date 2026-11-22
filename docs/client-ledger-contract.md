@@ -188,6 +188,15 @@ that complete funding shape is available. Exact source proof and physical profil
 identity bind confirmation; withdrawal preserves history/inverses and requires
 unlinking any matched funding first. Unknown source formats remain unsupported.
 
+The separate finite Wells pending setup treats the first zero-activity statement
+as principal-position evidence only. It posts nothing until an explicitly selected,
+equal, positively dated bank receipt establishes the borrowing accounting date;
+legal origination remains unknown. It posts the borrowing against clearing, reuses
+an already posted unmatched receipt or creates its missing transfer side once,
+and links both atomically. Existing openings/borrowing, assumed receipt dates,
+unequal amounts and reused/matched evidence block confirmation. Whole correction
+withdraws owned effects atomically while preserving an independent prior receipt.
+
 Tangible assets use general managed classification and descriptive nicknames.
 Dated values and optional signed annual value changes are nonposting estimates;
 they create no depreciation expense, cash movement, acquisition cost or previously

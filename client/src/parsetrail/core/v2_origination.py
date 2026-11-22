@@ -321,6 +321,10 @@ def _source_proof(store, row_id, *, account_id=None, active=True):
 def _entries(data, event_id, reason):
     from parsetrail.core.source_evidence import ObservationEvidence
 
+    if data.get("mode") == "bank_funding":
+        from parsetrail.core.v2_loan_setup import entries
+
+        return entries(data, event_id, reason)
     row = ObservationEvidence.model_validate_json(data["proof"]["row_evidence"])
     principal, value = row.amount.minor, data["acquisition_value_minor"]
     result = [
@@ -388,6 +392,7 @@ def history(store):
         actions[event] = saved
     inactive = {key for (key,) in store.connection.execute(_INACTIVE_JOURNAL_SQL)}
     result, expected_uses, expected_keys, active_rows = [], set(), set(), set()
+    receipt_legs = None
     for saved in store.connection.execute("SELECT * FROM LoanOriginationEvents ORDER BY created_at,event_id"):
         (
             event_id,
@@ -406,6 +411,32 @@ def history(store):
         try:
             data = json.loads(manifest)
             active = event_id not in actions
+            if data.get("mode") == "bank_funding":
+                from parsetrail.core.v2_loan_setup import validate_saved
+                from parsetrail.core.v2_resolution import transfer_legs
+
+                if receipt_legs is None:
+                    receipt_legs = transfer_legs(store)
+                event = validate_saved(store, saved, active=active, receipt_legs=receipt_legs)
+                if active:
+                    if row_id in active_rows or any(
+                        other.status == "active" and other.account_id == account for other in result
+                    ):
+                        raise ValueError
+                    active_rows.add(row_id)
+                elif actions[event_id][2] != version:
+                    raise ValueError
+                if not active and any(
+                    store.connection.execute(
+                        "SELECT reason FROM JournalRetirements WHERE original_key=?", (key,)
+                    ).fetchone()
+                    != (actions[event_id][3],)
+                    for key in event.entry_keys
+                ):
+                    raise ValueError
+                expected_keys.update(event.entry_keys)
+                result.append(event)
+                continue
             proof, row = _source_proof(store, row_id, account_id=account, active=active)
             _validate_manifest(store, data, row.amount.minor)
             bank = TransferMovement(**data["bank"]) if data["bank"] is not None else None
@@ -507,6 +538,18 @@ def history(store):
         item.event_id for item in result
     }:
         raise error("origination_history_integrity")
+    for event in result:
+        if (
+            event.status == "active"
+            and event.mode == "bank_funding"
+            and sum(
+                other.status == "active"
+                and store.canonical_account_id(other.account_id) == store.canonical_account_id(event.account_id)
+                for other in result
+            )
+            != 1
+        ):
+            raise error("origination_history_integrity")
     for key, payload in store.connection.execute(
         "SELECT key,payload FROM JournalEntries WHERE key LIKE 'review:origination:%'"
     ):
@@ -852,6 +895,10 @@ def withdraw(store, event_id, *, expected_version, reason):
     store._require_writable()
     if store.connection.in_transaction:
         raise error("origination_requires_committed_snapshot")
+    if any(event.event_id == event_id and event.mode == "bank_funding" for event in history(store)):
+        from parsetrail.core.v2_loan_setup import withdraw as withdraw_setup
+
+        return withdraw_setup(store, event_id, expected_version=expected_version, reason=reason)
     store.connection.execute("BEGIN IMMEDIATE")
     try:
         event = next((item for item in history(store) if item.event_id == event_id), None)

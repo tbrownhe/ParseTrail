@@ -1,7 +1,8 @@
 """Automatic account binding stays scoped and obeys the global preference."""
 
 from parsetrail.core.settings import AppSettings
-from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_source_account
+from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_source_account, valid_full_source_identity
+from parsetrail.core.v2_preferences import V2Preferences
 
 
 def candidate(account_id: str, number: str, *, institution: str = "citi", kind: str = "liability"):
@@ -57,3 +58,43 @@ def test_opaque_never_autobinds_and_full_requires_exact_match() -> None:
     )
     assert opaque.status == "review"
     assert exact.status == "automatic" and exact.ledger_account_id == "card-a"
+
+
+def test_full_required_policy_never_matches_the_shared_loan_suffix():
+    preferences = V2Preferences(allow_abbreviated_account_matching=True)
+    loans = (
+        candidate("loan-a", "12345613280001", institution="wellsfargo"),
+        candidate("loan-b", "12345698760001", institution="wellsfargo"),
+    )
+    for identity, form in (
+        ("0001", "last_four"),
+        ("0001", "full"),
+        ("masked0001", "opaque"),
+        ("1234567", "full"),
+        ("1" * 21, "full"),
+        ("１２３４５６７８", "full"),
+        ("1234 5678", "full"),
+        ("1234-5678", "full"),
+    ):
+        assert not valid_full_source_identity(identity, form)
+        result = match_source_account(
+            identity,
+            form,
+            institution_key="wellsfargo",
+            kind="liability",
+            candidates=loans,
+            preferences=preferences,
+            require_full_identity=True,
+        )
+        assert result.status == "review" and result.ledger_account_id is None and result.suggestions == ()
+        assert not result.offer_enable_abbreviated_matching
+    exact = match_source_account(
+        "12345613280001",
+        "full",
+        institution_key="wellsfargo",
+        kind="liability",
+        candidates=loans,
+        preferences=preferences,
+        require_full_identity=True,
+    )
+    assert exact.status == "automatic" and exact.ledger_account_id == "loan-a"

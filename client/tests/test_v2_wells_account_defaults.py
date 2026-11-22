@@ -55,7 +55,12 @@ def catalog_for(evidence):
 )
 @pytest.mark.parametrize(
     "engine",
-    ["wells-table-pilot-2+statement-v2", "wells-table-pilot-2+statement-v3", "wells-table-pilot-2+statement-v4"],
+    [
+        "wells-table-pilot-2+statement-v2",
+        "wells-table-pilot-2+statement-v3",
+        "wells-table-pilot-2+statement-v4",
+        "wells-table-pilot-2+statement-v5",
+    ],
 )
 def test_printed_product_defaults_without_changing_the_evidence(label, product, engine):
     evidence = printed_business(label)
@@ -69,7 +74,10 @@ def test_printed_product_defaults_without_changing_the_evidence(label, product, 
     draft = suggest_account_creation(
         evidence, catalog=catalog, source_identity=section.source_identity, source_form=section.source_identity_form
     )
-    assert draft.name == "Wells Fargo 7890" and draft.product_type == product
+    assert (
+        draft.name == f"Wells Fargo Business {'Checking' if product == 'checking' else 'Savings'} 7890"
+        and draft.product_type == product
+    )
     assert draft.verified_context and draft.full_account_number == section.source_identity
     assert evidence.model_dump_json() == before
 
@@ -118,7 +126,7 @@ def test_business_account_creation_prefills_nickname_and_product(qtbot, qapp, tm
     dialog.present(request)
     choose_combo(qtbot, dialog.account_choice, "__create_new_account__")
     qapp.processEvents()
-    assert dialog.name.text() == "Wells Fargo 7890"
+    assert dialog.name.text() == "Wells Fargo Business Checking 7890"
     assert dialog.product.currentData().product_type == "checking" and not dialog.product.isEnabled()
     assert not dialog.institution.isEnabled()
     assert not request.decided.is_set()

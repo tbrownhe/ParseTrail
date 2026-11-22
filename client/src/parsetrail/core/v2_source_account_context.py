@@ -11,10 +11,11 @@ import hashlib
 import json
 import re
 
-from parsetrail.core.source_evidence import ActivityExportPayload, SourceEvidence, StatementPayload
+from parsetrail.core.source_evidence import ActivityExportPayload, SourceEvidence
 from parsetrail.core.v2_account_products import AccountProductProfile, account_product
 from parsetrail.core.v2_data_catalog import CatalogAccountContext, VerifiedCatalog
 from parsetrail.core.v2_parser_engine import ENGINE_VERSION, Definition, load_definition
+from parsetrail.core.v2_wells_products import retained_wells_product
 
 _MOHELA_HEADERS = {
     "mohela_account_history_export": ("Date", "Description", "Principal", "Interest", "Fees", "Total"),
@@ -61,39 +62,17 @@ _FAMILY_PRODUCTS = {
 
 
 def _wells_printed_product(evidence: SourceEvidence) -> str | None:
-    """Use an audited printed business product, never its filename or route alone."""
-    payload = evidence.payload
-    if (
-        evidence.parser_id != "wells_business_table_pilot"
-        or evidence.engine_version
-        not in {
-            "wells-table-pilot-2+statement-v2",
-            "wells-table-pilot-2+statement-v3",
-            "wells-table-pilot-2+statement-v4",
-        }
-        or not isinstance(payload, StatementPayload)
-        or len(payload.accounts) != 1
-        or payload.accounts[0].balance_scope != "account_total"
-    ):
-        return None
-    labels = [item for item in payload.dispositions if item.code == "wells_account_product"]
-    if len(labels) != 1 or len(labels[0].raw_values) != 1:
-        return None
-    label = labels[0]
-    if label.location.kind != "pdf_line" or label.location.page != 1:
-        return None
-    text = " ".join(label.raw_values[0].split()).casefold()
-    return {
-        "initiate business checking": "checking",
-        "initiate business checking sm": "checking",
-        "business market rate savings": "savings",
-        "business market rate savings sm": "savings",
-    }.get(text)
+    """Use an audited printed account title, never its filename or route alone."""
+    found = retained_wells_product(evidence)
+    return found[0].product_type if found is not None else None
 
 
 def _identified_product(context, evidence):
     parser_id = evidence.parser_id
-    if parser_id == "wells_business_table_pilot" and (context.institution_key, context.kind) == ("wellsfargo", "asset"):
+    if parser_id in {"wells_business_table_pilot", "pdf_wfbankper_202105"} and (
+        context.institution_key,
+        context.kind,
+    ) == ("wellsfargo", "asset"):
         printed = _wells_printed_product(evidence)
         if printed is not None:
             # A conflicting catalog hint must not silently relabel the printed
