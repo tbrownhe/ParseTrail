@@ -9,12 +9,14 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+DEFAULT_IMPORT_PREVIEW_MODE = "when_needed"
+
 
 @dataclass(frozen=True)
 class V2Preferences:
     allow_abbreviated_account_matching: bool = False
     allow_assumed_posting_dates: bool = False
-    import_preview_mode: str = "always"
+    import_preview_mode: str = DEFAULT_IMPORT_PREVIEW_MODE
     auto_post_loan_payments: bool = False
     auto_record_statement_values: bool = False
 
@@ -51,8 +53,8 @@ def load_preferences(path: Path) -> V2Preferences:
         }
         or type(raw["allow_abbreviated_account_matching"]) is not bool
         or type(raw.get("allow_assumed_posting_dates", False)) is not bool
-        or type(raw.get("import_preview_mode", "always")) is not str
-        or raw.get("import_preview_mode", "always") not in {"always", "when_needed"}
+        or type(raw.get("import_preview_mode", DEFAULT_IMPORT_PREVIEW_MODE)) is not str
+        or raw.get("import_preview_mode", DEFAULT_IMPORT_PREVIEW_MODE) not in {"always", "when_needed"}
         or type(raw.get("auto_post_loan_payments", False)) is not bool
         or type(raw.get("auto_record_statement_values", False)) is not bool
     ):
@@ -60,7 +62,7 @@ def load_preferences(path: Path) -> V2Preferences:
     return V2Preferences(
         raw["allow_abbreviated_account_matching"],
         raw.get("allow_assumed_posting_dates", False),
-        raw.get("import_preview_mode", "always"),
+        raw.get("import_preview_mode", DEFAULT_IMPORT_PREVIEW_MODE),
         raw.get("auto_post_loan_payments", False),
         raw.get("auto_record_statement_values", False),
     )

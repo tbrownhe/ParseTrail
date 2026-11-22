@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import pytest
-from parsetrail.core.v2_import_warnings import evidence_import_warnings
 from parsetrail.core.v2_investment_summary_lines import parse_investment_summary
 from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_single_column_summary import parse_single_column_summary
+from parsetrail.core.v2_source_quality import source_quality_findings
 
 from devtools.parser_engine_pilot.test_investment_summary_lines import DEFINITION as HSA_DEFINITION
 from devtools.parser_engine_pilot.test_investment_summary_lines import lines as hsa_lines
@@ -42,7 +42,7 @@ def chart_lines(changes=None, extra=()):
 
 
 def review_codes(evidence):
-    return {item.code for item in evidence_import_warnings(evidence) if item.classification == "requires_review"}
+    return {item.code for item in source_quality_findings(evidence) if item.classification == "requires_review"}
 
 
 def test_complete_chart_axis_is_retained_without_changing_summary_values():

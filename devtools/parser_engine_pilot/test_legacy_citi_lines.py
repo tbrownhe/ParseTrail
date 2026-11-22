@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_import_warnings import evidence_import_warnings
 from parsetrail.core.v2_legacy_citi_lines import (
     LegacyCitiDefinition,
     LegacyCitiError,
@@ -16,6 +15,7 @@ from parsetrail.core.v2_legacy_citi_lines import (
 )
 from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_source_pipeline import SourcePipelineError, build_source_evidence
+from parsetrail.core.v2_source_quality import source_quality_findings
 
 from devtools.parser_engine_pilot.audit_legacy_citi_money import audit as audit_monetary_archive
 
@@ -124,7 +124,7 @@ def test_zero_activity_requires_printed_equal_balances_and_table_header() -> Non
     assert output.payload.accounts[0].rows == ()
     assert any(
         w.code == "no_activity_captured" and w.classification == "requires_review"
-        for w in evidence_import_warnings(output)
+        for w in source_quality_findings(output)
     )
     with pytest.raises(LegacyCitiError, match="printed_card_balance_equation"):
         parse({6: "", 7: "", 8: ""})
@@ -142,7 +142,7 @@ def test_empty_table_with_unexplained_bare_amount_still_needs_review():
     output = parse({4: "New balance $100.00", 6: "Unknown amount 9.00", 7: "", 8: ""})
     assert any(
         w.code == "no_activity_captured" and w.classification == "requires_review"
-        for w in evidence_import_warnings(output)
+        for w in source_quality_findings(output)
     )
 
 
@@ -211,7 +211,7 @@ def test_finite_summary_and_interest_detail_roles_preserve_source() -> None:
     assert len(output.payload.accounts[0].rows) == 2
     assert output.payload.capture_verified is False
     assert output.engine_version == "legacy-citi-lines-pilot-6"
-    assert not [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
+    assert not [w for w in source_quality_findings(output) if w.classification == "requires_review"]
 
 
 @pytest.mark.parametrize(
@@ -232,7 +232,7 @@ def test_finite_summary_and_interest_detail_roles_preserve_source() -> None:
 )
 def test_unknown_or_parallel_money_keeps_review_gate(raw: str) -> None:
     output = parse(extra=(raw,))
-    warnings = [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
+    warnings = [w for w in source_quality_findings(output) if w.classification == "requires_review"]
     assert [w.code for w in warnings] == ["unclassified_monetary_line"]
     assert output.payload.dispositions[-1].raw_values == (raw,)
     assert len(output.payload.accounts[0].rows) == 2
@@ -255,7 +255,7 @@ def test_summary_label_does_not_rescue_unresolved_dated_input() -> None:
 )
 def test_standalone_incomplete_money_remains_reviewable(raw) -> None:
     output = parse(extra=(raw,))
-    warning = next(w for w in evidence_import_warnings(output) if w.code == "unclassified_monetary_line")
+    warning = next(w for w in source_quality_findings(output) if w.code == "unclassified_monetary_line")
     assert warning.classification == "requires_review" and warning.occurrence_count == 1
     assert output.payload.dispositions[-1].raw_values == (raw,)
     assert len(output.payload.accounts[0].rows) == 2
@@ -294,8 +294,7 @@ def test_whole_dollar_disclosures_preserve_all_lines_without_becoming_activity()
     assert len(output.payload.accounts[0].rows) == 2
     assert not output.payload.capture_verified
     assert (
-        next(w for w in evidence_import_warnings(output) if w.code == "unclassified_monetary_line").occurrence_count
-        == 1
+        next(w for w in source_quality_findings(output) if w.code == "unclassified_monetary_line").occurrence_count == 1
     )
 
 
@@ -340,7 +339,7 @@ def test_kerning_spaces_and_finite_parallel_summary_context_preserve_amounts():
         "Enrolled in AutoPay. Minimum payment due $5.00",
     )
     output = parse(extra=raw)
-    assert not [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
+    assert not [w for w in source_quality_findings(output) if w.classification == "requires_review"]
     assert tuple(d.raw_values[0] for d in output.payload.dispositions) == raw
     assert [row.amount.minor for row in output.payload.accounts[0].rows] == [2000, -1000]
 
@@ -356,14 +355,12 @@ def test_detached_repayment_total_requires_complete_headings_and_savings_equatio
         "(Savings = $100)",
     )
     output = parse(extra=raw)
-    assert not [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
+    assert not [w for w in source_quality_findings(output) if w.classification == "requires_review"]
     assert [d.code for d in output.payload.dispositions].count("citi_repayment_example") == 4
     for replacement in ("$1,701", "$1,700 unknown", "$1,700 $9.00"):
         changed = list(raw)
         changed[4] = replacement
-        assert any(
-            w.code == "unclassified_monetary_line" for w in evidence_import_warnings(parse(extra=tuple(changed)))
-        )
+        assert any(w.code == "unclassified_monetary_line" for w in source_quality_findings(parse(extra=tuple(changed))))
 
 
 def test_exact_conditional_late_fee_and_minimum_interest_prose_is_not_activity():
@@ -458,8 +455,7 @@ def test_real_bounded_legacy_decoder_keeps_roles_unknown_money_and_cancellation(
     assert len(unknown) == 2 and unknown[0].location != unknown[1].location
     assert all(d.raw_values[0].strip() == "Mystery $3.00" for d in unknown)
     assert (
-        next(w for w in evidence_import_warnings(output) if w.code == "unclassified_monetary_line").occurrence_count
-        == 2
+        next(w for w in source_quality_findings(output) if w.code == "unclassified_monetary_line").occurrence_count == 2
     )
     assert not output.payload.capture_verified
     with pytest.raises(SourcePipelineError, match="cancelled"):
@@ -551,7 +547,7 @@ def test_savings_sidebar_converter_refusal_preserves_unknown_source_lines(intere
     assert [d.raw_values for d in output.payload.dispositions] == [(sidebar[i],) for i in (1, 2, 4)]
     assert [d.location.line for d in output.payload.dispositions] == [2, 3, 5]
     assert len(output.payload.accounts[0].rows) == 2
-    assert any(w.classification == "requires_review" for w in evidence_import_warnings(output))
+    assert any(w.classification == "requires_review" for w in source_quality_findings(output))
 
 
 def test_statutory_purchase_threshold_requires_exact_complete_parallel_prose():
@@ -589,7 +585,7 @@ def test_repayment_credit_columns_and_inline_savings_require_complete_total_proo
         "Includes $500 available for cash advances",
     )
     output = parse(extra=raw)
-    assert not [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
+    assert not [w for w in source_quality_findings(output) if w.classification == "requires_review"]
     assert [d.code for d in output.payload.dispositions].count("citi_repayment_example") == 3
     assert [row.amount.minor for row in output.payload.accounts[0].rows] == [2000, -1000]
     assert output.payload.capture_verified is False
@@ -614,7 +610,7 @@ def test_repayment_credit_columns_and_inline_savings_require_complete_total_proo
         raw[:4] + (raw[4].replace("$1,900", "$1,900.0"),) + raw[5:],
     ):
         evidence = parse(extra=altered)
-        assert any(w.classification == "requires_review" for w in evidence_import_warnings(evidence))
+        assert any(w.classification == "requires_review" for w in source_quality_findings(evidence))
         assert any(d.code == "unclassified_monetary_line" for d in evidence.payload.dispositions)
 
 
@@ -655,7 +651,7 @@ def test_new_repayment_proof_conversion_refusal_stays_unresolved(amount):
     output = parse(extra=raw)
     assert any(d.code == "unclassified_monetary_line" for d in output.payload.dispositions)
     assert len(output.payload.accounts[0].rows) == 2
-    assert any(w.classification == "requires_review" for w in evidence_import_warnings(output))
+    assert any(w.classification == "requires_review" for w in source_quality_findings(output))
 
 
 def test_parallel_late_fee_explanation_and_annual_purchase_threshold_have_finite_role():

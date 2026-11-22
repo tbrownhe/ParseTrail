@@ -21,7 +21,7 @@ from parsetrail.core.v2_format_recognition import (
     validate_catalog_evidence,
 )
 from parsetrail.core.v2_institutions import Institution, catalog_institutions, institution_label, merge_institutions
-from parsetrail.core.v2_preferences import V2Preferences
+from parsetrail.core.v2_preferences import DEFAULT_IMPORT_PREVIEW_MODE, V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_import import ImportCancelled, SourceImportResult
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -52,7 +52,7 @@ class ImportAccountReview:
     profile_sha256: str
     recovery_notice: str = ""
     allow_abbreviated_account_matching: bool = False
-    import_preview_mode: str = "always"
+    import_preview_mode: str = DEFAULT_IMPORT_PREVIEW_MODE
     operation_id: str | None = None
 
 
@@ -299,7 +299,7 @@ def resolve_import_candidate(review, choices=(), new_accounts=()):
 
 
 def automatic_import_plan(review):
-    """Only an explicit opt-in and an entirely routine known-account file can skip UI."""
+    """A routine known-account file may skip UI under the selected preview policy."""
     if (
         review.import_preview_mode != "when_needed"
         or review.recovery_notice

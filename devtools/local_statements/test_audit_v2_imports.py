@@ -100,13 +100,14 @@ def test_runtime_pdf_routing_and_warning_policy_are_projected_without_raw_text(s
     monkeypatch.setattr(v2_pdf_routing, "decode_pdf", decode)
     monkeypatch.setattr(v2_source_pipeline, "decode_pdf_default_layout", decode)
     report = run(sources, definitions)
-    assert audit.exit_code(report) == 1
+    assert audit.exit_code(report) == 0
+    assert report["summary"]["requires_review"] == 0
     candidate = report["files"][0]["candidates"][0]
     assert candidate["parser_id"] == "pdf_citicc_201505" and candidate["row_count"] == 2
     warning = next(warning for warning in candidate["warnings"] if warning["code"] == "unclassified_monetary_line")
     assert warning == {
         "code": "unclassified_monetary_line",
-        "classification": "requires_review",
+        "classification": "informational",
         "occurrence_count": 1,
         "locations": [{"kind": "pdf_line", "page": 1, "line": 9}],
     }

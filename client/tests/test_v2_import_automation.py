@@ -81,10 +81,10 @@ def test_remembered_partial_identity_obeys_preference_without_inventing_full_num
         assert store.financial_accounts()[0].full_account_number is None
 
 
-def test_opted_in_routine_import_skips_dialog_and_posts_no_money(known_pdf):
+def test_default_attention_only_routine_import_skips_dialog_and_posts_no_money(known_pdf):
     workspace, source = known_pdf
     workspace.set_allow_abbreviated_account_matching(True)
-    workspace.set_import_preview_mode("when_needed")
+    assert workspace.preferences().import_preview_mode == "when_needed"
     review = review_for(workspace, source)
     assert not review.recognition.candidates[0].attention_codes
     assert automatic_import_plan(review) is not None
@@ -100,7 +100,7 @@ def test_opted_in_routine_import_skips_dialog_and_posts_no_money(known_pdf):
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
 
 
-def test_attention_projection_checks_all_rows_and_parser_warning_suffixes(known_pdf):
+def test_attention_projection_keeps_unknown_content_informational_and_explicit_defect_visible(known_pdf):
     workspace, _source = known_pdf
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         evidence = store.load_import(store.source_ids()[0]).evidence
@@ -115,14 +115,18 @@ def test_attention_projection_checks_all_rows_and_parser_warning_suffixes(known_
     payload = evidence.payload.model_copy(
         update={
             "accounts": (original.model_copy(update={"rows": rows}),),
-            "dispositions": tuple(SourceDisposition(code=code, location=row.fragments[0].location) for code in codes),
+            "dispositions": tuple(
+                SourceDisposition(code=code, location=row.fragments[0].location)
+                for code in (*codes, "source_total_mismatch")
+            ),
         }
     )
     catalog = workspace.catalog_cache.load_current()
     item = next(item for item in catalog.definitions if item.identity.parser_id == evidence.parser_id)
     candidate = candidate_from_evidence(item, evidence.model_copy(update={"payload": payload}), catalog)
     assert len(candidate.preview_rows) == 5
-    assert set(codes) <= set(candidate.attention_codes)
+    assert candidate.attention_codes == ("source_total_mismatch",)
+    assert all(warning.classification == "informational" for warning in candidate.warnings if warning.code in codes)
     assert "source_posting_date_assumed" not in candidate.attention_codes
     assert any(
         warning.code == "source_posting_date_assumed" and warning.classification == "informational"
@@ -191,7 +195,7 @@ def test_preview_policy_requires_attention_for_new_unknown_ambiguous_and_warning
         replace(
             review,
             recognition=replace(
-                review.recognition, candidates=(replace(candidate, attention_codes=("unclassified_monetary_line",)),)
+                review.recognition, candidates=(replace(candidate, attention_codes=("source_total_mismatch",)),)
             ),
         ),
     ):
@@ -227,10 +231,10 @@ def test_live_preference_change_during_preparation_forces_preview_without_partia
 
 
 @pytest.mark.parametrize("bad", [None, [], {}, True, "never"])
-def test_preview_preferences_validate_shape_and_keep_old_default(tmp_path, bad):
+def test_preview_preferences_validate_shape_and_use_attention_only_default(tmp_path, bad):
     path = tmp_path / "prefs.json"
     path.write_text(json.dumps({"allow_abbreviated_account_matching": False}))
-    assert load_preferences(path).import_preview_mode == "always"
+    assert load_preferences(path).import_preview_mode == "when_needed"
     path.write_text(json.dumps({"allow_abbreviated_account_matching": False, "import_preview_mode": bad}))
     with pytest.raises(ValueError, match="v2_preferences_shape"):
         load_preferences(path)

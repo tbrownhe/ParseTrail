@@ -87,7 +87,7 @@ def empty_register_lines(*, extra=(), change=None):
 
 
 def test_explicit_empty_register_has_located_proof_and_unknown_period_start():
-    from parsetrail.core.v2_import_warnings import evidence_import_warnings
+    from parsetrail.core.v2_source_quality import source_quality_findings
 
     source = empty_register_lines()
     output = parse_wells_loan(DEFINITION, source)
@@ -98,7 +98,7 @@ def test_explicit_empty_register_has_located_proof_and_unknown_period_start():
     proof = next(d for d in output.payload.dispositions if d.code == "wells_loan_empty_register")
     assert (proof.location.line, proof.location.end_line) == (3, 8)
     assert proof.raw_values == tuple(line.raw for line in source.lines[2:])
-    warnings = evidence_import_warnings(output)
+    warnings = source_quality_findings(output)
     assert next(w for w in warnings if w.code == "no_activity_captured").classification == "informational"
     assert any(w.code == "source_period_unknown" for w in warnings)
     assert not [w for w in warnings if w.classification == "requires_review"]
@@ -120,11 +120,11 @@ def test_explicit_empty_register_has_located_proof_and_unknown_period_start():
     ],
 )
 def test_explicit_empty_register_does_not_hide_unknown_exterior_money_or_dates(extra):
-    from parsetrail.core.v2_import_warnings import evidence_import_warnings
+    from parsetrail.core.v2_source_quality import source_quality_findings
 
     output = parse_wells_loan(DEFINITION, empty_register_lines(extra=(extra,)))
     assert output.payload.accounts[0].rows == ()
-    assert any(w.classification == "requires_review" for w in evidence_import_warnings(output))
+    assert any(w.classification == "requires_review" for w in source_quality_findings(output))
     assert output.payload.dispositions[-1].code == "wells_loan_empty_exterior_unclassified"
 
 
@@ -143,18 +143,18 @@ def test_explicit_empty_register_does_not_hide_unknown_exterior_money_or_dates(e
     ],
 )
 def test_zero_capture_and_equal_endpoints_do_not_establish_complete_register(change):
-    from parsetrail.core.v2_import_warnings import evidence_import_warnings
+    from parsetrail.core.v2_source_quality import source_quality_findings
 
     output = parse_wells_loan(DEFINITION, empty_register_lines(change=change))
     assert output.payload.accounts[0].rows == ()
     assert (
-        next(w for w in evidence_import_warnings(output) if w.code == "no_activity_captured").classification
+        next(w for w in source_quality_findings(output) if w.code == "no_activity_captured").classification
         == "requires_review"
     )
 
 
 def test_complete_coupon_and_quoted_auxiliary_dates_do_not_become_activity():
-    from parsetrail.core.v2_import_warnings import evidence_import_warnings
+    from parsetrail.core.v2_source_quality import source_quality_findings
 
     context = (
         "Total of Payments Received Since the Last Statement: $0.00",
@@ -165,7 +165,7 @@ def test_complete_coupon_and_quoted_auxiliary_dates_do_not_become_activity():
         "On or after 02/20/2026, a late charge of $5.00 may apply.",
     )
     output = parse_wells_loan(DEFINITION, empty_register_lines(extra=context))
-    assert not [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
+    assert not [w for w in source_quality_findings(output) if w.classification == "requires_review"]
     assert output.payload.accounts[0].rows == ()
     for malformed in (
         context[:2] + context[3:],
@@ -173,7 +173,7 @@ def test_complete_coupon_and_quoted_auxiliary_dates_do_not_become_activity():
         tuple(line.replace("will be Account", "will be Unknown $9.00 Account") for line in context),
     ):
         changed = parse_wells_loan(DEFINITION, empty_register_lines(extra=malformed))
-        assert any(w.classification == "requires_review" for w in evidence_import_warnings(changed))
+        assert any(w.classification == "requires_review" for w in source_quality_findings(changed))
     wrong_account = tuple(
         line.replace("Account Number 12345678901234", "Account Number 99999999999999") for line in context
     )

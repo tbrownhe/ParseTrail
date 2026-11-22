@@ -1,6 +1,7 @@
 """Benign source qualifications never authorize an origination posting."""
 
 import pytest
+from parsetrail.core.v2_automation_source_checks import automation_source_blockers
 from parsetrail.core.v2_import_warnings import evidence_import_warnings
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -72,7 +73,8 @@ def test_source_closure_date_never_closes_the_authored_account(tmp_path, closure
     source = pdf_document((text_page(*printed),))
     evidence = build_source_evidence(source, HSA, suffix=".pdf")
     requires_review = any(warning.classification == "requires_review" for warning in evidence_import_warnings(evidence))
-    assert requires_review == (closure == "02/30/26)")
+    assert not requires_review
+    assert bool(automation_source_blockers(evidence)) == (closure == "02/30/26)")
     account = evidence.payload.accounts[0]
     assert not account.rows and account.opening.minor == account.closing.minor == 1000
     path = tmp_path / "empty-hsa.db"

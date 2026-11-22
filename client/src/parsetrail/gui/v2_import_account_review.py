@@ -40,6 +40,7 @@ from parsetrail.core.v2_import_accounts import (
     prepare_import_accounts,
 )
 from parsetrail.core.v2_institutions import institution_label
+from parsetrail.core.v2_preferences import DEFAULT_IMPORT_PREVIEW_MODE
 from parsetrail.core.v2_profile_store import FinancialAccount
 from parsetrail.gui.v2_csv_import_preview import V2CsvImportPreview, _ExplicitDecisionButton, _FormatChoice
 from parsetrail.gui.v2_financial_account import InstitutionChoice
@@ -354,7 +355,7 @@ class V2ImportAccountReview(QDialog):
         self._rendering = True
         self.sync_preferences(
             getattr(request.review, "allow_abbreviated_account_matching", False),
-            getattr(request.review, "import_preview_mode", "always"),
+            getattr(request.review, "import_preview_mode", DEFAULT_IMPORT_PREVIEW_MODE),
         )
         self.institution.clear()
         self.institution.addItem("Choose an institution…", "")

@@ -96,7 +96,7 @@ def empty_cash_output(text):
 @pytest.mark.parametrize("alternate", [False, True])
 @pytest.mark.parametrize("closed", ["08/31/26", "09/30/26"])
 def test_complete_empty_rate_frames_and_closure_metadata_keep_financial_facts(alternate, closed):
-    from parsetrail.core.v2_import_warnings import evidence_import_warnings
+    from parsetrail.core.v2_source_quality import source_quality_findings
 
     output = empty_cash_output(empty_cash_pages(alternate=alternate, closed=closed))
     assert output.engine_version == "hsa-cash-lines-pilot-3"
@@ -108,7 +108,7 @@ def test_complete_empty_rate_frames_and_closure_metadata_keep_financial_facts(al
     assert closure.code == "hsa_cash_statement_dates"
     assert closure.raw_values == ("HealthSavingsAccount(Closed", f"{closed})")
     assert closure.location.end_line == 2
-    assert not [w for w in evidence_import_warnings(output) if w.classification == "requires_review"]
+    assert not [w for w in source_quality_findings(output) if w.classification == "requires_review"]
 
 
 @pytest.mark.parametrize(
@@ -128,7 +128,7 @@ def test_complete_empty_rate_frames_and_closure_metadata_keep_financial_facts(al
     ],
 )
 def test_empty_cash_context_needs_complete_unambiguous_frames(change):
-    from parsetrail.core.v2_import_warnings import evidence_import_warnings
+    from parsetrail.core.v2_source_quality import source_quality_findings
 
     text = empty_cash_pages()[0]
     if change == "missing_header":
@@ -155,14 +155,14 @@ def test_empty_cash_context_needs_complete_unambiguous_frames(change):
         text += "\nUnknown €3"
     output = empty_cash_output([text])
     assert output.payload.accounts[0].rows == ()
-    assert any(w.classification == "requires_review" for w in evidence_import_warnings(output))
+    assert any(w.classification == "requires_review" for w in source_quality_findings(output))
 
 
 def test_empty_cash_old_engine_qualification_remains_and_future_engine_does_not_inherit_it():
-    from parsetrail.core.v2_import_warnings import evidence_import_warnings
+    from parsetrail.core.v2_source_quality import source_quality_findings
 
     output = empty_cash_output(empty_cash_pages())
     for engine, expected in (("hsa-cash-lines-pilot-2", "informational"), ("future-engine", "requires_review")):
         changed = output.model_copy(update={"engine_version": engine})
-        warning = next(w for w in evidence_import_warnings(changed) if w.code == "no_activity_captured")
+        warning = next(w for w in source_quality_findings(changed) if w.code == "no_activity_captured")
         assert warning.classification == expected

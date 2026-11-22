@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core import v2_bounded_pdf_text as pdf_text
 from parsetrail.core import v2_source_pipeline as pipeline
+from parsetrail.core.v2_automation_source_checks import automation_source_blockers
 from parsetrail.core.v2_data_catalog import key_id_for_public_key
 from parsetrail.core.v2_import_accounts import ImportAccountChoice, prepare_import_accounts
 from parsetrail.core.v2_import_warnings import evidence_import_warnings
@@ -167,16 +168,18 @@ def test_signed_catalog_import_automates_only_classified_summary_without_redecod
     result = workspace.import_file(path, review_import=confirm)
     assert result.status == "imported"
     warned = any(item.classification == "requires_review" for item in evidence_import_warnings(result.evidence))
-    assert warned == (kind == "unexplained-vanguard")
+    assert not warned
+    blocked = bool(automation_source_blockers(result.evidence))
+    assert blocked == (kind == "unexplained-vanguard")
     automatic = result.statement_value_automation
-    assert automatic.status == ("needs_review" if warned else "recorded")
-    if warned:
+    assert automatic.status == ("needs_review" if blocked else "recorded")
+    if blocked:
         assert automatic.reason_code == "statement_value_auto_source_warning"
     else:
         assert automatic.amount_minor == (14500 if kind == "hsa" else 17000)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-        assert store.statement_summary_snapshot(result.source_sha256).complete == (not warned)
+        assert store.statement_summary_snapshot(result.source_sha256).complete == (not blocked)
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
-        assert store.connection.execute("SELECT count(*) FROM AccountDatedValues").fetchone() == (int(not warned),)
+        assert store.connection.execute("SELECT count(*) FROM AccountDatedValues").fetchone() == (int(not blocked),)
         assert not store.resolution_snapshot(preferences=workspace.preferences()).items
         assert store.load_import(result.source_sha256).source == source

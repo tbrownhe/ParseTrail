@@ -7,10 +7,10 @@ import pytest
 from parsetrail.core.source_evidence import SourceEvidence
 from parsetrail.core.v2_hsa_cash_lines import HsaCashError, parse_cash_section
 from parsetrail.core.v2_hsa_cash_source_output import from_hsa_cash
-from parsetrail.core.v2_import_warnings import evidence_import_warnings
 from parsetrail.core.v2_investment_summary_lines import parse_investment_summary
 from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_single_column_summary import parse_plan_label_summary, parse_single_column_summary
+from parsetrail.core.v2_source_quality import source_quality_findings
 
 from devtools.parser_engine_pilot.test_investment_summary_lines import DEFINITION as FIDELITY
 from devtools.parser_engine_pilot.test_investment_summary_lines import lines as fidelity_lines
@@ -236,15 +236,15 @@ def test_empty_table_can_retain_a_nonzero_year_to_date_fee_without_inventing_act
 
 
 def no_activity_warning(output):
-    return next(item for item in evidence_import_warnings(output) if item.code == "no_activity_captured")
+    return next(item for item in source_quality_findings(output) if item.code == "no_activity_captured")
 
 
 def test_actual_empty_table_warning_is_informational_and_keeps_capture_limit():
     output = cash_output(empty_cash_lines())
     before = output.model_dump_json()
     assert no_activity_warning(output).classification == "informational"
-    assert not any(item.classification == "requires_review" for item in evidence_import_warnings(output))
-    assert any(item.code == "source_capture_unverified" for item in evidence_import_warnings(output))
+    assert not any(item.classification == "requires_review" for item in source_quality_findings(output))
+    assert any(item.code == "source_capture_unverified" for item in source_quality_findings(output))
     assert output.model_dump_json() == before
 
 
@@ -342,7 +342,7 @@ def test_empty_warning_guard_does_not_upgrade_unproved_evidence(change):
 @pytest.mark.parametrize("extra", ["Unknown $9.00", "11/20/2026 missing row", "Unknown 2026-11-20"])
 def test_empty_table_warning_never_waives_exterior_review(extra):
     output = cash_output(empty_cash_lines() + [extra])
-    warnings = evidence_import_warnings(output)
+    warnings = source_quality_findings(output)
     assert no_activity_warning(output).classification == "informational"
     assert any(
         item.code == "hsa_exterior_unclassified" and item.classification == "requires_review" for item in warnings
@@ -354,7 +354,7 @@ def test_nonempty_cash_with_empty_proof_cannot_be_described_as_empty():
     source.insert(6, "11/20/2026 Known zero adjustment 0.00 10.00")
     output = cash_output(source)
     assert not any(item.code == "hsa_empty_cash_table" for item in output.payload.dispositions)
-    assert not any(item.code == "no_activity_captured" for item in evidence_import_warnings(output))
+    assert not any(item.code == "no_activity_captured" for item in source_quality_findings(output))
 
 
 def test_paired_summary_and_exact_merged_note_have_only_informational_warnings():
@@ -362,8 +362,8 @@ def test_paired_summary_and_exact_merged_note_have_only_informational_warnings()
         parse_single_column_summary(VANGUARD, source_lines(paired_column_lines())),
         parse_investment_summary(FIDELITY, fidelity_lines({13: MERGED_NOTE})),
     ):
-        assert not any(item.classification == "requires_review" for item in evidence_import_warnings(output))
-        assert any(item.code == "source_capture_unverified" for item in evidence_import_warnings(output))
+        assert not any(item.classification == "requires_review" for item in source_quality_findings(output))
+        assert any(item.code == "source_capture_unverified" for item in source_quality_findings(output))
 
 
 @pytest.mark.parametrize(

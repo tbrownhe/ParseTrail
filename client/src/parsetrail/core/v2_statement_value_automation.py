@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from parsetrail.core.v2_import_warnings import evidence_import_warnings
+from parsetrail.core.v2_automation_source_checks import automation_source_blockers
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_statement_summary_review import SUMMARY_VALUE_PARSERS, summary_shape_blockers
 
@@ -55,7 +55,7 @@ def record_imported_statement_value(
             raise ProfileFormatError("statement_value_auto_unsupported")
         if len(evidence.payload.accounts) != 1:
             raise ProfileFormatError("statement_value_auto_multiple_sections")
-        if any(warning.classification == "requires_review" for warning in evidence_import_warnings(evidence)):
+        if automation_source_blockers(evidence):
             raise ProfileFormatError("statement_value_auto_source_warning")
         if any(
             value.source_proof is not None and value.source_proof.source_sha256 == source_sha256

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from parsetrail.core.source_evidence import StatementPayload
-from parsetrail.core.v2_import_warnings import evidence_import_warnings
+from parsetrail.core.v2_automation_source_checks import automation_source_blockers
 from parsetrail.core.v2_preferences import V2Preferences
 
 AUTOMATIC_REASON = "Automatically posted under the supported-loan-payment preference"
@@ -72,7 +72,7 @@ def post_imported_loan_payment(
             refuse("loan_auto_multiple_payments")
         if (rows[0].description.text or "").strip().casefold() == "amount financed":
             refuse("loan_auto_origination")
-        if any(warning.classification == "requires_review" for warning in evidence_import_warnings(evidence)):
+        if automation_source_blockers(evidence):
             refuse("loan_auto_source_warning")
         if any(
             proof.source_sha256 == source_sha256
