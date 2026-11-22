@@ -327,6 +327,7 @@ class DocumentsTable(QTableView):
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(36)
         self.horizontalHeader().setSectionsMovable(False)
+        self.horizontalHeader().setSectionsClickable(True)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         for column, width in enumerate((220, 120, 195, 110, 175)):
             self.setColumnWidth(column, width)

@@ -8,7 +8,7 @@ from parsetrail.core.v2_profile_store import DocumentSummary, FinancialAccount, 
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_documents_table import DocumentFilters, DocumentsFilterBar, DocumentsTable
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QPoint, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from .qt_journey_helpers import JourneyArtifacts, choose_combo, enter_text
@@ -60,6 +60,45 @@ def test_sorting_uses_dates_counts_and_preserves_source_identity(qtbot):
     table.replace(tuple(reversed(rows)), "october")
     assert table.selected_source() == "october"
     assert table.horizontalHeader().sortIndicatorSection() == 4
+
+
+def test_mouse_headers_sort_every_column_both_directions_and_keep_selection(qtbot):
+    table = DocumentsTable()
+    qtbot.addWidget(table)
+    table.resize(1200, 400)
+    table.replace(
+        (
+            summary("alpha", bound_account_names=("Alpha",), institution_key="citi", pending_activity_rows=2),
+            summary(
+                "bravo",
+                bound_account_names=("Bravo",),
+                institution_key="vanguard",
+                parser_id="pdf_vanguard_202210",
+                start=date(2026, 2, 1),
+                end=date(2026, 2, 28),
+            ),
+        ),
+        "alpha",
+    )
+    table.show()
+    header = table.horizontalHeader()
+    assert header.sectionsClickable()
+    for column in range(table.model().columnCount()):
+        table.sortByColumn(2, Qt.DescendingOrder)
+        # Switch to the target header, then toggle it. Each fixture column has
+        # distinct values; no programmatic sort is used to exercise the clicks.
+        point = QPoint(header.sectionViewportPosition(column) + 30, header.height() // 2)
+        qtbot.mouseClick(header.viewport(), Qt.LeftButton, pos=point)
+        assert header.sortIndicatorSection() == column
+        first_order = header.sortIndicatorOrder()
+        first_rows = table.visible_sources()
+        qtbot.mouseClick(header.viewport(), Qt.LeftButton, pos=point)
+        assert header.sortIndicatorOrder() != first_order
+        assert table.visible_sources() == tuple(reversed(first_rows))
+        assert table.selected_source() == "alpha"
+        table.replace(tuple(reversed(table.documents_model.rows)), "alpha")
+        assert header.sortIndicatorSection() == column
+        assert table.visible_sources() == tuple(reversed(first_rows))
 
 
 def test_facets_match_all_account_associations_and_inclusive_period_overlap(qtbot):
