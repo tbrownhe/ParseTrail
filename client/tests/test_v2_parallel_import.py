@@ -17,7 +17,53 @@ from .test_v2_workspace import DEFINITION, SOURCE, _workspace
 from .test_v2_workspace_account_import import create_plan, workspace_with_choices
 
 
-@pytest.mark.parametrize("workers", [0, 5, -1, True, "4"])
+@pytest.mark.parametrize(
+    "cpus,memory,expected",
+    [
+        (24, 32 << 30, 8),
+        (8, 32 << 30, 7),
+        (2, 32 << 30, 1),
+        (None, 32 << 30, 1),
+        (24, 1 << 30, 1),
+        (24, 4 << 30, 3),
+        (24, None, 4),
+    ],
+)
+def test_auto_workers_leave_cpu_and_memory_headroom(cpus, memory, expected):
+    from parsetrail.core.v2_parallel_preparation import _automatic_worker_count
+
+    assert _automatic_worker_count(cpus, memory) == expected
+
+
+def test_auto_resolves_current_resources_when_queue_is_created(monkeypatch):
+    from parsetrail.core import v2_parallel_preparation as preparation
+
+    monkeypatch.setattr(preparation.os, "cpu_count", lambda: 24)
+    monkeypatch.setattr(preparation, "_available_memory_bytes", lambda: 32 << 30)
+    assert OrderedPreparation((), lambda *_args, **_kwargs: None).workers == 8
+    monkeypatch.setattr(preparation, "_available_memory_bytes", lambda: 1 << 30)
+    assert OrderedPreparation((), lambda *_args, **_kwargs: None).workers == 1
+
+
+def test_saved_manual_workers_apply_to_workspace_batch(tmp_path, monkeypatch):
+    from parsetrail.core import v2_workspace
+
+    workspace = _workspace(tmp_path)
+    workspace.set_preparation_workers(6)
+    real_queue, counts = v2_workspace.OrderedPreparation, []
+
+    def queue(*args, **kwargs):
+        counts.append(kwargs["workers"])
+        return real_queue(*args, **kwargs)
+
+    monkeypatch.setattr(v2_workspace, "OrderedPreparation", queue)
+    path = tmp_path / "source.csv"
+    path.write_bytes(SOURCE)
+    assert workspace.import_files((path,)).files[0].status == "imported"
+    assert counts == [6]
+
+
+@pytest.mark.parametrize("workers", [0, 9, -1, True, "4"])
 def test_worker_count_refuses_before_starting(workers):
     with pytest.raises(ValueError, match="import_preparation_workers_invalid"):
         OrderedPreparation((1,), lambda *_args, **_kwargs: pytest.fail("must not run"), workers=workers)
@@ -113,7 +159,8 @@ def test_error_order_releases_producer_buffers_and_preserves_later_work():
                 assert result == expected
 
 
-def test_nine_hundred_sources_keep_four_slots_and_release_callbacks():
+@pytest.mark.parametrize("workers", [4, 8])
+def test_nine_hundred_sources_keep_bounded_slots_and_release_callbacks(workers):
     live, peak, lock = set(), 0, Lock()
 
     def prepare(index, *, cancelled):
@@ -128,15 +175,15 @@ def test_nine_hundred_sources_keep_four_slots_and_release_callbacks():
         with lock:
             live.remove(index)
 
-    with OrderedPreparation(range(900), prepare, dispose=dispose, workers=4) as queue:
+    with OrderedPreparation(range(900), prepare, dispose=dispose, workers=workers) as queue:
         for index in range(900):
             with queue.take_next() as result:
-                assert result == index and len(queue._pending) <= 4
-    assert not live and peak <= 4
+                assert result == index and len(queue._pending) <= workers
+    assert not live and peak <= workers
     assert not queue._pending and queue._prepare is queue._dispose is queue._external_cancelled is None
 
 
-@pytest.mark.parametrize("workers", [1, 2, 4])
+@pytest.mark.parametrize("workers", [1, 4, 8])
 def test_source_only_parallel_results_match_single_source_evidence_and_retry(tmp_path, workers):
     workspace = _workspace(tmp_path)
     paths = tuple(tmp_path / f"source-{index}.csv" for index in range(6))
@@ -324,5 +371,5 @@ def test_known_source_retry_skips_preparation_and_invalid_worker_count_does_no_w
     result = workspace.import_files((path, path), preparation_workers=4)
     assert [item.status for item in result.files] == ["already_imported", "already_imported"]
     with pytest.raises(ValueError, match="import_preparation_workers_invalid"):
-        workspace.import_files((path,), preparation_workers=5)
+        workspace.import_files((path,), preparation_workers=9)
     assert workspace.profile_path.read_bytes() == before

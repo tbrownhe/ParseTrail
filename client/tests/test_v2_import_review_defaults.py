@@ -15,6 +15,8 @@ def test_missing_preferences_default_to_attention_only_without_creating_a_file(t
     assert not preferences.allow_assumed_posting_dates
     assert not preferences.auto_post_loan_payments
     assert not preferences.auto_record_statement_values
+    assert preferences.show_original_for_new_accounts
+    assert preferences.preparation_workers is None
     assert not path.exists()
 
 
@@ -46,3 +48,27 @@ def test_explicit_saved_preview_mode_and_independent_opt_ins_survive_reopen(tmp_
     assert load_preferences(path) == expected
     assert load_preferences(path).import_preview_mode == mode
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("workers", [None, 1, 6, 8])
+def test_original_and_workers_roundtrip_without_changing_financial_opt_ins(tmp_path, workers):
+    from dataclasses import replace
+
+    path = tmp_path / "saved.json"
+    preferences = replace(V2Preferences(), show_original_for_new_accounts=False, preparation_workers=workers)
+    save_preferences(path, preferences)
+    assert load_preferences(path) == preferences
+    assert not load_preferences(path).auto_post_loan_payments
+
+
+@pytest.mark.parametrize("workers", [0, 9, True, "Auto", 1.5])
+def test_invalid_worker_preference_is_rejected_on_read_and_write(tmp_path, workers):
+    from dataclasses import asdict, replace
+
+    path = tmp_path / "saved.json"
+    preferences = replace(V2Preferences(), preparation_workers=workers)
+    with pytest.raises(ValueError, match="v2_preferences_shape"):
+        save_preferences(path, preferences)
+    path.write_text(json.dumps(asdict(preferences)), encoding="utf-8")
+    with pytest.raises(ValueError, match="v2_preferences_shape"):
+        load_preferences(path)

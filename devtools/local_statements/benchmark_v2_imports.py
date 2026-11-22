@@ -1,4 +1,4 @@
-"""Compare 1/2/4 workers with generated public PDFs, never private statements."""
+"""Compare worker limits with generated public PDFs, never private statements."""
 
 from __future__ import annotations
 
@@ -204,12 +204,15 @@ def main(argv=None):
     parser.add_argument("--output", required=True, type=Path, help="NEW output directory beneath repository scratch")
     parser.add_argument("--files", type=int, default=8)
     parser.add_argument("--rows", type=int, default=100)
+    parser.add_argument("--workers", type=int, nargs="+", default=[4, 6, 8])
     args = parser.parse_args(argv)
     root = args.output.resolve()
     if not root.is_relative_to((REPOSITORY / "scratch").resolve()) or root.exists():
         parser.error("--output must name a new directory beneath repository scratch")
     if not 4 <= args.files <= 100 or not 1 <= args.rows <= 500:
         parser.error("--files must be 4..100; --rows must be 1..500")
+    if len(set(args.workers)) != len(args.workers) or any(not 1 <= value <= 8 for value in args.workers):
+        parser.error("--workers must be unique limits from 1..8")
     root.mkdir(parents=True)
     for key, target in {
         "HOME": root / "app-home",
@@ -234,11 +237,11 @@ def main(argv=None):
         "files": args.files,
         "rows_per_file": args.rows,
         "source_bytes": sum(path.stat().st_size for path in paths),
-        "measurement": "single ordered 1/2/4 trial; canonical retained bytes exclude models/decoded text/RSS",
+        "measurement": "single ordered worker-limit trials; canonical retained bytes exclude models/decoded text/RSS",
         "runs": [],
     }
     baseline_prepared = baseline_imported = None
-    for workers in (1, 2, 4):
+    for workers in args.workers:
         prepared, prepare_stats = timed(lambda workers=workers: prepare_only(paths, catalog, workers))
         workspace = new_workspace(root / f"import-{workers}")
         imported, import_stats = timed(

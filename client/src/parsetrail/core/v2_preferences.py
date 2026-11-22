@@ -9,6 +9,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from parsetrail.core.v2_parallel_preparation import MAX_PREPARATION_WORKERS
+
 DEFAULT_IMPORT_PREVIEW_MODE = "when_needed"
 
 
@@ -19,6 +21,8 @@ class V2Preferences:
     import_preview_mode: str = DEFAULT_IMPORT_PREVIEW_MODE
     auto_post_loan_payments: bool = False
     auto_record_statement_values: bool = False
+    show_original_for_new_accounts: bool = True
+    preparation_workers: int | None = None
 
 
 def default_preferences_path() -> Path:
@@ -50,6 +54,8 @@ def load_preferences(path: Path) -> V2Preferences:
             "import_preview_mode",
             "auto_post_loan_payments",
             "auto_record_statement_values",
+            "show_original_for_new_accounts",
+            "preparation_workers",
         }
         or type(raw["allow_abbreviated_account_matching"]) is not bool
         or type(raw.get("allow_assumed_posting_dates", False)) is not bool
@@ -57,6 +63,14 @@ def load_preferences(path: Path) -> V2Preferences:
         or raw.get("import_preview_mode", DEFAULT_IMPORT_PREVIEW_MODE) not in {"always", "when_needed"}
         or type(raw.get("auto_post_loan_payments", False)) is not bool
         or type(raw.get("auto_record_statement_values", False)) is not bool
+        or type(raw.get("show_original_for_new_accounts", True)) is not bool
+        or (
+            raw.get("preparation_workers") is not None
+            and (
+                type(raw["preparation_workers"]) is not int
+                or not 1 <= raw["preparation_workers"] <= MAX_PREPARATION_WORKERS
+            )
+        )
     ):
         raise ValueError("v2_preferences_shape")
     return V2Preferences(
@@ -65,6 +79,8 @@ def load_preferences(path: Path) -> V2Preferences:
         raw.get("import_preview_mode", DEFAULT_IMPORT_PREVIEW_MODE),
         raw.get("auto_post_loan_payments", False),
         raw.get("auto_record_statement_values", False),
+        raw.get("show_original_for_new_accounts", True),
+        raw.get("preparation_workers"),
     )
 
 
@@ -77,6 +93,14 @@ def save_preferences(path: Path, preferences: V2Preferences) -> None:
         or preferences.import_preview_mode not in {"always", "when_needed"}
         or type(preferences.auto_post_loan_payments) is not bool
         or type(preferences.auto_record_statement_values) is not bool
+        or type(preferences.show_original_for_new_accounts) is not bool
+        or (
+            preferences.preparation_workers is not None
+            and (
+                type(preferences.preparation_workers) is not int
+                or not 1 <= preferences.preparation_workers <= MAX_PREPARATION_WORKERS
+            )
+        )
     ):
         raise ValueError("v2_preferences_shape")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,6 +116,8 @@ def save_preferences(path: Path, preferences: V2Preferences) -> None:
                     "import_preview_mode": preferences.import_preview_mode,
                     "auto_post_loan_payments": preferences.auto_post_loan_payments,
                     "auto_record_statement_values": preferences.auto_record_statement_values,
+                    "show_original_for_new_accounts": preferences.show_original_for_new_accounts,
+                    "preparation_workers": preferences.preparation_workers,
                 },
                 stream,
             )

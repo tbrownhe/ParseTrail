@@ -281,7 +281,7 @@ def audit_directory(
     max_files: int = MAX_FILES,
     show_filenames: bool = False,
     cancelled: Callable[[], bool] | None = None,
-    workers: int = DEFAULT_PREPARATION_WORKERS,
+    workers: int | None = DEFAULT_PREPARATION_WORKERS,
 ) -> dict:
     """Prepare bounded metadata concurrently and retain it in selection order."""
     workers = preparation_workers(workers)
@@ -375,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         choices=range(1, MAX_PREPARATION_WORKERS + 1),
         default=DEFAULT_PREPARATION_WORKERS,
-        help="Concurrent preparations, 1..4; default available CPUs capped at 4",
+        help="Concurrent preparations, 1..8; default Auto uses available CPU and memory",
     )
     parser.add_argument("--report", type=Path, help="Create a NEW JSON report in an existing folder; never overwrite")
     parser.add_argument(

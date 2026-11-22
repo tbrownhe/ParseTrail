@@ -45,9 +45,12 @@ Git and routine logs. The default per-file labels are ordinal/digest labels; add
 `--show-filenames` only when relative filenames may be stored in that report.
 This option never adds filenames to console output.
 
-Source preparation runs concurrently on the available CPUs, capped at four.
-Use `--workers 1`, `--workers 2` or `--workers 4` to compare performance or lower
-concurrency. The shared bounded queue includes the current result in its slot
+Source preparation automatically budgets available CPU and physical memory,
+capped at eight. Auto leaves a logical CPU free, budgets at most half available
+memory with one GiB headroom, and reserves the decoder limit plus per-operation
+overhead for each slot. It uses a conservative cap of four if memory probing is
+unavailable. This is a queue-start estimate, not continuous utilization control.
+Use `--workers 1` through `--workers 8` to override it. The shared bounded queue includes the current result in its slot
 count, retains only a small lookahead and returns metadata in selection order.
 Each source keeps its own decoder-operation cache and existing process/time/memory
 limits; no source text is shared between operations. Cancellation joins active
@@ -60,11 +63,11 @@ profiles, run:
 ```powershell
 uv run --project client --frozen --python 3.13.15 python `
   devtools/local_statements/benchmark_v2_imports.py `
-  --output scratch/parallel-import-benchmark --files 8 --rows 100
+  --output scratch/parallel-import-benchmark --files 24 --rows 100 --workers 4 6 8
 ```
 
 The output directory must be new and beneath repository `scratch`. The benchmark
-compares preparation and full import with one/two/four workers, checks exact saved
+compares preparation and full import with four/six/eight workers by default, checks exact saved
 evidence/binding parity, and measures active decoder calls and retained canonical
 source/evidence bytes. It does not measure total process RSS or the owner's archive;
 serial account checks and writes may limit total speedup.

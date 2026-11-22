@@ -344,7 +344,7 @@ def test_cancelling_four_active_audit_preparations_joins_them(setup, monkeypatch
     assert results[0]["files"] == [] and results[0]["summary"]["files_remaining"] == 8
 
 
-@pytest.mark.parametrize("workers", [0, 5, True, 1.5])
+@pytest.mark.parametrize("workers", [0, 9, True, 1.5])
 def test_invalid_workers_refuse_before_selecting_sources(setup, monkeypatch, workers):
     sources, definitions = setup
 

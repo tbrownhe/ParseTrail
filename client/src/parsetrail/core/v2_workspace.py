@@ -218,6 +218,20 @@ class V2Workspace:
         with V2ProfileStore.open(self.profile_path, read_only=True) as store:
             return store.load_import(source_sha256)
 
+    def preview_loan_setup_funding(self, setup_id, bank_row_id, *, expected_basis_sha256, reason):
+        with V2ProfileStore.open(self.profile_path, read_only=True) as store:
+            return store.preview_loan_setup_funding(
+                setup_id, bank_row_id, expected_basis_sha256=expected_basis_sha256, reason=reason
+            )
+
+    def post_loan_setup_funding(self, preview):
+        with V2ProfileStore.open(self.profile_path) as store:
+            return store.post_loan_setup_funding(preview)
+
+    def withdraw_loan_setup_funding(self, event_id, *, expected_version, reason):
+        with V2ProfileStore.open(self.profile_path) as store:
+            return store.withdraw_loan_setup_funding(event_id, expected_version=expected_version, reason=reason)
+
     def recover_source_original(self, source_sha256: str, destination: Path) -> Path:
         """Save verified original bytes from this profile at a new destination."""
         from parsetrail.core.v2_source_recovery import recover_source_original
@@ -250,6 +264,15 @@ class V2Workspace:
         if type(mode) is not str or mode not in {"always", "when_needed"}:
             raise ValueError("invalid_import_preview_preference")
         save_preferences(self.preferences_path, replace(self.preferences(), import_preview_mode=mode))
+
+    def set_show_original_for_new_accounts(self, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise ValueError("invalid_original_preview_preference")
+        save_preferences(self.preferences_path, replace(self.preferences(), show_original_for_new_accounts=enabled))
+
+    def set_preparation_workers(self, workers: int | None) -> None:
+        validate_preparation_workers(workers)
+        save_preferences(self.preferences_path, replace(self.preferences(), preparation_workers=workers))
 
     def set_auto_post_loan_payments(self, enabled: bool) -> None:
         if type(enabled) is not bool:
@@ -677,10 +700,12 @@ class V2Workspace:
         progress: Callable[[int, BatchFileResult], None] | None = None,
         review_format: FormatReview | None = None,
         review_import: ImportReview | None = None,
-        preparation_workers: int = DEFAULT_PREPARATION_WORKERS,
+        preparation_workers: int | None = DEFAULT_PREPARATION_WORKERS,
     ) -> BatchImportResult:
         """Prepare bounded lookahead; review and commit in original selection order."""
-        validate_preparation_workers(preparation_workers)
+        preparation_workers = validate_preparation_workers(
+            self.preferences().preparation_workers if preparation_workers is None else preparation_workers
+        )
         if not paths or len(paths) > MAX_BATCH_FILES or any(not isinstance(path, Path) for path in paths):
             raise WorkspaceError("source_batch_selection_invalid")
         if self.catalog_cache.load_current() is None:
