@@ -6,6 +6,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Import experience refinements](docs/work/2026-11-22-import-experience-discussion.md)
+are implemented and agent-verified: CPU/memory-budgeted workers, integrated continuous original
+viewing, located Wells checking/savings/loan defaults and deferred borrowing setup
+from dated bank funding. Personal checking/savings are explicitly included.
+Documents all-column mouse sorting is fixed; financial/native/independent checks
+and fresh pinned profile-30 startup pass. Owner/platform/release acceptance remains
+separate; dynamic utilization control and statement continuity stay deferred.
+
 [Import review for concrete defects](docs/work/2026-11-22-import-review-policy.md)
 is implemented and agent-verified: unfamiliar content, absent verification and
 zero activity become information; explicit financial defects still interrupt.

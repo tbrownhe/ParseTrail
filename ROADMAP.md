@@ -168,6 +168,14 @@ new review/failure cases. Remaining Wells context and Citi extraction/graphic
 provenance remain unsupported work, not waived evidence. Schema unchanged; agent
 verification, source-capture limits and owner/platform/release gates stay separate.
 
+The approved [import experience refinements](docs/work/2026-11-22-import-experience-discussion.md)
+are implemented and agent-verified: resource-budgeted workers, integrated continuous original
+viewing, Wells printed product/name defaults, and pending loan setup resolved by
+dated bank funding. Documents mouse-header sorting is fixed. Financial integration,
+native/independent checks and fresh pinned profile-30 startup pass. Owner/platform/
+release acceptance remains separate; statement continuity and general source
+remediation stay deferred.
+
 V2-5 distinguishes newly computed live reconciliation checks from explicitly
 saved decisions and their current/stale input versions. The
 [durable-history packet](docs/work/2026-10-25-v2-reconciliation-history.md) completed
