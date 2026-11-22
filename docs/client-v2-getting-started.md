@@ -38,7 +38,8 @@ return to compact progress. The previous file's rows are never shown while the n
 file is read. Cancel preserves completed imports and waits for the actual outcome;
 the final report lists each file's result.
 
-Large batches prepare up to four statements in the background. Account questions
+Large batches automatically budget up to eight background preparations. Change
+**Settings → Import workers** to select a smaller explicit limit. Account questions
 and saved imports still follow your file order; a newly created account is available
 to later statements. The progress count shows completed imports, not background
 preparation. Cancel waits for background work to stop and keeps completed files.
@@ -48,6 +49,11 @@ Account setup and recognized review keep stable primary-action positions;
 review, Alt+I imports, Alt+B returns to accounts, Alt+S skips, and Alt+O opens the
 original. Ordinary letters stay in text editors. Repeated Enter while waiting does
 nothing; Tab reaches Cancel.
+
+Creating a new account automatically shows its original beside the form. Hide it
+for more form space, or open it separately. **Show original beside account setup when space allows**
+in Settings controls future files. PDF pages scroll continuously; page navigation,
+fit width and search remain available.
 
 If a warning appears, compare the original with the displayed dates and amounts.
 Import retains the evidence and warnings; it does not approve complete capture or
@@ -61,6 +67,12 @@ when their complete source checks qualify. Printed account-status dates remain
 statement evidence; they do not close your account or create financial entries.
 Loan origination still needs its separate posting review even when import preview
 can be skipped.
+
+A first Wells loan statement may show only principal already owed. **Find loan
+funding** stays pending until you import its checking receipt. Select that receipt
+and confirm it represents the borrowing; its evidenced date supplies the accounting
+date. The printed balance date does not establish when the loan began. Equal dated
+funding posts once and reuses an existing unmatched transfer when available.
 
 Open **Review** for the selected document to decide what its transactions mean.
 Accounts created separately on the Accounts page still need explicit document/row

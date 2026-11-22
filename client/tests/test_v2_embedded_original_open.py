@@ -68,7 +68,10 @@ def test_verified_database_original_renders_on_selected_page_and_closes_with_hos
     viewer = action.viewer
     assert viewer.pdf_document.pageCount() == 2 and viewer.page.value() == 2
     assert bytes(viewer.pdf_buffer.data()) == saved.source
-    assert action._reader.result is action._reader.saved is None
+    # Queued completion may already have released the reader entirely. Both
+    # states must have relinquished the source bytes before rendering continues.
+    reader = action._reader
+    assert reader is None or reader.result is reader.saved is None
     assert "ParseTrail" in action.status
     assert action in gui._ORIGINAL_OPENERS
     del action

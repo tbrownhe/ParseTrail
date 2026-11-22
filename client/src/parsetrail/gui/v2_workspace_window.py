@@ -189,6 +189,22 @@ class V2WorkspaceWindow(QMainWindow):
             self.preview_mode_group.addAction(action)
             self.preview_mode_actions[mode] = action
         self.preview_mode_group.triggered.connect(self._preview_mode_selected)
+        workers_menu = settings_menu.addMenu("Import workers")
+        self.preparation_workers_group = QActionGroup(self)
+        self.preparation_workers_actions = {}
+        for count in (None, *range(1, 9)):
+            label = "Auto (CPU and available memory)" if count is None else str(count)
+            action = workers_menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(count)
+            action.setChecked(workspace.preferences().preparation_workers == count)
+            self.preparation_workers_group.addAction(action)
+            self.preparation_workers_actions[count] = action
+        self.preparation_workers_group.triggered.connect(self._preparation_workers_selected)
+        self.show_original_action = settings_menu.addAction("Show original beside account setup when space allows")
+        self.show_original_action.setCheckable(True)
+        self.show_original_action.setChecked(workspace.preferences().show_original_for_new_accounts)
+        self.show_original_action.toggled.connect(self._set_show_original_for_new_accounts)
         self.abbreviated_matching_action = QAction("Suggest accounts using abbreviated account numbers", self)
         self.abbreviated_matching_action.setCheckable(True)
         self.abbreviated_matching_action.setChecked(workspace.preferences().allow_abbreviated_account_matching)
@@ -766,6 +782,7 @@ class V2WorkspaceWindow(QMainWindow):
             or summary.unassigned_activity_rows
             or summary.pending_activity_rows
             or summary.pending_summary_values
+            or summary.pending_loan_setups
         )
 
     def _sync_review_selector(self):
@@ -1015,14 +1032,7 @@ class V2WorkspaceWindow(QMainWindow):
                 )
                 return
             selected = next(
-                (
-                    summary
-                    for summary in related
-                    if summary.pending_activity_rows
-                    or summary.pending_summary_values
-                    or summary.unassigned_activity_rows
-                    or summary.unassigned_source_accounts
-                ),
+                (summary for summary in related if self._needs_attention(summary)),
                 related[0],
             )
             if not self._select_review_source(selected.source_sha256):
@@ -1563,7 +1573,9 @@ class V2WorkspaceWindow(QMainWindow):
                 summary.assigned_row_count and (summary.unassigned_source_accounts or summary.unassigned_activity_rows)
             )
             self.review_context.setText(
-                (
+                "Loan funding date not established · initial borrowing not posted"
+                if summary.pending_loan_setups
+                else (
                     "Statement value needs review"
                     if summary.pending_summary_values == 1
                     else f"{summary.pending_summary_values} statement values need review"
@@ -1577,7 +1589,9 @@ class V2WorkspaceWindow(QMainWindow):
                 else "No pending imported rows · source coverage still needs checking"
             )
             account_state = (
-                "No activity rows captured. Inspect source evidence and document checks before interpreting totals."
+                "Find the checking receipt to establish the accounting date and post the borrowing once."
+                if summary.pending_loan_setups
+                else "No activity rows captured. Inspect source evidence and document checks before interpreting totals."
                 if not summary.row_count
                 else "Confirm the account before reviewing activity. Account assignment adds no spending."
                 if summary.unassigned_source_accounts or summary.unassigned_activity_rows
@@ -1607,6 +1621,8 @@ class V2WorkspaceWindow(QMainWindow):
             self.review_document_button.setText(
                 "Confirm account"
                 if summary.unassigned_activity_rows or summary.unassigned_source_accounts
+                else "Find loan funding"
+                if summary.pending_loan_setups
                 else "Review statement value"
                 if summary.pending_summary_values
                 else "View statement value"
@@ -1622,6 +1638,7 @@ class V2WorkspaceWindow(QMainWindow):
                 or summary.unassigned_source_accounts
                 or summary.pending_summary_values
                 or summary.pending_activity_rows
+                or summary.pending_loan_setups
                 else "neutral",
             )
             self.review_guidance.setText(
@@ -1629,6 +1646,9 @@ class V2WorkspaceWindow(QMainWindow):
                 if partial_assignment
                 else "Confirm the document account first. Suggestions need your confirmation."
                 if summary.unassigned_activity_rows or summary.unassigned_source_accounts
+                else "The statement shows principal already owed. Link a dated checking receipt below; "
+                "the statement date is not a borrowing date."
+                if summary.pending_loan_setups
                 else "Record the printed closing value. Contributions and market changes remain summary evidence."
                 if summary.pending_summary_values
                 else "The statement value is recorded. Summary totals do not create individual transactions or budget effects."
@@ -2050,6 +2070,9 @@ class V2WorkspaceWindow(QMainWindow):
                     self.import_preview = V2ImportAccountReview(self.workspace.institutions(), self)
                     self.import_preview.abbreviated_matching_changed.connect(self._set_abbreviated_matching)
                     self.import_preview.import_preview_mode_changed.connect(self._set_import_preview_mode)
+                    self.import_preview.show_original_preference_changed.connect(
+                        self._set_show_original_for_new_accounts
+                    )
                     self.import_preview.cancel_remaining.connect(self._cancel_import)
                     self.import_preview.decision_submitted.connect(self._import_decision_submitted)
                 self.progress.hide()
@@ -2343,6 +2366,24 @@ class V2WorkspaceWindow(QMainWindow):
     def _preview_mode_selected(self, action):
         self._set_import_preview_mode(action.data())
 
+    def _preparation_workers_selected(self, action):
+        error = ""
+        try:
+            self.workspace.set_preparation_workers(action.data())
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+            QMessageBox.warning(self, "Preference was not saved", error)
+        self._sync_preference_controls(error)
+
+    def _set_show_original_for_new_accounts(self, enabled):
+        error = ""
+        try:
+            self.workspace.set_show_original_for_new_accounts(enabled)
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+            QMessageBox.warning(self, "Preference was not saved", error)
+        self._sync_preference_controls(error)
+
     def _set_import_preview_mode(self, mode):
         error = ""
         try:
@@ -2361,6 +2402,11 @@ class V2WorkspaceWindow(QMainWindow):
         self.abbreviated_matching_action.blockSignals(True)
         self.abbreviated_matching_action.setChecked(preferences.allow_abbreviated_account_matching)
         self.abbreviated_matching_action.blockSignals(False)
+        self.show_original_action.blockSignals(True)
+        self.show_original_action.setChecked(preferences.show_original_for_new_accounts)
+        self.show_original_action.blockSignals(False)
+        for count, action in self.preparation_workers_actions.items():
+            action.setChecked(count == preferences.preparation_workers)
         self.auto_post_loan_action.blockSignals(True)
         self.auto_post_loan_action.setChecked(preferences.auto_post_loan_payments)
         self.auto_post_loan_action.blockSignals(False)
@@ -2378,6 +2424,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.import_preview.sync_preferences(
                 preferences.allow_abbreviated_account_matching, preferences.import_preview_mode, error
             )
+            self.import_preview.sync_original_preference(preferences.show_original_for_new_accounts, error)
 
     def _set_assumed_posting_dates(self, enabled: bool) -> None:
         try:

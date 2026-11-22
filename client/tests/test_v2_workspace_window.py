@@ -59,6 +59,31 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
+def test_import_resource_and_original_settings_persist_independently(tmp_path):
+    app = _app()
+    from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+
+    workspace = _workspace(tmp_path)
+    window = V2WorkspaceWindow(workspace)
+    try:
+        wait_for_inventory(window)
+        assert window.show_original_action.isChecked()
+        assert window.preparation_workers_actions[None].isChecked()
+        window.show_original_action.trigger()
+        window.preparation_workers_actions[6].trigger()
+        assert not workspace.preferences().show_original_for_new_accounts
+        assert workspace.preferences().preparation_workers == 6
+        assert not workspace.preferences().auto_post_loan_payments
+        window._sync_preference_controls()
+        assert not window.show_original_action.isChecked()
+        assert window.preparation_workers_actions[6].isChecked()
+        window.preparation_workers_actions[None].trigger()
+        assert workspace.preferences().preparation_workers is None
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def _wait_finished(worker, app) -> None:
     from PySide6.QtCore import QEventLoop, QTimer
 

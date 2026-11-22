@@ -266,14 +266,18 @@ New or ambiguous account suggestions require confirmation. Full source
 identifiers, date provenance and overlap details remain available in Statement options.
 No presentation mode changes matching preferences or accounting decisions.
 
-During import, **View original document** helps name accounts without losing drafts.
+During import, a resizable original pane appears automatically when creating an
+account. **Show original beside account setup when space allows** in Settings disables that
+default; the pane can be hidden or opened separately without losing form drafts.
+Existing-account automatic imports do not open it. **Import workers** chooses an
+initial CPU/memory budget capped at eight, or an explicit limit of one through eight.
 Import preferences also appear in Settings: abbreviated-number matching is opt-in;
-**Import previews** defaults to Always. **Only when attention is needed** skips the
+**Import previews** defaults to **Only when attention is needed**, which skips the
 preview for routine, uniquely matched existing accounts. New/ambiguous accounts,
-material parser warnings and changed inputs still pause for review. These settings
+explicit financial defects and changed inputs still pause for review. These settings
 apply to subsequent files. Automatic import retains evidence; it posts no spending.
-Estimated dates are Informational. Unverified monetary balances or possible money
-defects Require review with specific reasons and source detail. A known account can
+Estimated dates, unclassified content and unavailable balance checks are informational;
+demonstrated financial defects require review with specific reasons and source detail. A known account can
 skip account setup while still showing a necessary content preview. Institution and
 product are locked for newly created PDF-import accounts; the nickname stays editable.
 
@@ -432,7 +436,8 @@ opens its related history instead of asking for another category.
 
 **Open original** in Documents, account review, batch assignment or evidence
 preview opens verified database-retained PDF/CSV bytes in a built-in, memory-only
-reader. PDF supports page navigation, fit/zoom, search and selectable page text;
+reader. PDF scrolls continuously with page gaps and supports page navigation,
+fit/zoom, search and selectable page text;
 CSV keeps original strings in a read-only table. No source temporary file or
 external application is required. **Save selected source original** remains
 available for a deliberate permanent copy. See the

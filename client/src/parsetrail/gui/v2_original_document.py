@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QDialog, QMessageBox
 from shiboken6 import isValid
 
 from parsetrail.core.v2_original_document import read_saved_original, read_selected_original
-from parsetrail.gui.v2_document_viewer import show_saved_document
+from parsetrail.gui.v2_document_viewer import V2DocumentView, show_saved_document
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
 
 _ORIGINAL_READERS: set[QThread] = set()
@@ -71,10 +71,20 @@ class OriginalDocumentOpen(QObject):
     status_changed = Signal(str)
 
     def __init__(
-        self, *, profile=None, source_sha256, saved=None, selected_path=None, parent=None, initial_page=None, context=""
+        self,
+        *,
+        profile=None,
+        source_sha256,
+        saved=None,
+        selected_path=None,
+        parent=None,
+        initial_page=None,
+        context="",
+        embedded_target=None,
     ):
         super().__init__()
         self._parent = weakref.ref(parent) if parent is not None else lambda: None
+        self._embedded_target = weakref.ref(embedded_target) if embedded_target is not None else None
         self.pending, self._cancelled, self._finished, self._read_pending = True, False, False, True
         self._selected = selected_path is not None
         self.status = "Loading selected original…" if self._selected else "Loading saved original…"
@@ -175,14 +185,27 @@ class OriginalDocumentOpen(QObject):
                 else "Saved original could not be read. Retry or save a recovery copy from Profile."
             )
             self._finish(False)
-            QMessageBox.warning(
-                self._parent_widget(), "Original could not be read", f"{self.status}\n\nDetails: {self.error}"
-            )
+            if self._embedded_target is None:
+                QMessageBox.warning(
+                    self._parent_widget(), "Original could not be read", f"{self.status}\n\nDetails: {self.error}"
+                )
             return
         try:
-            self.viewer = show_saved_document(
-                saved, self._parent_widget(), initial_page=self.initial_page, context=self.context
-            )
+            target = self._embedded_target() if self._embedded_target is not None else None
+            if self._embedded_target is not None:
+                if target is None or not isValid(target):
+                    self.status = "Opening original cancelled."
+                    self._finish(False)
+                    return
+                self.viewer = V2DocumentView(
+                    saved, target, initial_page=self.initial_page, context=self.context, embedded=True
+                )
+                target.layout().addWidget(self.viewer)
+                self.viewer.show()
+            else:
+                self.viewer = show_saved_document(
+                    saved, self._parent_widget(), initial_page=self.initial_page, context=self.context
+                )
             self.viewer.load_finished.connect(self._loaded)
             self.viewer.finished.connect(self._viewer_closed)
             self.viewer.destroyed.connect(self._viewer_closed)
@@ -240,11 +263,13 @@ def open_saved_original(saved, parent=None, *, initial_page=None, context=""):
     )
 
 
-def open_selected_original(path: Path, expected_sha256: str, parent=None):
+def open_selected_original(path: Path, expected_sha256: str, parent=None, *, embedded_target=None, initial_page=None):
     """Open verified pre-import bytes without creating any saved-import claim."""
     return OriginalDocumentOpen(
         selected_path=Path(path),
         source_sha256=expected_sha256,
         parent=parent,
+        embedded_target=embedded_target,
+        initial_page=initial_page,
         context=f"Selected original: {Path(path).name} · Not imported yet. Viewing changes no accounts or assignments.",
     )

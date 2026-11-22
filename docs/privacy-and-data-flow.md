@@ -42,6 +42,13 @@ decoding and display-limit failures/qualifications. Closing releases the viewer'
 source buffer, rendered document and copied page text; ordinary OS memory,
 swap and crash-dump policies still apply.
 
+The same memory-only component can appear beside new-account import setup, using
+verified selected bytes before import. The default-on original preference affects
+only that presentation. File switches detach old PDF/search consumers before
+closing the document and releasing its buffer; pending reads are cancelled/joined.
+The embedded component and optional separate host each have explicit GUI-thread
+ownership. Continuous page scrolling does not create additional source copies.
+
 The former external-viewer adapter remains separately available to explicit
 internal callers and earlier pinned runtimes. That adapter creates private
 randomized temporary copies, retains successful copies for its session and

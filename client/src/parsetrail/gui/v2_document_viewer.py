@@ -58,7 +58,7 @@ MAX_CSV_ROWS = 100_000
 MAX_CSV_COLUMNS = 256
 MAX_CSV_CELLS = 500_000
 _CSV_READERS: set[QThread] = set()
-_VIEWERS: set[V2DocumentViewer] = set()
+_VIEWERS: set[V2DocumentView] = set()
 
 
 def _finish_viewers() -> None:
@@ -146,10 +146,11 @@ class _CsvModel(QAbstractTableModel):
         return row[index.column()] if index.column() < len(row) else ""
 
 
-class V2DocumentViewer(QDialog):
-    """Own every buffer/model until rendering closes; never create an original file."""
+class V2DocumentView(QWidget):
+    """Reusable read-only rendering content; owns its native PDF resources."""
 
     load_finished = Signal(bool)
+    finished = Signal(int)
 
     def __init__(
         self,
@@ -158,12 +159,10 @@ class V2DocumentViewer(QDialog):
         *,
         initial_page: int | None = None,
         context: str = "",
+        embedded: bool = False,
     ):
         super().__init__(parent)
-        install_initial_focus(self)
-        self.setWindowTitle("Original document")
-        self.setWindowModality(Qt.WindowModal)
-        self.resize(1024, 768)
+        self._embedded = embedded
         self._saved: SavedImport | OriginalDocumentBytes | None = saved
         self._initial_page = initial_page
         self._closed = False
@@ -288,9 +287,6 @@ class V2DocumentViewer(QDialog):
         self.status = QLabel("Loading original document…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
         self._set_pdf_controls(False)
         self.pdf_controls.hide()
         self.find_controls.hide()
@@ -357,7 +353,8 @@ class V2DocumentViewer(QDialog):
         # through this viewer's event loop after the native load has unwound.
         self.pdf_document.passwordRequired.connect(self._password_required, Qt.QueuedConnection)
         self.pdf_view = QPdfView(self)
-        self.pdf_view.setPageMode(QPdfView.PageMode.SinglePage)
+        self.pdf_view.setPageMode(QPdfView.PageMode.MultiPage)
+        self.pdf_view.setPageSpacing(16)
         self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
         self.pdf_view.setDocument(self.pdf_document)
         self.pdf_view.pageNavigator().currentPageChanged.connect(self._page_changed)
@@ -424,7 +421,8 @@ class V2DocumentViewer(QDialog):
         self.body.setCurrentWidget(self.message)
         self.status.setText("Password required to view this original PDF.")
         self.password_controls.show()
-        self.password.setFocus()
+        if not self._embedded:
+            self.password.setFocus()
         self.load_finished.emit(False)
 
     def _unlock(self) -> None:
@@ -620,8 +618,12 @@ class V2DocumentViewer(QDialog):
 
     def done(self, result: int) -> None:
         self._release_memory()
-        super().done(result)
+        self.finished.emit(result)
+        self.hide()
         self._delete_when_closed()
+
+    def reject(self) -> None:
+        self.done(QDialog.Rejected)
 
     def close(self) -> bool:
         accepted = super().close()
@@ -634,7 +636,70 @@ class V2DocumentViewer(QDialog):
         super().closeEvent(event)
         if event.isAccepted():
             self._release_memory()
+            self.finished.emit(QDialog.Rejected)
             self._delete_when_closed()
+
+
+class V2DocumentViewer(QDialog):
+    """Disposable dialog host for the same content used inside import."""
+
+    load_finished = Signal(bool)
+
+    def __init__(self, saved, parent=None, *, initial_page=None, context=""):
+        super().__init__(parent)
+        install_initial_focus(self)
+        self.setWindowTitle("Original document")
+        self.setWindowModality(Qt.WindowModal)
+        self.resize(1024, 768)
+        self._dialog_host_connections = []
+        layout = QVBoxLayout(self)
+        self.view = V2DocumentView(saved, self, initial_page=initial_page, context=context)
+        self.view.layout().setContentsMargins(0, 0, 0, 0)
+        self.view.load_finished.connect(self.load_finished)
+        layout.addWidget(self.view, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        _VIEWERS.add(self)
+        if parent is not None:
+            viewer_ref = weakref.ref(self)
+
+            def host_finished(*_args):
+                viewer = viewer_ref()
+                if viewer is not None and isValid(viewer):
+                    viewer.close()
+
+            self._dialog_host_connections.append(parent.destroyed.connect(host_finished))
+            if isinstance(parent, QDialog):
+                self._dialog_host_connections.append(parent.finished.connect(host_finished))
+
+    def __getattr__(self, name):
+        # Keep existing callers of viewer.page/pdf_document working while all
+        # rendering and lifetime state lives in the shared content widget.
+        if name.startswith("__"):
+            raise AttributeError(name)
+        view = self.__dict__.get("view")
+        if view is not None:
+            return getattr(view, name)
+        raise AttributeError(name)
+
+    def done(self, result):
+        self._release_dialog()
+        super().done(result)
+        self.deleteLater()
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        if event.isAccepted():
+            self._release_dialog()
+            self.deleteLater()
+
+    def _release_dialog(self):
+        self.view._release_memory()
+        for connection in self._dialog_host_connections:
+            QObject.disconnect(connection)
+        self._dialog_host_connections.clear()
+        _VIEWERS.discard(self)
 
 
 def show_saved_document(

@@ -66,6 +66,9 @@ def assert_neutral(view):
         view.skip_button,
     ):
         assert not widget.isVisible(), widget
+    if QApplication.platformName() == "offscreen" and view.focusWidget() is view.pending_page:
+        # The offscreen plugin can retain a hidden combo popup as activeWindow.
+        QApplication.setActiveWindow(view)
     assert view.pending_page.hasFocus()
 
 
@@ -129,7 +132,7 @@ def test_primary_coordinates_never_become_skip_and_next_file_has_no_stale_conten
     view.finish_queue()
 
 
-def test_alt_mnemonics_work_from_editors_and_bare_letters_and_enter_remain_text(qtbot, tmp_path, monkeypatch):
+def test_alt_mnemonics_work_from_editors_and_bare_letters_and_enter_remain_text(qtbot, tmp_path):
     first, second = requests(tmp_path)
     view = V2ImportAccountReview()
     qtbot.addWidget(view)
@@ -141,14 +144,10 @@ def test_alt_mnemonics_work_from_editors_and_bare_letters_and_enter_remain_text(
     qtbot.keyClick(view.name, Qt.Key_Return)
     assert view.pages.currentIndex() == 0 and not first.decided.is_set()
     choose_combo(qtbot, view.account_choice, account().id)
-    opened = []
-    monkeypatch.setattr(
-        "parsetrail.gui.v2_import_account_review.open_selected_original",
-        lambda *args: opened.append(args[:2]),
-    )
+    original_operation = view._original_open
     qtbot.keyClick(view.account_choice.lineEdit(), Qt.Key_O, Qt.AltModifier)
-    qtbot.waitUntil(lambda: len(opened) == 1)
-    assert opened[0] == (first.path, first.recognition.source_sha256)
+    qtbot.waitUntil(view.original_pane.isVisible)
+    assert view._original_open is original_operation
     qtbot.keyClick(view.account_choice.lineEdit(), Qt.Key_N, Qt.AltModifier)
     qtbot.waitUntil(lambda: view.pages.currentIndex() == 1)
     view.preview.details.setFocus()

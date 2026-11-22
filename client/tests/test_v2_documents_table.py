@@ -62,6 +62,18 @@ def test_sorting_uses_dates_counts_and_preserves_source_identity(qtbot):
     assert table.horizontalHeader().sortIndicatorSection() == 4
 
 
+def test_zero_row_loan_setup_is_pending_discoverable_and_filterable():
+    from parsetrail.gui.v2_document_browser import document_status
+    from parsetrail.gui.v2_documents_table import matches, review_label
+
+    row = summary("loan", row_count=0, pending_activity_rows=0, pending_loan_setups=1)
+    assert V2WorkspaceWindow._needs_attention(row)
+    assert review_label(row) == "Find loan funding"
+    assert "not established" in document_status(row)
+    assert matches(row, DocumentFilters(review="loan_setup"))
+    assert not matches(row, DocumentFilters(review="complete"))
+
+
 def test_mouse_headers_sort_every_column_both_directions_and_keep_selection(qtbot):
     table = DocumentsTable()
     qtbot.addWidget(table)

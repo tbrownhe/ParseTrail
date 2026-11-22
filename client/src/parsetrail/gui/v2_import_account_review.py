@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QProgressBar,
+    QPushButton,
+    QSplitter,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -132,6 +134,7 @@ class V2ImportAccountReview(QDialog):
     decision_submitted = Signal(object, str)
     abbreviated_matching_changed = Signal(bool)
     import_preview_mode_changed = Signal(str)
+    show_original_preference_changed = Signal(bool)
 
     def __init__(self, institutions=(), parent=None):
         super().__init__(parent)
@@ -145,9 +148,11 @@ class V2ImportAccountReview(QDialog):
         self._rendering = False
         self._pending = False
         self._original_open = None
+        self._separate_original = None
+        self._original_requested = False
         self.setWindowTitle("Import document and choose accounts")
         self.setWindowModality(Qt.WindowModal)
-        self.resize(1050, 700)
+        self.resize(1280, 800)
         install_form_styles(self)
         layout = QVBoxLayout(self)
         self.file_context = QLabel()
@@ -169,7 +174,34 @@ class V2ImportAccountReview(QDialog):
         self.scope.setWordWrap(True)
         layout.addWidget(self.scope)
         self.pages = QStackedWidget()
-        layout.addWidget(self.pages, 1)
+        self.content_splitter = QSplitter(Qt.Horizontal, self)
+        self.content_splitter.addWidget(self.pages)
+        self.original_pane = QWidget(self.content_splitter)
+        original_layout = QVBoxLayout(self.original_pane)
+        original_layout.setContentsMargins(4, 0, 0, 0)
+        original_header = QHBoxLayout()
+        original_header.addWidget(QLabel("Original statement"))
+        original_header.addStretch()
+        self.hide_original_button = QPushButton("Hide original")
+        self.hide_original_button.clicked.connect(self._hide_original)
+        original_header.addWidget(self.hide_original_button)
+        self.separate_original_button = QPushButton("Open separately")
+        self.separate_original_button.clicked.connect(self._open_separately)
+        original_header.addWidget(self.separate_original_button)
+        original_layout.addLayout(original_header)
+        self.original_status = QLabel("Loading original statement…")
+        self.original_status.setWordWrap(True)
+        original_layout.addWidget(self.original_status)
+        self.original_target = QWidget()
+        target_layout = QVBoxLayout(self.original_target)
+        target_layout.setContentsMargins(0, 0, 0, 0)
+        original_layout.addWidget(self.original_target, 1)
+        self.content_splitter.addWidget(self.original_pane)
+        self.content_splitter.setChildrenCollapsible(False)
+        self.content_splitter.setStretchFactor(0, 45)
+        self.content_splitter.setStretchFactor(1, 55)
+        self.original_pane.hide()
+        layout.addWidget(self.content_splitter, 1)
         self.accounts_page = QWidget()
         account_layout = QVBoxLayout(self.accounts_page)
         account_layout.setContentsMargins(0, 0, 0, 0)
@@ -275,6 +307,10 @@ class V2ImportAccountReview(QDialog):
         self.preview_mode.currentIndexChanged.connect(self._preview_preference_changed)
         preference_row.addWidget(self.preview_mode)
         layout.addWidget(self.preferences)
+        self.show_original_for_new_accounts = QCheckBox("Show original beside new-account setup when space allows")
+        self.show_original_for_new_accounts.setChecked(True)
+        self.show_original_for_new_accounts.toggled.connect(self._original_preference_changed)
+        layout.addWidget(self.show_original_for_new_accounts)
         self.preference_notice = QLabel(
             "Import preferences are saved for future files. Current choices stay unchanged."
         )
@@ -322,8 +358,7 @@ class V2ImportAccountReview(QDialog):
         layout.addLayout(actions)
 
     def present(self, request):
-        if self._original_open is not None and isValid(self._original_open):
-            self._original_open.cancel()
+        self._cancel_original()
         previous = self.request
         same_file = previous is not None and previous.path == request.path
         same_bytes = same_file and previous.recognition.source_sha256 == request.recognition.source_sha256
@@ -351,6 +386,10 @@ class V2ImportAccountReview(QDialog):
             widget.show()
         self.status.setToolTip("")
         self.review = request.review
+        self.show_original_for_new_accounts.blockSignals(True)
+        self.show_original_for_new_accounts.setChecked(getattr(request.review, "show_original_for_new_accounts", True))
+        self.show_original_for_new_accounts.blockSignals(False)
+        self.show_original_for_new_accounts.show()
         self.institutions = request.review.institutions
         self._rendering = True
         self.sync_preferences(
@@ -400,6 +439,7 @@ class V2ImportAccountReview(QDialog):
         self.pages.setCurrentIndex(0)
         self._set_step(0)
         self._changed()
+        self._update_original_choice()
         self.show()
         self.account_choice.setFocus()
         if (
@@ -541,6 +581,7 @@ class V2ImportAccountReview(QDialog):
             if len(known) == 1:
                 self.product.setCurrentIndex(known[0])
         self._changed()
+        self._update_original_choice()
 
     def _focus_account_draft(self, *_args):
         if self.account_choice.choice() == _NEW:
@@ -794,14 +835,88 @@ class V2ImportAccountReview(QDialog):
 
     def _cancel_original(self):
         if self._original_open is not None and isValid(self._original_open):
+            self._original_open.status_changed.disconnect(self.original_status.setText)
             self._original_open.cancel()
         self._original_open = None
+        if self._separate_original is not None and isValid(self._separate_original):
+            self._separate_original.cancel()
+        self._separate_original = None
+        self._original_requested = False
+        self.original_pane.hide()
+        self.pages.show()
 
     def _view_original(self):
         if self.request is None or self.request.decided.is_set():
             return
-        self._cancel_original()
-        self._original_open = open_selected_original(self.request.path, self.request.recognition.source_sha256, self)
+        self._original_requested = True
+        self._show_original()
+
+    def _original_preference_changed(self, enabled):
+        if not self._rendering and self.request is not None:
+            self.show_original_preference_changed.emit(enabled)
+            self._update_original_choice()
+
+    def sync_original_preference(self, enabled, error=""):
+        self.show_original_for_new_accounts.blockSignals(True)
+        self.show_original_for_new_accounts.setChecked(enabled)
+        self.show_original_for_new_accounts.blockSignals(False)
+        if error:
+            set_status(self.preference_notice, "blocked", f"Preferences were not saved. {error}")
+
+    def _update_original_choice(self):
+        if self.request is None or self._pending:
+            return
+        if self.account_choice.choice() == _NEW and self.show_original_for_new_accounts.isChecked():
+            self._original_requested = True
+            # At narrow widths the explicit View original action expands the
+            # source in place; the form remains the first task on arrival.
+            if self.width() >= 1180:
+                self._show_original()
+        else:
+            self._hide_original()
+
+    def _source_page(self):
+        if self._active_group is None or self.product.currentData() is None:
+            return None
+        draft = import_account_creation_draft(self.review, self._active_group, self.product.currentData())
+        return next((location.page for location in draft.source_locations if hasattr(location, "page")), None)
+
+    def _show_original(self):
+        self.original_pane.show()
+        narrow = self.width() < 1180
+        self.pages.setVisible(not narrow)
+        self.content_splitter.setSizes([450, 550] if not narrow else [0, 1000])
+        if self._original_open is None or not isValid(self._original_open):
+            self.original_status.setText("Loading original statement…")
+            self._original_open = open_selected_original(
+                self.request.path,
+                self.request.recognition.source_sha256,
+                self,
+                embedded_target=self.original_target,
+                initial_page=self._source_page(),
+            )
+            self._original_open.status_changed.connect(self.original_status.setText)
+        elif self._original_open.viewer is not None and self._source_page() is not None:
+            self._original_open.viewer.page.setValue(self._source_page())
+
+    def _hide_original(self):
+        self._original_requested = False
+        self.original_pane.hide()
+        self.pages.show()
+
+    def _open_separately(self):
+        if self.request is None:
+            return
+        if self._separate_original is not None and isValid(self._separate_original):
+            self._separate_original.cancel()
+        self._separate_original = open_selected_original(
+            self.request.path, self.request.recognition.source_sha256, self, initial_page=self._source_page()
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "original_pane") and self.original_pane.isVisible():
+            self.pages.setVisible(self.width() >= 1180)
 
     def _next(self):
         self._changed()
@@ -823,6 +938,8 @@ class V2ImportAccountReview(QDialog):
         ):
             widget.hide()
         self.pages.setCurrentIndex(1)
+        if self.width() < 1180:
+            self._hide_original()
         self._set_step(1)
         self._preview_changed()
         (self.import_button if self.import_button.isEnabled() else self.back_button).setFocus()
@@ -919,6 +1036,7 @@ class V2ImportAccountReview(QDialog):
             self.assignment_summary,
             self.preferences,
             self.preference_notice,
+            self.show_original_for_new_accounts,
             self.original_button,
             self.back_button,
             self.primary_actions,

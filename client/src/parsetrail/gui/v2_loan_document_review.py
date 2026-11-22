@@ -6,6 +6,7 @@ from weakref import ref
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -58,6 +59,7 @@ class V2LoanDocumentReview(QWidget):
         self.resolution_states = {}
         self.origination_rows = {}
         self.origination_events = {}
+        self.loan_setups = ()
         self._selected_after_read = None
         self.navigation = _LoanNavigation(self)
         self.jobs = ProfileJobs(self, workspace.profile_path)
@@ -74,6 +76,18 @@ class V2LoanDocumentReview(QWidget):
         )
         self.explanation.setWordWrap(True)
         layout.addWidget(self.explanation)
+        self.setup_card = QGroupBox("Loan setup")
+        setup_layout = QVBoxLayout(self.setup_card)
+        self.setup_facts = QLabel()
+        self.setup_facts.setTextFormat(Qt.PlainText)
+        self.setup_facts.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.setup_facts.setWordWrap(True)
+        setup_layout.addWidget(self.setup_facts)
+        self.setup_action = QPushButton("Find funding transaction…")
+        self.setup_action.clicked.connect(self._review_setup)
+        setup_layout.addWidget(self.setup_action)
+        self.setup_card.hide()
+        layout.addWidget(self.setup_card)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
             ("Activity date", "Description", "Source total", "Principal", "Interest", "Review state")
@@ -86,6 +100,9 @@ class V2LoanDocumentReview(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.table.itemSelectionChanged.connect(self._selected)
         layout.addWidget(self.table, 1)
+        self.empty_space = QWidget()
+        layout.addWidget(self.empty_space, 1)
+        self.empty_space.hide()
         self.components = QLabel()
         self.components.setWordWrap(True)
         self.components.setTextFormat(Qt.PlainText)
@@ -144,17 +161,38 @@ class V2LoanDocumentReview(QWidget):
             snapshot = store.loan_review_snapshot(preferences, source_sha256=source)
             resolution = store.resolution_snapshot(preferences=preferences)
             origination = store.origination_snapshot(source_sha256=source)
-            return snapshot, {item.id: item.status for item in resolution.items}, origination
+            setup = store.loan_setup_snapshot(source_sha256=source)
+            return snapshot, {item.id: item.status for item in resolution.items}, origination, setup
 
         self.jobs.submit("loan_document", read)
 
     def _loaded(self, _key, result):
         if result is None:
             return
-        snapshot, self.resolution_states, origination = result
+        snapshot, self.resolution_states, origination, setup = result
+        self.loan_setups = setup.rows
+        self.setup_card.setVisible(bool(self.loan_setups))
+        if self.loan_setups:
+            row = self.loan_setups[0]
+            from parsetrail.gui.v2_loan_funding_review import blocker_text
+
+            self.setup_facts.setText(
+                f"{row.account_name} · account ending {row.source_identity[-4:]}\n"
+                f"Statement principal balance {_money(row.balance_minor)} · as of {row.balance_as_of}\n"
+                + (
+                    f"Borrowing reviewed · accounting date {row.accounting_date}. Legal origination date remains unknown."
+                    if row.status == "reviewed"
+                    else "Waiting for funding evidence · initial borrowing not posted. " + blocker_text(row.blockers)
+                )
+            )
+            self.setup_action.setText("View borrowing…" if row.status == "reviewed" else "Find funding transaction…")
+            self.setup_action.setEnabled(not self.jobs.pending)
+            set_field_state(self.setup_action, "neutral" if row.status == "reviewed" else "ready")
         self.origination_rows = {row.row_id: row for row in origination.rows}
         self.origination_events = {event.row_id: event for event in origination.events if event.status == "active"}
         self.snapshot, self.rows = snapshot, snapshot.components
+        self.table.setVisible(bool(self.rows))
+        self.empty_space.setVisible(not self.rows)
         self._events = {
             proof.row_id: event
             for event in snapshot.history
@@ -230,6 +268,7 @@ class V2LoanDocumentReview(QWidget):
     def _selected(self):
         row = self._current()
         self.action_button.setEnabled(row is not None and row.account_id is not None and not self.jobs.pending)
+        self.action_button.setVisible(bool(self.rows) or not self.loan_setups)
         saved = row is not None and (
             row.row_id in self.origination_events if self._is_origination(row) else self._event(row) is not None
         )
@@ -239,7 +278,9 @@ class V2LoanDocumentReview(QWidget):
             for item in self.rows
         )
         self.explanation.setText(
-            "Review complete. You can inspect the saved evidence or resolve unmatched counterparts in Transfers."
+            "This statement records a loan balance. Establish its borrowing from dated funding evidence when available."
+            if self.loan_setups and not self.rows
+            else "Review complete. You can inspect the saved evidence or resolve unmatched counterparts in Transfers."
             if complete
             else "Review origination or payment evidence. Payments can post now and be matched to the paying account later in Transfers."
         )
@@ -249,6 +290,8 @@ class V2LoanDocumentReview(QWidget):
             self.status.setText(
                 "Select a payment to inspect its components."
                 if self.rows
+                else "The statement records a loan balance without a dated disbursement. Find its funding evidence above; you can return after importing the bank statement."
+                if self.loan_setups
                 else "No supported loan activity was captured. Inspect the source evidence."
             )
             return
@@ -363,6 +406,22 @@ class V2LoanDocumentReview(QWidget):
         if posted:
             self.initial_posted.emit(self.source_sha256)
 
+    def _review_setup(self):
+        if self.jobs.pending or not self.loan_setups:
+            return
+        from parsetrail.gui.v2_loan_funding_review import V2LoanFundingReview
+
+        dialog = V2LoanFundingReview(self.workspace, self.loan_setups[0].setup_id, self)
+        try:
+            dialog.exec()
+            posted = dialog.initial_posting_succeeded
+        finally:
+            dialog.deleteLater()
+        self.refresh()
+        self.changed.emit()
+        if posted:
+            self.initial_posted.emit(self.source_sha256)
+
     def _resolve_transfer(self):
         row = self._current()
         if row is not None and not self.jobs.pending:
@@ -376,6 +435,7 @@ class V2LoanDocumentReview(QWidget):
             self.status.setText("The saved evidence could not be opened. Reload and inspect it before continuing.")
 
     def _busy(self, _busy):
+        self.setup_action.setEnabled(bool(self.loan_setups) and not self.jobs.pending)
         self._selected()
 
     def _failed(self, _key, _error):

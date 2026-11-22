@@ -54,6 +54,8 @@ def document_type(summary):
 def review_key(summary):
     if summary.unassigned_source_accounts or summary.unassigned_activity_rows:
         return "account"
+    if summary.pending_loan_setups:
+        return "loan_setup"
     if summary.pending_summary_values:
         return "value"
     if summary.pending_activity_rows:
@@ -67,6 +69,8 @@ def review_label(summary):
         return "Confirm accounts"
     if key == "value":
         return "Review statement value"
+    if key == "loan_setup":
+        return "Find loan funding"
     if key == "activity":
         count = summary.pending_activity_rows
         return f"Review {count} row" + ("s" if count != 1 else "")
@@ -215,7 +219,7 @@ class DocumentsProxy(QSortFilterProxyModel):
 
             def key(item):
                 return (
-                    {"account": 0, "value": 1, "activity": 2, "complete": 3}[review_key(item)],
+                    {"account": 0, "loan_setup": 1, "value": 2, "activity": 3, "complete": 4}[review_key(item)],
                     item.unassigned_source_accounts
                     + item.unassigned_activity_rows
                     + item.pending_summary_values
@@ -498,6 +502,7 @@ class DocumentsFilterBar(QWidget):
                     "All review states",
                     (
                         ("account", "Confirm accounts"),
+                        ("loan_setup", "Find loan funding"),
                         ("value", "Review values"),
                         ("activity", "Review activity"),
                         ("complete", "No review pending"),

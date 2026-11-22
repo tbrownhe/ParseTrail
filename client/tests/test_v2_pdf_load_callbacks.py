@@ -12,7 +12,7 @@ from .test_v2_document_viewer import saved_original, synthetic_pdf
 def test_password_ui_waits_for_native_load_and_retains_device(qtbot, monkeypatch):
     saved = saved_original(synthetic_pdf(password="synthetic-password"))
     native_load = gui.QPdfDocument.load
-    password_ui = gui.V2DocumentViewer._password_required
+    password_ui = gui.V2DocumentView._password_required
     in_load = []
     events = []
     callbacks = []
@@ -38,7 +38,7 @@ def test_password_ui_waits_for_native_load_and_retains_device(qtbot, monkeypatch
             in_load.pop()
 
     monkeypatch.setattr(gui.QPdfDocument, "load", load)
-    monkeypatch.setattr(gui.V2DocumentViewer, "_password_required", _password_required)
+    monkeypatch.setattr(gui.V2DocumentView, "_password_required", _password_required)
     viewer = gui.show_saved_document(saved)
     viewer.load_finished.connect(completed.append)
     try:

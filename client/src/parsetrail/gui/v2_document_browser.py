@@ -144,6 +144,8 @@ def document_status(summary: DocumentSummary) -> str:
         return f"{summary.unassigned_source_accounts} document account(s) need confirmation"
     if summary.unassigned_activity_rows:
         return f"{summary.unassigned_activity_rows} activity row(s) need an account"
+    if summary.pending_loan_setups:
+        return "Loan funding date not established"
     if summary.pending_summary_values:
         return (
             "Statement value needs review"
