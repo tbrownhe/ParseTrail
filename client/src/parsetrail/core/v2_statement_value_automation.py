@@ -57,10 +57,8 @@ def record_imported_statement_value(
             raise ProfileFormatError("statement_value_auto_multiple_sections")
         if automation_source_blockers(evidence):
             raise ProfileFormatError("statement_value_auto_source_warning")
-        if any(
-            value.source_proof is not None and value.source_proof.source_sha256 == source_sha256
-            for value in store._read_dated_values()
-        ):
+        if store._dated_value_references_source(source_sha256):
+            store._read_dated_values()
             raise ProfileFormatError("statement_value_auto_prior_review")
 
     evidence = store.load_import(source_sha256).evidence
@@ -106,6 +104,7 @@ def record_imported_statement_value(
         expected_candidate_sha256=candidate.version,
         expected_basis_sha256=section.basis_sha256,
         expected_profile_identity=expected_profile,
+        source_sha256=source_sha256,
         reference=reference,
         reason=AUTOMATIC_REASON,
         before_write=before_write,

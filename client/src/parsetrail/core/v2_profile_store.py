@@ -1787,6 +1787,9 @@ class V2ProfileStore:
         self._source_read_cancelled = None
         self._source_read_retained_sources = None
         self._source_read_posting_overlap = None
+        self._source_read_dated_values = None
+        self._source_read_dated_inventory = None
+        self._dated_inventory_pass_epoch = None
         self._deferred_dated_proofs = None
 
     @contextmanager
@@ -1825,6 +1828,8 @@ class V2ProfileStore:
         self._source_read_cancelled = cancelled
         self._source_read_retained_sources = retained_sources
         self._source_read_posting_overlap = None
+        self._source_read_dated_values = None
+        self._source_read_dated_inventory = None
         try:
             yield
         finally:
@@ -1834,6 +1839,8 @@ class V2ProfileStore:
             self._source_read_cancelled = None
             self._source_read_retained_sources = None
             self._source_read_posting_overlap = None
+            self._source_read_dated_values = None
+            self._source_read_dated_inventory = None
             self._transfer_history_cache = None
 
     @contextmanager
@@ -1868,6 +1875,8 @@ class V2ProfileStore:
 
     def _finish_deferred_dated_proofs(self):
         state = self._deferred_dated_proofs
+        if state[1]:
+            self._prime_dated_source_inventory()
         while state[1]:
             source_id = next(iter(state[1]))
             saved = self.load_import(source_id, _retain_in_operation=False)
@@ -11462,6 +11471,7 @@ class V2ProfileStore:
         )
 
     def _validate_dated_source_proof(self, account: FinancialAccount, proof: SourceValueProof) -> None:
+        self._prime_dated_source_inventory()
         saved = self.load_import(proof.source_sha256)
         digest = self.connection.execute(
             "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (proof.source_sha256,)
@@ -11518,7 +11528,99 @@ class V2ProfileStore:
             )
         return tuple(result)
 
+    def _dated_value_read_key(self):
+        if (
+            self._source_read_evidence is None
+            or not self.connection.in_transaction
+            or self.connection.total_changes != self._source_read_epoch
+            or any(
+                (
+                    self._account_anchors_mutating,
+                    self._source_interpretation_mutating,
+                    self._loan_mutating,
+                    self._transfer_mutating,
+                    self._origination_mutating,
+                )
+            )
+        ):
+            return None
+        return self.connection.total_changes, self._deferred_dated_proofs
+
+    def _dated_value_references_source(self, source_sha256):
+        """Locate possible history only; callers still validate financial claims."""
+        return (
+            self.connection.execute(
+                "SELECT 1 FROM AccountDatedValues WHERE origin='source' AND CASE WHEN json_valid(source_proof) "
+                "THEN json_extract(source_proof,'$.source_sha256') END=? LIMIT 1",
+                (source_sha256,),
+            ).fetchone()
+            is not None
+        )
+
+    def _prime_dated_source_inventory(self, account_id=None):
+        """One temporary indexed SQL pass; never retain original/PDF models."""
+        epoch = self.connection.total_changes
+        if self._dated_value_read_key() is None and not (
+            self.connection.in_transaction and self._dated_inventory_pass_epoch == epoch
+        ):
+            return
+        accounts = set()
+        if self._source_read_dated_inventory is not None and self._source_read_dated_inventory[0] == epoch:
+            accounts.update(self._source_read_dated_inventory[2])
+            if account_id is None or account_id in accounts:
+                return
+        if account_id is not None:
+            accounts.add(account_id)
+        parameters = tuple(sorted(accounts))
+        bound_sources = (
+            (
+                " UNION SELECT source_sha256 FROM SourceAccountBindings WHERE ledger_account_id IN ("
+                + ",".join("?" for _ in parameters)
+                + ")"
+            )
+            if parameters
+            else ""
+        )
+        inventory = {}
+        for source, row_id, *values in self.connection.execute(
+            "WITH refs AS (SELECT DISTINCT CASE WHEN json_valid(source_proof) "
+            "THEN json_extract(source_proof,'$.source_sha256') END AS source "
+            "FROM AccountDatedValues WHERE origin='source'" + bound_sources + ") "
+            "SELECT r.source,o.row_id,o.source_account,o.source_account_form,o.row_role,o.date_role,o.observed_date,o.amount_minor "
+            "FROM refs r LEFT JOIN SourceObservations o ON o.source_sha256=r.source WHERE r.source IS NOT NULL",
+            parameters,
+        ):
+            if type(source) is not str:
+                continue
+            rows = inventory.setdefault(source, set())
+            if row_id is not None:
+                rows.add((row_id, *values))
+        self._source_read_dated_inventory = epoch, inventory, frozenset(accounts)
+
     def _read_dated_values(self, account_id: str | None = None) -> tuple[ReviewedDatedValue, ...]:
+        key = self._dated_value_read_key()
+        cached = self._source_read_dated_values
+        if key is not None and cached is not None and cached[0][0] == key[0] and cached[0][1] is key[1]:
+            return tuple(value for value in cached[1] if account_id is None or value.account_id == account_id)
+        epoch = self.connection.total_changes
+        old_pass = self._dated_inventory_pass_epoch
+        old_inventory = self._source_read_dated_inventory
+        self._dated_inventory_pass_epoch = epoch if self.connection.in_transaction else None
+        try:
+            self._prime_dated_source_inventory()
+            result = self._read_dated_values_uncached()
+            if self.connection.total_changes != epoch:
+                raise ProfileFormatError("account_dated_value_history_integrity")
+        finally:
+            self._dated_inventory_pass_epoch = old_pass
+            if key is None:
+                self._source_read_dated_inventory = old_inventory
+        current_key = self._dated_value_read_key()
+        if key is not None and current_key is not None and current_key[0] == key[0] and current_key[1] is key[1]:
+            self._source_read_dated_values = key, result
+        return tuple(value for value in result if account_id is None or value.account_id == account_id)
+
+    def _read_dated_values_uncached(self):
         values = []
         by_id = {}
         corrected = {}
@@ -11623,13 +11725,13 @@ class V2ProfileStore:
                     (proof.source_sha256, proof.source_identity, proof.source_identity_form),
                 ).fetchone() != (item.account_id,):
                     raise ProfileFormatError("account_dated_value_history_integrity")
-        return tuple(
+        result = tuple(
             replace(
                 item, superseded_by_value_id=corrected.get(item.value_id), withdrawal=withdrawals.get(item.value_id)
             )
             for item in reversed(values)
-            if account_id is None or item.account_id == account_id
         )
+        return result
 
     def _read_account_lifecycle(self, account_id: str | None = None) -> tuple[AccountLifecycleDecision, ...]:
         values = []
@@ -11729,13 +11831,17 @@ class V2ProfileStore:
             self._read_account_lifecycle()
             self._validate_opening_decision_histories()
 
-    def _source_value_candidates(self, account_id: str) -> tuple[SourceClosingCandidate, ...]:
+    def _source_value_candidates(
+        self, account_id: str, *, source_sha256: str | None = None
+    ) -> tuple[SourceClosingCandidate, ...]:
         self._require_financial_account(account_id)
         review_history = {r.revision_id: r for r in self.statement_source_review_history(account_id)}
         account = next(a for a in self.financial_accounts() if a.id == account_id)
+        self._prime_dated_source_inventory(account_id)
         candidates = []
         bindings = self.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form FROM SourceAccountBindings WHERE ledger_account_id=? ORDER BY source_sha256,source_identity,source_identity_form",
+            "SELECT source_sha256,source_identity,source_identity_form FROM SourceAccountBindings "
+            "WHERE ledger_account_id=? ORDER BY source_sha256,source_identity,source_identity_form",
             (account_id,),
         ).fetchall()
         for source_id, identity, form in bindings:
@@ -11748,6 +11854,10 @@ class V2ProfileStore:
             if len(sections) != 1:
                 raise ProfileFormatError("source_value_bound_section_unavailable")
             section = sections[0]
+            # A hint narrows candidate construction only. All original source
+            # admission and bound-section existence checks above still run.
+            if source_sha256 is not None and source_id != source_sha256:
+                continue
             digest = self.connection.execute(
                 "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (source_id,)
             ).fetchone()[0]
@@ -12015,101 +12125,116 @@ class V2ProfileStore:
         corrects_value_id: int | None = None,
         allow_conflict: bool = False,
         expected_profile_identity: str | None = None,
+        source_sha256: str | None = None,
         before_write: Callable[[], None] | None = None,
         before_commit: Callable[[], None] | None = None,
     ) -> ReviewedDatedValue:
         self._anchor_write_start(reason)
         try:
-
-            def check_profile():
-                if expected_profile_identity is not None:
-                    from parsetrail.core.v2_import_accounts import _profile_identity
-
-                    if type(expected_profile_identity) is not str or expected_profile_identity != _profile_identity(
-                        self
-                    ):
-                        raise ProfileFormatError("statement_summary_profile_changed")
-
-            check_profile()
-            if before_write is not None:
-                before_write()
-            if (
-                type(candidate_id) is not str
-                or type(expected_candidate_sha256) is not str
-                or re.fullmatch(r"[0-9a-f]{64}", expected_candidate_sha256) is None
-                or type(expected_basis_sha256) is not str
-                or re.fullmatch(r"[0-9a-f]{64}", expected_basis_sha256) is None
-                or type(allow_conflict) is not bool
-                or (corrects_value_id is not None and type(corrects_value_id) is not int)
+            with self._verified_source_operation(
+                retained_sources=frozenset({source_sha256}) if source_sha256 is not None else frozenset()
             ):
-                raise ProfileFormatError("account_anchor_version_required")
-            if type(reference) is not str or not 0 < len(reference.strip()) <= 500:
-                raise ProfileFormatError("account_anchor_value_invalid")
-            # Exact historical retry may return its old receipt after retirement,
-            # never act on a newly established value of the same source point.
-            for value in self._read_dated_values(account_id):
-                proof = value.source_proof
+
+                def check_profile():
+                    if expected_profile_identity is not None:
+                        from parsetrail.core.v2_import_accounts import _profile_identity
+
+                        if type(expected_profile_identity) is not str or expected_profile_identity != _profile_identity(
+                            self
+                        ):
+                            raise ProfileFormatError("statement_summary_profile_changed")
+
+                check_profile()
+                if before_write is not None:
+                    before_write()
                 if (
-                    proof is None
-                    or value.corrects_value_id != corrects_value_id
-                    or value.reference != reference.strip()
-                    or value.reason != reason.strip()
-                    or value.allow_conflict != allow_conflict
+                    type(candidate_id) is not str
+                    or type(expected_candidate_sha256) is not str
+                    or re.fullmatch(r"[0-9a-f]{64}", expected_candidate_sha256) is None
+                    or type(expected_basis_sha256) is not str
+                    or re.fullmatch(r"[0-9a-f]{64}", expected_basis_sha256) is None
+                    or type(allow_conflict) is not bool
+                    or (corrects_value_id is not None and type(corrects_value_id) is not int)
+                    or (
+                        source_sha256 is not None
+                        and (type(source_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", source_sha256) is None)
+                    )
                 ):
-                    continue
-                # Candidate IDs use the same finite source/section tuple.
-                source_id = _digest(
-                    json.dumps(
-                        (proof.source_sha256, proof.source_identity, proof.source_identity_form), separators=(",", ":")
-                    ).encode()
+                    raise ProfileFormatError("account_anchor_version_required")
+                if type(reference) is not str or not 0 < len(reference.strip()) <= 500:
+                    raise ProfileFormatError("account_anchor_value_invalid")
+                # Exact historical retry may return its old receipt after retirement,
+                # never act on a newly established value of the same source point.
+                for value in self._read_dated_values(account_id):
+                    proof = value.source_proof
+                    if (
+                        proof is None
+                        or (source_sha256 is not None and proof.source_sha256 != source_sha256)
+                        or value.corrects_value_id != corrects_value_id
+                        or value.reference != reference.strip()
+                        or value.reason != reason.strip()
+                        or value.allow_conflict != allow_conflict
+                    ):
+                        continue
+                    # Candidate IDs use the same finite source/section tuple.
+                    source_id = _digest(
+                        json.dumps(
+                            (proof.source_sha256, proof.source_identity, proof.source_identity_form),
+                            separators=(",", ":"),
+                        ).encode()
+                    )
+                    old_version = _transfer_record_digest(
+                        source_id,
+                        account_id,
+                        proof.financial_kind,
+                        proof.tracking_scope,
+                        proof.evidence_sha256,
+                        proof_payload(proof),
+                        (),
+                        proof.review_annotation.model_dump(mode="json") if proof.review_annotation else None,
+                    )
+                    prior_basis = self.connection.execute(
+                        "SELECT request_basis FROM AccountDatedValues WHERE value_id=?", (value.value_id,)
+                    ).fetchone()[0]
+                    if (
+                        source_id == candidate_id
+                        and old_version == expected_candidate_sha256
+                        and prior_basis == expected_basis_sha256
+                    ):
+                        if before_commit is not None:
+                            before_commit()
+                        check_profile()
+                        self.connection.execute("COMMIT")
+                        return value
+                candidate = next(
+                    (
+                        c
+                        for c in self._source_value_candidates(account_id, source_sha256=source_sha256)
+                        if c.candidate_id == candidate_id
+                    ),
+                    None,
                 )
-                old_version = _transfer_record_digest(
-                    source_id,
+                if candidate is None or candidate.proof is None or candidate.blockers:
+                    raise ProfileFormatError("source_value_candidate_unavailable")
+                if candidate.version != expected_candidate_sha256:
+                    raise ProfileFormatError("source_value_candidate_changed_since_selection")
+                result = self._append_dated_value(
                     account_id,
-                    proof.financial_kind,
-                    proof.tracking_scope,
-                    proof.evidence_sha256,
-                    proof_payload(proof),
-                    (),
-                    proof.review_annotation.model_dump(mode="json") if proof.review_annotation else None,
+                    amount_minor=candidate.amount_minor,
+                    value_date=candidate.value_date,
+                    tracking_scope=candidate.tracking_scope,
+                    reference=reference,
+                    reason=reason,
+                    expected_basis_sha256=expected_basis_sha256,
+                    corrects_value_id=corrects_value_id,
+                    allow_conflict=allow_conflict,
+                    source_proof=candidate.proof,
                 )
-                prior_basis = self.connection.execute(
-                    "SELECT request_basis FROM AccountDatedValues WHERE value_id=?", (value.value_id,)
-                ).fetchone()[0]
-                if (
-                    source_id == candidate_id
-                    and old_version == expected_candidate_sha256
-                    and prior_basis == expected_basis_sha256
-                ):
-                    if before_commit is not None:
-                        before_commit()
-                    check_profile()
-                    self.connection.execute("COMMIT")
-                    return value
-            candidate = next(
-                (c for c in self._source_value_candidates(account_id) if c.candidate_id == candidate_id), None
-            )
-            if candidate is None or candidate.proof is None or candidate.blockers:
-                raise ProfileFormatError("source_value_candidate_unavailable")
-            if candidate.version != expected_candidate_sha256:
-                raise ProfileFormatError("source_value_candidate_changed_since_selection")
-            result = self._append_dated_value(
-                account_id,
-                amount_minor=candidate.amount_minor,
-                value_date=candidate.value_date,
-                tracking_scope=candidate.tracking_scope,
-                reference=reference,
-                reason=reason,
-                expected_basis_sha256=expected_basis_sha256,
-                corrects_value_id=corrects_value_id,
-                allow_conflict=allow_conflict,
-                source_proof=candidate.proof,
-            )
-            if before_commit is not None:
-                before_commit()
-            check_profile()
-            self.connection.execute("COMMIT")
-            return result
+                if before_commit is not None:
+                    before_commit()
+                check_profile()
+                self.connection.execute("COMMIT")
+                return result
         except BaseException:
             self.connection.execute("ROLLBACK")
             raise
@@ -13048,13 +13173,30 @@ class V2ProfileStore:
         ).fetchone()
         if row is None:
             raise ProfileFormatError("source_missing")
-        actual = set(
-            self.connection.execute(
-                "SELECT row_id,source_account,source_account_form,row_role,date_role,observed_date,amount_minor "
-                "FROM SourceObservations WHERE source_sha256=?",
-                (source_sha256,),
+        dated_inventory = self._source_read_dated_inventory
+        actual = (
+            dated_inventory[1].get(source_sha256)
+            if (
+                (
+                    self._dated_value_read_key() is not None
+                    or (
+                        self.connection.in_transaction
+                        and self._dated_inventory_pass_epoch == self.connection.total_changes
+                    )
+                )
+                and dated_inventory is not None
+                and dated_inventory[0] == self.connection.total_changes
             )
+            else None
         )
+        if actual is None:
+            actual = set(
+                self.connection.execute(
+                    "SELECT row_id,source_account,source_account_form,row_role,date_role,observed_date,amount_minor "
+                    "FROM SourceObservations WHERE source_sha256=?",
+                    (source_sha256,),
+                )
+            )
         saved = self._verified_saved_import(source_sha256, row, actual)
         if (
             scoped

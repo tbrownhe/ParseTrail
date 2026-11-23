@@ -44,6 +44,7 @@ def test_spending_summary_nets_corrections_and_keeps_unallocated_activity_visibl
         report = store.reviewed_category_summary(kind="expense", start=date(2026, 10, 1), end=date(2026, 10, 4))
         assert [(row.category_id, row.name, row.amount_minor) for row in report.categories] == [
             ("expense:food", "Food", 300),
+            ("builtin:loan-interest", "Loan interest", 0),
             ("expense:travel", "Trips", 400),
         ]
         assert report.total_minor == 700
@@ -65,7 +66,7 @@ def test_spending_summary_nets_corrections_and_keeps_unallocated_activity_visibl
         assert [
             (row.name, row.target_minor, row.reviewed_spending_minor, row.remaining_minor)
             for row in october_budget.categories
-        ] == [("Food", 1_000, 300, 700), ("Trips", None, 400, None)]
+        ] == [("Food", 1_000, 300, 700), ("Loan interest", None, 0, None), ("Trips", None, 400, None)]
         assert october_budget.total_target_minor is None
         assert october_budget.total_reviewed_spending_minor == report.total_minor
         assert october_budget.activity_rows_without_full_allocation == 1

@@ -124,6 +124,25 @@ uv run --project client --frozen --python 3.13.15 pytest -q `
   devtools/local_statements/test_audit_v2_imports.py
 ```
 
+## Public summary-import profiling
+
+Measure new summary imports against a generated mixed-history prefix, comparing
+continuous and fresh sessions separately from duplicate skips:
+
+```powershell
+uv run --project client --frozen --python 3.13.15 python `
+  devtools/local_statements/profile_v2_summary_imports.py `
+  --output scratch/summary-profile-new --prefix 350
+```
+
+The output directory must be new and beneath repository `scratch`. This tool
+generates public synthetic sources and disposable profiles; it accepts no owner
+statement directory or existing profile. Prefix seeding excludes PDF decoding;
+the final worker check includes the real bounded PDF/workspace import and automatic
+value recording. Results include inclusive timings and validation-call counts.
+`--compare-gc` adds a diagnostic forced-GC comparison; normal runs preserve GC.
+Synthetic timings do not establish owner archive speed or complete source capture.
+
 ## Retained 1.x source plugins
 
 This headless development adapter checks a directory of authorized local
