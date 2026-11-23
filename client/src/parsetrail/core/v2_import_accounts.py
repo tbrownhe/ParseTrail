@@ -253,6 +253,7 @@ def _compatible(candidate, section, account):
         account.kind == profile.kind
         and account.tracking_scope == profile.tracking_scope
         and (section.source_scope is None or section.source_scope == profile.tracking_scope)
+        and (section.identifying_product_type is None or section.identifying_product_type == profile.product_type)
         and (account.product_type is None or account.product_type == profile.product_type)
         and (
             account.institution_key is None
@@ -359,13 +360,27 @@ def import_account_profiles(review, group_id, choices=(), new_accounts=()):
             profiles.update(
                 profile
                 for profile in candidate.account_profiles
-                if section.source_scope is None or section.source_scope == profile.tracking_scope
+                if (section.source_scope is None or section.source_scope == profile.tracking_scope)
+                and (
+                    section.identifying_product_type is None or section.identifying_product_type == profile.product_type
+                )
             )
     return tuple(
         sorted(
             profiles, key=lambda profile: (profile.institution_key or "", profile.product_type, profile.tracking_scope)
         )
     )
+
+
+def import_account_identified_product(review, group_id):
+    """Return one agreed selected-section product, with legacy global fallback."""
+    products = {
+        section.identifying_product_type or candidate.identifying_product_type
+        for candidate in review.recognition.candidates
+        for section in candidate.source_accounts
+        if _group_id(section.source_identity, section.source_form) == group_id
+    }
+    return next(iter(products)) if len(products) == 1 else None
 
 
 def import_account_creation_draft(review, group_id, profile):

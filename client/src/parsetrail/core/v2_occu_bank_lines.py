@@ -29,7 +29,9 @@ from parsetrail.core.v2_partial_dates import PartialDateError, resolve_month_day
 from parsetrail.core.v2_pdf_lines import ADAPTER_VERSION, PageLine, PDFLineEvidence
 from parsetrail.core.v2_pdf_routing import PDFRouting
 
-ENGINE_VERSION = "occu-bank-lines-pilot-1"
+ENGINE_VERSION = "occu-bank-lines-pilot-2"
+# Located account-product roles do not create different financial occurrences.
+OBSERVATION_ID_VERSION = "occu-bank-lines-pilot-1"
 MAX_DEFINITION_BYTES = 64 * 1024
 MONEY = r"(?:\(\$(?:0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+)\.[0-9]{2}\)|\$(?:0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+)\.[0-9]{2})"
 DATED = re.compile(r"^\d{2}/\d{2}\s")
@@ -203,7 +205,9 @@ def _account(
         occurrences[key] += 1
         rows.append(
             ObservationEvidence(
-                row_id=hashlib.sha256(f"{definition_hash}:{ENGINE_VERSION}:{line.line_id}".encode()).hexdigest(),
+                row_id=hashlib.sha256(
+                    f"{definition_hash}:{OBSERVATION_ID_VERSION}:{line.line_id}".encode()
+                ).hexdigest(),
                 occurrence=occurrence,
                 row_role="activity",
                 source_account=suffix,
@@ -281,6 +285,10 @@ def parse_occu_bank(
     )
     dispositions.extend(sav_dispositions)
     dispositions.extend(chk_dispositions)
+    dispositions.extend(
+        SourceDisposition(code="occu_account_product", location=_location(heading), raw_values=(heading.raw,))
+        for heading in (sav_line, chk_line)
+    )
     if trailing:
         tail_line = lines.lines[checking_end]
         dispositions.append(

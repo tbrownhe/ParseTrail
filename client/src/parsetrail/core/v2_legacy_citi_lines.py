@@ -24,13 +24,14 @@ from parsetrail.core.source_evidence import (
 )
 from parsetrail.core.v2_citi_benefits import classify_benefit_dispositions
 from parsetrail.core.v2_legacy_citi_dispositions import classify_legacy_citi_money
+from parsetrail.core.v2_legacy_citi_layout import annual_purchase_tail, dated_credit_terms
 from parsetrail.core.v2_monetary_line_inventory import MonetaryLineRule, inventory_monetary_lines
 from parsetrail.core.v2_money_operations import usd_symbol_minor_v1
 from parsetrail.core.v2_partial_dates import PartialDateError, resolve_month_day
 from parsetrail.core.v2_pdf_lines import ADAPTER_VERSION, PageLine, PDFLineEvidence
 from parsetrail.core.v2_pdf_routing import PDFRouting
 
-ENGINE_VERSION = "legacy-citi-lines-pilot-6"
+ENGINE_VERSION = "legacy-citi-lines-pilot-7"
 # Non-activity source-role refinements do not create new financial occurrences.
 # Keep the existing observation namespace while identifying the newer engine.
 # Financial extraction changes must explicitly reconsider this namespace.
@@ -128,8 +129,13 @@ def _truncate_words(raw: str, max_index: int) -> str:
 def _rows(
     definition: LegacyCitiDefinition, lines: PDFLineEvidence
 ) -> tuple[list[tuple[str, tuple[PageLine, ...]]], list[SourceDisposition]]:
+    dated_terms = dated_credit_terms(lines, definition.table_header, MONEY)
+    context_locations = {(item.location.page, item.location.line) for item in dated_terms}
     if any(
-        _UNRESOLVED_DATE_START.match(line.normalized) and not DATE_START.match(line.normalized) for line in lines.lines
+        _UNRESOLVED_DATE_START.match(line.normalized)
+        and not DATE_START.match(line.normalized)
+        and (line.page, line.line) not in context_locations
+        for line in lines.lines
     ):
         raise LegacyCitiError("unresolved_dated_start")
     pages: dict[int, list[PageLine]] = {}
@@ -137,7 +143,7 @@ def _rows(
         if line.normalized:
             pages.setdefault(line.page, []).append(line)
     found = []
-    dispositions = []
+    dispositions = list(dated_terms)
     saw_header = False
     for page_lines in pages.values():
         headers = [
@@ -170,6 +176,15 @@ def _rows(
                 raise LegacyCitiError("unresolved_dated_start")
             if len(text) > 1024 or len(MONEY_TOKEN.findall(text)) > 2:
                 raise LegacyCitiError("ambiguous_row_amount")
+            match = ROW.fullmatch(text)
+            if (
+                match
+                and match["trailing"]
+                and (proof := annual_purchase_tail(match["trailing"], fragments, header, match["amount"], MONEY))
+                is not None
+            ):
+                dispositions.append(proof)
+                text = text[: match.start("trailing")].rstrip()
             found.append((text, tuple(fragments)))
     if not found and (not saw_header or any(DATE_START.match(line.normalized) for line in lines.lines)):
         raise LegacyCitiError("missing_activity_rows")
@@ -301,8 +316,9 @@ def parse_legacy_citi(definition_bytes: bytes, lines: PDFLineEvidence, *, benefi
     )
     monetary_dispositions = classify_benefit_dispositions(monetary_dispositions, lines, benefits)
     graphical = any(item.supporting_locations for item in monetary_dispositions)
+    supported_context = any(item.supporting_locations for item in classified_dispositions)
     return SourceEvidence(
-        schema_version=3 if graphical else 2,
+        schema_version=3 if graphical or supported_context else 2,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

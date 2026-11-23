@@ -57,7 +57,7 @@ def test_exact_selected_section_retains_source_page_period_and_reported_balances
     evidence = _evidence()
     draft = _suggest(evidence, catalog=_catalog(evidence))
     savings, checking = evidence.payload.accounts
-    assert draft.name == "Oregon Community Credit Union 3479"
+    assert draft.name == "Oregon Community Credit Union Remarkable Checking 3479"
     assert (draft.kind, draft.tracking_scope) == ("asset", "account_total")
     assert draft.source_sha256 == evidence.source_sha256
     assert draft.source_locations == checking.identity_locations
@@ -74,9 +74,9 @@ def test_exact_selected_section_retains_source_page_period_and_reported_balances
     assert draft.opening_balance.raw == "$200.00"
     assert draft.opening_balance.provenance == "observed"
     assert draft.opening_balance.locations == checking.opening.locations
-    # The parser does not retain a product label on StatementAccount. Neither
-    # the institution, number nor the section's position supplies one.
-    assert draft.product_label is None
+    assert draft.product_label.raw == draft.product_label.text == "REMARKABLE CHECKING"
+    assert draft.product_label.locations == checking.identity_locations
+    assert draft.product_type == "checking"
     assert draft.full_account_number is None
 
 

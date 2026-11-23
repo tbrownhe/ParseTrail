@@ -26,7 +26,11 @@ from parsetrail.core.v2_data_catalog import VerifiedCatalog, VerifiedDefinition
 from parsetrail.core.v2_import_warnings import ImportWarning, evidence_import_warnings
 from parsetrail.core.v2_parser_engine import load_definition
 from parsetrail.core.v2_pdf_routing import PDFRoutingError, select_pdf_definition
-from parsetrail.core.v2_source_account_context import source_account_profiles, verified_source_account_context
+from parsetrail.core.v2_source_account_context import (
+    source_account_product_type,
+    source_account_profiles,
+    verified_source_account_context,
+)
 from parsetrail.core.v2_source_pipeline import MAX_SOURCE_BYTES, SourcePipelineError, build_source_evidence
 from parsetrail.core.v2_worker_limits import WorkerError
 
@@ -76,6 +80,7 @@ class FormatSourceAccount:
     locations: tuple[SourceLocation, ...]
     source_label: str | None = None
     source_scope: str | None = None
+    identifying_product_type: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,7 +193,7 @@ def _excerpt(value: str, limit: int) -> str:
     return value if len(value) <= limit else value[: limit - 1] + "…"
 
 
-def _source_accounts(evidence: SourceEvidence, profiles) -> tuple[FormatSourceAccount, ...]:
+def _source_accounts(evidence: SourceEvidence, profiles, catalog=None) -> tuple[FormatSourceAccount, ...]:
     payload = evidence.payload
     if isinstance(payload, StatementPayload):
         return tuple(
@@ -198,6 +203,9 @@ def _source_accounts(evidence: SourceEvidence, profiles) -> tuple[FormatSourceAc
                 len(section.rows),
                 section.identity_locations,
                 source_scope=section.balance_scope,
+                identifying_product_type=source_account_product_type(
+                    evidence, catalog, section.source_identity, section.source_identity_form
+                ),
             )
             for section in payload.accounts
         )
@@ -267,7 +275,7 @@ def candidate_from_evidence(
     attention = tuple(
         dict.fromkeys(warning.code for warning in warnings if warning.classification == "requires_review")
     )
-    source_accounts = _source_accounts(evidence, profiles)
+    source_accounts = _source_accounts(evidence, profiles, catalog)
     return FormatCandidate(
         item.identity.parser_id,
         item.identity.revision,

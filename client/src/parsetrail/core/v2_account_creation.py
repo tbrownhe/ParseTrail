@@ -17,7 +17,8 @@ from parsetrail.core.source_evidence import (
 from parsetrail.core.v2_data_catalog import VerifiedCatalog
 from parsetrail.core.v2_institutions import institution_label
 from parsetrail.core.v2_loan_payments import LOAN_PARSERS
-from parsetrail.core.v2_source_account_context import verified_source_account_context
+from parsetrail.core.v2_occu_products import retained_occu_product
+from parsetrail.core.v2_source_account_context import source_account_product_type, verified_source_account_context
 from parsetrail.core.v2_wells_products import retained_wells_product
 
 
@@ -79,6 +80,7 @@ def suggest_account_creation(
     elif isinstance(payload, StatementPayload) or not any(row.source_account is None for row in payload.rows):
         raise ValueError("account_creation_requires_selected_identity")
     context = verified_source_account_context(evidence, catalog)
+    product_type = source_account_product_type(evidence, catalog, source_identity, source_form)
     institution = context.institution_key if context is not None else None
     kind = context.kind if context is not None else None
     if not isinstance(payload, StatementPayload) and context is not None and evidence.parser_id in LOAN_PARSERS:
@@ -99,6 +101,11 @@ def suggest_account_creation(
     visible_tail = visible_runs[-1][-4:] if visible_runs else ""
     product_label = None
     nickname_product = ""
+    if institution == "occu" and product_type is not None:
+        printed = retained_occu_product(evidence, source_identity, source_form)
+        if printed is not None:
+            _product, product_label = printed
+            nickname_product = product_label.text.title()
     if institution == "wellsfargo":
         printed = retained_wells_product(evidence)
         if printed is not None:
@@ -148,5 +155,5 @@ def suggest_account_creation(
         period_end=payload.end if isinstance(payload, StatementPayload) else payload.activity_end,
         opening_balance=section.opening if section is not None else None,
         closing_balance=section.closing if section is not None else None,
-        product_type=context.product_type if context is not None else None,
+        product_type=product_type,
     )

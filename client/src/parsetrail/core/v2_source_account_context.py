@@ -14,6 +14,7 @@ import re
 from parsetrail.core.source_evidence import ActivityExportPayload, SourceEvidence
 from parsetrail.core.v2_account_products import AccountProductProfile, account_product
 from parsetrail.core.v2_data_catalog import CatalogAccountContext, VerifiedCatalog
+from parsetrail.core.v2_occu_products import retained_occu_product
 from parsetrail.core.v2_parser_engine import ENGINE_VERSION, Definition, load_definition
 from parsetrail.core.v2_wells_products import retained_wells_product
 
@@ -219,6 +220,23 @@ def verified_source_account_context(
     if not _reviewed_mohela_declaration(definition) or not _reviewed_mohela_evidence(evidence, definition):
         return None
     return _identified_product(entry.account_context, evidence)
+
+
+def source_account_product_type(evidence, catalog, source_identity, source_form):
+    """Identify a product at the selected section, never another account's title."""
+    context = verified_source_account_context(evidence, catalog)
+    if context is None:
+        return None
+    if evidence.parser_id == "pdf_occubank_201409":
+        printed = retained_occu_product(evidence, source_identity, source_form)
+        if (
+            printed is not None
+            and (context.institution_key, context.kind) == ("occu", "asset")
+            and context.product_type in {None, printed[0]}
+        ):
+            return printed[0]
+        return None
+    return context.product_type
 
 
 def source_account_profiles(evidence: SourceEvidence, catalog: VerifiedCatalog) -> tuple[AccountProductProfile, ...]:

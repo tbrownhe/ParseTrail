@@ -51,7 +51,11 @@ def test_text_period_and_separate_account_balances() -> None:
         (1000, 11000),
         (-500, 19500),
     ]
-    assert {d.code for d in output.payload.dispositions} == {"atm_balance_inquiry", "other_account_section"}
+    assert {d.code for d in output.payload.dispositions} == {
+        "atm_balance_inquiry",
+        "other_account_section",
+        "occu_account_product",
+    }
 
 
 def test_annotation_fallback_retains_first_page_ordinals() -> None:
