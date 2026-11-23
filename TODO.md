@@ -6,6 +6,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Import scale, account setup and first-run guidance](docs/work/2026-11-23-import-scale-onboarding.md)
+is implemented and agent-verified: persistent responsive original/account layout,
+OCCU section defaults, two Citi refusals, actionable pending loan setup, editable
+first-run automation defaults and measured archive-scale import performance.
+All 946 selected files recognize with zero source-review/failure cases; financial,
+native and independent checks plus fresh pinned first-import startup pass.
+Owner/platform/release acceptance remains separate.
+
 [Import experience refinements](docs/work/2026-11-22-import-experience-discussion.md)
 are implemented and agent-verified: CPU/memory-budgeted workers, integrated continuous original
 viewing, located Wells checking/savings/loan defaults and deferred borrowing setup

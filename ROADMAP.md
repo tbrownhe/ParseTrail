@@ -168,6 +168,14 @@ new review/failure cases. Remaining Wells context and Citi extraction/graphic
 provenance remain unsupported work, not waived evidence. Schema unchanged; agent
 verification, source-capture limits and owner/platform/release gates stay separate.
 
+The approved [import scale and first-run refinements](docs/work/2026-11-23-import-scale-onboarding.md)
+are implemented and agent-verified: persistent responsive original/account layout, OCCU section
+defaults, remaining Citi refusals, actionable loan setup, editable onboarding and
+measured serial import improvements. All 946 files recognize without source review
+or failures; exact evidence/financial parity, integrated/native/independent checks
+and fresh pinned first-import startup pass. Owner/platform/release acceptance
+remains separate; no owner-profile activation is selected.
+
 The approved [import experience refinements](docs/work/2026-11-22-import-experience-discussion.md)
 are implemented and agent-verified: resource-budgeted workers, integrated continuous original
 viewing, Wells printed product/name defaults, and pending loan setup resolved by
