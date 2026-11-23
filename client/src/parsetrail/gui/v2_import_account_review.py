@@ -8,7 +8,7 @@ from uuid import uuid4
 from weakref import ref
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -29,6 +29,9 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -52,7 +55,7 @@ from parsetrail.core.v2_preferences import DEFAULT_IMPORT_PREVIEW_MODE
 from parsetrail.core.v2_profile_store import FinancialAccount
 from parsetrail.gui.v2_csv_import_preview import V2CsvImportPreview, _ExplicitDecisionButton, _FormatChoice
 from parsetrail.gui.v2_financial_account import InstitutionChoice
-from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
+from parsetrail.gui.v2_form_state import READY_FILL, REQUIRED_FILL, install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_import_presentation import read_presentation, write_presentation
 from parsetrail.gui.v2_original_document import open_selected_original
 
@@ -62,6 +65,22 @@ _SCOPES = {
     "principal_component": "loan principal",
     "cash_component": "cash component",
 }
+
+
+class _AccountSetupDelegate(QStyledItemDelegate):
+    """Keep setup colors visible; selection remains a separate blue outline."""
+
+    def paint(self, painter, option, index):
+        selected = bool(option.state & QStyle.State_Selected)
+        painted = QStyleOptionViewItem(option)
+        if selected:
+            painted.state &= ~QStyle.State_Selected
+        super().paint(painter, painted, index)
+        if selected:
+            painter.save()
+            painter.setPen(QColor("#286BA8"))
+            painter.drawRect(option.rect.adjusted(0, 0, -1, -1))
+            painter.restore()
 
 
 class _AccountChoice(QComboBox):
@@ -255,6 +274,7 @@ class V2ImportAccountReview(QDialog):
         self.groups.setAccessibleName("All account groups found in the document")
         self.groups.setHorizontalHeaderLabels(("From the document", "Activity rows", "Chosen account"))
         self.groups.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.groups.setItemDelegate(_AccountSetupDelegate(self.groups))
         self.groups.setSelectionMode(QAbstractItemView.SingleSelection)
         self.groups.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.groups.setTabKeyNavigation(False)
@@ -523,6 +543,7 @@ class V2ImportAccountReview(QDialog):
             ):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
+                item.setBackground(QColor(REQUIRED_FILL))
                 self.groups.setItem(row, col, item)
         self.groups.blockSignals(False)
         if self.review.groups:
@@ -790,6 +811,20 @@ class V2ImportAccountReview(QDialog):
                 else "Required: choose an account"
             )
             self.groups.item(row, 2).setText(text)
+            completed = group.group_id in ready_ids
+            color = QColor(READY_FILL if completed else REQUIRED_FILL)
+            for column in range(self.groups.columnCount()):
+                item = self.groups.item(row, column)
+                item.setBackground(color)
+                item.setData(Qt.UserRole + 30, "ready" if completed else "required")
+                item.setToolTip(
+                    item.text()
+                    + (
+                        "\nAccount setup complete for this import; not saved yet."
+                        if completed
+                        else "\nRequired account setup is incomplete."
+                    )
+                )
         self._matching = matching_import_candidates(self.review, choices=choices, new_accounts=accounts)
         complete = bool(self.review.groups) and len(choices) == len(self.review.groups)
         ready = complete and bool(self._matching)

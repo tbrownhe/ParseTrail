@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -185,7 +186,7 @@ class V2DocumentView(QWidget):
         self.scope.setWordWrap(True)
         layout.addWidget(self.scope)
         self.pdf_controls = QWidget()
-        controls = QHBoxLayout(self.pdf_controls)
+        controls = QGridLayout(self.pdf_controls)
         controls.setContentsMargins(0, 0, 0, 0)
         self.previous_page = QPushButton("Previous")
         self.next_page = QPushButton("Next")
@@ -209,7 +210,7 @@ class V2DocumentView(QWidget):
         self.zoom_label = QLabel("Fit width")
         self.page_text_toggle = QCheckBox("Page text")
         self.page_text_toggle.toggled.connect(self._show_page_text)
-        for widget in (
+        self._page_controls = (
             self.previous_page,
             self.next_page,
             self.page,
@@ -217,10 +218,12 @@ class V2DocumentView(QWidget):
             self.zoom_in,
             self.fit_width,
             self.zoom_label,
-        ):
-            controls.addWidget(widget)
-        controls.addStretch()
-        controls.addWidget(self.page_text_toggle)
+        )
+        for column, widget in enumerate(self._page_controls):
+            controls.addWidget(widget, 0, column)
+        controls.setColumnStretch(7, 1)
+        controls.addWidget(self.page_text_toggle, 0, 8)
+        self._compact_controls = False
         layout.addWidget(self.pdf_controls)
         self.find_controls = QWidget()
         find = QHBoxLayout(self.find_controls)
@@ -439,6 +442,46 @@ class V2DocumentView(QWidget):
         self.password.clear()
         self.pdf_buffer.seek(0)
         self.pdf_document.load(self.pdf_buffer)
+
+    def set_compact_controls(self, compact: bool) -> None:
+        """Wrap ordinary toolbar widgets for a narrow embedded browser pane.
+
+        PDF consumers/documents are untouched. Dialog hosts retain their normal
+        one-row controls unless their caller explicitly requests this mode.
+        """
+        compact = bool(compact)
+        if compact == self._compact_controls:
+            return
+        self._compact_controls = compact
+        controls = self.pdf_controls.layout()
+        while controls.count():
+            controls.takeAt(0)
+        for column in range(9):
+            controls.setColumnStretch(column, 0)
+        if compact:
+            for column, widget in enumerate((self.previous_page, self.next_page, self.page, self.page_text_toggle)):
+                controls.addWidget(widget, 0, column)
+            for column, widget in enumerate((self.zoom_out, self.zoom_in, self.fit_width, self.zoom_label)):
+                controls.addWidget(widget, 1, column)
+            controls.setColumnStretch(2, 1)
+        else:
+            for column, widget in enumerate(self._page_controls):
+                controls.addWidget(widget, 0, column)
+            controls.setColumnStretch(7, 1)
+            controls.addWidget(self.page_text_toggle, 0, 8)
+        for button, full, short, description in (
+            (self.previous_page, "Previous", "‹", "Previous page"),
+            (self.next_page, "Next", "›", "Next page"),
+            (self.zoom_out, "−", "−", "Zoom out"),
+            (self.zoom_in, "+", "+", "Zoom in"),
+            (self.find_previous, "Previous match", "‹", "Previous search match"),
+            (self.find_next, "Next match", "›", "Next search match"),
+        ):
+            button.setText(short if compact else full)
+            button.setAccessibleName(description)
+            button.setToolTip(description)
+            button.setMinimumWidth(30 if compact else 0)
+            button.setMaximumWidth(30 if compact else 16777215)
 
     def _set_pdf_controls(self, enabled: bool) -> None:
         self.pdf_controls.setEnabled(enabled)

@@ -5,8 +5,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
     QDialogButtonBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -33,6 +35,16 @@ class V2LoanSetupTasks(QDialog):
         title = QLabel("These statements are saved. Initial borrowing stays unposted until setup is confirmed.")
         title.setWordWrap(True)
         layout.addWidget(title)
+        scope_row = QHBoxLayout()
+        self.scope = QLabel("Showing setup for accounts included in this import.")
+        self.scope.setWordWrap(True)
+        scope_row.addWidget(self.scope, 1)
+        self.show_all = QPushButton("Show all outstanding setup")
+        self.show_all.clicked.connect(self._show_all)
+        scope_row.addWidget(self.show_all)
+        self.scope.setVisible(source_sha256s is not None)
+        self.show_all.setVisible(source_sha256s is not None)
+        layout.addLayout(scope_row)
         self.table = QTableWidget(0, 3)
         self.table.setAccessibleName("Outstanding loan setup by account")
         self.table.setHorizontalHeaderLabels(("Account", "Next step", "Why waiting"))
@@ -66,6 +78,12 @@ class V2LoanSetupTasks(QDialog):
         sources = self.source_sha256s
         self.jobs.submit("tasks", lambda store, _cancelled: store.loan_setup_tasks(sources))
 
+    def _show_all(self):
+        self.source_sha256s = None
+        self.scope.hide()
+        self.show_all.hide()
+        self.refresh()
+
     def _loaded(self, _key, groups):
         self.tasks = tuple(task for group in groups for task in group.tasks)
         self.table.blockSignals(True)
@@ -82,6 +100,8 @@ class V2LoanSetupTasks(QDialog):
         self.status.setText(
             f"{len(groups)} account(s) need loan setup. Choose one to continue."
             if self.tasks
+            else "No loan setup is waiting for accounts in this import. Show all outstanding setup to check other accounts."
+            if self.source_sha256s is not None
             else "No loan setup is waiting. You can close this window."
         )
         self._selection_changed()
@@ -93,6 +113,7 @@ class V2LoanSetupTasks(QDialog):
     def _selection_changed(self, *_args):
         task = self._current()
         available = task is not None and not self.jobs.pending
+        self.show_all.setEnabled(not self.jobs.pending)
         self.action.setEnabled(available)
         self.evidence.setEnabled(available)
         self.action.setText(

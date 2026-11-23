@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 from threading import Event
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_account_products import account_product
 from parsetrail.core.v2_cash_movement import cash_account_labels
 from parsetrail.core.v2_liability_register import REGISTER_PARSER
 from parsetrail.core.v2_loan_payments import LOAN_PARSERS
@@ -43,6 +45,7 @@ from parsetrail.core.v2_statement_summary_review import SUMMARY_VALUE_PARSERS
 from parsetrail.core.v2_workspace import ImportSkipped, V2Workspace, folder_source_files
 from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
 from parsetrail.gui.v2_account_consolidation import V2AccountConsolidation
+from parsetrail.gui.v2_account_documents import V2AccountDocuments
 from parsetrail.gui.v2_batch_account_assignment import V2BatchAccountAssignment
 from parsetrail.gui.v2_batch_import import (
     V2BatchImportReport,
@@ -77,6 +80,7 @@ from parsetrail.gui.v2_profile_startup import choose_new_workspace
 from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 from parsetrail.gui.v2_source_account_review import V2SourceAccountReview
 from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
+from parsetrail.gui.v2_statement_browser import V2StatementBrowser
 from parsetrail.gui.v2_statement_coverage import V2StatementCoverageDialog
 from parsetrail.gui.v2_transfer_review import V2TransferReview
 from parsetrail.gui.v2_workspace_help import show_import_introduction, show_workspace_about, show_workspace_help
@@ -147,6 +151,10 @@ class V2WorkspaceWindow(QMainWindow):
         self._initial_post_pending = None
         self._previous_completed_source = None
         self._positions_view = None
+        self._review_source_override = None
+        self._account_browser_review = False
+        self._account_browser_refreshing = False
+        self._inventory_account_document_selection = None
         self._reports_view = None
         self._transfers_view = None
         self._transfer_return_row = None
@@ -341,6 +349,13 @@ class V2WorkspaceWindow(QMainWindow):
         self.import_folder_button = QPushButton("Import folder…")
         self.import_folder_button.clicked.connect(self._choose_import_folder)
         imports.addWidget(self.import_folder_button)
+        self.outstanding_loan_setup_button = QPushButton("Loan setup…")
+        self.outstanding_loan_setup_button.setToolTip(
+            "Review outstanding initial borrowing across all saved documents."
+        )
+        self.outstanding_loan_setup_button.clicked.connect(self._review_loan_setups)
+        self.outstanding_loan_setup_button.hide()
+        imports.addWidget(self.outstanding_loan_setup_button)
         imports.addStretch()
         self.batch_accounts_button = QPushButton("Assign document accounts…")
         self.batch_accounts_button.clicked.connect(self._assign_document_accounts)
@@ -373,8 +388,16 @@ class V2WorkspaceWindow(QMainWindow):
         document_layout.addLayout(inventory_row)
         self.sources = DocumentsTable(self)
         self.sources.source_changed.connect(self._update_controls)
-        self.sources.review_requested.connect(self._review_document)
-        document_layout.addWidget(self.sources, 1)
+        self.documents_browser = V2StatementBrowser(
+            workspace,
+            self,
+            table=self.sources,
+            presentation_path=workspace.preferences_path.with_name("v2-documents-browser.json"),
+        )
+        self.documents_browser.review_requested.connect(self._review_documents_browser_source)
+        self.documents_browser.review.hide()
+        self.documents_browser.import_requested.connect(self._choose_import)
+        document_layout.addWidget(self.documents_browser, 1)
         self.selected_details = QLabel()
         self.selected_details.setWordWrap(True)
         self.selected_details.setTextFormat(Qt.PlainText)
@@ -391,6 +414,10 @@ class V2WorkspaceWindow(QMainWindow):
         self.open_original_button = QPushButton("Open original…")
         self.open_original_button.clicked.connect(self._open_original)
         document_actions.addWidget(self.open_original_button)
+        self.open_original_button.hide()
+        self.document_original_action = document_menu.addAction(
+            "Open original separately…", self.open_original_button.click
+        )
         self.document_details_button = QPushButton("Show details")
         self.document_details_button.setCheckable(True)
         document_actions.addWidget(self.document_details_button)
@@ -423,6 +450,10 @@ class V2WorkspaceWindow(QMainWindow):
         self.next_document_button.clicked.connect(self._next_document)
         document_switch.addWidget(self.next_document_button)
         review_layout.addLayout(document_switch)
+        self.back_to_account_documents = QPushButton("Back to account statements")
+        self.back_to_account_documents.clicked.connect(self._back_to_account_statements)
+        self.back_to_account_documents.hide()
+        review_layout.addWidget(self.back_to_account_documents)
         self.review_period = QLabel()
         self.review_period.setWordWrap(True)
         self.review_period.setTextFormat(Qt.PlainText)
@@ -564,7 +595,17 @@ class V2WorkspaceWindow(QMainWindow):
         self.accounts_list = QListWidget()
         self.accounts_list.setAccessibleName("Your financial accounts")
         self.accounts_list.setWordWrap(True)
-        accounts_layout.addWidget(self.accounts_list)
+        self.account_documents_browser = V2StatementBrowser(
+            workspace,
+            self,
+            compact=True,
+            presentation_path=workspace.preferences_path.with_name("v2-account-documents-browser.json"),
+        )
+        self.account_documents_browser.review_requested.connect(self._review_account_browser_source)
+        self.account_documents_browser.import_requested.connect(self._choose_import)
+        self.account_documents = V2AccountDocuments(self.accounts_list, self.account_documents_browser, self)
+        accounts_layout.addWidget(self.account_documents, 1)
+        self.accounts_list.currentItemChanged.connect(self._account_document_selected)
         self.accounts_list.itemDoubleClicked.connect(self._edit_account)
         self.accounts_status = QLabel("Loading accounts…")
         self.accounts_status.setWordWrap(True)
@@ -590,9 +631,22 @@ class V2WorkspaceWindow(QMainWindow):
         self.categories_button = QPushButton("Manage categories…")
         self.categories_button.clicked.connect(self._edit_categories)
         account_actions.addWidget(self.categories_button)
+        self.account_more = QPushButton("More…")
+        self.account_more_menu = QMenu(self.account_more)
+        self.account_more.setMenu(self.account_more_menu)
+        self._account_management_actions = {}
+        for button in (
+            self.tangible_button,
+            self.consolidate_accounts_button,
+            self.categories_button,
+            self.openings_button,
+        ):
+            button.hide()
+            self._account_management_actions[button] = self.account_more_menu.addAction(button.text(), button.click)
+        account_actions.addWidget(self.account_more)
         account_actions.addStretch()
         accounts_layout.addLayout(account_actions)
-        self.account_details_toggle = QPushButton("Balances and history (optional)")
+        self.account_details_toggle = QPushButton("Balances and history…")
         self.account_details_toggle.setCheckable(True)
         accounts_layout.addWidget(self.account_details_toggle)
         self.positions_container = QWidget()
@@ -662,6 +716,8 @@ class V2WorkspaceWindow(QMainWindow):
         if page not in self._page_widgets:
             return
         self.pages.setCurrentWidget(self._page_widgets[page])
+        self.documents_browser.set_active(page == self.DOCUMENTS)
+        self.account_documents_browser.set_active(page == self.ACCOUNTS and not self.account_details_toggle.isChecked())
         if page == self.REVIEW:
             self._ensure_review_view()
         elif page in (self.BUDGET, self.REPORTS):
@@ -683,6 +739,51 @@ class V2WorkspaceWindow(QMainWindow):
             self._ensure_transfers_view().refresh()
         if hasattr(self, "status"):
             self._refresh_changed_profile()
+            self._update_controls()
+
+    def _account_document_selected(self, current=None, _previous=None):
+        if self._account_browser_refreshing:
+            return
+        item = self.accounts_list.currentItem()
+        self.account_documents_browser.set_account(
+            item.data(Qt.UserRole) if item is not None else None,
+            item.text().split("\n", 1)[0] if item is not None else "",
+        )
+
+    def _review_documents_browser_source(self, source_id):
+        if not self._discard_review_for_source(source_id):
+            return
+        self._review_source_override = None
+        self._account_browser_review = False
+        self.back_to_account_documents.hide()
+        if self._select_review_source(source_id):
+            self._review_document()
+
+    def _discard_review_for_source(self, source_id):
+        return self._review_source_id == source_id or self._discard_review()
+
+    def _review_account_browser_source(self, source_id):
+        if source_id not in self._document_summaries or self._write_in_progress():
+            self.status.setText("Wait for the statement inventory to finish, then open Review again.")
+            return
+        if not self._discard_review_for_source(source_id):
+            return
+        if self._review_source_id != source_id:
+            self._previous_completed_source = None
+            self.previous_document_button.hide()
+            self.review_completion.hide()
+        self._report_review_target = None
+        self._transfer_return_row = None
+        self.back_to_report_button.hide()
+        self._review_source_override = source_id
+        self._account_browser_review = True
+        self.back_to_account_documents.show()
+        self.navigation.setCurrentRow(self.REVIEW)
+        self._sync_review_selector()
+        self._update_controls()
+
+    def _back_to_account_statements(self):
+        self.navigation.setCurrentRow(self.ACCOUNTS)
 
     def _ensure_report_view(self, page):
         attribute = "_positions_view" if page == self.ACCOUNTS else "_reports_view"
@@ -738,9 +839,20 @@ class V2WorkspaceWindow(QMainWindow):
         self.refresh()
 
     def _toggle_account_details(self, checked):
+        self.account_documents.setVisible(not checked)
         self.positions_container.setVisible(checked)
+        self.account_details_toggle.setText("Back to account statements" if checked else "Balances and history…")
+        self.account_documents_browser.set_active(not checked and self.navigation.currentRow() == self.ACCOUNTS)
         if checked:
-            self._ensure_report_view(self.ACCOUNTS)
+            view = self._ensure_report_view(self.ACCOUNTS)
+            item = self.accounts_list.currentItem()
+            if item is not None:
+                account_id = item.data(Qt.UserRole)
+                view._selected_account_id = account_id
+                for index, row in enumerate(view.positions_model.rows):
+                    if row.account_id == account_id:
+                        view.positions_table.selectRow(index)
+                        break
 
     def _report_tab_changed(self, tab):
         if tab != 2:
@@ -807,7 +919,7 @@ class V2WorkspaceWindow(QMainWindow):
     def _select_review_source(self, source_id):
         if source_id not in self._document_summaries or self._write_in_progress():
             return False
-        current = self._selected_source()
+        current = self._review_source_id or self._selected_source()
         if current != source_id and not self._discard_review():
             self._sync_review_selector()
             return False
@@ -815,6 +927,11 @@ class V2WorkspaceWindow(QMainWindow):
             self._previous_completed_source = None
             self.previous_document_button.hide()
             self.review_completion.hide()
+        if self._review_source_override is not None:
+            self._review_source_override = source_id
+            self._sync_review_selector()
+            self._update_controls()
+            return True
         # An explicit handoff reveals its source without keeping it hidden by filters.
         revealed = source_id not in self.sources.visible_sources()
         self._search_prior_source = None
@@ -974,6 +1091,8 @@ class V2WorkspaceWindow(QMainWindow):
                 "The source review was not opened. Keep your current choices, or reload documents and try again."
             )
             return
+        self._account_browser_review = False
+        self.back_to_account_documents.hide()
         self.navigation.setCurrentRow(self.REVIEW)
         self._ensure_review_view()
         view = self._review_widget
@@ -1174,6 +1293,8 @@ class V2WorkspaceWindow(QMainWindow):
         return any(view is not None and view.export_jobs.writing for view in (self._positions_view, self._reports_view))
 
     def _reset_embedded_views(self):
+        if not self.documents_browser.request_cancel() or not self.account_documents_browser.request_cancel():
+            return False
         if self._transfers_view is not None:
             if not self._transfers_view.shutdown():
                 return False
@@ -1191,6 +1312,9 @@ class V2WorkspaceWindow(QMainWindow):
                 view.deleteLater()
                 setattr(self, attribute, None)
         self._report_review_target = None
+        self._review_source_override = None
+        self._account_browser_review = False
+        self.back_to_account_documents.hide()
         self._transfer_return_row = None
         self._initial_post_pending = None
         self._previous_completed_source = None
@@ -1240,6 +1364,8 @@ class V2WorkspaceWindow(QMainWindow):
         return True
 
     def refresh(self, select_source: str | None = None) -> None:
+        self.documents_browser.set_active(False)
+        self.account_documents_browser.set_active(False)
         self._sync_preference_controls()
         revision_changed = profile_revision(self.workspace.profile_path) != self._inventory_revision
         self._inventory_revision = profile_revision(self.workspace.profile_path)
@@ -1283,10 +1409,16 @@ class V2WorkspaceWindow(QMainWindow):
         ):
             action.setEnabled(self.import_worker is None)
         self.transfer_review_button.setEnabled(self.import_worker is None)
-        self._inventory_selection = select_source or self._selected_source()
+        self._inventory_selection = (
+            self.sources.selected_source()
+            if self._review_source_override is not None
+            else select_source or self.sources.selected_source()
+        )
         current_account = self.accounts_list.currentItem()
         if current_account is not None:
             self._inventory_account_selection = current_account.data(Qt.UserRole)
+        self._inventory_account_document_selection = self.account_documents_browser.selected_source
+        self._account_browser_refreshing = True
         self.accounts_list.clear()
         self.accounts_status.setText("Loading accounts…")
         if self._inventory_profile != self.workspace.profile_path:
@@ -1339,20 +1471,31 @@ class V2WorkspaceWindow(QMainWindow):
                 self.inventory_status.setToolTip(str(worker.error))
                 self.accounts_list.clear()
                 self.accounts_status.setText("Account choices unavailable. Reload documents to retry.")
+                self.account_documents_browser.set_documents(())
+                self._account_browser_refreshing = False
+                self.account_documents.sync_accounts()
+                self._account_document_selected()
+                self.documents_browser.sync_selection()
             else:
                 self._inventory_revision = worker.revision
                 self.inventory_status.setToolTip("")
                 self._apply_inventory(worker.result)
                 selected_id = self._inventory_account_selection
                 labels = cash_account_labels(worker.accounts)
+                names = Counter(account.name.casefold() for account in worker.accounts)
                 self.accounts_list.clear()
                 for account in worker.accounts:
-                    item = QListWidgetItem(labels[account.id])
+                    name = account.name if names[account.name.casefold()] == 1 else labels[account.id]
+                    product = account_product(account.product_type).label if account.product_type else "Account"
+                    item = QListWidgetItem(f"{name}\n{product}")
                     item.setData(Qt.UserRole, account.id)
-                    item.setToolTip(item.text())
+                    item.setToolTip(labels[account.id])
                     self.accounts_list.addItem(item)
                     if account.id == selected_id:
                         self.accounts_list.setCurrentItem(item)
+                self._account_browser_refreshing = False
+                self.account_documents.sync_accounts()
+                self._account_document_selected()
                 self.accounts_status.setText(
                     f"{len(worker.accounts)} account(s)"
                     if worker.accounts
@@ -1361,6 +1504,10 @@ class V2WorkspaceWindow(QMainWindow):
                 if self._positions_view is not None:
                     self._position_selected()
             self._update_controls()
+            self.documents_browser.set_active(self.navigation.currentRow() == self.DOCUMENTS)
+            self.account_documents_browser.set_active(
+                self.navigation.currentRow() == self.ACCOUNTS and not self.account_details_toggle.isChecked()
+            )
             if worker.error is None:
                 QTimer.singleShot(0, self, self._refresh_changed_profile)
                 if self._pending_loan_task_source is not None:
@@ -1391,6 +1538,8 @@ class V2WorkspaceWindow(QMainWindow):
         self.sources.verticalScrollBar().setValue(scroll)
         self._update_document_count()
         self._sync_review_selector()
+        self.documents_browser.sync_selection()
+        self.account_documents_browser.set_documents(summaries, self._inventory_account_document_selection)
 
     def _filter_documents(self, state) -> None:
         from parsetrail.gui.v2_documents_table import matches
@@ -1443,12 +1592,19 @@ class V2WorkspaceWindow(QMainWindow):
             self.refresh(select_source=self._selected_source())
 
     def _selected_source(self) -> str | None:
+        if self.navigation.currentRow() == self.REVIEW and self._review_source_override is not None:
+            return self._review_source_override
         return self.sources.selected_source()
 
     def _update_controls(self, *_args) -> None:
         source_id = self._selected_source()
         summary = self._document_summaries.get(source_id)
-        if summary is not None and self._review_widget is not None and self._review_source_id != source_id:
+        if (
+            summary is not None
+            and self._review_widget is not None
+            and self._review_source_id != source_id
+            and (self._review_source_override is None or self.navigation.currentRow() == self.REVIEW)
+        ):
             previous_source = self._review_source_id
             if not self._discard_review():
                 self.sources.selectionModel().blockSignals(True)
@@ -1469,6 +1625,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.recover_source_action.setEnabled(available)
         self.preview_button.setEnabled(available)
         self.open_original_button.setEnabled(available)
+        self.document_original_action.setEnabled(available)
         batch_available = not self._write_in_progress() and not self._closing
         self.import_button.setEnabled(self._catalog_available and batch_available)
         self.import_folder_button.setEnabled(self.import_button.isEnabled())
@@ -1488,6 +1645,10 @@ class V2WorkspaceWindow(QMainWindow):
         ):
             action.setEnabled(batch_available)
         self.loan_setup_action.setEnabled(batch_available)
+        self.outstanding_loan_setup_button.setEnabled(batch_available and not self.inventory_pending)
+        self.outstanding_loan_setup_button.setVisible(
+            any(summary.pending_loan_setups for summary in self._document_summaries.values())
+        )
         self.install_catalog_button.setEnabled(batch_available)
         self.formats_action.setEnabled(batch_available)
         self.folder_action.setEnabled(self.import_folder_button.isEnabled())
@@ -1503,6 +1664,8 @@ class V2WorkspaceWindow(QMainWindow):
         )
         self.consolidate_accounts_action.setEnabled(consolidation_available)
         self.consolidate_accounts_button.setEnabled(consolidation_available)
+        for button, action in self._account_management_actions.items():
+            action.setEnabled(button.isEnabled())
         self.batch_accounts_button.setEnabled(batch_available)
         self.batch_accounts_action.setEnabled(batch_available)
         self.review_document_button.setEnabled(available)
@@ -1560,14 +1723,17 @@ class V2WorkspaceWindow(QMainWindow):
             else "Assign rows without an account"
         )
         if summary is not None:
-            details = f"{document_title(summary)}\n{document_period(summary)} · {summary.row_count} source row(s)"
+            details = ""
             if summary.overlapping_source_ids:
-                details += (
-                    f"\nPossible period overlap with {len(summary.overlapping_source_ids)} other document(s) "
+                details = (
+                    f"Possible period overlap with {len(summary.overlapping_source_ids)} other document(s) "
                     "on a confirmed account. Check possible repeated rows before posting."
                 )
             association = document_account_association(summary)
-            self.selected_details.setText(f"{details}\n{association}")
+            self.selected_details.setText(f"{details}\n{association}".strip())
+            self.selected_details.setToolTip(
+                f"{document_title(summary)}\n{document_period(summary)} · {summary.row_count} source row(s)"
+            )
             related = []
             for other_id in summary.overlapping_source_ids:
                 other = self._document_summaries.get(other_id)
@@ -1728,6 +1894,12 @@ class V2WorkspaceWindow(QMainWindow):
         summary = self._document_summaries.get(self._selected_source())
         if summary is None or self.import_worker is not None:
             return
+        if self.navigation.currentRow() == self.DOCUMENTS:
+            if not self._discard_review_for_source(summary.source_sha256):
+                return
+            self._review_source_override = None
+            self._account_browser_review = False
+            self.back_to_account_documents.hide()
         self.navigation.setCurrentRow(self.REVIEW)
         if summary.unassigned_source_accounts:
             self._review_source_account()
@@ -1845,9 +2017,13 @@ class V2WorkspaceWindow(QMainWindow):
             self.profile_jobs.failed.connect(self._profile_job_failed)
             self.profile_jobs.busy_changed.connect(self._profile_job_busy)
             self.workspace = selected
+            self.documents_browser.set_workspace(selected)
+            self.account_documents_browser.set_workspace(selected)
             self.refresh()
         except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
             self.workspace = previous
+            self.documents_browser.set_workspace(previous)
+            self.account_documents_browser.set_workspace(previous)
             try:
                 self.refresh(select_source=previous_source)
             except (ProfileFormatError, sqlite3.Error, OSError, ValueError):

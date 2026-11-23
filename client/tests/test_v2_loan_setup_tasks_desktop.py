@@ -108,3 +108,41 @@ def test_source_handoff_waits_for_inventory_then_reveals_selected_statement(qtbo
     assert window.navigation.currentRow() == window.REVIEW
     assert window._pending_loan_task_source is None
     window.close()
+
+
+def test_scoped_queue_can_reveal_saved_setup_outside_the_batch(qtbot, tmp_path, journey_artifacts, qapp):
+    path = tmp_path / "setup.db"
+    setup_profile(path, bank=False)
+    current = workspace(path, tmp_path)
+    before = path.read_bytes()
+    dialog = V2LoanSetupTasks(current, source_sha256s=())
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    assert not dialog.tasks and dialog.scope.isVisible() and dialog.show_all.isEnabled()
+    assert "for accounts in this import" in dialog.status.text()
+    JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("import-account-scope", dialog)
+    dialog.show_all.click()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    assert len(dialog.tasks) == 1 and dialog.tasks[0].kind == "funding_setup"
+    assert not dialog.scope.isVisible() and not dialog.show_all.isVisible()
+    JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("all-outstanding-loan-setup", dialog)
+    dialog.reject()
+    assert path.read_bytes() == before
+
+
+def test_saved_wells_setup_remains_discoverable_after_batch_results_close(qtbot, tmp_path):
+    from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+
+    from .test_v2_document_browser import wait_for_inventory
+
+    path = tmp_path / "setup.db"
+    setup_profile(path, bank=False)
+    window = V2WorkspaceWindow(workspace(path, tmp_path))
+    qtbot.addWidget(window)
+    window.show()
+    wait_for_inventory(window)
+    assert window.outstanding_loan_setup_button.isVisible()
+    assert window.outstanding_loan_setup_button.isEnabled()
+    assert window.sources.documents_model.rows[0].pending_loan_setups == 1
+    window.close()

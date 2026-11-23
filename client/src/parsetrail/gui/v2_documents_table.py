@@ -257,13 +257,20 @@ class DocumentsHeader(QHeaderView):
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End):
-            self._keyboard_section = (
+            visible = [
+                self.logicalIndex(index)
+                for index in range(self.count())
+                if not self.isSectionHidden(self.logicalIndex(index))
+            ]
+            current = visible.index(self._keyboard_section) if self._keyboard_section in visible else 0
+            position = (
                 0
                 if event.key() == Qt.Key_Home
-                else self.count() - 1
+                else len(visible) - 1
                 if event.key() == Qt.Key_End
-                else max(0, min(self.count() - 1, self._keyboard_section + (1 if event.key() == Qt.Key_Right else -1)))
+                else max(0, min(len(visible) - 1, current + (1 if event.key() == Qt.Key_Right else -1)))
             )
+            self._keyboard_section = visible[position]
             self.viewport().update()
             event.accept()
         elif event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
@@ -315,8 +322,11 @@ class DocumentsTable(QTableView):
     source_changed = Signal()
     review_requested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, compact=False):
         super().__init__(parent)
+        self._compact = compact
+        self._inventory_adaptive = False
+        self._condensed_header_state = None
         self.documents_model = DocumentsModel(self)
         self.documents_proxy = DocumentsProxy(self)
         self.documents_proxy.setSourceModel(self.documents_model)
@@ -340,6 +350,55 @@ class DocumentsTable(QTableView):
         self.sortByColumn(2, Qt.DescendingOrder)
         self.selectionModel().currentRowChanged.connect(self.source_changed)
         self.doubleClicked.connect(self.review_requested)
+        self.set_compact(compact)
+
+    def set_compact(self, compact):
+        self._compact = compact
+        self.setColumnHidden(0, compact)
+        self.setColumnHidden(1, compact)
+        if compact:
+            header = self.horizontalHeader()
+            header.moveSection(header.visualIndex(4), 3)
+            for column, width in ((2, 150), (4, 135), (3, 90)):
+                self.setColumnWidth(column, width)
+                header.setSectionResizeMode(column, QHeaderView.Stretch)
+        else:
+            header = self.horizontalHeader()
+            for column, width in enumerate((220, 120, 195, 110, 175)):
+                header.moveSection(header.visualIndex(column), column)
+                header.setSectionResizeMode(column, QHeaderView.Interactive)
+                self.setColumnWidth(column, width)
+            header.setStretchLastSection(True)
+
+    def set_inventory_adaptive(self, enabled):
+        """Keep Account, Period and Review visible beside an original preview.
+
+        Standalone tables retain all columns. A transition preserves the full
+        header layout; resizing within either mode does not reset user widths,
+        ordering or the typed sort.
+        """
+        self._inventory_adaptive = bool(enabled)
+        self._adapt_inventory_columns()
+
+    def _adapt_inventory_columns(self):
+        condensed = self._inventory_adaptive and not self._compact and self.width() < 650
+        header = self.horizontalHeader()
+        if condensed and self._condensed_header_state is None:
+            self._condensed_header_state = header.saveState()
+            self.setColumnHidden(1, True)
+            self.setColumnHidden(3, True)
+            header.setStretchLastSection(False)
+            for column in (0, 2, 4):
+                header.setSectionResizeMode(column, QHeaderView.Stretch)
+        elif not condensed and self._condensed_header_state is not None:
+            section, order = header.sortIndicatorSection(), header.sortIndicatorOrder()
+            header.restoreState(self._condensed_header_state)
+            self._condensed_header_state = None
+            self.sortByColumn(section, order)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._adapt_inventory_columns()
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.selected_source() is not None:
