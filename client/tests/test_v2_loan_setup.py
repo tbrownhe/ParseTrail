@@ -232,7 +232,7 @@ def test_income_receipt_is_not_reused_and_existing_opening_blocks_borrowing(tmp_
             preview(store, bank)
         assert (
             next(s for s in store.document_summaries() if s.parser_id == "pdf_wfloanper_202306").pending_loan_setups
-            == 0
+            == 1
         )
 
 

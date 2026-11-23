@@ -60,49 +60,53 @@ def post_imported_loan_payment(
     check_authorization()
     store._loan_write_start(AUTOMATIC_REASON)
     try:
-        check_authorization()
-        evidence = store.load_import(source_sha256).evidence
-        if evidence.parser_id != "pdf_capitaloneauto_202402" or evidence.engine_version != "loan-history-lines-pilot-2":
-            refuse("loan_auto_unsupported")
-        payload = evidence.payload
-        if not isinstance(payload, StatementPayload) or len(payload.accounts) != 1:
-            refuse("loan_auto_multiple_payments")
-        rows = payload.accounts[0].rows
-        if len(rows) != 1:
-            refuse("loan_auto_multiple_payments")
-        if (rows[0].description.text or "").strip().casefold() == "amount financed":
-            refuse("loan_auto_origination")
-        if automation_source_blockers(evidence):
-            refuse("loan_auto_source_warning")
-        if any(
-            proof.source_sha256 == source_sha256
-            for event in store._read_loan_history()[0]
-            for proof in event.manifest.components
-        ):
-            refuse("loan_auto_prior_review")
-        if not preferences.allow_assumed_posting_dates:
-            refuse("loan_auto_date_permission_required")
-        components = tuple(row for row in store._loan_component_rows(preferences) if row.source_sha256 == source_sha256)
-        if len(components) != 1 or components[0].account_id is None:
-            refuse("loan_auto_account_required")
-        component = components[0]
-        if component.account_id not in established_accounts:
-            refuse("loan_auto_account_new")
-        if not component.eligible:
-            refuse(component.blockers[0] if component.blockers else "loan_auto_changed")
-        manifest = store._loan_build((None, (component.row_id,)), preferences)
-        basis = store._source_overlap_basis()
-        reference = f"{component.account_name} · {component.activity_date} · source {source_sha256}"[:500]
-        check_authorization()
-        store._loan_mutating = True
-        event_id = store._loan_record(manifest, reference=reference, reason=AUTOMATIC_REASON, basis=basis)
-        store._loan_mutating = False
-        # Validation and history reconstruction may be substantial. Consent and
-        # cancellation are checked again before committing any financial effect.
-        saved = next(event for event in store._read_loan_history()[0] if event.event_id == event_id)
-        check_authorization()
-        store.connection.execute("COMMIT")
-        return LoanAutomationResult("posted", saved.event_id, manifest.principal_minor, manifest.interest_minor)
+        with store._verified_source_operation(retained_sources=frozenset({source_sha256})):
+            check_authorization()
+            evidence = store.load_import(source_sha256).evidence
+            if (
+                evidence.parser_id != "pdf_capitaloneauto_202402"
+                or evidence.engine_version != "loan-history-lines-pilot-2"
+            ):
+                refuse("loan_auto_unsupported")
+            payload = evidence.payload
+            if not isinstance(payload, StatementPayload) or len(payload.accounts) != 1:
+                refuse("loan_auto_multiple_payments")
+            rows = payload.accounts[0].rows
+            if len(rows) != 1:
+                refuse("loan_auto_multiple_payments")
+            if (rows[0].description.text or "").strip().casefold() == "amount financed":
+                refuse("loan_auto_origination")
+            if automation_source_blockers(evidence):
+                refuse("loan_auto_source_warning")
+            if any(
+                proof.source_sha256 == source_sha256
+                for event in store._read_loan_history()[0]
+                for proof in event.manifest.components
+            ):
+                refuse("loan_auto_prior_review")
+            if not preferences.allow_assumed_posting_dates:
+                refuse("loan_auto_date_permission_required")
+            components = store._loan_component_rows(preferences, source_sha256=source_sha256)
+            if len(components) != 1 or components[0].account_id is None:
+                refuse("loan_auto_account_required")
+            component = components[0]
+            if component.account_id not in established_accounts:
+                refuse("loan_auto_account_new")
+            if not component.eligible:
+                refuse(component.blockers[0] if component.blockers else "loan_auto_changed")
+            manifest = store._loan_build((None, (component.row_id,)), preferences)
+            basis = store._source_overlap_basis()
+            reference = f"{component.account_name} · {component.activity_date} · source {source_sha256}"[:500]
+            check_authorization()
+            store._loan_mutating = True
+            event_id = store._loan_record(manifest, reference=reference, reason=AUTOMATIC_REASON, basis=basis)
+            store._loan_mutating = False
+            # Validation and history reconstruction may be substantial. Consent and
+            # cancellation are checked again before committing any financial effect.
+            saved = next(event for event in store._read_loan_history()[0] if event.event_id == event_id)
+            check_authorization()
+            store.connection.execute("COMMIT")
+            return LoanAutomationResult("posted", saved.event_id, manifest.principal_minor, manifest.interest_minor)
     except BaseException:
         store.connection.execute("ROLLBACK")
         raise

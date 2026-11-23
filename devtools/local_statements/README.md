@@ -72,6 +72,22 @@ evidence/binding parity, and measures active decoder calls and retained canonica
 source/evidence bytes. It does not measure total process RSS or the owner's archive;
 serial account checks and writes may limit total speedup.
 
+To profile serial growth separately, `profile_v2_serial_import.py` creates only
+public synthetic bank/loan PDFs and a new disposable profile. It imports through
+the ordinary production batch path, reports early/per-file phase timings and
+financial/source parity hashes. For example:
+
+```powershell
+uv run --project client --frozen --python 3.13.15 python `
+  devtools/local_statements/profile_v2_serial_import.py `
+  --output scratch/import-phase-profile --files 120 --rows 24 --padding-kib 512 --workers 1
+```
+
+The output directory must be new beneath `scratch`. Phase timings are inclusive
+and nested, so they must not be added together. One worker helps isolate serial
+costs; use an explicit larger count to examine overlapping preparation. No owner
+archive, profile or private source is used.
+
 Selection is shallow by default; use `--recursive` deliberately. Repeat `--pattern`
 for basename globs, or omit it for `*.pdf` and `*.csv`. Glob matching ignores case.
 Nonrecursive literal filenames are addressed directly without listing siblings,

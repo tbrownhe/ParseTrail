@@ -718,9 +718,12 @@ class V2Workspace:
 
         files = []
         was_cancelled = False
-        with OrderedPreparation(
-            paths, prepare, dispose=lambda item: item.close(), workers=preparation_workers, cancelled=cancelled
-        ) as queue:
+        with (
+            V2ProfileStore.import_batch_session(self.profile_path),
+            OrderedPreparation(
+                paths, prepare, dispose=lambda item: item.close(), workers=preparation_workers, cancelled=cancelled
+            ) as queue,
+        ):
             for index, path in enumerate(paths):
                 if cancelled is not None and cancelled():
                     was_cancelled = True

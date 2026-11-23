@@ -1786,6 +1786,7 @@ class V2ProfileStore:
         self._source_read_epoch = None
         self._source_read_cancelled = None
         self._source_read_retained_sources = None
+        self._source_read_posting_overlap = None
         self._deferred_dated_proofs = None
 
     @contextmanager
@@ -1823,6 +1824,7 @@ class V2ProfileStore:
         self._source_read_epoch = self.connection.total_changes
         self._source_read_cancelled = cancelled
         self._source_read_retained_sources = retained_sources
+        self._source_read_posting_overlap = None
         try:
             yield
         finally:
@@ -1831,6 +1833,7 @@ class V2ProfileStore:
             self._source_read_epoch = None
             self._source_read_cancelled = None
             self._source_read_retained_sources = None
+            self._source_read_posting_overlap = None
             self._transfer_history_cache = None
 
     @contextmanager
@@ -2204,6 +2207,11 @@ class V2ProfileStore:
     @classmethod
     def open(cls, path: Path, *, read_only: bool = False) -> V2ProfileStore:
         path = path.resolve()
+        from parsetrail.core.v2_profile_session import leased_store
+
+        leased = leased_store(cls, path, read_only=read_only)
+        if leased is not None:
+            return leased
         if not path.is_file():
             raise ProfileFormatError("profile_missing")
         try:
@@ -2279,7 +2287,19 @@ class V2ProfileStore:
         return self
 
     def __exit__(self, *_args) -> None:
-        self.connection.close()
+        lease = getattr(self, "_import_batch_lease", None)
+        if lease is not None:
+            lease.release()
+        else:
+            self.connection.close()
+
+    @classmethod
+    @contextmanager
+    def import_batch_session(cls, path: Path):
+        from parsetrail.core.v2_profile_session import import_batch_session
+
+        with import_batch_session(cls, path):
+            yield
 
     def _require_writable(self) -> None:
         if self.read_only:
@@ -2616,6 +2636,17 @@ class V2ProfileStore:
         self.connection.execute("BEGIN")
         try:
             return snapshot(self, source_sha256)
+        finally:
+            self.connection.execute("ROLLBACK")
+
+    def loan_setup_tasks(self, source_sha256s=None):
+        from parsetrail.core.v2_loan_setup_tasks import tasks
+
+        if self.connection.in_transaction:
+            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
+        self.connection.execute("BEGIN")
+        try:
+            return tasks(self, source_sha256s)
         finally:
             self.connection.execute("ROLLBACK")
 
@@ -3309,6 +3340,24 @@ class V2ProfileStore:
 
     def _source_overlap_index(self, *, _source_consumer=None, _posting_only=False):
         """Build the full finite date-window index, retaining supporting rows."""
+        scoped = (
+            _posting_only
+            and _source_consumer is None
+            and self._source_read_evidence is not None
+            and self.connection.in_transaction
+            and self.connection.total_changes == self._source_read_epoch
+            and not any(
+                (
+                    self._source_interpretation_mutating,
+                    self._loan_mutating,
+                    self._transfer_mutating,
+                    self._origination_mutating,
+                    self._account_anchors_mutating,
+                )
+            )
+        )
+        if scoped and self._source_read_posting_overlap is not None:
+            return self._source_read_posting_overlap
         accounts = {account.id: account for account in self.financial_accounts()}
         consumed = self._active_consumed()
         proven_support = set()
@@ -3398,7 +3447,10 @@ class V2ProfileStore:
             index = NearbySourceIndex(rows.values())
         except ValueError:
             raise ProfileFormatError("source_overlap_history_integrity") from None
-        return rows, index, reviews, aliases
+        result = rows, index, reviews, aliases
+        if scoped and self.connection.total_changes == self._source_read_epoch:
+            self._source_read_posting_overlap = result
+        return result
 
     def _iter_verified_bound_imports(self):
         """Stream validated imports with prefetched explicit binding decisions."""
@@ -6784,7 +6836,12 @@ class V2ProfileStore:
         )
 
     def _loan_component_rows(
-        self, preferences: V2Preferences, releasing: tuple[str, ...] = ()
+        self,
+        preferences: V2Preferences,
+        releasing: tuple[str, ...] = (),
+        *,
+        source_sha256: str | None = None,
+        row_ids: tuple[str, ...] | None = None,
     ) -> tuple[LoanComponentReviewRow, ...]:
         if type(preferences) is not V2Preferences or type(preferences.allow_assumed_posting_dates) is not bool:
             raise ProfileFormatError("loan_preferences_invalid")
@@ -6796,12 +6853,31 @@ class V2ProfileStore:
                 used[rid] = used.get(rid, 0) - amount
         accounts = {a.id: a for a in self.financial_accounts()}
         result = []
-        for source_id in self.source_ids():
+        if row_ids is not None:
+            source_ids = tuple(
+                sorted(
+                    {
+                        saved[0]
+                        for row_id in row_ids
+                        if (
+                            saved := self.connection.execute(
+                                "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
+                            ).fetchone()
+                        )
+                        is not None
+                    }
+                )
+            )
+        else:
+            source_ids = (source_sha256,) if source_sha256 is not None else self.source_ids()
+        for source_id in source_ids:
             evidence = self.load_import(source_id).evidence
             if evidence.parser_id not in LOAN_PARSERS:
                 continue
             bindings = {b.row_id: b.ledger_account_id for b in self.account_bindings(source_id)}
             for row in _rows(evidence):
+                if row_ids is not None and row.row_id not in row_ids:
+                    continue
                 blockers, proof = [], None
                 account = accounts.get(bindings.get(row.row_id))
                 if account is None:
@@ -6823,8 +6899,6 @@ class V2ProfileStore:
                     blockers.append("loan_source_already_used")
                 if not preferences.allow_assumed_posting_dates:
                     blockers.append("loan_assumed_date_disabled")
-                if self.source_overlap_posting_blocks((row.row_id,)):
-                    blockers.append("source_overlap_review_required")
                 result.append(
                     LoanComponentReviewRow(
                         row.row_id,
@@ -6841,7 +6915,16 @@ class V2ProfileStore:
                         row.model_dump_json(),
                     )
                 )
-        return tuple(result)
+        # One exact overlap pass for the whole unchanged read/write snapshot.
+        # Rebuilding it for every historic loan row made each imported payment
+        # repeatedly scan the growing archive.
+        blocks = self.source_overlap_posting_blocks(tuple(row.row_id for row in result)) if result else {}
+        return tuple(
+            replace(row, eligible=False, blockers=(*row.blockers, "source_overlap_review_required"))
+            if row.row_id in blocks
+            else row
+            for row in result
+        )
 
     def loan_review_snapshot(
         self, preferences: V2Preferences, *, source_sha256: str | None = None, replacing_event_id: str | None = None
@@ -6855,7 +6938,11 @@ class V2ProfileStore:
             if replacing_event_id is not None and event is None:
                 raise ProfileFormatError("loan_event_not_active")
             releasing = event.entry_keys if event else ()
-            rows = self._loan_component_rows(preferences, releasing)
+            rows = (
+                self._loan_component_rows(preferences, releasing)
+                if source_sha256 is None
+                else self._loan_component_rows(preferences, releasing, source_sha256=source_sha256)
+            )
             bank = tuple(
                 m
                 for m in self._transfer_movements(preferences, releasing)
@@ -6886,12 +6973,16 @@ class V2ProfileStore:
 
     def _loan_build(self, request, preferences, releasing=()) -> LoanPaymentManifest:
         bank_id, row_ids = request
-        rows = {r.row_id: r for r in self._loan_component_rows(preferences, releasing)}
-        bank = {
-            m.row_id: m
-            for m in self._transfer_movements(preferences, releasing)
-            if m.account_kind == "asset" and m.amount_minor < 0
-        }
+        rows = {r.row_id: r for r in self._loan_component_rows(preferences, releasing, row_ids=row_ids)}
+        bank = (
+            {}
+            if bank_id is None
+            else {
+                m.row_id: m
+                for m in self._transfer_movements(preferences, releasing)
+                if m.account_kind == "asset" and m.amount_minor < 0
+            }
+        )
         try:
             if any(not rows[rid].eligible for rid in row_ids) or (
                 bank_id is not None and not bank[bank_id].date_allowed
@@ -9813,7 +9904,7 @@ class V2ProfileStore:
 
         pending_setups = {}
         for setup in discover(self):
-            if setup.status == "waiting_for_funding":
+            if setup.status in {"waiting_for_funding", "blocked"}:
                 pending_setups[setup.source_sha256] = pending_setups.get(setup.source_sha256, 0) + 1
         for source_id, identity, form, account_id in self.connection.execute(
             "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
