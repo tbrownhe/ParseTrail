@@ -266,16 +266,24 @@ New or ambiguous account suggestions require confirmation. Full source
 identifiers, date provenance and overlap details remain available in Statement options.
 No presentation mode changes matching preferences or accounting decisions.
 
-During import, a resizable original pane appears automatically when creating an
-account. **Show original beside account setup when space allows** in Settings disables that
-default; the pane can be hidden or opened separately without losing form drafts.
-Existing-account automatic imports do not open it. **Import workers** chooses an
+During account assignment, a resizable original pane appears before choosing an
+account. **Show original during import** controls this default; the pane can be
+hidden or opened separately without losing drafts. Narrow windows stack the
+scrollable form and PDF; wider/maximized windows place them side by side. Window
+size, maximized state and splitter proportions are remembered within the explicit
+workspace configuration directory. Unattended matched imports do not open it. **Import workers** chooses an
 initial CPU/memory budget capped at eight, or an explicit limit of one through eight.
 Import preferences also appear in Settings: abbreviated-number matching is opt-in;
 **Import previews** defaults to **Only when attention is needed**, which skips the
 preview for routine, uniquely matched existing accounts. New/ambiguous accounts,
 explicit financial defects and changed inputs still pause for review. These settings
-apply to subsequent files. Automatic import retains evidence; it posts no spending.
+apply to subsequent files. A short Getting started guide before the first import
+offers editable automatic loan-payment and statement-value settings. Both start
+enabled for unconfigured preferences; saved choices remain unchanged. Eligible
+automation may post principal/interest or record closing values after import.
+Ordinary transactions and loan origination still need Review. Estimated posting
+dates require separate permission. Replay the guide from Help → Getting started;
+saving choices never processes documents already imported.
 Estimated dates, unclassified content and unavailable balance checks are informational;
 demonstrated financial defects require review with specific reasons and source detail. A known account can
 skip account setup while still showing a necessary content preview. Institution and
@@ -314,12 +322,14 @@ interest can post while the gross payment waits in Transfers. A zero-value fee c
 be reviewed and categorized without a journal or budget effect. Stage is disabled
 when the selected staged choices and shared reason are unchanged.
 
-Amount Financed opens **Review loan origination**, separately from repayment. Choose
-or create a Vehicle asset and enter its acquisition value/date independently. A value
-above financing needs one exact bank downpayment; unsupported funding differences
-stay pending. **Vehicle assets** in Accounts also retains dated values and optional
-estimated annual decline without posting depreciation or budget expense. Unknown
-prior openings remain unknown; valuation and established book positions are distinct.
+Amount Financed opens **Review loan origination**, separately from repayment.
+The destination may remain unestablished, refer to a financial account awaiting its
+receipt, or allocate exact financing to a tangible asset. Estimated value is separate
+and never supplies an inferred downpayment. After batch import, **Review loan setup**
+opens outstanding Capital origination and Wells funding decisions grouped by account,
+including blocked explanations. Reopen this queue with Review → Loan setup. A Wells
+position-only statement waits for an equal dated bank receipt to establish the
+accounting date; legal origination remains unknown. Setup is always explicitly reviewed.
 
 Ordinary corrections show the active **Saved review note** as read-only context
 and an initially empty **Reason for correction**. An unchanged saved selection

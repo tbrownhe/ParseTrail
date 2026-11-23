@@ -27,6 +27,12 @@ def wait_gate(gate, cancelled):
 
 
 def start_window(qtbot, workspace, monkeypatch, size=(1050, 700)):
+    workspace.save_import_options(
+        loan_payments=False,
+        statement_values=False,
+        expected_preferences=workspace.preferences(),
+        introduce=True,
+    )
     reports = []
     monkeypatch.setattr(
         V2BatchImportReport,

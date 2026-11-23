@@ -1,0 +1,110 @@
+"""Post-import loan setup remains discoverable, including waiting prerequisites."""
+
+from pathlib import Path
+
+import pytest
+from parsetrail.core.v2_preferences import V2Preferences, save_preferences
+from parsetrail.core.v2_profile_store import V2ProfileStore
+from parsetrail.core.v2_workspace import BatchFileResult, BatchImportResult, V2Workspace
+from parsetrail.gui.v2_batch_import import V2BatchImportReport
+from parsetrail.gui.v2_loan_setup_tasks import V2LoanSetupTasks
+from PySide6.QtCore import Qt
+
+from .qt_journey_helpers import JourneyArtifacts
+from .test_v2_account_anchors import manual
+from .test_v2_loan_setup import preview, setup_profile
+from .test_v2_origination import origination_profile
+
+
+def workspace(path, tmp_path):
+    preferences = tmp_path / "preferences.json"
+    save_preferences(preferences, V2Preferences())
+    return V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=preferences)
+
+
+@pytest.mark.parametrize("kind", ["capital", "waiting", "ready", "blocked"])
+def test_queue_explains_next_step_without_posting(qtbot, qapp, tmp_path, journey_artifacts, kind):
+    path = tmp_path / "setup.db"
+    if kind == "capital":
+        origination_profile(path)
+    else:
+        setup_profile(path, bank=kind != "waiting")
+        if kind == "blocked":
+            with V2ProfileStore.open(path) as store:
+                manual(store, account="loan", amount=-10000)
+    current = workspace(path, tmp_path)
+    before = path.read_bytes()
+    dialog = V2LoanSetupTasks(current)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    assert dialog.table.rowCount() == 1 and dialog.action.isEnabled()
+    assert dialog.tasks[0].status == {"capital": "ready", "waiting": "waiting_for_funding"}.get(kind, kind)
+    assert dialog.details.text() and dialog.table.item(0, 2).text()
+    assert "origination" in dialog.action.text() if kind == "capital" else True
+    assert "prerequisite" in dialog.action.text() if kind == "blocked" else True
+    JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(f"loan-queue-{kind}", dialog)
+    dialog.reject()
+    assert path.read_bytes() == before
+
+
+def test_cancelled_batch_preserves_completed_import_and_links_its_loan_setup(qtbot, qapp, tmp_path, journey_artifacts):
+    path = tmp_path / "setup.db"
+    source, _ = setup_profile(path, bank=False)
+    current = workspace(path, tmp_path)
+    result = BatchImportResult(
+        (
+            BatchFileResult(Path("public-loan.pdf"), "imported", source),
+            BatchFileResult(Path("later.pdf"), "cancelled"),
+        ),
+        True,
+    )
+    dialog = V2BatchImportReport(result, workspace=current)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    assert dialog.loan_setup_action.isVisible() and "(1)" in dialog.loan_setup_action.text()
+    assert "imports are saved" in dialog.loan_setup_notice.text()
+    JourneyArtifacts(journey_artifacts, qapp, (780, 480)).capture("batch-loan-handoff", dialog)
+    qtbot.mouseClick(dialog.loan_setup_action, Qt.LeftButton)
+    assert dialog.review_loan_setups and current.source_ids() == (source,)
+
+
+def test_posting_removes_task_and_withdrawal_restores_it(qtbot, tmp_path):
+    path = tmp_path / "setup.db"
+    _, bank = setup_profile(path)
+    current = workspace(path, tmp_path)
+    dialog = V2LoanSetupTasks(current)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    task_id = dialog.tasks[0].task_id
+    with V2ProfileStore.open(path) as store:
+        event = store.post_loan_setup_funding(preview(store, bank))
+    dialog.refresh()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    assert dialog.table.rowCount() == 0 and not dialog.action.isEnabled()
+    assert "No loan setup is waiting" in dialog.status.text()
+    with V2ProfileStore.open(path) as store:
+        store.withdraw_loan_setup_funding(event.event_id, expected_version=event.version, reason="Correct setup")
+    dialog.refresh()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    assert dialog.tasks[0].task_id == task_id and dialog.action.isEnabled()
+    dialog.reject()
+
+
+def test_source_handoff_waits_for_inventory_then_reveals_selected_statement(qtbot, tmp_path, monkeypatch):
+    from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+
+    path = tmp_path / "setup.db"
+    source, _ = setup_profile(path, bank=False)
+    current = workspace(path, tmp_path)
+    window = V2WorkspaceWindow(current)
+    qtbot.addWidget(window)
+    opened = []
+    monkeypatch.setattr(window, "_review_document", lambda: opened.append(window._selected_source()))
+    window._loan_task_source_requested(source)
+    qtbot.waitUntil(lambda: opened == [source])
+    assert window.navigation.currentRow() == window.REVIEW
+    assert window._pending_loan_task_source is None
+    window.close()

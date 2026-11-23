@@ -142,11 +142,11 @@ def test_selected_context_renders_printed_values_and_qualified_unknowns(app):
     draft = _suggest(evidence, catalog=_catalog(evidence))
     form = V2FinancialAccountDialog(draft=draft)
     try:
-        assert form.name.text() == "Oregon Community Credit Union 3479"
+        assert form.name.text() == "Oregon Community Credit Union Remarkable Checking 3479"
         assert "$200.00 (printed)" in form.document_values.text()
         assert "$195.00 (printed)" in form.document_values.text()
         assert "Source page 2" in form.document_scope.text()
-        assert "not identified" in form.document_type.text()
+        assert form.document_type.text() == "REMARKABLE CHECKING"
         assert not form.view_original_button.isEnabled()
         assert _money_context(None) == _date_context(None) == "Unknown"
         zero = draft.opening_balance.model_copy(update={"raw": "$0.00", "minor": 0})

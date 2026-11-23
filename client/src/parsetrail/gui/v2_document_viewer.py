@@ -287,6 +287,12 @@ class V2DocumentView(QWidget):
         self.status = QLabel("Loading original document…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        if embedded:
+            # The import host already identifies the selected file and reports
+            # loading failures. Keep its constrained source pane for the page.
+            self.heading.hide()
+            self.scope.hide()
+            self.status.hide()
         self._set_pdf_controls(False)
         self.pdf_controls.hide()
         self.find_controls.hide()

@@ -211,7 +211,7 @@ def test_valid_warning_guidance_compares_original_and_preserves_read_only_eviden
     qtbot.mouseClick(view.next_button, Qt.LeftButton)
     assert view.import_button.isEnabled()
     assert "View original" in view.status.text()
-    assert "retains these warnings" in view.status.text() and "no transactions are posted" in view.status.text()
+    assert "retains these warnings" in view.status.text() and "Enabled automation" in view.status.text()
     assert view.preview.details.isReadOnly()
     assert view.preview.rows.editTriggers() == QAbstractItemView.NoEditTriggers
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("valid-warning-next-actions", view)

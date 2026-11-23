@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -19,10 +20,20 @@ class V2Preferences:
     allow_abbreviated_account_matching: bool = False
     allow_assumed_posting_dates: bool = False
     import_preview_mode: str = DEFAULT_IMPORT_PREVIEW_MODE
-    auto_post_loan_payments: bool = False
-    auto_record_statement_values: bool = False
+    auto_post_loan_payments: bool = True
+    auto_record_statement_values: bool = True
     show_original_for_new_accounts: bool = True
     preparation_workers: int | None = None
+    import_intro_profiles: tuple[str, ...] = ()
+
+
+def _valid_introductions(values):
+    return (
+        type(values) in {tuple, list}
+        and len(values) <= 32
+        and all(type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) for value in values)
+        and len(set(values)) == len(values)
+    )
 
 
 def default_preferences_path() -> Path:
@@ -56,6 +67,7 @@ def load_preferences(path: Path) -> V2Preferences:
             "auto_record_statement_values",
             "show_original_for_new_accounts",
             "preparation_workers",
+            "import_intro_profiles",
         }
         or type(raw["allow_abbreviated_account_matching"]) is not bool
         or type(raw.get("allow_assumed_posting_dates", False)) is not bool
@@ -64,6 +76,7 @@ def load_preferences(path: Path) -> V2Preferences:
         or type(raw.get("auto_post_loan_payments", False)) is not bool
         or type(raw.get("auto_record_statement_values", False)) is not bool
         or type(raw.get("show_original_for_new_accounts", True)) is not bool
+        or not _valid_introductions(raw.get("import_intro_profiles", []))
         or (
             raw.get("preparation_workers") is not None
             and (
@@ -81,6 +94,7 @@ def load_preferences(path: Path) -> V2Preferences:
         raw.get("auto_record_statement_values", False),
         raw.get("show_original_for_new_accounts", True),
         raw.get("preparation_workers"),
+        tuple(raw.get("import_intro_profiles", [])),
     )
 
 
@@ -94,6 +108,8 @@ def save_preferences(path: Path, preferences: V2Preferences) -> None:
         or type(preferences.auto_post_loan_payments) is not bool
         or type(preferences.auto_record_statement_values) is not bool
         or type(preferences.show_original_for_new_accounts) is not bool
+        or type(preferences.import_intro_profiles) is not tuple
+        or not _valid_introductions(preferences.import_intro_profiles)
         or (
             preferences.preparation_workers is not None
             and (
@@ -118,6 +134,7 @@ def save_preferences(path: Path, preferences: V2Preferences) -> None:
                     "auto_record_statement_values": preferences.auto_record_statement_values,
                     "show_original_for_new_accounts": preferences.show_original_for_new_accounts,
                     "preparation_workers": preferences.preparation_workers,
+                    "import_intro_profiles": list(preferences.import_intro_profiles),
                 },
                 stream,
             )

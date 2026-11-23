@@ -49,6 +49,13 @@ def _workspace(tmp_path: Path) -> V2Workspace:
         preferences_path=tmp_path / "preferences.json",
     )
     workspace.catalog_cache.activate(snapshot, signature)
+    # These shell tests begin after the separately tested first-import guide.
+    workspace.save_import_options(
+        loan_payments=False,
+        statement_values=False,
+        expected_preferences=workspace.preferences(),
+        introduce=True,
+    )
     return workspace
 
 

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QProgressBar,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -330,8 +331,15 @@ class V2BatchImportWorker(QThread):
 class V2BatchImportReport(QDialog):
     """Review which selected files were saved, reused, refused or untouched."""
 
-    def __init__(self, result: BatchImportResult, parent=None):
+    def __init__(self, result: BatchImportResult, parent=None, *, workspace=None):
         super().__init__(parent)
+        self.jobs = None
+        self.review_loan_setups = False
+        self.loan_sources = tuple(
+            item.source_sha256
+            for item in result.files
+            if item.source_sha256 and item.status in {"imported", "already_imported"}
+        )
         self.setWindowTitle("2.0 batch import results")
         self.resize(780, 480)
         layout = QVBoxLayout(self)
@@ -347,6 +355,14 @@ class V2BatchImportReport(QDialog):
         )
         summary.setWordWrap(True)
         layout.addWidget(summary)
+        self.loan_setup_notice = QLabel()
+        self.loan_setup_notice.setWordWrap(True)
+        self.loan_setup_notice.hide()
+        layout.addWidget(self.loan_setup_notice)
+        self.loan_setup_action = QPushButton("Review loan setup…")
+        self.loan_setup_action.hide()
+        self.loan_setup_action.clicked.connect(self._request_loan_setup)
+        layout.addWidget(self.loan_setup_action)
         self.files = QListWidget()
         for item in result.files:
             label = f"{item.path.name} — {item.status.replace('_', ' ')}"
@@ -387,6 +403,47 @@ class V2BatchImportReport(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+        if workspace is not None and self.loan_sources:
+            from parsetrail.gui.v2_profile_jobs import ProfileJobs
+
+            self.jobs = ProfileJobs(self, workspace.profile_path)
+            self.jobs.completed.connect(self._loan_tasks_loaded)
+            self.jobs.failed.connect(self._loan_tasks_failed)
+            sources = self.loan_sources
+            self.jobs.submit("loan_tasks", lambda store, _cancelled: store.loan_setup_tasks(sources))
+
+    def _loan_tasks_loaded(self, _key, groups):
+        count = len(groups)
+        self.loan_setup_notice.setText(
+            f"{count} loan account(s) need initial setup. These imports are saved; borrowing remains unposted."
+        )
+        self.loan_setup_notice.setVisible(bool(count))
+        self.loan_setup_action.setText(f"Review loan setup ({count})…")
+        self.loan_setup_action.setVisible(bool(count))
+        from parsetrail.gui.v2_form_state import set_field_state
+
+        set_field_state(self.loan_setup_action, "ready" if count else "neutral")
+
+    def _loan_tasks_failed(self, _key, _error):
+        self.loan_setup_notice.setText(
+            "Loan setup could not be checked here. Use Review → Loan setup to check it later."
+        )
+        self.loan_setup_notice.show()
+
+    def _request_loan_setup(self):
+        self.review_loan_setups = True
+        self.accept()
+
+    def reject(self):
+        if self.jobs is None or self.jobs.close():
+            super().reject()
+
+    def closeEvent(self, event):
+        if self.jobs is not None and not self.jobs.close():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _selected(self, current: QListWidgetItem | None) -> None:
         self.selected_path.setText(current.data(Qt.UserRole) if current is not None else "")

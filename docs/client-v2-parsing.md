@@ -107,6 +107,19 @@ even when the global preference is enabled.
 
 Institution identity comes only from reliable signed parser context or separately
 authored account metadata. Generic column compatibility does not identify a bank.
+
+OCCU section headings retain located `occu_account_product` proof for each exact
+account identity. The source-account group carries its own product hint; a combined
+savings/checking document never supplies one global product. Section-local hints
+drive editable nicknames and product locking through retained creation drafts.
+Unknown/conflicting headings remain choices. The engine role version advances
+without changing financial observation namespaces.
+
+The Citi legacy engine admits finite full-year dated context only with its exact
+promotional/disclosure anchors and supporting locations. A known annual-purchases
+sidebar may be separated only beyond the printed Amount column and transaction
+amount, with located header proof. Unknown dated starts or parallel money still
+refuse; row IDs, financial signs/dates and printed balance arithmetic are preserved.
 Institution names/IDs are managed separately from the set of supported formats;
 neither choosing an institution nor accepting a candidate establishes complete
 capture, period coverage, reconciliation or accounting correctness.
@@ -216,8 +229,9 @@ balances never overwrite printed endpoints; unknown is not zero. Multi-account
 and multi-loan identity survives without counting both summaries and components
 as separate activity. Source rows with equal values remain separate occurrences
 unless a reviewed interpretation establishes a supporting relationship; parsing
-or account matching alone never authorizes postings. A separate default-off standing
-loan-payment authorization can post its narrowly supported future-import case under
+or account matching alone never authorizes postings. A separate standing
+loan-payment preference, shown in the first-import guide and enabled by default
+only for new unconfigured preferences, can post its narrowly supported future-import case under
 the [single-store contract](client-v2-unified-store.md), retaining the exact saved
 evidence and distinguishing automatic authorization from manual review.
 

@@ -12,8 +12,12 @@ from .test_v2_import_account_review import group
 from .test_v2_occu_batch_import import occu_workspace
 
 
-def create(qtbot, view, name, product):
+def create(qtbot, view, name, product, artifacts=None):
     choose_combo(qtbot, view.account_choice, "__create_new_account__")
+    expected_label = "Primary Savings 1234" if product == "savings" else "Remarkable Checking 5678"
+    assert view.name.text().endswith(expected_label)
+    if artifacts is not None:
+        artifacts.capture(f"{product}-product-defaults", view)
     enter_text(qtbot, view.name, name)
     assert view.institution.currentData() == "occu" and not view.institution.isEnabled()
     profile = next(
@@ -21,7 +25,10 @@ def create(qtbot, view, name, product):
         for index in range(1, view.product.count())
         if view.product.itemData(index).product_type == product
     )
-    choose_combo(qtbot, view.product, profile)
+    if view.product.isEnabled():
+        choose_combo(qtbot, view.product, profile)
+    else:
+        assert view.product.currentData() == profile
 
 
 @pytest.mark.parametrize("automatic", [False, True])
@@ -89,6 +96,12 @@ def test_fresh_occu_batch_through_workspace_window(qtbot, tmp_path, monkeypatch,
     workspace, paths = occu_workspace(tmp_path, inactive_savings=True)
     reports = []
     monkeypatch.setattr(V2BatchImportReport, "exec", lambda dialog: reports.append(dialog))
+    workspace.save_import_options(
+        loan_payments=False,
+        statement_values=False,
+        expected_preferences=workspace.preferences(),
+        introduce=True,
+    )
     window = V2WorkspaceWindow(workspace)
     qtbot.addWidget(window)
     window.show()
@@ -101,9 +114,9 @@ def test_fresh_occu_batch_through_workspace_window(qtbot, tmp_path, monkeypatch,
         qtbot.waitUntil(lambda: window.import_preview is not None, timeout=15000)
         view = window.import_preview
         assert [group.row_count for group in view.review.groups] == [0, 1]
-        create(qtbot, view, "Primary savings", "savings")
+        create(qtbot, view, "Primary savings", "savings", artifacts)
         group(qtbot, view, 1)
-        create(qtbot, view, "Remarkable checking", "checking")
+        create(qtbot, view, "Remarkable checking", "checking", artifacts)
         if automatic:
             qtbot.mouseClick(view.abbreviated_matching, Qt.LeftButton)
             choose_combo(qtbot, view.preview_mode, "when_needed")

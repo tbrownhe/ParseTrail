@@ -4,6 +4,13 @@ Start in **Documents**, import a supported statement or activity export, then
 check the document, account and dates shown. Statement periods and the span of an
 activity export can differ. Keep the original available when checking evidence.
 
+Before your first import into a new empty workspace, Getting started offers two
+editable automation choices: supported loan payments and statement closing values.
+Both start enabled for new preferences; previous choices remain in effect.
+Save choices continues the import; Cancel starts no workers and changes nothing.
+Estimated posting-date permission is separate in Settings. Replay the guide from
+Help → Getting started. Changes apply to future imports, not previously saved files.
+
 The Documents table shows accounts, institution, period, document type and review
 status. Click a column heading to sort; use Find or **Filters** to narrow the table
 by account, institution, type, review status or overlapping dates. **Clear filters**
@@ -26,7 +33,8 @@ supported original export or install an updated signed catalog. Conflicting acco
 group structures are also refused. PDF format routing stays automatic.
 **Back to accounts** keeps applicable choices. **Import
 and assign** saves the original, unreviewed evidence, displayed new accounts and
-assignments together. It adds no spending. Skip or cancel discards unsaved drafts;
+assignments together. Enabled automation can then post eligible loan payments or
+record statement values; ordinary transactions still need Review. Skip or cancel discards unsaved drafts;
 completed batch files stay saved. Changed inputs require a refreshed confirmation.
 Check the interpretation before saving: changing the format of an already
 imported document is not supported yet. Selecting the exact file again reuses its
@@ -50,9 +58,11 @@ review, Alt+I imports, Alt+B returns to accounts, Alt+S skips, and Alt+O opens t
 original. Ordinary letters stay in text editors. Repeated Enter while waiting does
 nothing; Tab reaches Cancel.
 
-Creating a new account automatically shows its original beside the form. Hide it
-for more form space, or open it separately. **Show original beside account setup when space allows**
-in Settings controls future files. PDF pages scroll continuously; page navigation,
+Account assignment automatically shows its original before choosing an account.
+Hide it for more form space, or open it separately. **Show original during import**
+in Settings controls future files. Narrow windows stack the scrolling form above
+the PDF; maximize for side-by-side viewing. Window/splitter sizes are remembered.
+PDF pages scroll continuously; page navigation,
 fit width and search remain available.
 
 If a warning appears, compare the original with the displayed dates and amounts.
@@ -73,6 +83,10 @@ funding** stays pending until you import its checking receipt. Select that recei
 and confirm it represents the borrowing; its evidenced date supplies the accounting
 date. The printed balance date does not establish when the loan began. Equal dated
 funding posts once and reuses an existing unmatched transfer when available.
+
+Batch results link to outstanding loan setup, grouped by account. Waiting and
+blocked decisions remain visible with their next step; closing the result leaves
+all completed imports saved. Use Review → Loan setup to return later.
 
 Open **Review** for the selected document to decide what its transactions mean.
 Accounts created separately on the Accounts page still need explicit document/row

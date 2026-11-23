@@ -13,8 +13,8 @@ def test_missing_preferences_default_to_attention_only_without_creating_a_file(t
     assert preferences == V2Preferences()
     assert not preferences.allow_abbreviated_account_matching
     assert not preferences.allow_assumed_posting_dates
-    assert not preferences.auto_post_loan_payments
-    assert not preferences.auto_record_statement_values
+    assert preferences.auto_post_loan_payments
+    assert preferences.auto_record_statement_values
     assert preferences.show_original_for_new_accounts
     assert preferences.preparation_workers is None
     assert not path.exists()
@@ -58,7 +58,7 @@ def test_original_and_workers_roundtrip_without_changing_financial_opt_ins(tmp_p
     preferences = replace(V2Preferences(), show_original_for_new_accounts=False, preparation_workers=workers)
     save_preferences(path, preferences)
     assert load_preferences(path) == preferences
-    assert not load_preferences(path).auto_post_loan_payments
+    assert load_preferences(path).auto_post_loan_payments
 
 
 @pytest.mark.parametrize("workers", [0, 9, True, "Auto", 1.5])

@@ -153,8 +153,8 @@ and bound to the exact source/catalog; a public summary cannot replace that proo
 Manual/headless source-only import and later guarded assignment remain separate
 supported boundaries; the combined UI does not change immutable evidence policy.
 
-Batch imports prepare independent sources concurrently, on available CPUs capped
-at four. A worker-sized ordered queue includes the current consumer in its slot
+Batch imports prepare independent sources concurrently, with an initial CPU/memory
+budget capped at eight and an explicit 1–8 override. A worker-sized ordered queue includes the current consumer in its slot
 limit; no archive-sized preparation backlog or decoded-text cache is retained.
 Producers use source bytes and verified catalog data; account/profile/preferences
 and automatic decisions are bound only by the ordered consumer. One source may
@@ -166,6 +166,24 @@ commit freshness checks remain. Cancellation joins all producers/decoder childre
 disposes unused authorities and preserves completed writes. Source-only and
 explicit-format batch paths use the same queue/admission boundary; single-file
 import remains available without speculation. No schema or accounting change.
+
+The ordered batch consumer owns a thread-local, bounded-lifetime admitted profile
+session. It reuses one SQLite connection through sequential fresh store leases;
+decoder producers never receive it. Each lease checks physical file identity,
+external data/schema/application/version stamps and transaction state. External
+changes require complete stable-version admission again, including ordinary
+format, quick and foreign-key checks. Ordinary non-batch opens remain unchanged.
+Read-only leases enforce SQL write refusal independently of mutable `query_only`;
+released stores, methods, cursors and iterators retain no connection authority.
+Nested/cross-thread leases are refused; unfinished transactions roll back and the
+session closes after ordered queue cleanup on completion, cancellation or error.
+This reuses admission only for the validated batch, never stale posting proofs.
+
+Automatic loan posting reads only the imported source's components, and builds a
+posting-only overlap index once per unchanged verified transaction epoch. A local
+write invalidates reuse, including after rollback. A lender-only manifest does
+not build unused bank-movement inventory. Source/account/history checks, exact
+row/component arithmetic and commit-time consent/cancellation remain required.
 
 Prepared sessions bind an opaque operation identifier, exact source/suffix,
 catalog/declaration/engine/extractor context, physical profile and account basis.
@@ -624,8 +642,15 @@ blue actions indicate pending review. Completed document review says Review comp
 Observed activity dates, separately
 assumed accounting dates, principal-only scope and unknown openings stay explicit.
 
-The global **Automatically post supported loan payments** preference defaults off.
-Enabling it explicitly authorizes lender-only posting for eligible future imports;
+The global **Automatically post supported loan payments** preference defaults on
+for new unconfigured preferences. Existing saved choices, including false or older
+files missing this field, retain their prior behavior. The first import of a new
+empty workspace shows editable automation choices before starting workers;
+confirmation saves preferences only. Cancel saves nothing, and Help → Getting
+started replays current choices. Completion is recorded for at most 32 hashed
+physical-profile identities in the separate preferences file. Estimated-date
+permission remains independent and defaults off. The enabled preference authorizes
+lender-only posting for eligible future imports;
 it never sweeps existing evidence, changes an existing posting or revives a withdrawn
 event. The initial admitted shape is one audited Capital loan-history engine v2
 payment bound to a compatible loan-principal account that existed before import.
@@ -685,6 +710,14 @@ cost and evidenced bank downpayment, with each own date, when that complete shap
 available. Physical profile identity and exact proof bind previews before retry.
 Withdrawal preserves inverses/source history; matched funding must first be unlinked.
 Other printed-origination source shapes remain unsupported.
+
+The read-only loan-setup task list groups outstanding Capital Amount Financed and
+Wells deferred funding by canonical account identity. Waiting and blocked tasks
+remain visible with explicit explanations; completed borrowing is omitted until
+withdrawal restores it. A post-batch view scopes this list to accounts touched by
+completed/reused imports, even if their setup source predates the batch. No receipt
+or destination is selected by discovery. Review → Loan setup reopens the full queue.
+Preview/posting still rebuild exact current proof in the owning workflow.
 
 For the finite zero-activity Wells personal-loan statement, equal observed nonzero
 opening/closing principal is a position, not a printed borrowing transaction.
@@ -850,7 +883,8 @@ position; spending dates and budget month are preserved. Required reference/reas
 fields are initially populated, with explicit missing-field cues if edited blank.
 
 The separate **Automatically record supported statement values** global preference
-defaults off. It explicitly authorizes nonposting closing-value recording after
+defaults on for new unconfigured preferences, with existing saved choices preserved
+and the same first-import guide. It authorizes nonposting closing-value recording after
 eligible future imports from the finite Fidelity 401(k), Vanguard and Fidelity HSA
 account-total summary families. The HSA cash-activity family remains separate. One
 bound compatible section, exact supported closing/date, no automation source blocker,

@@ -79,7 +79,7 @@ from parsetrail.gui.v2_source_account_review import V2SourceAccountReview
 from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
 from parsetrail.gui.v2_statement_coverage import V2StatementCoverageDialog
 from parsetrail.gui.v2_transfer_review import V2TransferReview
-from parsetrail.gui.v2_workspace_help import show_workspace_about, show_workspace_help
+from parsetrail.gui.v2_workspace_help import show_import_introduction, show_workspace_about, show_workspace_help
 
 
 class V2ImportWorker(QThread):
@@ -129,6 +129,8 @@ class V2WorkspaceWindow(QMainWindow):
         self._import_presentation_timer.setSingleShot(True)
         self._import_presentation_timer.timeout.connect(self._show_import_surface)
         self._close_after_import = False
+        self._pending_loan_task_source = None
+        self._loan_task_inventory_refreshed = False
         self._consolidation_dialog = None
         self._inventory_worker = None
         self._inventory_generation = 0
@@ -201,7 +203,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.preparation_workers_group.addAction(action)
             self.preparation_workers_actions[count] = action
         self.preparation_workers_group.triggered.connect(self._preparation_workers_selected)
-        self.show_original_action = settings_menu.addAction("Show original beside account setup when space allows")
+        self.show_original_action = settings_menu.addAction("Show original during import")
         self.show_original_action.setCheckable(True)
         self.show_original_action.setChecked(workspace.preferences().show_original_for_new_accounts)
         self.show_original_action.toggled.connect(self._set_show_original_for_new_accounts)
@@ -255,6 +257,8 @@ class V2WorkspaceWindow(QMainWindow):
         self.source_opening_action = accounts_menu.addAction("Review source-backed opening…")
         self.source_opening_action.triggered.connect(self._review_openings)
         review_menu = self.menuBar().addMenu("Review")
+        self.loan_setup_action = review_menu.addAction("Loan setup…")
+        self.loan_setup_action.triggered.connect(self._review_loan_setups)
         self.batch_accounts_action = review_menu.addAction("Assign document accounts…")
         self.batch_accounts_action.triggered.connect(self._assign_document_accounts)
         self.transfer_review_action = review_menu.addAction("Owned transfers and liability repayments…")
@@ -274,7 +278,7 @@ class V2WorkspaceWindow(QMainWindow):
         )
         help_menu = self.menuBar().addMenu("Help")
         self.getting_started_action = help_menu.addAction("Getting started…")
-        self.getting_started_action.triggered.connect(lambda: show_workspace_help(self))
+        self.getting_started_action.triggered.connect(self._getting_started)
         self.about_action = help_menu.addAction("About this workspace…")
         self.about_action.triggered.connect(lambda: show_workspace_about(self))
         central = QWidget()
@@ -1324,6 +1328,11 @@ class V2WorkspaceWindow(QMainWindow):
         if worker.generation == self._inventory_generation:
             if worker.error is not None:
                 self._initial_post_pending = None
+                if self._pending_loan_task_source is not None:
+                    self._pending_loan_task_source = None
+                    self.status.setText(
+                        "The loan statement could not be loaded. Reload Documents, then reopen Loan setup."
+                    )
                 self.sources.replace(())
                 self._document_summaries = {}
                 self.inventory_status.setText("Documents are unavailable. Reload to retry; saved data has not changed.")
@@ -1354,6 +1363,8 @@ class V2WorkspaceWindow(QMainWindow):
             self._update_controls()
             if worker.error is None:
                 QTimer.singleShot(0, self, self._refresh_changed_profile)
+                if self._pending_loan_task_source is not None:
+                    QTimer.singleShot(0, self, self._open_loan_task_source)
                 if self._initial_post_pending is not None:
                     QTimer.singleShot(0, self, self._advance_after_initial_post)
         if self._inventory_requested:
@@ -1476,6 +1487,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.loan_payment_action,
         ):
             action.setEnabled(batch_available)
+        self.loan_setup_action.setEnabled(batch_available)
         self.install_catalog_button.setEnabled(batch_available)
         self.formats_action.setEnabled(batch_available)
         self.folder_action.setEnabled(self.import_folder_button.isEnabled())
@@ -1991,8 +2003,69 @@ class V2WorkspaceWindow(QMainWindow):
             connection=False,
         )
 
+    def _getting_started(self):
+        show_workspace_help(self)
+        self._sync_preference_controls()
+
+    def _review_batch_loan_setups(self):
+        sources = self._pending_loan_setup_sources
+        self._pending_loan_setup_sources = None
+        self._review_loan_setups(source_sha256s=sources)
+
+    def _review_loan_setups(self, _checked=False, *, source_sha256s=None):
+        if self.import_worker is not None:
+            return
+        from parsetrail.gui.v2_loan_setup_tasks import V2LoanSetupTasks
+
+        dialog = V2LoanSetupTasks(self.workspace, self, source_sha256s=source_sha256s)
+        dialog.changed.connect(self.refresh)
+        dialog.source_requested.connect(self._loan_task_source_requested)
+        exec_disposable(dialog)
+
+    def _loan_task_source_requested(self, source_sha256):
+        self._pending_loan_task_source = (self.workspace.profile_path, source_sha256)
+        self._loan_task_inventory_refreshed = False
+        QTimer.singleShot(0, self, self._open_loan_task_source)
+
+    def _open_loan_task_source(self):
+        pending = self._pending_loan_task_source
+        if pending is None:
+            return
+        profile, source_sha256 = pending
+        if profile != self.workspace.profile_path:
+            self._pending_loan_task_source = None
+            return
+        if self.inventory_pending:
+            self.status.setText("Loading the selected loan statement for Review…")
+            return
+        if source_sha256 not in self._document_summaries and not self._loan_task_inventory_refreshed:
+            self._loan_task_inventory_refreshed = True
+            self.refresh(select_source=source_sha256)
+            return
+        self._pending_loan_task_source = None
+        self.navigation.setCurrentRow(self.REVIEW)
+        if self._select_review_source(source_sha256):
+            self._review_document()
+        else:
+            self.status.setText(
+                "The loan statement could not be selected. Reopen Loan setup after refreshing Documents."
+            )
+
+    def _confirm_import_options(self):
+        try:
+            if self.workspace.import_introduction_needed():
+                if not show_import_introduction(self.workspace, self):
+                    return False
+                self._sync_preference_controls()
+            return True
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, "Import options unavailable", str(exc))
+            return False
+
     def start_import(self, source_path: Path) -> None:
         if self.import_worker is not None:
+            return
+        if not self._confirm_import_options():
             return
         self.import_worker = V2ImportWorker(self.workspace, source_path, self)
         self.import_worker.finished.connect(self._import_finished, Qt.QueuedConnection)
@@ -2013,6 +2086,8 @@ class V2WorkspaceWindow(QMainWindow):
 
     def start_batch_import(self, paths: tuple[Path, ...]) -> None:
         if self.import_worker is not None or not paths:
+            return
+        if not self._confirm_import_options():
             return
         self.import_worker = V2BatchImportWorker(self.workspace, paths, self)
         self.import_worker.progressed.connect(self._batch_progress)
@@ -2067,7 +2142,11 @@ class V2WorkspaceWindow(QMainWindow):
                 return
             try:
                 if self.import_preview is None:
-                    self.import_preview = V2ImportAccountReview(self.workspace.institutions(), self)
+                    self.import_preview = V2ImportAccountReview(
+                        self.workspace.institutions(),
+                        self,
+                        presentation_path=self.workspace.preferences_path.with_name("v2-import-presentation.json"),
+                    )
                     self.import_preview.abbreviated_matching_changed.connect(self._set_abbreviated_matching)
                     self.import_preview.import_preview_mode_changed.connect(self._set_import_preview_mode)
                     self.import_preview.show_original_preference_changed.connect(
@@ -2234,7 +2313,15 @@ class V2WorkspaceWindow(QMainWindow):
                 + ("; ".join(automatic) + ". " if automatic else "")
                 + "Other activity or statement values may need review."
             )
-            exec_disposable(V2BatchImportReport(result, self))
+            report = V2BatchImportReport(result, self, workspace=self.workspace)
+            try:
+                report.exec()
+                review_loans, loan_sources = report.review_loan_setups, report.loan_sources
+            finally:
+                report.deleteLater()
+            if review_loans:
+                self._pending_loan_setup_sources = loan_sources
+                QTimer.singleShot(0, self, self._review_batch_loan_setups)
             return
         if result is not None:
             self.refresh(select_source=result.source_sha256)

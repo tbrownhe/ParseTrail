@@ -245,6 +245,36 @@ class V2Workspace:
     def preferences(self) -> V2Preferences:
         return load_preferences(self.preferences_path)
 
+    def _introduction_identity(self) -> str:
+        info = self.profile_path.stat()
+        return hashlib.sha256(f"{self.profile_path}:{info.st_dev}:{info.st_ino}".encode()).hexdigest()
+
+    def import_introduction_needed(self) -> bool:
+        if self._introduction_identity() in self.preferences().import_intro_profiles:
+            return False
+        with V2ProfileStore.open(self.profile_path, read_only=True) as store:
+            return not store.source_ids()
+
+    def save_import_options(self, *, loan_payments, statement_values, expected_preferences, introduce=False):
+        if any(type(value) is not bool for value in (loan_payments, statement_values, introduce)):
+            raise ValueError("invalid_import_options")
+        current = self.preferences()
+        if current != expected_preferences:
+            raise ValueError("import_options_changed")
+        introduced = current.import_intro_profiles
+        if introduce:
+            identity = self._introduction_identity()
+            introduced = (*tuple(value for value in introduced if value != identity), identity)[-32:]
+        save_preferences(
+            self.preferences_path,
+            replace(
+                current,
+                auto_post_loan_payments=loan_payments,
+                auto_record_statement_values=statement_values,
+                import_intro_profiles=introduced,
+            ),
+        )
+
     def verify_local_configuration(self) -> None:
         """Validate separate preferences/catalog reads before activating a workspace."""
         self.preferences()

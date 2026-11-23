@@ -93,7 +93,7 @@ def _assert_only_value(store, source, expected_count):
 
 def test_preference_default_old_file_strict_validation_and_preservation(tmp_path):
     path = tmp_path / "prefs.json"
-    assert not load_preferences(path).auto_record_statement_values
+    assert load_preferences(path).auto_record_statement_values
     path.write_text('{"allow_abbreviated_account_matching":false,"auto_post_loan_payments":true}')
     assert not load_preferences(path).auto_record_statement_values and load_preferences(path).auto_post_loan_payments
     for bad in (1, "true", None):
@@ -137,6 +137,8 @@ def test_opt_in_records_exact_value_with_new_or_established_explicit_account(tmp
 @pytest.mark.parametrize("case", ["off", "enable_during_review", "revoke", "unbound"])
 def test_manual_fallback_and_future_import_only_consent(tmp_path, case):
     workspace, path = statement_workspace(tmp_path)
+    if case in {"off", "enable_during_review"}:
+        workspace.set_auto_record_statement_values(False)
     if case not in {"off", "enable_during_review"}:
         workspace.set_auto_record_statement_values(True)
 
@@ -177,6 +179,7 @@ def test_agreeing_manual_point_allowed_but_conflict_is_manual(tmp_path, prior):
 
 def test_saved_retry_after_enabling_or_withdrawal_never_records_again(tmp_path):
     workspace, path = statement_workspace(tmp_path)
+    workspace.set_auto_record_statement_values(False)
     imported = workspace.import_file(path, review_import=choose_summary)
     workspace.set_auto_record_statement_values(True)
     retry = workspace.import_file(path, review_import=lambda *_: pytest.fail("Saved source needs no preview"))
@@ -315,6 +318,7 @@ def test_direct_helper_requires_strict_opt_in_and_refuses_prior_source_history(t
     from parsetrail.core.v2_import_accounts import _profile_identity
 
     workspace, path = statement_workspace(tmp_path)
+    workspace.set_auto_record_statement_values(False)
     result = workspace.import_file(path, review_import=choose_summary)
     with V2ProfileStore.open(workspace.profile_path) as store:
         for bad in (False, 1, "true"):

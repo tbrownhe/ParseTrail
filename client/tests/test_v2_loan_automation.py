@@ -82,7 +82,7 @@ def enable(workspace):
 
 def test_preferences_default_old_file_validation_and_setter_preservation(tmp_path):
     path = tmp_path / "preferences.json"
-    assert not load_preferences(path).auto_post_loan_payments
+    assert load_preferences(path).auto_post_loan_payments
     path.write_text('{"allow_abbreviated_account_matching": false}')
     assert not load_preferences(path).auto_post_loan_payments
     for bad in (1, "true", None):
@@ -132,6 +132,8 @@ def test_opt_in_posts_exact_lender_side_and_retry_or_withdrawal_never_reposts(tm
 @pytest.mark.parametrize("case", ["off", "enable_during_review", "new_account", "date_off", "revoke"])
 def test_manual_fallback_and_future_only_consent(tmp_path, case):
     workspace, path = loan_workspace(tmp_path, existing_account=case != "new_account")
+    if case in {"off", "enable_during_review"}:
+        workspace.set_auto_post_loan_payments(False)
     if case != "off" and case != "enable_during_review":
         enable(workspace)
     if case == "date_off":
@@ -165,6 +167,7 @@ def test_manual_fallback_and_future_only_consent(tmp_path, case):
 
 def test_enabling_later_does_not_post_previously_saved_evidence(tmp_path):
     workspace, path = loan_workspace(tmp_path)
+    workspace.set_auto_post_loan_payments(False)
     first = workspace.import_file(path, review_import=choose_loan)
     assert first.loan_automation is None
     enable(workspace)

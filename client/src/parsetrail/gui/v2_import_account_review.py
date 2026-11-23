@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
 from weakref import ref
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -18,10 +20,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QLineEdit,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTableWidget,
@@ -37,6 +42,7 @@ from parsetrail.core.v2_import_accounts import (
     ImportAccountChoice,
     compatible_import_accounts,
     import_account_creation_draft,
+    import_account_identified_product,
     import_account_profiles,
     matching_import_candidates,
     prepare_import_accounts,
@@ -47,6 +53,7 @@ from parsetrail.core.v2_profile_store import FinancialAccount
 from parsetrail.gui.v2_csv_import_preview import V2CsvImportPreview, _ExplicitDecisionButton, _FormatChoice
 from parsetrail.gui.v2_financial_account import InstitutionChoice
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
+from parsetrail.gui.v2_import_presentation import read_presentation, write_presentation
 from parsetrail.gui.v2_original_document import open_selected_original
 
 _NEW = "__create_new_account__"
@@ -109,6 +116,16 @@ class _RecognizedPreview(V2CsvImportPreview):
     def __init__(self, institutions, owner):
         super().__init__(institutions, owner)
         self._decision_owner = ref(owner)
+        content = QWidget()
+        content.setLayout(self.layout())
+        content.layout().setContentsMargins(0, 0, 0, 0)
+        scroll = self.scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(content)
+        wrapper = QVBoxLayout(self)
+        wrapper.setContentsMargins(0, 0, 0, 0)
+        wrapper.addWidget(scroll)
 
     def reject(self):
         if (owner := self._decision_owner()) is not None:
@@ -136,8 +153,19 @@ class V2ImportAccountReview(QDialog):
     import_preview_mode_changed = Signal(str)
     show_original_preference_changed = Signal(bool)
 
-    def __init__(self, institutions=(), parent=None):
+    def __init__(self, institutions=(), parent=None, *, presentation_path: Path | None = None):
         super().__init__(parent)
+        self._presentation_path = presentation_path
+        self._split_ratios = {Qt.Horizontal: 4500, Qt.Vertical: 4500}
+        self._splitter_guard = False
+        self._split_sizes_initialized = False
+        self._original_hidden = False
+        self._presentation_timer = QTimer(self)
+        self._presentation_timer.setSingleShot(True)
+        self._presentation_timer.timeout.connect(self._save_presentation)
+        self._split_layout_timer = QTimer(self)
+        self._split_layout_timer.setSingleShot(True)
+        self._split_layout_timer.timeout.connect(self._apply_split_sizes)
         self.institutions = institutions
         self.request = None
         self._finished = False
@@ -150,9 +178,13 @@ class V2ImportAccountReview(QDialog):
         self._original_open = None
         self._separate_original = None
         self._original_requested = False
+        self._original_page_group = None
         self.setWindowTitle("Import document and choose accounts")
         self.setWindowModality(Qt.WindowModal)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.setWindowFlag(Qt.WindowMinimizeButtonHint, True)
         self.resize(1280, 800)
+        self.setMinimumSize(720, 580)
         install_form_styles(self)
         layout = QVBoxLayout(self)
         self.file_context = QLabel()
@@ -174,9 +206,13 @@ class V2ImportAccountReview(QDialog):
         self.scope.setWordWrap(True)
         layout.addWidget(self.scope)
         self.pages = QStackedWidget()
+        self.pages.setMinimumHeight(100)
+        self.pages.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         self.content_splitter = QSplitter(Qt.Horizontal, self)
         self.content_splitter.addWidget(self.pages)
         self.original_pane = QWidget(self.content_splitter)
+        self.original_pane.setMinimumHeight(160)
+        self.original_pane.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         original_layout = QVBoxLayout(self.original_pane)
         original_layout.setContentsMargins(4, 0, 0, 0)
         original_header = QHBoxLayout()
@@ -198,13 +234,23 @@ class V2ImportAccountReview(QDialog):
         original_layout.addWidget(self.original_target, 1)
         self.content_splitter.addWidget(self.original_pane)
         self.content_splitter.setChildrenCollapsible(False)
+        self.content_splitter.splitterMoved.connect(self._splitter_moved)
         self.content_splitter.setStretchFactor(0, 45)
         self.content_splitter.setStretchFactor(1, 55)
         self.original_pane.hide()
         layout.addWidget(self.content_splitter, 1)
         self.accounts_page = QWidget()
-        account_layout = QVBoxLayout(self.accounts_page)
+        accounts_outer = QVBoxLayout(self.accounts_page)
+        accounts_outer.setContentsMargins(0, 0, 0, 0)
+        self.accounts_scroll = QScrollArea()
+        self.accounts_scroll.setWidgetResizable(True)
+        self.accounts_scroll.setFrameShape(QScrollArea.NoFrame)
+        accounts_outer.addWidget(self.accounts_scroll)
+        self.accounts_content = QWidget()
+        self.accounts_scroll.setWidget(self.accounts_content)
+        account_layout = QVBoxLayout(self.accounts_content)
         account_layout.setContentsMargins(0, 0, 0, 0)
+        account_layout.setSizeConstraint(QLayout.SetMinimumSize)
         self.groups = QTableWidget(0, 3)
         self.groups.setAccessibleName("All account groups found in the document")
         self.groups.setHorizontalHeaderLabels(("From the document", "Activity rows", "Chosen account"))
@@ -221,6 +267,7 @@ class V2ImportAccountReview(QDialog):
         self.editor = QGroupBox("Account for selected group")
         self.editor.setProperty("formRole", "decision")
         form = QFormLayout(self.editor)
+        form.setSizeConstraint(QLayout.SetMinimumSize)
         self.group_context = QLabel()
         self.group_context.setWordWrap(True)
         self.group_context.setTextFormat(Qt.PlainText)
@@ -233,6 +280,7 @@ class V2ImportAccountReview(QDialog):
         form.addRow("Account *", self.account_choice)
         self.new_account = QWidget()
         new_form = QFormLayout(self.new_account)
+        new_form.setSizeConstraint(QLayout.SetMinimumSize)
         new_form.setContentsMargins(0, 0, 0, 0)
         self.name = QLineEdit()
         self.name.setMaxLength(200)
@@ -307,19 +355,22 @@ class V2ImportAccountReview(QDialog):
         self.preview_mode.currentIndexChanged.connect(self._preview_preference_changed)
         preference_row.addWidget(self.preview_mode)
         layout.addWidget(self.preferences)
-        self.show_original_for_new_accounts = QCheckBox("Show original beside new-account setup when space allows")
+        self.show_original_for_new_accounts = QCheckBox("Show original during import")
         self.show_original_for_new_accounts.setChecked(True)
         self.show_original_for_new_accounts.toggled.connect(self._original_preference_changed)
-        layout.addWidget(self.show_original_for_new_accounts)
+        original_preferences = QHBoxLayout()
+        original_preferences.addWidget(self.show_original_for_new_accounts)
         self.preference_notice = QLabel(
             "Import preferences are saved for future files. Current choices stay unchanged."
         )
         self.preference_notice.setWordWrap(True)
-        layout.addWidget(self.preference_notice)
+        self.preference_notice.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        original_preferences.addWidget(self.preference_notice, 1)
+        layout.addLayout(original_preferences)
         self.assignment_summary = QPlainTextEdit()
         self.assignment_summary.setReadOnly(True)
         self.assignment_summary.setTabChangesFocus(True)
-        self.assignment_summary.setMaximumHeight(90)
+        self.assignment_summary.setMaximumHeight(64)
         self.assignment_summary.setAccessibleName("Accounts and assignments saved by this import")
         layout.addWidget(self.assignment_summary)
         self.status = QLabel()
@@ -356,9 +407,11 @@ class V2ImportAccountReview(QDialog):
             policy.setRetainSizeWhenHidden(True)
             widget.setSizePolicy(policy)
         layout.addLayout(actions)
+        self._restore_presentation()
 
     def present(self, request):
         self._cancel_original()
+        self._original_hidden = False
         previous = self.request
         same_file = previous is not None and previous.path == request.path
         same_bytes = same_file and previous.recognition.source_sha256 == request.recognition.source_sha256
@@ -592,8 +645,7 @@ class V2ImportAccountReview(QDialog):
             self.name.setFocus(Qt.OtherFocusReason)
 
     def _identified_product(self, profile):
-        products = {candidate.identifying_product_type for candidate in self.review.recognition.candidates}
-        return products == {profile.product_type} and all(
+        return import_account_identified_product(self.review, self._active_group) == profile.product_type and all(
             candidate.institution_key is not None for candidate in self.review.recognition.candidates
         )
 
@@ -645,18 +697,15 @@ class V2ImportAccountReview(QDialog):
                 self._rendering = False
                 self.institution.setEnabled(False)
                 self.detected.setText(
-                    f"Institution identified from this document: {institution_label(draft.institution_key, self.institutions)}. "
-                    + (
-                        f"Identified product: {account_product(profile.product_type).label}."
-                        if self._identified_product(profile)
-                        else "Account product is your choice."
-                    )
+                    "Account details identified from this statement."
+                    if self._identified_product(profile)
+                    else "Institution identified from this statement; account product is your choice."
                 )
             self.product.setEnabled(not self._identified_product(profile))
             self.detected.setText(
                 self.detected.text()
                 + (" " if self.detected.text() else "Your account choice: ")
-                + f"Tracks {_SCOPES[profile.tracking_scope]}; {'money you own' if profile.kind == 'asset' else 'money you owe'}. No balance or transaction is posted by this choice."
+                + f"Tracks {_SCOPES[profile.tracking_scope]}; {'money you own' if profile.kind == 'asset' else 'money you owe'}."
             )
             if draft.verified_context and self._identified_product(profile) and not self.name.text().strip():
                 self.name.setText(draft.name)
@@ -768,7 +817,7 @@ class V2ImportAccountReview(QDialog):
         account_lookup = {account.id: account for account in (*self.review.accounts, *accounts)}
         groups = {group.group_id: group for group in self.review.groups}
         self.assignment_summary.setPlainText(
-            f"Import assigns {next((candidate.row_count for candidate in self._matching if candidate.parser_id == self.preview.format_selector.currentData()), sum(group.row_count for group in self.review.groups))} activity rows across {len(choices)} document account groups and creates {len(accounts)} new accounts. No transactions are posted.\n"
+            f"Import assigns {next((candidate.row_count for candidate in self._matching if candidate.parser_id == self.preview.format_selector.currentData()), sum(group.row_count for group in self.review.groups))} activity rows across {len(choices)} document account groups and creates {len(accounts)} new accounts. Enabled automation can then post eligible loan payments or record statement values.\n"
             + "\n".join(
                 f"{groups[choice.group_id].source_label or 'Account not identified in source'} → "
                 + ("NEW " if choice.account_id in {account.id for account in accounts} else "EXISTING ")
@@ -799,7 +848,8 @@ class V2ImportAccountReview(QDialog):
         self.scope.setText(
             "Choose an account for each group. You can create a new account here."
             if index == 0
-            else "Check the dates, amounts and accounts. Import saves the original and assignments; it adds no spending."
+            else "Check dates, amounts and accounts. Import saves evidence and assignments; enabled automation may also "
+            "post eligible loan payments or record statement values."
         )
         self.back_button.setVisible(index == 1)
         self.primary_actions.setCurrentIndex(index)
@@ -835,13 +885,14 @@ class V2ImportAccountReview(QDialog):
 
     def _cancel_original(self):
         if self._original_open is not None and isValid(self._original_open):
-            self._original_open.status_changed.disconnect(self.original_status.setText)
+            self._original_open.status_changed.disconnect(self._original_status_changed)
             self._original_open.cancel()
         self._original_open = None
         if self._separate_original is not None and isValid(self._separate_original):
             self._separate_original.cancel()
         self._separate_original = None
         self._original_requested = False
+        self._original_page_group = None
         self.original_pane.hide()
         self.pages.show()
 
@@ -849,31 +900,41 @@ class V2ImportAccountReview(QDialog):
         if self.request is None or self.request.decided.is_set():
             return
         self._original_requested = True
+        self._original_hidden = False
         self._show_original()
 
     def _original_preference_changed(self, enabled):
         if not self._rendering and self.request is not None:
+            self._original_hidden = False
+            if not enabled:
+                self._hide_original()
             self.show_original_preference_changed.emit(enabled)
             self._update_original_choice()
 
     def sync_original_preference(self, enabled, error=""):
+        changed = self.show_original_for_new_accounts.isChecked() != enabled
         self.show_original_for_new_accounts.blockSignals(True)
         self.show_original_for_new_accounts.setChecked(enabled)
         self.show_original_for_new_accounts.blockSignals(False)
+        if changed:
+            self._original_hidden = False
+            if enabled:
+                self._update_original_choice()
+            else:
+                self._hide_original()
         if error:
             set_status(self.preference_notice, "blocked", f"Preferences were not saved. {error}")
 
     def _update_original_choice(self):
         if self.request is None or self._pending:
             return
-        if self.account_choice.choice() == _NEW and self.show_original_for_new_accounts.isChecked():
+        if (
+            self.pages.currentIndex() in (0, 1)
+            and self.show_original_for_new_accounts.isChecked()
+            and not self._original_hidden
+        ):
             self._original_requested = True
-            # At narrow widths the explicit View original action expands the
-            # source in place; the form remains the first task on arrival.
-            if self.width() >= 1180:
-                self._show_original()
-        else:
-            self._hide_original()
+            self._show_original()
 
     def _source_page(self):
         if self._active_group is None or self.product.currentData() is None:
@@ -883,23 +944,38 @@ class V2ImportAccountReview(QDialog):
 
     def _show_original(self):
         self.original_pane.show()
-        narrow = self.width() < 1180
-        self.pages.setVisible(not narrow)
-        self.content_splitter.setSizes([450, 550] if not narrow else [0, 1000])
+        self.pages.show()
+        self._responsive_layout()
+        if not self._split_sizes_initialized:
+            self._split_layout_timer.start(0)
         if self._original_open is None or not isValid(self._original_open):
             self.original_status.setText("Loading original statement…")
+            self.original_status.show()
+            initial_page = self._source_page()
+            self._original_page_group = self._active_group if initial_page is not None else None
             self._original_open = open_selected_original(
                 self.request.path,
                 self.request.recognition.source_sha256,
                 self,
                 embedded_target=self.original_target,
-                initial_page=self._source_page(),
+                initial_page=initial_page,
             )
-            self._original_open.status_changed.connect(self.original_status.setText)
-        elif self._original_open.viewer is not None and self._source_page() is not None:
+            self._original_open.status_changed.connect(self._original_status_changed)
+        elif (
+            self._original_open.viewer is not None
+            and self._active_group != self._original_page_group
+            and self._source_page() is not None
+        ):
             self._original_open.viewer.page.setValue(self._source_page())
+            self._original_page_group = self._active_group
+
+    def _original_status_changed(self, status):
+        self.original_status.setText(status)
+        viewer = self._original_open.viewer if self._original_open is not None else None
+        self.original_status.setVisible(viewer is None or not viewer.ready)
 
     def _hide_original(self):
+        self._original_hidden = True
         self._original_requested = False
         self.original_pane.hide()
         self.pages.show()
@@ -915,8 +991,83 @@ class V2ImportAccountReview(QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "original_pane") and self.original_pane.isVisible():
-            self.pages.setVisible(self.width() >= 1180)
+        if hasattr(self, "original_pane"):
+            self._responsive_layout()
+            self._presentation_timer.start(350)
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if hasattr(self, "_presentation_timer"):
+            self._presentation_timer.start(350)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "_presentation_timer"):
+            self._presentation_timer.start(350)
+
+    def _responsive_layout(self):
+        orientation = Qt.Vertical if self.width() < 1180 else Qt.Horizontal
+        self.pages.show()
+        if self.content_splitter.orientation() != orientation:
+            self._splitter_guard = True
+            self.content_splitter.setOrientation(orientation)
+            self._splitter_guard = False
+            self._split_layout_timer.start(0)
+        self.groups.setMaximumHeight(100 if orientation == Qt.Vertical else 185)
+
+    def _apply_split_sizes(self):
+        if not self.original_pane.isVisible():
+            return
+        self._splitter_guard = True
+        orientation = self.content_splitter.orientation()
+        extent = self.content_splitter.width() if orientation == Qt.Horizontal else self.content_splitter.height()
+        ratio = self._split_ratios[orientation]
+        self.content_splitter.setSizes([extent * ratio // 10_000, extent * (10_000 - ratio) // 10_000])
+        self._splitter_guard = False
+        self._split_sizes_initialized = True
+
+    def _splitter_moved(self, *_args):
+        if self._splitter_guard or not self.original_pane.isVisible():
+            return
+        sizes = self.content_splitter.sizes()
+        if sum(sizes):
+            self._split_ratios[self.content_splitter.orientation()] = max(
+                1000, min(9000, sizes[0] * 10_000 // sum(sizes))
+            )
+        self._presentation_timer.start(350)
+
+    def _restore_presentation(self):
+        state = read_presentation(self._presentation_path)
+        if not state:
+            return
+        x, y, width, height = state["normal"]
+        screen = QGuiApplication.screenAt(QPoint(x + width // 2, y + height // 2)) or self.screen()
+        available = screen.availableGeometry()
+        width, height = min(width, available.width()), min(height, available.height())
+        width, height = max(min(720, available.width()), width), max(min(580, available.height()), height)
+        x = max(available.left(), min(x, available.right() - width + 1))
+        y = max(available.top(), min(y, available.bottom() - height + 1))
+        self.setGeometry(QRect(x, y, width, height))
+        self._split_ratios = {Qt.Horizontal: state["horizontal"], Qt.Vertical: state["vertical"]}
+        if state["maximized"]:
+            self.setWindowState(self.windowState() | Qt.WindowMaximized)
+
+    def _save_presentation(self):
+        if self._presentation_path is None:
+            return
+        normal = self.normalGeometry() if self.isMaximized() else self.geometry()
+        if not normal.isValid():
+            return
+        state = {
+            "normal": [normal.x(), normal.y(), normal.width(), normal.height()],
+            "maximized": self.isMaximized(),
+            "horizontal": self._split_ratios[Qt.Horizontal],
+            "vertical": self._split_ratios[Qt.Vertical],
+        }
+        try:
+            write_presentation(self._presentation_path, state)
+        except (OSError, ValueError):
+            self.preference_notice.setToolTip("Window size could not be remembered. Account choices are unaffected.")
 
     def _next(self):
         self._changed()
@@ -938,8 +1089,7 @@ class V2ImportAccountReview(QDialog):
         ):
             widget.hide()
         self.pages.setCurrentIndex(1)
-        if self.width() < 1180:
-            self._hide_original()
+        self._update_original_choice()
         self._set_step(1)
         self._preview_changed()
         (self.import_button if self.import_button.isEnabled() else self.back_button).setFocus()
@@ -948,6 +1098,7 @@ class V2ImportAccountReview(QDialog):
         self.pages.setCurrentIndex(0)
         self._set_step(0)
         self._changed()
+        self._update_original_choice()
         self.account_choice.setFocus()
 
     def _preview_changed(self, *_args):
@@ -982,14 +1133,20 @@ class V2ImportAccountReview(QDialog):
             )
             warning_guidance = (
                 " Compare the warnings, dates and amounts with View original. "
-                "Import retains these warnings and assignments; no transactions are posted."
-                if candidate is not None and (candidate.attention_codes or getattr(candidate, "warnings", ()))
+                "Import retains these warnings and assignments. Enabled automation runs only for eligible evidence."
+                if candidate is not None
+                and (
+                    candidate.attention_codes
+                    or any(
+                        warning.classification == "requires_review" for warning in getattr(candidate, "warnings", ())
+                    )
+                )
                 else ""
             )
             set_status(
                 self.status,
                 "ready" if valid else "blocked",
-                preview_reason + "Ready to import · Not saved. No spending is posted." + warning_guidance
+                preview_reason + "Ready to import · Not saved. Enabled automation can follow import." + warning_guidance
                 if valid
                 else "This file matches more than one supported format for these accounts. Nothing has been imported. Back keeps your drafts; check the institution and product, or Skip this file. You can update supported formats from the workspace before trying again.",
             )
@@ -1013,7 +1170,7 @@ class V2ImportAccountReview(QDialog):
             self.status.setToolTip(str(error))
             return
         request = self.request
-        self._waiting("Importing original, accounts and assignments together… No transactions are posted.")
+        self._waiting("Saving the original and account assignments… Enabled automation runs after import.")
         self.decision_submitted.emit(request, "import")
         request.finish(plan)
 
@@ -1073,6 +1230,8 @@ class V2ImportAccountReview(QDialog):
         )
 
     def finish_queue(self):
+        self._save_presentation()
+        self._presentation_timer.stop()
         self._cancel_original()
         self._finished = True
         self.request = None
@@ -1088,6 +1247,7 @@ class V2ImportAccountReview(QDialog):
             )
 
     def closeEvent(self, event):
+        self._save_presentation()
         if self._finished:
             event.accept()
         else:
