@@ -65,6 +65,16 @@ sources and observation inventories once per operation, reuse that verified
 evidence within the existing read snapshot and retain all corruption checks.
 No process-wide evidence cache or duplicate authoritative store is introduced.
 
+Statement-value automation may construct candidates for its newly imported source
+after admitting the same complete set of relevant bound imports and validating
+dated-value history. A per-operation source-observation inventory avoids repeated
+SQL scans without relaxing equality checks against retained evidence. Immutable
+dated-history results may be reused only in the owning transaction's initial
+unchanged write epoch and deferred-proof context. Any local DML, including one
+rolled back to a savepoint, disables that reuse. Post-write pure-read inventory
+passes are stack-scoped; all operation state clears on success or failure. Binding
+guards still validate complete dated history, even when the target has no values.
+
 The document-summary read verifies every retained source within one consistent
 snapshot and reports recognizable saved identities, explicit account assignments,
 typed dates/provenance and conservative pending counts. Empty statement sections
@@ -301,6 +311,18 @@ or mixed basis, exact assigned-row count and completeness, including empty sourc
 sections. This does not create a whole-file assertion, infer a printed identifier
 or establish statement coverage/posting. Partial and multi-account exports remain
 qualified and searchable through every associated account name.
+
+Documents and Accounts browse retained originals without decoding financial
+evidence again. Documents preserves its sortable/filterable inventory and selected
+source; Accounts has an independent account-scoped document table and original
+pane. Membership uses saved source/file/row associations with canonical consolidated
+account IDs, including multi-account statements. A preview displays the full
+read-only original and can include other accounts. Wide layouts use resizable
+panes; narrower layouts replace the account list with a selector before stacking
+the remaining panes. Only the active page loads previews; selection, profile
+changes and shutdown cancel stale reads and release GUI-owned native resources.
+An explicit account-document Review handoff preserves both browsers' selections
+and returns to account browsing without discarding an unfinished review draft.
 
 Accountless review reads one committed, verified snapshot of evidence, accounts,
 bindings and relevant history guards. Selection and combo changes query cached
@@ -754,6 +776,12 @@ dates, note and evidence; confirmation identifies exact existing and new effects
 Current report/workbook views retain monetary qualifications and full-profile decision
 history separately from the selected journal period. No owner/release acceptance is
 established by the development implementation.
+
+Outstanding initial funding remains discoverable from Documents while saved
+inventory reports pending setup, as well as Review's Loan setup menu. A batch
+setup queue identifies its scope as accounts included in that import and offers
+Show all outstanding setup. Opening that queue neither posts borrowing nor
+substitutes a statement endpoint for an unknown funding date.
 
 Successful initial review posting may advance to the next incomplete statement only
 after fresh saved summaries show the current document complete. Posted unmatched sides

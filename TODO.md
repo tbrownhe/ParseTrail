@@ -6,6 +6,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
+adds Documents/original and Accounts/statements/original browsing, draft-safe
+review return, import account-group status colors and persistent loan setup
+recovery. Summary-history validation takes about half the measured time while
+preserving source/proof refusals. Financial/native/design/independent checks pass;
+no schema change or owner-profile mutation. Owner/platform/release acceptance
+remains separate.
+
 [Import scale, account setup and first-run guidance](docs/work/2026-11-23-import-scale-onboarding.md)
 is implemented and agent-verified: persistent responsive original/account layout,
 OCCU section defaults, two Citi refusals, actionable pending loan setup, editable

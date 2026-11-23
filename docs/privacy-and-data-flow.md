@@ -48,6 +48,12 @@ only that presentation. File switches detach old PDF/search consumers before
 closing the document and releasing its buffer; pending reads are cancelled/joined.
 The embedded component and optional separate host each have explicit GUI-thread
 ownership. Continuous page scrolling does not create additional source copies.
+Documents and Accounts also embed this retained-original component. Only the
+active page loads its selected original; page, source and profile switches cancel
+stale reads and release the prior viewer. Account filtering limits the statement
+list, while its preview still shows the full original, including other printed
+accounts. No financial parser, plaintext temporary copy or network service is
+needed to populate these previews.
 
 The former external-viewer adapter remains separately available to explicit
 internal callers and earlier pinned runtimes. That adapter creates private

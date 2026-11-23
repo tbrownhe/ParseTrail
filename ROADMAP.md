@@ -168,6 +168,14 @@ new review/failure cases. Remaining Wells context and Citi extraction/graphic
 provenance remain unsupported work, not waived evidence. Schema unchanged; agent
 verification, source-capture limits and owner/platform/release gates stay separate.
 
+The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
+adds retained-original panes to Documents and account-scoped statement browsing,
+draft-safe review return, setup status colors and persistent loan setup recovery.
+Summary-history validation takes about half the measured time with exact proof/
+financial parity and preserved corruption refusals. Financial/native/design and
+independent checks pass; schema unchanged. Owner archive timing and platform/
+release acceptance remain separate.
+
 The approved [import scale and first-run refinements](docs/work/2026-11-23-import-scale-onboarding.md)
 are implemented and agent-verified: persistent responsive original/account layout, OCCU section
 defaults, remaining Citi refusals, actionable loan setup, editable onboarding and
