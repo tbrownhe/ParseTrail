@@ -163,6 +163,17 @@ and bound to the exact source/catalog; a public summary cannot replace that proo
 Manual/headless source-only import and later guarded assignment remain separate
 supported boundaries; the combined UI does not change immutable evidence policy.
 
+Import folder is a primary Documents action beside Import statement. Account-first
+interactive review displays all extracted rows for the chosen candidate in a lazy,
+read-only table. A separate presentation DTO is expanded from retained canonical
+evidence only when automatic planning requires an interactive callback; speculative
+and automatic paths keep bounded five-row candidates. Full text, typed dates/money
+and source locations remain discoverable without parsing again. Presentation rows
+cannot change candidate/plan authority. The canonical evidence budget stays finite;
+the one active review adds Python-object overhead, not an archive-wide row cache.
+Completion releases that presentation; queued scrolling validates current model/
+visibility and reveals tail cells through enclosing scroll areas.
+
 Batch imports prepare independent sources concurrently, with an initial CPU/memory
 budget capped at eight and an explicit 1–8 override. A worker-sized ordered queue includes the current consumer in its slot
 limit; no archive-sized preparation backlog or decoded-text cache is retained.
@@ -488,6 +499,14 @@ indexes instead of scanning the same records for each event. Its complete result
 may be reused only inside the owning transaction before any local write. After
 the first write, including one rolled back to a savepoint, subsequent history
 checks validate afresh; all operation state is cleared on success or failure.
+
+Complete loan-history reads use the same initial unchanged source-operation
+transaction/deferred-context boundary. Manifest-local admitted evidence may support
+its current binding checks without loading that immutable source again; full
+binding-correction/current-assignment checks still run. Reads outside that scope,
+any DML/rollback, mutation context, proof-context change and operation exit prevent
+reuse. Neither this reuse nor summary value automation weakens source inventory,
+unselected-source corruption or financial history validation.
 Nearby-source Boolean guards iterate lazily in the existing date/row order and
 skip contiguous same-source runs; candidate policy, full enumeration and review
 requirements do not change.

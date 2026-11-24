@@ -168,6 +168,14 @@ new review/failure cases. Remaining Wells context and Citi extraction/graphic
 provenance remain unsupported work, not waived evidence. Schema unchanged; agent
 verification, source-capture limits and owner/platform/release gates stay separate.
 
+The [import closeout](docs/work/2026-11-23-import-closeout.md) makes folder import
+primary and shows every extracted row in manual review without changing bounded
+recognition or confirmation authority. Scoped loan validation reduces measured
+summary-read cost, with a smaller measured import gain. The designated historical
+post-import reference is frozen locally for disposable account-name/transfer-flow
+tests next. Owner feedback on imports/Accounts/setup is positive; financial/native
+and independent checks pass, with broader acceptance remaining separate.
+
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,
 draft-safe review return, setup status colors and persistent loan setup recovery.

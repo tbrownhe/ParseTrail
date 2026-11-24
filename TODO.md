@@ -6,6 +6,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
+is implemented and agent-verified: primary folder import, every extracted row in
+interactive review, lazy/read-only rendering and scoped summary/loan validation
+reuse. The owner-designated 946-source post-import baseline is frozen locally;
+future account-name/transfer-flow tests must use disposable copies. Owner reports
+fast imports and improved Accounts/setup clarity; broader financial/platform/
+release acceptance stays separate.
+
 [Document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds Documents/original and Accounts/statements/original browsing, draft-safe
 review return, import account-group status colors and persistent loan setup
