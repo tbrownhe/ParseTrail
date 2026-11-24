@@ -4335,79 +4335,85 @@ class V2ProfileStore:
         self.connection.execute("BEGIN")
         try:
             with self._verified_source_operation(cancelled):
-                if cancelled is not None and cancelled():
-                    raise ProfileFormatError("source_interpretation_cancelled")
-                actions, _repairs = self._read_source_interpretation_history()
-                saved = self.load_import(source_sha256)
-                rows = (
-                    self.cash_activity_review_rows(source_sha256)
-                    if kind == "cash"
-                    else self.register_activity_review_rows(source_sha256)
-                    if kind == "register"
-                    else self.card_purchase_review_rows(source_sha256, preferences=preferences)
-                )
-                from parsetrail.core.v2_review_decisions import zero_history, zero_source
-
-                zero_latest = {review.row_id: review for review in zero_history(self)}
-                qualified_rows = []
-                for row in rows:
-                    if row.amount_minor == 0:
-                        try:
-                            zero_source(self, row.row_id)
-                        except ProfileFormatError:
-                            pass
-                        else:
-                            decision = zero_latest.get(row.row_id)
-                            active_zero = decision is not None and decision.action == "reviewed"
-                            row = replace(
-                                row,
-                                status="Reviewed zero amount" if active_zero else "Ready for purpose review",
-                                allowed_purposes=tuple(CATEGORY_PURPOSE_KINDS),
-                                category_id=decision.category_id if active_zero else None,
-                                purpose=decision.purpose if active_zero else None,
-                            )
-                    qualified_rows.append(row)
-                rows = tuple(qualified_rows)
-                keys = tuple(dict.fromkeys(row.entry_key for row in rows if row.entry_key is not None))
-                entries = tuple(self._ordinary_category_entry(key)[0] for key in keys)
-                row_ids = {row.row_id for row in _rows(saved.evidence)}
-                statement = isinstance(saved.evidence.payload, StatementPayload)
-                owners = self._source_interpretation_owners(row_ids - {r.row_id for r in rows if r.entry_key})
-                from parsetrail.core.v2_pending_transfers import read_history, states
-
-                pending = states(self, source_sha256=source_sha256)
-                # Reuse this source's already verified eligibility result. A
-                # second archive-wide movement scan would reread unrelated
-                # imports solely to populate a no-money editor choice.
-                transfer_bindings = {b.row_id: b.ledger_account_id for b in self.account_bindings(source_sha256)}
-                account_scopes = {a.id: a.tracking_scope for a in self.financial_accounts()}
-                eligible_transfers = tuple(
-                    row.row_id
-                    for row in rows
-                    if (row.allowed_purposes or row.status == "Description needs review")
-                    and row.entry_key is None
-                    and row.amount_minor
-                    and account_scopes.get(transfer_bindings.get(row.row_id)) == "account_total"
-                )
-                return SourceInterpretationSnapshot(
-                    source_sha256,
-                    kind,
-                    rows,
-                    self.category_accounts(),
-                    entries,
-                    tuple(action for action in actions if action.row_id in row_ids),
-                    self._source_overlap_basis(),
-                    preferences,
-                    statement,
-                    self.overlapping_statement_sources(source_sha256) if statement else (),
-                    owners,
-                    pending,
-                    tuple(r for r in read_history(self) if r.source_sha256 == source_sha256),
-                    eligible_transfers,
-                    tuple(review for review in zero_latest.values() if review.source_sha256 == source_sha256),
+                return self._source_interpretation_snapshot(
+                    source_sha256, kind=kind, preferences=preferences, cancelled=cancelled
                 )
         finally:
             self.connection.execute("ROLLBACK")
+
+    def _source_interpretation_snapshot(self, source_sha256, *, kind, preferences=None, cancelled=None):
+        """Project one source inside an already verified owning snapshot."""
+        if cancelled is not None and cancelled():
+            raise ProfileFormatError("source_interpretation_cancelled")
+        actions, _repairs = self._read_source_interpretation_history()
+        saved = self.load_import(source_sha256)
+        rows = (
+            self.cash_activity_review_rows(source_sha256)
+            if kind == "cash"
+            else self.register_activity_review_rows(source_sha256)
+            if kind == "register"
+            else self.card_purchase_review_rows(source_sha256, preferences=preferences)
+        )
+        from parsetrail.core.v2_review_decisions import zero_history, zero_source
+
+        zero_latest = {review.row_id: review for review in zero_history(self)}
+        qualified_rows = []
+        for row in rows:
+            if row.amount_minor == 0:
+                try:
+                    zero_source(self, row.row_id)
+                except ProfileFormatError:
+                    pass
+                else:
+                    decision = zero_latest.get(row.row_id)
+                    active_zero = decision is not None and decision.action == "reviewed"
+                    row = replace(
+                        row,
+                        status="Reviewed zero amount" if active_zero else "Ready for purpose review",
+                        allowed_purposes=tuple(CATEGORY_PURPOSE_KINDS),
+                        category_id=decision.category_id if active_zero else None,
+                        purpose=decision.purpose if active_zero else None,
+                    )
+            qualified_rows.append(row)
+        rows = tuple(qualified_rows)
+        keys = tuple(dict.fromkeys(row.entry_key for row in rows if row.entry_key is not None))
+        entries = tuple(self._ordinary_category_entry(key)[0] for key in keys)
+        row_ids = {row.row_id for row in _rows(saved.evidence)}
+        statement = isinstance(saved.evidence.payload, StatementPayload)
+        owners = self._source_interpretation_owners(row_ids - {r.row_id for r in rows if r.entry_key})
+        from parsetrail.core.v2_pending_transfers import read_history, states
+
+        pending = states(self, source_sha256=source_sha256)
+        # Reuse this source's already verified eligibility result. A
+        # second archive-wide movement scan would reread unrelated
+        # imports solely to populate a no-money editor choice.
+        transfer_bindings = {b.row_id: b.ledger_account_id for b in self.account_bindings(source_sha256)}
+        account_scopes = {a.id: a.tracking_scope for a in self.financial_accounts()}
+        eligible_transfers = tuple(
+            row.row_id
+            for row in rows
+            if (row.allowed_purposes or row.status == "Description needs review")
+            and row.entry_key is None
+            and row.amount_minor
+            and account_scopes.get(transfer_bindings.get(row.row_id)) == "account_total"
+        )
+        return SourceInterpretationSnapshot(
+            source_sha256,
+            kind,
+            rows,
+            self.category_accounts(),
+            entries,
+            tuple(action for action in actions if action.row_id in row_ids),
+            self._source_overlap_basis(),
+            preferences,
+            statement,
+            self.overlapping_statement_sources(source_sha256) if statement else (),
+            owners,
+            pending,
+            tuple(r for r in read_history(self) if r.source_sha256 == source_sha256),
+            eligible_transfers,
+            tuple(review for review in zero_latest.values() if review.source_sha256 == source_sha256),
+        )
 
     def _source_interpretation_owners(self, row_ids: set[str]) -> tuple[SourceInterpretationOwner, ...]:
         """Link active consumed evidence to its verified whole-event workflow."""
@@ -4631,18 +4637,28 @@ class V2ProfileStore:
         finally:
             self._source_interpretation_mutating = False
 
-    def cash_activity_review_rows(self, source_sha256: str) -> tuple[CashActivityReviewRow, ...]:
+    def cash_activity_review_rows(
+        self, source_sha256: str, *, _bindings=None, _overlap_blocks=None
+    ) -> tuple[CashActivityReviewRow, ...]:
         """Describe source rows for explicit asset cash expense or income review."""
         saved = self.load_import(source_sha256)
         scopes = _cash_review_scopes(saved.evidence)
-        bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
+        bindings = (
+            _bindings
+            if _bindings is not None
+            else {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
+        )
         accounts = {
             account_id: (name, kind, role)
             for account_id, name, kind, role in self.connection.execute("SELECT id,name,kind,role FROM Accounts")
         }
         tracking_scopes = dict(self.connection.execute("SELECT id,tracking_scope FROM Accounts"))
         active = self._active_reviewed_entries(source_sha256)
-        overlap_blocks = self.source_overlap_posting_blocks(tuple(row.row_id for row in _rows(saved.evidence)))
+        overlap_blocks = (
+            _overlap_blocks
+            if _overlap_blocks is not None
+            else self.source_overlap_posting_blocks(tuple(row.row_id for row in _rows(saved.evidence)))
+        )
         result = []
         for row in _rows(saved.evidence):
             account_id = bindings.get(row.row_id)
@@ -4728,29 +4744,53 @@ class V2ProfileStore:
         return active
 
     def card_purchase_review_rows(
-        self, source_sha256: str, *, preferences: V2Preferences
+        self, source_sha256: str, *, preferences: V2Preferences, _bindings=None, _overlap_blocks=None
     ) -> tuple[CardPurchaseReviewRow, ...]:
-        return self._liability_category_review_rows(source_sha256, preferences=preferences)
+        return self._liability_category_review_rows(
+            source_sha256, preferences=preferences, _bindings=_bindings, _overlap_blocks=_overlap_blocks
+        )
 
-    def register_activity_review_rows(self, source_sha256: str) -> tuple[RegisterActivityReviewRow, ...]:
-        return self._liability_category_review_rows(source_sha256, preferences=V2Preferences(), _register=True)
+    def register_activity_review_rows(
+        self, source_sha256: str, *, _bindings=None, _overlap_blocks=None
+    ) -> tuple[RegisterActivityReviewRow, ...]:
+        return self._liability_category_review_rows(
+            source_sha256,
+            preferences=V2Preferences(),
+            _register=True,
+            _bindings=_bindings,
+            _overlap_blocks=_overlap_blocks,
+        )
 
     def _liability_category_review_rows(
-        self, source_sha256: str, *, preferences: V2Preferences, _register: bool = False
+        self,
+        source_sha256: str,
+        *,
+        preferences: V2Preferences,
+        _register: bool = False,
+        _bindings=None,
+        _overlap_blocks=None,
     ) -> tuple[CardPurchaseReviewRow | RegisterActivityReviewRow, ...]:
         """List card source rows without interpreting positive movements as income."""
         if type(preferences) is not V2Preferences or type(preferences.allow_assumed_posting_dates) is not bool:
             raise ProfileFormatError("card_purchase_preferences_invalid")
         saved = self.load_import(source_sha256)
         scopes = register_review_scopes(saved.evidence) if _register else _card_review_scopes(saved.evidence)
-        bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
+        bindings = (
+            _bindings
+            if _bindings is not None
+            else {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
+        )
         accounts = {
             account_id: (name, kind, role)
             for account_id, name, kind, role in self.connection.execute("SELECT id,name,kind,role FROM Accounts")
         }
         tracking_scopes = dict(self.connection.execute("SELECT id,tracking_scope FROM Accounts"))
         active = self._active_reviewed_entries(source_sha256)
-        overlap_blocks = self.source_overlap_posting_blocks(tuple(row.row_id for row in _rows(saved.evidence)))
+        overlap_blocks = (
+            _overlap_blocks
+            if _overlap_blocks is not None
+            else self.source_overlap_posting_blocks(tuple(row.row_id for row in _rows(saved.evidence)))
+        )
         result = []
         for row in _rows(saved.evidence):
             account_id = bindings.get(row.row_id)
@@ -4929,7 +4969,8 @@ class V2ProfileStore:
             raise ProfileFormatError("resolution_requires_committed_snapshot")
         self.connection.execute("BEGIN")
         try:
-            return snapshot(self, preferences=preferences, max_day_gap=max_day_gap)
+            with self._verified_transfer_operation(), self._verified_source_operation():
+                return snapshot(self, preferences=preferences, max_day_gap=max_day_gap)
         finally:
             self.connection.execute("ROLLBACK")
 
@@ -8230,15 +8271,56 @@ class V2ProfileStore:
         finally:
             self.connection.execute("ROLLBACK")
 
-    def post_reviewed_ordinary_batch(self, preview, *, cancelled=None):
-        """Revalidate the exact preview and commit every selected entry atomically."""
+    def profile_review_snapshot(self, *, preferences, cancelled=None):
+        from parsetrail.core.v2_profile_review import snapshot
+
+        return snapshot(self, preferences=preferences, cancelled=cancelled)
+
+    def preview_profile_review_batch(
+        self, groups, *, reason, expected_basis_sha256, preferences, expected_profile_sha256, cancelled=None
+    ):
+        from parsetrail.core.v2_profile_review import preview
+
+        return preview(
+            self,
+            groups,
+            reason=reason,
+            expected_basis_sha256=expected_basis_sha256,
+            preferences=preferences,
+            expected_profile_sha256=expected_profile_sha256,
+            cancelled=cancelled,
+        )
+
+    def post_profile_review_batch(self, preview, *, cancelled=None):
+        from parsetrail.core.v2_profile_review import post
+
+        return post(self, preview, cancelled=cancelled)
+
+    def prepare_transfer_resolutions(self, *, preferences, max_day_gap=7, cancelled=None):
+        from parsetrail.core.v2_resolution_batch import prepare
+
+        return prepare(self, preferences=preferences, max_day_gap=max_day_gap, cancelled=cancelled)
+
+    def preview_transfer_resolutions(self, plan, pairs, *, reason, manual_pairs=(), cancelled=None):
+        from parsetrail.core.v2_resolution_batch import preview
+
+        return preview(self, plan, pairs, reason=reason, manual_pairs=manual_pairs, cancelled=cancelled)
+
+    def post_transfer_resolutions(self, preview, *, cancelled=None):
+        from parsetrail.core.v2_resolution_batch import post
+
+        return post(self, preview, cancelled=cancelled)
+
+    def _prepare_ordinary_batch(self, preview, *, cancelled=None):
+        """Validate a child completely before any member of a shared batch writes."""
         from parsetrail.core.v2_ordinary_batch import (
             OrdinaryBatchPreview,
-            OrdinaryBatchResult,
             check_cancelled,
             preview_digest,
             validate_effect_correspondence,
         )
+        from parsetrail.core.v2_pending_transfers import read_history
+        from parsetrail.core.v2_review_decisions import zero_history
         from parsetrail.core.v2_transfer_batch import profile_identity
 
         self._require_writable()
@@ -8258,135 +8340,147 @@ class V2ProfileStore:
             preview.source_sha256, preview.kind, preview.selections, preview.reason, preview.preferences
         )
         validate_effect_correspondence(preview)
+        check_cancelled(cancelled)
+        if preview.profile_sha256 != profile_identity(self):
+            raise ProfileFormatError("ordinary_batch_profile_changed")
+        prior = tuple(
+            self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
+            for entry in preview.entries
+        )
+        pending_effects = preview.pending_transfers + preview.pending_transfer_withdrawals
+        latest = {r.row_id: r for r in read_history(self)}
+        latest_zeros = {r.row_id: r for r in zero_history(self)}
+
+        def saved_effect(item):
+            saved = latest.get(item.row_id)
+            return (
+                saved is not None
+                and saved.action == item.action
+                and saved.movement == item.movement
+                and saved.context_sha256 == item.context_sha256
+                and saved.prior_revision_id == item.prior_revision_id
+                and saved.request_basis == preview.basis_sha256
+                and saved.reason == preview.reason
+            )
+
+        def saved_zero(item):
+            saved = latest_zeros.get(item.row_id)
+            return (
+                saved is not None
+                and saved.action == "reviewed"
+                and (
+                    saved.category_id,
+                    saved.purpose,
+                    saved.prior_revision_id,
+                    saved.request_basis,
+                    saved.reason,
+                )
+                == (
+                    item.category_id,
+                    item.purpose,
+                    item.prior_revision_id,
+                    preview.basis_sha256,
+                    preview.reason,
+                )
+            )
+
+        retry = (
+            all(item is not None for item in prior)
+            and all(saved_effect(item) for item in pending_effects)
+            and all(saved_zero(item) for item in preview.zero_reviews)
+        )
+        if not retry:
+            self._require_source_interpretation_basis(preview.basis_sha256, required=True)
+            pending, withdrawals = self._ordinary_pending_effects(
+                preview.source_sha256, preview.kind, preview.selections, preview.reason
+            )
+            if pending != preview.pending_transfers or withdrawals != preview.pending_transfer_withdrawals:
+                raise ProfileFormatError("ordinary_batch_preview_changed")
+        transfers = self._ordinary_transfer_entries(
+            preview.pending_transfers,
+            preferences=preview.preferences,
+            reason=preview.reason,
+            basis=preview.basis_sha256,
+            retry=retry,
+        )
+        zeros = self._ordinary_zero_effects(preview.source_sha256, preview.selections, retry=retry)
+        if transfers != preview.transfer_entries or zeros != preview.zero_reviews:
+            raise ProfileFormatError("ordinary_batch_preview_changed")
+        entries = self._ordinary_batch_entries(
+            preview.source_sha256,
+            preview.kind,
+            preview.selections,
+            preview.reason,
+            preview.preferences,
+            cancelled,
+            retry=retry,
+        )
+        if entries != preview.entries:
+            raise ProfileFormatError("ordinary_batch_preview_changed")
+        return retry, entries, transfers, zeros, latest, latest_zeros, pending_effects
+
+    def _apply_ordinary_batch(self, preview, prepared, *, cancelled=None):
+        """Apply only a freshly prepared child inside its owning write transaction."""
+        from parsetrail.core.v2_ordinary_batch import (
+            OrdinaryBatchResult,
+            OrdinaryCategorySelection,
+            check_cancelled,
+        )
+        from parsetrail.core.v2_pending_transfers import insert_draft
+        from parsetrail.core.v2_resolution import insert_leg
+        from parsetrail.core.v2_review_decisions import insert_zero
+
+        retry, entries, transfers, zeros, latest, latest_zeros, pending_effects = prepared
+        if not retry:
+            zero_ids = {item.row_id for item in zeros}
+            category_selections = tuple(
+                i for i in preview.selections if type(i) is OrdinaryCategorySelection and i.row_id not in zero_ids
+            )
+            for category_id in dict.fromkeys(item.category_id for item in category_selections):
+                self._category_for_posting(category_id)
+            for entry, item in zip(entries, category_selections, strict=True):
+                check_cancelled(cancelled)
+                self.connection.execute(
+                    "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
+                )
+                self.connection.execute(
+                    "INSERT INTO JournalAllocations VALUES (?,?,?)",
+                    (entry.key, item.row_id, entry.postings[0].amount_minor),
+                )
+            revision_ids = []
+            for item in pending_effects:
+                check_cancelled(cancelled)
+                revision_ids.append(insert_draft(self, item, basis=preview.basis_sha256, reason=preview.reason))
+            resolution_ids = [
+                insert_leg(self, item.movement, reason=preview.reason, basis=preview.basis_sha256)
+                for item in preview.pending_transfers
+            ]
+            zero_ids = [insert_zero(self, item, reason=preview.reason, basis=preview.basis_sha256) for item in zeros]
+        else:
+            revision_ids = [latest[item.row_id].revision_id for item in pending_effects]
+            resolution_ids = [entry.event_id for entry in transfers]
+            zero_ids = [latest_zeros[item.row_id].revision_id for item in zeros]
+        check_cancelled(cancelled)
+        return OrdinaryBatchResult(
+            tuple(entry.key for entry in (*entries, *transfers)),
+            retry,
+            tuple(revision_ids),
+            tuple(resolution_ids),
+            tuple(zero_ids),
+        )
+
+    def post_reviewed_ordinary_batch(self, preview, *, cancelled=None):
+        """Revalidate the exact preview and commit every selected entry atomically."""
+        self._require_writable()
         if self.connection.in_transaction:
             raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             with self._verified_source_operation(cancelled):
-                from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection
-                from parsetrail.core.v2_pending_transfers import insert_draft, read_history
-                from parsetrail.core.v2_resolution import insert_leg
-                from parsetrail.core.v2_review_decisions import insert_zero, zero_history
-
-                check_cancelled(cancelled)
-                if preview.profile_sha256 != profile_identity(self):
-                    raise ProfileFormatError("ordinary_batch_profile_changed")
-                prior = tuple(
-                    self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
-                    for entry in preview.entries
-                )
-                pending_effects = preview.pending_transfers + preview.pending_transfer_withdrawals
-                latest = {r.row_id: r for r in read_history(self)}
-                latest_zeros = {r.row_id: r for r in zero_history(self)}
-
-                def saved_effect(item):
-                    saved = latest.get(item.row_id)
-                    return (
-                        saved is not None
-                        and saved.action == item.action
-                        and saved.movement == item.movement
-                        and saved.context_sha256 == item.context_sha256
-                        and saved.prior_revision_id == item.prior_revision_id
-                        and saved.request_basis == preview.basis_sha256
-                        and saved.reason == preview.reason
-                    )
-
-                def saved_zero(item):
-                    saved = latest_zeros.get(item.row_id)
-                    return (
-                        saved is not None
-                        and saved.action == "reviewed"
-                        and (
-                            saved.category_id,
-                            saved.purpose,
-                            saved.prior_revision_id,
-                            saved.request_basis,
-                            saved.reason,
-                        )
-                        == (
-                            item.category_id,
-                            item.purpose,
-                            item.prior_revision_id,
-                            preview.basis_sha256,
-                            preview.reason,
-                        )
-                    )
-
-                retry = (
-                    all(item is not None for item in prior)
-                    and all(saved_effect(item) for item in pending_effects)
-                    and all(saved_zero(item) for item in preview.zero_reviews)
-                )
-                if not retry:
-                    self._require_source_interpretation_basis(preview.basis_sha256, required=True)
-                    pending, withdrawals = self._ordinary_pending_effects(
-                        preview.source_sha256, preview.kind, preview.selections, preview.reason
-                    )
-                    if pending != preview.pending_transfers or withdrawals != preview.pending_transfer_withdrawals:
-                        raise ProfileFormatError("ordinary_batch_preview_changed")
-                transfers = self._ordinary_transfer_entries(
-                    preview.pending_transfers,
-                    preferences=preview.preferences,
-                    reason=preview.reason,
-                    basis=preview.basis_sha256,
-                    retry=retry,
-                )
-                zeros = self._ordinary_zero_effects(preview.source_sha256, preview.selections, retry=retry)
-                if transfers != preview.transfer_entries or zeros != preview.zero_reviews:
-                    raise ProfileFormatError("ordinary_batch_preview_changed")
-                entries = self._ordinary_batch_entries(
-                    preview.source_sha256,
-                    preview.kind,
-                    preview.selections,
-                    preview.reason,
-                    preview.preferences,
-                    cancelled,
-                    retry=retry,
-                )
-                if entries != preview.entries:
-                    raise ProfileFormatError("ordinary_batch_preview_changed")
-                if not retry:
-                    zero_ids = {item.row_id for item in zeros}
-                    category_selections = tuple(
-                        i
-                        for i in preview.selections
-                        if type(i) is OrdinaryCategorySelection and i.row_id not in zero_ids
-                    )
-                    for category_id in dict.fromkeys(item.category_id for item in category_selections):
-                        self._category_for_posting(category_id)
-                    for entry, item in zip(entries, category_selections, strict=True):
-                        check_cancelled(cancelled)
-                        self.connection.execute(
-                            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-                        )
-                        self.connection.execute(
-                            "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                            (entry.key, item.row_id, entry.postings[0].amount_minor),
-                        )
-                    revision_ids = []
-                    for item in pending_effects:
-                        check_cancelled(cancelled)
-                        revision_ids.append(insert_draft(self, item, basis=preview.basis_sha256, reason=preview.reason))
-                    resolution_ids = [
-                        insert_leg(self, item.movement, reason=preview.reason, basis=preview.basis_sha256)
-                        for item in preview.pending_transfers
-                    ]
-                    zero_ids = [
-                        insert_zero(self, item, reason=preview.reason, basis=preview.basis_sha256) for item in zeros
-                    ]
-                else:
-                    revision_ids = [latest[item.row_id].revision_id for item in pending_effects]
-                    resolution_ids = [entry.event_id for entry in transfers]
-                    zero_ids = [latest_zeros[item.row_id].revision_id for item in zeros]
-                check_cancelled(cancelled)
+                prepared = self._prepare_ordinary_batch(preview, cancelled=cancelled)
+                result = self._apply_ordinary_batch(preview, prepared, cancelled=cancelled)
                 self.connection.execute("COMMIT")
-                return OrdinaryBatchResult(
-                    tuple(entry.key for entry in (*entries, *transfers)),
-                    retry,
-                    tuple(revision_ids),
-                    tuple(resolution_ids),
-                    tuple(zero_ids),
-                )
+                return result
         except BaseException as exc:
             self.connection.execute("ROLLBACK")
             if isinstance(exc, LedgerError):

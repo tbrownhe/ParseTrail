@@ -351,7 +351,8 @@ change count. It does not create a process-wide source cache or waive corrupt
 unselected-source refusal. Closing or superseding a read discards its presentation
 result; confirmed writes remain owned until their real outcome is delivered.
 
-An ordinary category batch belongs to one explicitly selected document and kind.
+The retained document-specific ordinary category batch belongs to one explicitly
+selected document and kind.
 Its immutable preview records each row, purpose/category, independent accounting
 date, exact journal entry, explicit shared reason, current review basis and
 profile identity. Previewing does not post entries or create categories. Final
@@ -360,6 +361,24 @@ rechecks source/account/overlap/active-use guards and commits all rows together.
 An exact committed retry returns the existing keys; stale, altered, corrected or
 withdrawn previews refuse without partial posting. Ordinary corrections and
 whole-event loan/transfer/settlement corrections retain their existing workflows.
+
+Profile-wide Review additionally projects ordinary activity from all documents
+and cash/card/register kinds in one committed verified snapshot. Supporting
+repeats, reviewed owners, zero decisions and excluded specialist activity remain
+distinct. Sorting, filtering and description grouping operate on the immutable
+presentation without rereading the archive or granting posting authority.
+Descriptions retain their originals; grouping ignores case/repeated whitespace
+and never infers a category, ownership, transfer purpose or future-import rule.
+
+`preview_profile_review_batch` captures per-source/kind child selections, each
+row's own date/effects, a shared note, full selection identity, profile identity,
+preferences and review basis. The 2,000-row limit applies to the complete set.
+`post_profile_review_batch` freshly prepares every child under one write lock
+before applying any effect. Failure/cancellation rolls back the entire set;
+serial document commits are not used. Immutable child history includes the full
+set request identity, so truncated/reordered/recombined parent requests cannot be
+reported as exact saved retries. Corrections remain with their individual or
+whole-event owners. Source/overlap/binding/consumption safeguards are unchanged.
 
 The ordinary review UI accepts Ctrl/Shift multi-selection for a common purpose,
 category and note. Staging prevalidates every selected row before changing any
@@ -722,6 +741,23 @@ and interest. Automatic proposals require explicit transfer/loan designation; ra
 sources are separately labelled manual alternatives with ownership confirmation.
 Every amount/date/source/basis is rebuilt at commit. Exact missing-leg retries,
 withdrawn-link refusal and wider-window replay retain their original identities.
+
+`prepare_transfer_resolutions` prepares the complete resolution candidate graph
+in one verified snapshot. Automatic ready pairs require both-leg uniqueness,
+permitted dates and current eligible purpose/ownership context; manual and
+date-disabled competitors still count. Latest withdrawn or stale designations
+cannot authorize automatic raw-side attachment. Raw/raw pairs remain outside
+this resolution shape. Exact amount buckets and canonical-account/date indexes
+avoid a raw-row Cartesian scan without changing candidate policy or hiding
+bundle dates/competitors.
+
+One explicit preview/confirmation can save a compatible selected set, including
+individually reviewed conflicts. It distinguishes link-only effects from newly
+posted missing sides. The writer rebuilds the whole plan, physical profile,
+selection and exact effects under one transaction. Immutable saved reasons bind
+the entire resolution-set identity; retries verify all active saved links and
+cannot revive withdrawn sets or silently accept partial requests. Preparing a
+set posts nothing. Missing/blocked sides remain individually unresolved.
 
 Each unresolved side stays individually visible even when aggregate clearing is
 zero. Reports count sides using their actual posting dates and current matching

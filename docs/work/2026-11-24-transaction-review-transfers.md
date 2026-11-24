@@ -457,3 +457,56 @@ integrity review found no actionable finding in this narrow hunk; broader core/U
 review remains pending. The new regression bounds loan-history validation to one
 pass per read and verifies cleanup/revalidation on the next read; existing tests
 retain corruption, failure, correction and rollback coverage.
+
+## Implementation progress: profile-wide financial services
+
+Ledger owns new `core/v2_profile_review.py`, `core/v2_resolution_batch.py`, shared
+`v2_profile_store.py`, candidate enumeration in `v2_resolution.py` and focused
+`test_v2_profile_review.py`, `test_v2_resolution_batch.py`,
+`test_v2_resolution_index.py`. Schema remains 30; no profile migration.
+
+Global queue construction verifies sources once and computes overlap/bindings
+once rather than repeating complete grouping for each document. It returns
+lightweight immutable row projections. Global preview/writer use one verified
+archive operation without retaining originals, rebuild every selected child
+before the first write, and commit all selected category/zero/transfer effects
+atomically. Full request identity is retained in immutable child history.
+
+Resolution preparation uses exact-amount buckets, canonical accounts and date
+extrema equivalent to comparing every retained bundle date. Raw/raw pairs are
+excluded before date work. Automatic ready selection counts all competitors and
+requires current eligible designations; manual choices remain explicit. A single
+resolution-specific preview/writer saves link-only and permitted missing-side
+effects atomically, retaining the full prepared request identity.
+
+Independent integrity review found and verified fixes for two concrete issues:
+altered parent review selections falsely recognized as exact retries (no extra
+money), and old withdrawn/stale designations authorizing raw-side automatic
+preparation. Dedicated subset/reorder/recombined and withdrawn/stale regressions
+now refuse those paths. Independent core checks: 19 passed, raw exit 0; no
+remaining material finding in reviewed core scope. A subsequent two-context
+memory improvement uses the same already reviewed owning-transaction protocol;
+primary separately checked its immutable/mutable validation boundaries.
+
+Ledger focused verification: 214 tests in 64.78 seconds across 12 affected core
+files passed, raw exit 0. After the bounded-memory refinement, 119 affected tests
+passed in 39.13 seconds, and the final 12 global-review checks passed in 6.81
+seconds including the new archive-once/no-original-retention regression. Ruff
+check/format and diff whitespace checks passed on all seven owned Python files.
+Exact commands are retained with the final verification inventory below.
+
+Real-copy profiling (aggregate results only): first global implementation took
+14.485 seconds under cProfile, with 668 repeated overlap-block computations.
+Shared computation reduced this to 5.077 seconds with the same 18,638 projected
+rows and one overlap-block pass. Optimized resolution snapshot completed in
+4.858 seconds under cProfile, checking all 946 sources; the old interrupted scan
+has no claimed exact timing or speedup ratio.
+
+A native Windows diagnostic on the disposable copy, with display suppressed and
+no private screenshots, loaded the 18,638-row queue in 5.423 seconds, performed a
+filter/group/clear sequence in 0.135 seconds without a worker/database read, and
+loaded Transfers in 3.390 seconds. Raw app/process exit 0, profile hash unchanged.
+Separate public synthetic native screenshots at 1050×700 and 1280×800 were
+inspected for the actual new Review/Transfers surfaces; no clipping observed.
+These are agent/software/native-render checks, not human or other-platform
+acceptance. Fresh source-blind screenshot discovery is in progress separately.

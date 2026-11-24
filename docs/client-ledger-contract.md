@@ -56,8 +56,9 @@ availability. Arbitrary manual journals remain outside DEC-1 scope.
 
 ## Evidence and books
 
-Ordinary cash/card/register category review also admits explicitly staged batches
-within one source document. Every selected row retains an explicit allowed
+Ordinary cash/card/register category review admits explicitly staged batches
+within a document and across documents/accounts/kinds in a profile-wide set.
+Every selected row retains an explicit allowed
 purpose/category and its own source/accounting-date meaning; choosing multiple
 rows never copies one accounting-date override across them. The authored reason
 shown for the batch applies to each exact proposed entry. A final preview and one
@@ -66,6 +67,10 @@ binding, prior consumption, source integrity and stale review guards apply to
 every member; an exact retry cannot consume the evidence again. Batching does not
 admit new accounting shapes, automate purpose inference, or combine correction
 and new-entry operations.
+The complete cross-document selection has a durable request identity. Every
+member is rebuilt before the first write under the same lock, with no partial
+document commits. Description grouping is a presentation aid, not classification
+or ownership proof.
 
 Source review rows consumed in other workflows expose the owning reviewed event.
 They do not require another ordinary category posting. Source date provenance

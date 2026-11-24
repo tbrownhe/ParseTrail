@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 
@@ -366,10 +367,21 @@ def snapshot(store, *, preferences, max_day_gap=7):
     items = tuple(replace(item, status="matched") if item.id in matched else item for item in items)
     # Raw rows are deliberate manual alternatives. They are never automatic
     # proposals unless the user has explicitly saved a transfer designation.
-    from parsetrail.core.v2_pending_transfers import read_history
+    from parsetrail.core.v2_pending_transfers import _context, read_history
 
-    pending = {r.row_id for r in read_history(store) if r.action == "pending"}
+    latest = {review.row_id: review for review in read_history(store)}
     movements = store._transfer_movements(preferences, _resolution=True)
+    # Authored intent must still be the current, row-local decision. An older
+    # pending revision cannot override withdrawal or silently revive after a
+    # binding/overlap correction. Date consent remains a separate posting gate.
+    pending = {
+        movement.row_id
+        for movement in movements
+        if movement.tracking_scope == "account_total"
+        and (review := latest.get(movement.row_id)) is not None
+        and review.action == "pending"
+        and _context(store, replace(movement, date_allowed=True)) == review.context_sha256
+    }
     raw = tuple(
         ResolutionItem(
             "row:" + m.row_id,
@@ -393,34 +405,49 @@ def snapshot(store, *, preferences, max_day_gap=7):
         for m in movements
     )
     all_items = items + raw
+    # Index before computing dates. Raw archive rows are deliberate manual
+    # alternatives, but two raw rows can never resolve each other here. The old
+    # Cartesian scan computed every date pair before checking that exclusion.
+    incoming_by_amount, posted_incoming_by_amount = defaultdict(list), defaultdict(list)
+    accounts, date_bounds, canonical_accounts = {}, {}, {}
+    for item in all_items:
+        if item.account_id not in canonical_accounts:
+            canonical_accounts[item.account_id] = store.canonical_account_id(item.account_id)
+        accounts[item.id] = canonical_accounts[item.account_id]
+        if (
+            item.expected_destination_account_id is not None
+            and item.expected_destination_account_id not in canonical_accounts
+        ):
+            canonical_accounts[item.expected_destination_account_id] = store.canonical_account_id(
+                item.expected_destination_account_id
+            )
+        if item.status not in {"unmatched", "unposted"}:
+            continue
+        dates = item.source_dates or ((item.posting_date, item.date_provenance),)
+        ordinals = tuple(date.fromisoformat(day).toordinal() for day, _provenance in dates)
+        date_bounds[item.id] = min(ordinals), max(ordinals)
+        if item.direction == "incoming":
+            incoming_by_amount[item.gross_minor].append(item)
+            if item.kind != "source":
+                posted_incoming_by_amount[item.gross_minor].append(item)
     candidates = []
     for outgoing in all_items:
         if outgoing.direction != "outgoing" or outgoing.status not in {"unmatched", "unposted"}:
             continue
-        for incoming in all_items:
-            if incoming.direction != "incoming" or incoming.status not in {"unmatched", "unposted"}:
+        pool = posted_incoming_by_amount if outgoing.kind == "source" else incoming_by_amount
+        for incoming in pool.get(outgoing.gross_minor, ()):
+            if accounts[outgoing.id] == accounts[incoming.id] or (
+                outgoing.expected_destination_account_id is not None
+                and canonical_accounts[outgoing.expected_destination_account_id] != accounts[incoming.id]
+            ):
                 continue
             # A component bundle can contain several independently dated legs.
             # Every retained date must fit the selected window; row/hash order
             # cannot choose one convenient date and hide an outlying component.
-            outgoing_dates = outgoing.source_dates or ((outgoing.posting_date, outgoing.date_provenance),)
-            incoming_dates = incoming.source_dates or ((incoming.posting_date, incoming.date_provenance),)
-            gap = max(
-                abs((date.fromisoformat(left) - date.fromisoformat(right)).days)
-                for left, _left_provenance in outgoing_dates
-                for right, _right_provenance in incoming_dates
-            )
-            if (
-                outgoing.kind == incoming.kind == "source"
-                or store.canonical_account_id(outgoing.account_id) == store.canonical_account_id(incoming.account_id)
-                or outgoing.gross_minor != incoming.gross_minor
-                or (
-                    outgoing.expected_destination_account_id is not None
-                    and store.canonical_account_id(outgoing.expected_destination_account_id)
-                    != store.canonical_account_id(incoming.account_id)
-                )
-                or gap > max_day_gap
-            ):
+            out_min, out_max = date_bounds[outgoing.id]
+            in_min, in_max = date_bounds[incoming.id]
+            gap = max(abs(out_min - in_max), abs(out_max - in_min))
+            if gap > max_day_gap:
                 continue
             automatic = all(item.kind != "source" or item.row_ids[0] in pending for item in (outgoing, incoming))
             candidates.append(

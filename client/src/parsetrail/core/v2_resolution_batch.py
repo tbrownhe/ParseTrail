@@ -1,0 +1,307 @@
+"""One explicit confirmation of a fully prepared unresolved-transfer scope.
+
+Plans distinguish existing posted sides from raw manual alternatives. They never
+use the retained raw-pair planner to repost an already accounted-for payment.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import Counter
+from dataclasses import asdict, dataclass, replace
+
+from parsetrail.core.v2_loan_payments import digest as record_digest
+from parsetrail.core.v2_ordinary_batch import check_cancelled
+from parsetrail.core.v2_preferences import V2Preferences
+from parsetrail.core.v2_profile_store import ProfileFormatError
+from parsetrail.core.v2_resolution import (
+    ResolutionCandidate,
+    ResolutionLink,
+    ResolutionSnapshot,
+    insert_leg,
+    links,
+    now,
+    reason_text,
+    snapshot,
+    validate_history,
+)
+from parsetrail.core.v2_settlements import TransferMovement
+from parsetrail.core.v2_transfer_batch import profile_identity
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+
+
+def pair_key(pair):
+    return pair.outgoing_id, pair.incoming_id
+
+
+@dataclass(frozen=True)
+class ResolutionPlan:
+    snapshot: ResolutionSnapshot
+    ready_pairs: tuple[ResolutionCandidate, ...]
+    conflicts: tuple[ResolutionCandidate, ...]
+    missing_item_ids: tuple[str, ...]
+    profile_sha256: str
+    preferences: V2Preferences
+    plan_sha256: str
+
+
+@dataclass(frozen=True)
+class ResolutionBatchPreview:
+    plan: ResolutionPlan
+    pairs: tuple[ResolutionCandidate, ...]
+    manual_pairs: tuple[tuple[str, str], ...]
+    added_movements: tuple[TransferMovement, ...]
+    reason: str
+    preview_sha256: str
+
+    @property
+    def new_entry_count(self):
+        return len(self.added_movements)
+
+    @property
+    def link_only_count(self):
+        return sum(
+            not (pair.outgoing_id.startswith("row:") or pair.incoming_id.startswith("row:")) for pair in self.pairs
+        )
+
+
+@dataclass(frozen=True)
+class ResolutionBatchResult:
+    links: tuple[ResolutionLink, ...]
+    added_entry_keys: tuple[str, ...]
+    already_saved: bool = False
+
+
+def _plan_digest(plan):
+    values = asdict(plan)
+    values.pop("plan_sha256")
+    return _digest(["resolution-plan-1", values])
+
+
+def preview_digest(preview):
+    values = asdict(preview)
+    values.pop("preview_sha256")
+    return _digest(["resolution-set-1", values])
+
+
+def _prepare(store, *, preferences, max_day_gap, cancelled):
+    check_cancelled(cancelled)
+    current = snapshot(store, preferences=preferences, max_day_gap=max_day_gap)
+    degrees = Counter(identity for pair in current.candidates for identity in pair_key(pair))
+    ready = tuple(
+        pair
+        for pair in current.candidates
+        if pair.automatic and pair.posting_allowed and degrees[pair.outgoing_id] == degrees[pair.incoming_id] == 1
+    )
+    ready_keys = {pair_key(pair) for pair in ready}
+    conflicts = tuple(pair for pair in current.candidates if pair_key(pair) not in ready_keys)
+    missing = tuple(item.id for item in current.items if item.status == "unmatched" and not degrees[item.id])
+    result = ResolutionPlan(current, ready, conflicts, missing, profile_identity(store), preferences, "")
+    check_cancelled(cancelled)
+    return replace(result, plan_sha256=_plan_digest(result))
+
+
+def prepare(store, *, preferences, max_day_gap=7, cancelled=None):
+    if store.connection.in_transaction:
+        raise ProfileFormatError("resolution_requires_committed_snapshot")
+    store.connection.execute("BEGIN")
+    try:
+        with store._verified_transfer_operation(cancelled), store._verified_source_operation(cancelled):
+            return _prepare(store, preferences=preferences, max_day_gap=max_day_gap, cancelled=cancelled)
+    finally:
+        store.connection.execute("ROLLBACK")
+
+
+def _validate_plan(plan):
+    if (
+        type(plan) is not ResolutionPlan
+        or type(plan.snapshot) is not ResolutionSnapshot
+        or type(plan.preferences) is not V2Preferences
+        or plan.plan_sha256 != _plan_digest(plan)
+    ):
+        raise ProfileFormatError("resolution_plan_invalid")
+
+
+def _selection(plan, keys, manual_keys):
+    if (
+        type(keys) is not tuple
+        or not 1 <= len(keys) <= 2000
+        or type(manual_keys) is not tuple
+        or any(
+            type(key) is not tuple or len(key) != 2 or any(type(value) is not str for value in key)
+            for key in (*keys, *manual_keys)
+        )
+        or len(set(keys)) != len(keys)
+        or len(set(manual_keys)) != len(manual_keys)
+        or not set(manual_keys) <= set(keys)
+    ):
+        raise ProfileFormatError("resolution_selection_invalid")
+    available = {pair_key(pair): pair for pair in plan.snapshot.candidates}
+    ready = {pair_key(pair) for pair in plan.ready_pairs}
+    selected, used = [], set()
+    for key in keys:
+        pair = available.get(key)
+        if pair is None or not pair.posting_allowed or (key not in ready and key not in manual_keys):
+            raise ProfileFormatError("resolution_candidate_requires_manual_review")
+        if any(identity in used for identity in key):
+            raise ProfileFormatError("resolution_selection_conflicts")
+        used.update(key)
+        selected.append(pair)
+    return tuple(selected)
+
+
+def _movements(store, plan, pairs):
+    ids = {identity[4:] for pair in pairs for identity in pair_key(pair) if identity.startswith("row:")}
+    if not ids:
+        return ()
+    movements = {
+        movement.row_id: movement for movement in store._transfer_movements(plan.preferences, _resolution=True)
+    }
+    if not ids <= movements.keys():
+        raise ProfileFormatError("resolution_source_unavailable")
+    return tuple(movements[row_id] for row_id in sorted(ids))
+
+
+def preview(store, plan, pairs, *, reason, manual_pairs=(), cancelled=None):
+    _validate_plan(plan)
+    reason = reason_text(reason)
+    if len(reason) > 410:
+        raise ProfileFormatError("resolution_batch_reason_too_long")
+    selected = _selection(plan, pairs, manual_pairs)
+    if store.connection.in_transaction:
+        raise ProfileFormatError("resolution_requires_committed_snapshot")
+    store.connection.execute("BEGIN")
+    try:
+        with store._verified_transfer_operation(cancelled), store._verified_source_operation(cancelled):
+            current = _prepare(
+                store, preferences=plan.preferences, max_day_gap=plan.snapshot.max_day_gap, cancelled=cancelled
+            )
+            if current != plan:
+                raise ProfileFormatError("resolution_plan_changed")
+            result = ResolutionBatchPreview(plan, selected, manual_pairs, _movements(store, plan, selected), reason, "")
+            return replace(result, preview_sha256=preview_digest(result))
+    finally:
+        store.connection.execute("ROLLBACK")
+
+
+def _saved_reason(preview):
+    # Bind every durable link to the full scope and selection without a new
+    # schema table. This suffix is part of the immutable review history.
+    return reason_text(f"{preview.reason}\n[Resolution set {preview.preview_sha256}]")
+
+
+def _retry(store, preview, reason, items, history):
+    by_id = {item.id: item for item in items}
+    saved = []
+    resolved_ids = {}
+    for movement in preview.added_movements:
+        matches = store.connection.execute(
+            "SELECT event_id FROM UnresolvedTransferLegs WHERE row_id=? AND request_basis=? AND reason=?",
+            (movement.row_id, preview.plan.snapshot.basis_sha256, reason),
+        ).fetchall()
+        if len(matches) == 1:
+            resolved_ids["row:" + movement.row_id] = matches[0][0]
+    for pair in preview.pairs:
+        outgoing, incoming = (resolved_ids.get(identity, identity) for identity in pair_key(pair))
+        candidates = [
+            link
+            for link in history
+            if (link.outgoing_id, link.incoming_id, link.reason) == (outgoing, incoming, reason)
+        ]
+        if len(candidates) != 1:
+            return None
+        link = candidates[0]
+        if link.status != "active" or by_id[outgoing].status == "withdrawn" or by_id[incoming].status == "withdrawn":
+            raise ProfileFormatError("resolution_batch_retired")
+        original = {item.id: item for item in preview.plan.snapshot.items}
+        for requested, actual in zip(pair_key(pair), (outgoing, incoming), strict=True):
+            if not requested.startswith("row:") and original[requested].version != by_id[actual].version:
+                raise ProfileFormatError("resolution_batch_changed")
+        basis = store.connection.execute(
+            "SELECT request_basis FROM TransferResolutionLinks WHERE link_id=?", (link.link_id,)
+        ).fetchone()[0]
+        if basis != preview.plan.snapshot.basis_sha256:
+            raise ProfileFormatError("resolution_batch_changed")
+        saved.append(link)
+    return tuple(saved)
+
+
+def post(store, preview, *, cancelled=None):
+    store._require_writable()
+    if type(preview) is not ResolutionBatchPreview or preview.preview_sha256 != preview_digest(preview):
+        raise ProfileFormatError("resolution_batch_preview_invalid")
+    _validate_plan(preview.plan)
+    selected = _selection(preview.plan, tuple(pair_key(pair) for pair in preview.pairs), preview.manual_pairs)
+    if selected != preview.pairs:
+        raise ProfileFormatError("resolution_batch_preview_invalid")
+    reason = _saved_reason(preview)
+    if store.connection.in_transaction:
+        raise ProfileFormatError("resolution_requires_committed_snapshot")
+    store.connection.execute("BEGIN IMMEDIATE")
+    try:
+        with store._verified_transfer_operation(cancelled), store._verified_source_operation(cancelled):
+            if profile_identity(store) != preview.plan.profile_sha256:
+                raise ProfileFormatError("resolution_batch_profile_changed")
+            check_cancelled(cancelled)
+            items, history = validate_history(store)
+            retried = _retry(store, preview, reason, items, history)
+            if retried is not None:
+                # Saved links and source journals have been fully validated.
+                # No later withdrawal may recreate a retired set via retry.
+                keys = tuple(
+                    key
+                    for item in items
+                    for key in item.entry_keys
+                    if any(item.id in pair_key(link) for link in retried) and item.reason == reason
+                )
+                check_cancelled(cancelled)
+                store.connection.execute("COMMIT")
+                return ResolutionBatchResult(retried, keys, True)
+            current = _prepare(
+                store,
+                preferences=preview.plan.preferences,
+                max_day_gap=preview.plan.snapshot.max_day_gap,
+                cancelled=cancelled,
+            )
+            if current != preview.plan:
+                raise ProfileFormatError("resolution_plan_changed")
+            movements = _movements(store, preview.plan, selected)
+            if movements != preview.added_movements:
+                raise ProfileFormatError("resolution_batch_effects_changed")
+            # All current competitors, selections and exact new effects are now
+            # verified under this lock, before the first new journal or link.
+            resolved_ids, added_keys = {}, []
+            for movement in movements:
+                check_cancelled(cancelled)
+                event = insert_leg(store, movement, reason=reason, basis=preview.plan.snapshot.basis_sha256)
+                resolved_ids["row:" + movement.row_id] = event
+                added_keys.append(event + ":leg")
+            by_id = {item.id: item for item in validate_history(store)[0]}
+            new_ids = []
+            for pair in selected:
+                check_cancelled(cancelled)
+                out_id, in_id = (resolved_ids.get(identity, identity) for identity in pair_key(pair))
+                outgoing, incoming = by_id[out_id], by_id[in_id]
+                basis = preview.plan.snapshot.basis_sha256
+                link_id = "resolution:" + record_digest(
+                    [out_id, in_id, outgoing.version, incoming.version, basis, reason]
+                )
+                values = (link_id, out_id, in_id, outgoing.version, incoming.version, reason, basis)
+                created = now(store)
+                store.connection.execute(
+                    "INSERT INTO TransferResolutionLinks VALUES (?,?,?,?,?,?,?,?,?)",
+                    (*values, record_digest([*values, created]), created),
+                )
+                new_ids.append(link_id)
+            saved_links = {link.link_id: link for link in links(store, tuple(by_id.values()))}
+            check_cancelled(cancelled)
+            result = ResolutionBatchResult(tuple(saved_links[identity] for identity in new_ids), tuple(added_keys))
+            store.connection.execute("COMMIT")
+            return result
+    except BaseException:
+        store.connection.execute("ROLLBACK")
+        raise
