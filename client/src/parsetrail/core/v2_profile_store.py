@@ -1789,6 +1789,7 @@ class V2ProfileStore:
         self._source_read_posting_overlap = None
         self._source_read_dated_values = None
         self._source_read_dated_inventory = None
+        self._source_read_loan_history = None
         self._dated_inventory_pass_epoch = None
         self._deferred_dated_proofs = None
 
@@ -1830,6 +1831,7 @@ class V2ProfileStore:
         self._source_read_posting_overlap = None
         self._source_read_dated_values = None
         self._source_read_dated_inventory = None
+        self._source_read_loan_history = None
         try:
             yield
         finally:
@@ -1841,6 +1843,7 @@ class V2ProfileStore:
             self._source_read_posting_overlap = None
             self._source_read_dated_values = None
             self._source_read_dated_inventory = None
+            self._source_read_loan_history = None
             self._transfer_history_cache = None
 
     @contextmanager
@@ -6608,10 +6611,20 @@ class V2ProfileStore:
             self._read_loan_history()
 
     def _loan_validate_source(self, manifest: LoanPaymentManifest, *, active: bool) -> None:
+        # Keep only this manifest's admitted imports, never a decoded archive.
+        # The binding check below still validates correction history and current
+        # decisions, but need not decode the same immutable source a second time.
+        saved_sources = {}
+
+        def admitted_source(source_id):
+            if source_id not in saved_sources:
+                saved_sources[source_id] = self.load_import(source_id)
+            return saved_sources[source_id]
+
         if manifest.bank is not None:
             self._validate_transfer_movements_source((manifest.bank,))
         for proof in manifest.components:
-            saved = self.load_import(proof.source_sha256)
+            saved = admitted_source(proof.source_sha256)
             row = next((r for r in _rows(saved.evidence) if r.row_id == proof.row_id), None)
             if (
                 saved.evidence.parser_id != proof.parser_id
@@ -6636,10 +6649,26 @@ class V2ProfileStore:
                 ),
                 *((p.source_sha256, p.row_id, p.account_id) for p in manifest.components),
             ):
-                if {b.row_id: b.ledger_account_id for b in self.account_bindings(source_id)}.get(row_id) != account_id:
+                evidence = admitted_source(source_id).evidence
+                self._read_binding_corrections()
+                bindings = self._account_bindings_for_evidence(source_id, evidence)
+                if {b.row_id: b.ledger_account_id for b in bindings}.get(row_id) != account_id:
                     raise ProfileFormatError("loan_history_integrity")
 
     def _read_loan_history(self) -> tuple[tuple[LoanEvent, ...], tuple[LoanEventAction, ...]]:
+        """Reuse fully validated history only in the owning unchanged read scope."""
+        key = self._dated_value_read_key()
+        cached = self._source_read_loan_history
+        if key is not None and cached is not None and cached[0][0] == key[0] and cached[0][1] is key[1]:
+            return cached[1]
+        self._source_read_loan_history = None
+        result = self._read_loan_history_uncached()
+        current_key = self._dated_value_read_key()
+        if key is not None and current_key is not None and current_key[0] == key[0] and current_key[1] is key[1]:
+            self._source_read_loan_history = key, result
+        return result
+
+    def _read_loan_history_uncached(self) -> tuple[tuple[LoanEvent, ...], tuple[LoanEventAction, ...]]:
         """Pure persisted-shape validation; never require current reconciliation readiness."""
         if self._loan_mutating:
             return (), ()
