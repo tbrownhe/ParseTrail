@@ -2,7 +2,17 @@
 
 Date: 2026-11-24, America/Los_Angeles.
 Handover baseline: `f5a9902`, branch `feature/client-financial-insights`.
-Owner selected the next phase's focus; discovery/design/implementation not started.
+Owner selected the next phase's focus and requested planning on November 24.
+Planning baseline: `ba5421e`, same branch, initially clean working tree.
+Roadmap scope: V2-4/5/UX; desktop and local financial services only.
+Planning: revised for owner context and confirmation decision on November 24.
+Implementation: planned, not started. Native discovery: not performed.
+Automated behavior verification: not run for this planning-only change.
+Design review: preliminary read-only agent review; integrated UI inspection pending.
+Specialist input: read-only ui_ux and ledger planning reviews complete.
+Independent review: initial and revised plans passed integrity review, no material
+findings; implementation review and integrated acceptance remain pending.
+Owner acceptance: not performed for this phase. Release authorization: not granted.
 Continue this single record through the next phase rather than creating a second
 plan, acceptance log or handover. No release authorization is implied.
 
@@ -103,3 +113,313 @@ null keyring and `PYTHONPATH=.;client/src;client`. Native screenshot checks use
 test sequences must exit cleanly. Windows Qt software checks are not uncoached
 human, other-platform, screen-reader or release acceptance. Details and known
 fixture/platform limits are in the closeout record.
+
+## Phase outcome and scope
+
+Prioritize efficient historical review and transfer resolution. Review should lead
+with all unreviewed transactions across the profile, with sorting, filtering and
+description grouping for bulk categorization across documents. Documents become
+supporting evidence and optional scope, rather than a prerequisite for starting
+review. Keep each row's account, source, date qualifications and exact effects
+discoverable. Leave evidenced transfer sides posted when counterparts are absent.
+Transfers should prepare compatible unambiguous matches across unresolved activity
+for one explicit confirmation; focus individual attention on conflicts. Saved work
+must remain inspectable, correctable and recoverable after navigation and restart.
+
+This request selects planning. The implementation sequence below is a proposed
+execution plan, not a report of completed discovery or authorization to author
+accounting decisions in the owner's workspace. Use representative cases on copies;
+clearing the entire historical backlog is not an assumed completion requirement.
+Account nickname presentation is included where it improves the journey. Decisions
+that two records represent the same actual obligation need an explicit factual
+basis; a name change does not establish that relationship.
+
+Profile-wide review batches, description grouping, full-scope transfer preparation
+and measured populated-profile optimization are selected capabilities. Preserve
+current financial meaning and eligibility safeguards. This phase does not select
+unattended posting, new matching heuristics/date windows, saved categorization rules, arbitrary
+journals, parser changes, continuity/remediation, historical loan reconstruction,
+service/dashboard/website changes or release work. A concrete defect found in an
+existing supported path can be addressed within the selected journey. Broader
+capabilities and unresolved accounting choices return to the primary for scope
+resolution; ordinary design and engineering choices remain agent-owned.
+
+## Discovery findings and questions
+
+Repository inspection establishes these investigation leads, not native UX defects:
+
+- Ordinary Review's current Transfer action can stage/post an unresolved financial
+  side. The retained pending-designation API separately saves no-money intent.
+  Pending designation, unsaved staging, posted unmatched, matched, reviewed
+  elsewhere and supporting-repeat states must not be presented as equivalent.
+- The primary Transfers workspace uses `core/v2_resolution.py` and displays posted
+  sides. Its main list excludes raw `row:*` items. The older transfer dialog still
+  provides planner/manual/history workflows, reached through Other transfer
+  workflows and pending-designation review. Inspect task discovery across both;
+  do not assume planner capabilities already exist in the primary workspace.
+- Relationship withdrawal leaves posted sides intact. Retained whole-transfer
+  event withdrawal reverses its owned entries. The correction journey must explain
+  the exact effect and route to the owning workflow.
+- Two posted sides link without new journals; attaching an explicitly selected raw
+  counterpart posts only its missing side. Two raw sides do not form a primary
+  resolution candidate. Amount/date similarity never establishes ownership.
+- Document review, Accounts, Transfers and report drill-down carry different scope.
+  In particular, View spending can cover all profile accounts for document dates;
+  inspect whether the result's scope is understood.
+
+Owner context and decisions received November 24:
+
+1. Prioritize efficient historical review and transfer resolution.
+2. Per-document review is the main friction. Provide all unreviewed transactions
+   together, sorting/filtering and description clustering for bulk categorization.
+   Investigate the current navigation boundaries rather than merely adding a
+   second document picker.
+3. Wells Fargo personal-loan review reportedly takes about ten seconds while
+   looking for a bank match. More broadly, populated screens slow down. Repeated
+   reads and reconstruction despite retained lightweight snapshots are hypotheses
+   to measure, not established causes or permission to bypass verification.
+4. The retained database and its contents are expressly authorized for relevant
+   investigation/optimization. Use its real-world scale and shapes to design
+   useful synthetic regressions; private values and rows remain local. This
+   permission does not change the frozen-source/disposable-mutation boundary.
+5. Consider unresolved transfers together and prepare most without individual
+   handling. Owner chose **Prepare all; confirm once** over automatic saving.
+   Compatible unambiguous decisions require one reviewable final confirmation;
+   conflicts remain for individual attention. No unattended-posting preference
+   is selected. Existing purpose/ownership/date safeguards remain controlling.
+6. Existing review/resolution layouts, navigation and submenu locations are
+   prototypes, not compatibility requirements. Design coherent intuitive journeys;
+   retain financial capabilities and history rather than obsolete UI placement.
+7. Original documents in the owner-designated local SUCCESS directory are
+   authorized read-only development inputs. Use relevant originals when needed;
+   never modify them or commit private contents. The reference's embedded originals
+   remain sufficient for many investigations.
+8. After implementation, a fresh UI-focused agent must discover each journey
+   through screenshots without an implementation walkthrough. Record its wrong
+   turns, comprehension and recovery independently of scripted functional tests.
+9. Commit the documentation diff before implementation. Commit subsequent logical
+   hunks only after their focused checks pass; specialists do not commit separately.
+
+No context question remains outstanding. Native discovery will refine the detailed
+interaction model within these outcomes. Any new financial-policy gap must be
+identified concretely before asking a dependent question.
+
+## Architecture and performance planning implications
+
+- `OrdinaryBatchPreview` currently binds one `source_sha256` and one cash/card/
+  register kind. Existing validation rejects rows outside that source. Add or
+  generalize a headless profile-wide review manifest with exact per-row source,
+  kind, account, purpose/category, dates, effects and captured basis. One selected
+  review set needs an atomic commit with fresh validation and whole-set rollback;
+  looping over document commits in a widget would leave partial saved results.
+  Separate initial bulk review from correction of existing decisions.
+- Description clusters are local organizational suggestions. Preserve literal
+  descriptions and row membership; similar text does not establish common purpose,
+  category, account ownership or a transfer. Allow inspecting/excluding individual
+  rows and applying choices only to explicit compatible selections. No persistent
+  merchant/category rule or ML system is implied.
+- Preserve the current 2,000-row review-set limit initially unless measured
+  workloads justify a reviewed change. The profile-wide queue may exceed one
+  commit's bound: distinguish total/filter/selected/staged counts and explain
+  limits without silently dropping rows or splitting a confirmation into partial
+  commits.
+- The primary posted-side resolution workflow lacks the retained planner's full
+  batch interface. Design a resolution-specific immutable whole-scope plan that captures
+  complete competitors, exact effects and compatible selections, then confirms
+  atomically. Reuse suitable validated primitives rather than assuming the older
+  raw-pair planner already resolves all posted/loan sides. A prepared pair may link
+  two posted sides or add a missing permitted side; preview must distinguish them.
+  Permit individually reviewed conflicts to join the compatible prepared set when
+  current service prerequisites are met; retain unchosen alternatives.
+- Scope includes all unresolved activity for discovery. Raw or undesignated source
+  alternatives remain separately identified and require the existing explicit
+  purpose/ownership review before becoming eligible. Missing evidence, equal
+  alternatives, disallowed dates, overlap and unsupported shapes remain unresolved;
+  a unique amount/date pairing alone is insufficient authority.
+  Report eligible/ready/conflicting/missing-prerequisite coverage from discovery;
+  the owner's expectation that most can be prepared is a desired outcome, not a
+  measured clearance rate. Do not weaken rules to meet an invented percentage.
+- Profile cold and repeated populated reads: global queue construction, grouping/
+  filtering/sorting, single-source drill-down/return, Wells funding/payment review,
+  transfer preparation and history refresh. Trace query counts, repeated source
+  validation/decoding, history scans, row projection and GUI rendering separately.
+  Compare the initial reference with copies carrying more posted/matched/corrected
+  history; the captured reference has limited journals and no resolution links.
+- Inventory retained evidence snapshots and projections before adding another
+  cache. Prefer bounded/paged lightweight presentation models and consistent reads;
+  source content should be loaded for details when needed. Any derived index or
+  snapshot reuse must be explicitly scoped/versioned and non-authoritative, with
+  profile, source, binding, history, preference and mutation invalidation as
+  applicable. Confirmation always rebuilds current financial authority. Changing
+  verification boundaries requires a documented contract and integrity review;
+  private-data permission does not make cached facts authoritative.
+
+## Disposable reference protocol
+
+1. Resolve only the designated ignored reference pointer. Before preparing a copy,
+   compare the reference's SHA-256, size and read-only attribute with its local
+   manifest. Stop reference-dependent work on a mismatch. Do not read root `.env`
+   or use the owner's Open-current-workspace launcher.
+2. Create a uniquely named, ignored local test directory. Open the reference with
+   SQLite `mode=ro` and create a NEW backup destination; never chmod the reference
+   or reuse an owner's browsing database. Verify the destination's SQLite integrity,
+   format/schema and baseline counts without logging rows. Schema 30 currently
+   agrees with source. If implementation changes the unreleased format, use fresh
+   supported synthetic profiles and resolve reference compatibility explicitly;
+   do not silently migrate the reference.
+3. Isolate preferences, catalog/public development trust, application home,
+   APPDATA/LOCALAPPDATA and null keyring before importing application modules.
+   Retain the reference's captured preferences as the first-run baseline; record
+   any deliberate test opt-in separately. A copy does not inherit another copy's
+   cached confirmation authority. Verify resolved writable paths target only that
+   test directory or the test's disposable temporary storage.
+4. Keep separate baseline/discovery and mutation-scenario copies. Never let a
+   previous test's decisions become an undocumented next test baseline. Reuse the
+   existing public runtime-pinning helper for a distinct test launcher when useful;
+   record the actual code/runtime pin and leave existing launchers intact.
+5. Keep private snapshots, preferences, screenshots and detailed diagnostics local
+   and ignored. No financial rows, names, identifiers or private screenshots in
+   commits, routine logs or review briefs. Use synthetic reproductions and public
+   screenshots for shareable regressions; record only scenario outcomes, aggregate
+   timing and invariant results in this record.
+6. After each reference-based session, recheck the frozen reference's manifest hash
+   and read-only attribute. Record all disposable destinations locally and retain
+   failed cases for investigation without replacing the baseline. No automated
+   suite may discover private data or open the reference implicitly.
+
+## Execution sequence and ownership
+
+The primary owns this record, shared contracts, scope, integration and disposition
+of findings. Specialists receive narrow briefs and do not recursively delegate.
+The file sets below are provisional until discovery selects changes; assign one
+writer per shared module/test before implementation.
+
+| Step | Owner and deliverable | Dependency / exit |
+| --- | --- | --- |
+| 1. Establish safe baseline | Primary prepares/validates copies and records runtime/preferences; inventory only the task-relevant states and supported cases. | Reference checks pass; no private output escapes. |
+| 2. Native discovery and measurements | ui_ux owns journey assessment; primary operates the isolated runtime. Trace the current per-document friction, Wells loan delay, transfer queues, history and return. Measure populated reads. | Record baseline evidence and missing states before choosing detailed layout/read strategy. |
+| 3. Set interaction plan | ui_ux owns profile-wide Review/grouping and conflict-focused Transfers entry/decision/result/correction model. Primary resolves service contracts with ledger/desktop. | Profile-wide manifests, states and observable criteria are agreed before dependent widget work; unresolved product questions block only dependent work. |
+| 4. Implement selected changes | Desktop owns assigned GUI modules and UI tests; ledger owns assigned headless modules and core tests. Serialize shared-store/read-model changes before dependent adapters. | Supported exact behavior and focused checks pass; shared contract changes integrated by primary. |
+| 5. Independent review and native recheck | Integrity independently reviews material money/history/persistence/privacy changes. ui_ux rechecks integrated screens; acceptance runs fresh goal-based discovery separately from scripted functional checks. | Fix significant findings and rerun affected checks; unresolved usability outcomes remain incomplete. |
+| 6. Close the phase | Primary updates this record, affected current contracts and planning status. Prepare a separate pinned disposable review runtime if useful. | Report implemented/verified/reviewed/owner-accepted states separately; no implied daily-profile activation or release. |
+
+Likely write boundaries, only if selected by discovery:
+
+- Desktop: `gui/v2_cash_activity_review.py`, `v2_card_purchase_review.py`,
+  `v2_ordinary_review.py`, `v2_review_navigation.py`, `v2_transfer_workspace.py`,
+  retained `v2_transfer_review.py` and their GUI tests. Primary retains
+  `v2_workspace_window.py` integration unless explicitly assigned to desktop.
+- Ledger: profile-wide review/read manifests, `core/v2_resolution.py`,
+  `v2_ordinary_batch.py`, relevant review/transfer services and matching core tests.
+  `v2_profile_store.py` has exactly one assigned writer; GUI changes
+  request its services rather than implementing accounting policy in widgets.
+- Account-name widgets/services enter the write set only for observed journey
+  needs. Evidence/parser, backend and web specialists are unnecessary for the
+  current scope. Integrity and acceptance remain read-only reviewers.
+
+## Journey and observable criteria
+
+Use existing reference cases when present; reproduce absent/unsafe failure states
+synthetically. The reference has no resolution links at capture, so discovery must
+create matched/correction history on a copy rather than assume it exists.
+
+| Task | Observable success |
+| --- | --- |
+| Find the next review | Review opens a profile-wide unreviewed transaction queue without requiring document selection. Reviewer can identify queue scope, included/excluded or blocked work, account and period; document/account filters are optional. Summary values and loan setup remain distinct tasks. |
+| Group and review cash/card/register rows | Reviewer sorts/filters across documents, inspects description groups and selects compatible rows from multiple sources for a common choice. Exact membership, exceptions, dates and effects are clear. Hidden staged rows remain disclosed; unchanged rows cannot stage twice. One confirmation atomically saves only the captured set; cancellation preserves drafts. |
+| Leave a transfer unresolved | Either supported sign can be reviewed independently; absent evidence remains unknown; user can continue Review without forced navigation or an invented counterpart. Review completion and transfer-resolution completion are distinguishable. |
+| Resolve together | Transfers prepares the full eligible unresolved scope and separates ready matches, conflicts and cases without a counterpart. Reviewer can confirm the compatible ready set once without opening each pair, inspect/exclude any pair and explain whether it links saved entries or adds a missing side. Conflicts expose competing evidence; partial scope and missing/unsupported dates remain visible. |
+| Inspect a loan repayment | Already posted principal/interest survive gross-counterpart resolution; interest is counted once and the payment itself creates no second expense. |
+| Correct a decision | Fresh reasons and owning workflow are discoverable. Unlinking keeps postings; reversing a side/event preserves exact inverse/history and requires prerequisites. Cancellation and stale refusal leave saved state intact. |
+| Return and resume | Document/account/report entry points filter or focus the same queue. Selection, filters, draft, focused row and source-return context survive relevant navigation. Restart restores saved decisions; unsaved edits are never represented as saved. |
+| Understand results | Scope and material qualifications remain beside values. Internal transfers/card repayments create no extra spending; summary values are nonposting evidence, and zero aggregate clearing does not hide unresolved sides. |
+
+Inspect native Windows screens at 1050×700 and 1280×800 with readable fonts,
+long labels, large lists, keyboard-only focus/activation and available native
+scaling. Cover empty, loading, pending, completed, ambiguous, failed/retry,
+cancelled and correction states. Verify progress remains visible and the GUI
+responsive during measured long reads; set a justified performance target from
+the discovery baseline rather than inventing a budget now.
+
+Fresh task-based review receives goals and allowed synthetic/disposable data,
+without a control walkthrough. Record wrong turns, assistance, outcome explanation
+and recovery independently from scripted checks. Prior code knowledge or coaching
+qualifies discovery evidence; agent success does not establish human comprehension.
+
+## Verification plan and completion gates
+
+- Financial scenarios: cross-document/cross-account/cash-card-register compatible
+  review sets; description-group exceptions; zero classifications; old
+  no-money designations; posted-to-posted links with no new journals; raw-side
+  attachment once; same/different-date card repayments; either liability sign;
+  lender-only principal/interest; ambiguous equal candidates; incomplete evidence;
+  unresolved sides whose aggregate clearing is zero; report period boundaries;
+  full-scope resolution sets mixing posted links and permitted missing-side effects.
+- Safety/correction scenarios: exact retry, cancellation/rollback, failed writes,
+  changed account binding/consumption/preferences, stale previews, physically
+  different cloned profiles, link withdrawal, unlink-before-side withdrawal,
+  owning loan-event correction, preserved inverse/history, backup/restore-as-new
+  and restart persistence. Inject failures/cancellation after preparation and during
+  heterogeneous cross-source writes; no document/pair subset may commit alone.
+  Changed competitors invalidate prepared resolution sets, including competitors
+  hidden by filters. Group/filter edits cannot silently change captured selections.
+- Performance changes require measurements of actual review/transfer/loan reads on a
+  reference copy before/after, plus synthetic full-validation parity, corruption
+  refusal, stale-basis and write-epoch/savepoint invalidation checks. The prior
+  approximately 21-second anchor read is a lead, not this phase's measured result.
+  Preserve complete integrity checks and explicitly test any new read-model
+  invalidation boundaries. No process-wide evidence-trust cache is authorized.
+  Include operation-count/query-count bounds and exact graph/result parity in
+  synthetic scale regressions; keep hardware-dependent timing comparisons in the
+  local evidence. Filtering/sorting/group expansion should reuse the current
+  presentation snapshot rather than trigger another archive-wide read per action.
+- Select focused suites from `test_v2_cash_activity_review.py`,
+  `test_v2_card_purchase_review.py`, `test_v2_multirow_review.py`,
+  `test_v2_pending_transfer_review.py`, `test_v2_pending_transfers.py`,
+  `test_v2_transfer_workspace.py`, `test_v2_resolution.py`,
+  `test_v2_resolution_desktop.py`, `test_v2_ordinary_batch.py`, relevant transfer/loan
+  core tests and correction/planning tests according to the actual diff. Broaden to relevant
+  integrated journeys and report/drill-down regressions at the boundary.
+- Use locked `client/.venv/Scripts/python.exe`, explicit disposable environment
+  and `PYTHONPATH=.;client/src;client`. Inspect test isolation first, including
+  tests outside `client/tests`. Run changed-file Ruff check/format and local-link
+  validation for changed documentation. Record exact executed commands/results.
+- Native verification includes repeated and combined review→original→Transfers→
+  correction→return→close orders, normal GC, GUI-thread disposal/worker termination
+  and raw process exits through shutdown. Offscreen passes alone cannot close a
+  native failure. Keep a separate fresh, goal-based integrated acceptance attempt.
+
+Development closes only when selected functional and usability outcomes pass,
+material integrity findings are resolved, reference preservation is reverified
+and current contracts/status reflect the result. Missing counterparts or genuinely
+unsupported historical cases may remain explicitly unresolved; inventing decisions
+to empty a queue is not a completion criterion. Human acceptance, Intel/native
+accessibility, installed/offline and release gates retain their own status.
+
+## Planning verification and remaining work
+
+November 24 planning checked the initially clean branch and `ba5421e` baseline,
+AGENTS/workflow, README/development, selected TODO/roadmap scope, current unified
+store/ledger contracts, relevant GUI/service and test entry points. The designated
+reference's digest and size match its manifest; its read-only attribute is intact,
+and manifest/source schema agree at 30. The reference and pointers are Git-ignored;
+the locked client interpreter exists. No private rows were loaded, copies created,
+GUI launched, behavioral suites run, accounting decisions authored or runtime
+launchers changed during planning.
+
+Read-only ui_ux and ledger agents contributed the journey risks and financial
+boundaries above and reviewed the revised cross-document/bulk-resolution direction
+after the owner's answers. Independent integrity review of the initial and revised
+plan, relevant contracts/code and status summaries found no material actionable
+findings. Runtime behavior remains unverified.
+Planning documentation checks passed: `git diff --check` and a stdlib
+local-link target check across the four changed documents (224 targets, none
+missing). These checks do not establish application behavior or owner acceptance.
+Native discovery, final interaction design, implementation,
+automated/native verification and independent integrated acceptance remain future
+work. Owner context and the single-confirmation policy are incorporated above.
+Keep this as the single phase record.
+
+The original-document authorization points to
+`C:\Users\tbrow\Documents\ParseTrail\Tobias\SUCCESS`; this path is permission
+context, not an instruction for automated fixture discovery or publication.
