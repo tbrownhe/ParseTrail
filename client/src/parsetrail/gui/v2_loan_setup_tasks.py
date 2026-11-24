@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -45,6 +46,15 @@ class V2LoanSetupTasks(QDialog):
         self.scope.setVisible(source_sha256s is not None)
         self.show_all.setVisible(source_sha256s is not None)
         layout.addLayout(scope_row)
+        self.status = QLabel("Finding outstanding loan setup…")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.loading = QProgressBar(self)
+        self.loading.setRange(0, 0)
+        self.loading.setTextVisible(False)
+        self.loading.setAccessibleName("Finding outstanding loan setup")
+        self.loading.hide()
+        layout.addWidget(self.loading)
         self.table = QTableWidget(0, 3)
         self.table.setAccessibleName("Outstanding loan setup by account")
         self.table.setHorizontalHeaderLabels(("Account", "Next step", "Why waiting"))
@@ -58,9 +68,6 @@ class V2LoanSetupTasks(QDialog):
         self.details.setWordWrap(True)
         self.details.setTextFormat(Qt.PlainText)
         layout.addWidget(self.details)
-        self.status = QLabel("Finding outstanding loan setup…")
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         self.action = buttons.addButton("Review selected setup…", QDialogButtonBox.ActionRole)
         self.evidence = buttons.addButton("View original…", QDialogButtonBox.ActionRole)
@@ -76,6 +83,7 @@ class V2LoanSetupTasks(QDialog):
 
     def refresh(self):
         sources = self.source_sha256s
+        self.status.setText("Checking saved loan statements and possible funding deposits…")
         self.jobs.submit("tasks", lambda store, _cancelled: store.loan_setup_tasks(sources))
 
     def _show_all(self):
@@ -113,6 +121,7 @@ class V2LoanSetupTasks(QDialog):
     def _selection_changed(self, *_args):
         task = self._current()
         available = task is not None and not self.jobs.pending
+        self.loading.setVisible(self.jobs.pending)
         self.show_all.setEnabled(not self.jobs.pending)
         self.action.setEnabled(available)
         self.evidence.setEnabled(available)

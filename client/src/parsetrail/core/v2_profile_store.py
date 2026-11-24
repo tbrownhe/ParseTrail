@@ -2648,6 +2648,23 @@ class V2ProfileStore:
         finally:
             self.connection.execute("ROLLBACK")
 
+    def loan_setup_funding_snapshot(self):
+        """Read funding candidates and complete saved history in one snapshot.
+
+        Funding review needs origination history, without constructing the
+        unrelated amount-financed rows and outgoing bank candidates.
+        """
+        from parsetrail.core.v2_loan_setup import snapshot
+        from parsetrail.core.v2_origination import history
+
+        if self.connection.in_transaction:
+            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
+        self.connection.execute("BEGIN")
+        try:
+            return snapshot(self), history(self)
+        finally:
+            self.connection.execute("ROLLBACK")
+
     def loan_setup_tasks(self, source_sha256s=None):
         from parsetrail.core.v2_loan_setup_tasks import tasks
 

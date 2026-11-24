@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -63,8 +64,14 @@ class V2LoanFundingReview(QDialog):
         self.facts.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.facts.setWordWrap(True)
         layout.addWidget(self.facts)
+        self.loading = QProgressBar(self)
+        self.loading.setRange(0, 0)
+        self.loading.setTextVisible(False)
+        self.loading.setAccessibleName("Loading and checking loan funding evidence")
+        self.loading.hide()
+        layout.addWidget(self.loading)
         self.explanation = QLabel(
-            "Choose the bank receipt that funded this loan. Its supported date establishes the accounting date; "
+            "Choose the bank deposit containing the money from this loan. Its date establishes the accounting date; "
             "the statement balance date does not establish when the loan began."
         )
         self.explanation.setWordWrap(True)
@@ -89,7 +96,7 @@ class V2LoanFundingReview(QDialog):
         self.empty.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.empty, 1)
         self.empty.hide()
-        self.assertion = QCheckBox("This receipt funded this loan")
+        self.assertion = QCheckBox("This deposit came from this loan")
         self.assertion.toggled.connect(self._draft_changed)
         layout.addWidget(self.assertion)
         form = self.form = QFormLayout()
@@ -134,7 +141,7 @@ class V2LoanFundingReview(QDialog):
 
     def refresh(self):
         def read(store, _cancelled):
-            return store.loan_setup_snapshot(), store.origination_snapshot().events
+            return store.loan_setup_funding_snapshot()
 
         self.jobs.submit("snapshot", read)
 
@@ -149,7 +156,7 @@ class V2LoanFundingReview(QDialog):
             self.explanation.setText(
                 "Saved funding evidence. This receipt supplied the accounting date and was counted once."
                 if self.event
-                else "Choose the bank receipt that funded this loan. Its supported date establishes the accounting date; "
+                else "Choose the bank deposit containing the money from this loan. Its date establishes the accounting date; "
                 "the statement balance date does not establish when the loan began."
             )
             if self.row:
@@ -248,6 +255,7 @@ class V2LoanFundingReview(QDialog):
             setup, row_id = self.setup_id, receipt.movement.row_id
             basis, reason = self.snapshot.basis_sha256, self.reason.text().strip()
             self._preview_key = ("preview", row_id, reason)
+            self.status.setText("Checking the selected deposit and preparing the posting…")
             self.jobs.submit(
                 self._preview_key,
                 lambda store, _cancelled: store.preview_loan_setup_funding(
@@ -255,7 +263,7 @@ class V2LoanFundingReview(QDialog):
                 ),
             )
         else:
-            self.status.setText("Select the receipt and confirm that it funded this loan. Nothing is posted.")
+            self.status.setText("Select a deposit and confirm that it came from this loan. Nothing is posted.")
         self._update_controls()
 
     def _update_controls(self, *_args):
@@ -330,6 +338,7 @@ class V2LoanFundingReview(QDialog):
         self._update_controls()
 
     def _busy(self, _busy):
+        self.loading.setVisible(self.jobs.pending)
         self._update_controls()
 
     def reject(self):

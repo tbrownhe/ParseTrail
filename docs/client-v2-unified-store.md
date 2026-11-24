@@ -783,6 +783,12 @@ setup queue identifies its scope as accounts included in that import and offers
 Show all outstanding setup. Opening that queue neither posts borrowing nor
 substitutes a statement endpoint for an unknown funding date.
 
+Funding review loads setup candidates and complete validated borrowing history
+from one consistent read transaction; it does not build unused acquisition/
+outgoing-bank candidates solely to retrieve history. Loan views show pending
+worker progress. The explicit assertion is that the selected bank deposit came
+from the loan, followed by preview and final posting confirmation.
+
 Successful initial review posting may advance to the next incomplete statement only
 after fresh saved summaries show the current document complete. Posted unmatched sides
 belong to Transfers. Generic refreshes, failures, cancellations, corrections and

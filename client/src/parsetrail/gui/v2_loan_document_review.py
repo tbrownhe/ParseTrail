@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -76,6 +77,16 @@ class V2LoanDocumentReview(QWidget):
         )
         self.explanation.setWordWrap(True)
         layout.addWidget(self.explanation)
+        self.status = QLabel("Loading loan evidence…")
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.loading = QProgressBar(self)
+        self.loading.setRange(0, 0)
+        self.loading.setTextVisible(False)
+        self.loading.setAccessibleName("Loading and checking loan evidence")
+        self.loading.hide()
+        layout.addWidget(self.loading)
         self.setup_card = QGroupBox("Loan setup")
         setup_layout = QVBoxLayout(self.setup_card)
         self.setup_facts = QLabel()
@@ -108,10 +119,6 @@ class V2LoanDocumentReview(QWidget):
         self.components.setTextFormat(Qt.PlainText)
         self.components.setStyleSheet("font-weight: 600")
         layout.addWidget(self.components)
-        self.status = QLabel("Loading loan evidence…")
-        self.status.setTextFormat(Qt.PlainText)
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
         limits = QLabel(
             "Principal-only loan scope · an unknown opening stays unknown. Component arithmetic does not establish complete statement capture or reconciliation."
         )
@@ -154,6 +161,7 @@ class V2LoanDocumentReview(QWidget):
         if self._selected_after_read is None and current is not None:
             self._selected_after_read = current.row_id
         source, preferences = self.source_sha256, self.workspace.preferences()
+        self.status.setText("Checking loan activity and initial setup…")
 
         def read(store, cancelled):
             if cancelled():
@@ -435,8 +443,11 @@ class V2LoanDocumentReview(QWidget):
             self.status.setText("The saved evidence could not be opened. Reload and inspect it before continuing.")
 
     def _busy(self, _busy):
+        self.loading.setVisible(self.jobs.pending)
         self.setup_action.setEnabled(bool(self.loan_setups) and not self.jobs.pending)
         self._selected()
+        if self.jobs.pending:
+            self.status.setText("Checking loan activity and initial setup…")
 
     def _failed(self, _key, _error):
         self.rows, self.snapshot = (), None
