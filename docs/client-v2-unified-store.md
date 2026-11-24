@@ -379,6 +379,20 @@ serial document commits are not used. Immutable child history includes the full
 set request identity, so truncated/reordered/recombined parent requests cannot be
 reported as exact saved retries. Corrections remain with their individual or
 whole-event owners. Source/overlap/binding/consumption safeguards are unchanged.
+Profile-set preflight can reuse selected-source rows/scopes/bindings, financial
+account metadata, current history/consumption and movement indexes only within
+its owning unchanged verification transaction. Its certificate checks the exact
+store/connection, active transaction, initial write epoch and mutation flags on
+every use. Even rolled-back DML invalidates it. References are cleared on exit;
+the writer releases this preflight context before applying the first child.
+The complete basis is verified once under the write lock for that unchanged
+preflight, rather than hashed independently for every source group.
+For new transfer sides, the global writer validates the complete prepared
+allocation set against current consumption before writes, appends exact journal/
+leg identities with expected-write guards, then freshly validates complete
+history and bindings before commit. It does not rescan growing history after
+each append or reuse an old mutable-history result after writing. Existing
+single-side insertion retains its independent validation.
 
 The ordinary review UI accepts Ctrl/Shift multi-selection for a common purpose,
 category and note. Staging prevalidates every selected row before changing any
@@ -847,6 +861,15 @@ Loan-setup discovery and receipt enumeration share transaction-scoped verified
 loan-history reuse within that read, without retaining archive originals/models.
 Writes, rolled-back writes, changed proof context and operation exit invalidate
 reuse; subsequent reads verify afresh.
+
+`loan_document_snapshot` builds the loan statement landing from one consistent
+verified transaction: source components, complete saved loan/origination history,
+relationship states and setup facts. It omits unused bank/counterpart graphs and
+marks those arrays `candidates_prepared=False`; an empty unprepared list never
+establishes absent funding. Receipt lookup refuses an unprepared setup snapshot.
+Opening financial review rebuilds full candidate/confirmation authority. The
+full `loan_review_snapshot` still prepares bank candidates by default, sharing
+one verified source/history scope without weakening correction or date guards.
 
 Successful initial review posting may advance to the next incomplete statement only
 after fresh saved summaries show the current document complete. Posted unmatched sides

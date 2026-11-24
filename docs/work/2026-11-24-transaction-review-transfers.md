@@ -582,3 +582,67 @@ public HEAD archive), and the protected Loan interest category is present even
 when no optional Food category exists. Source-specific tests explicitly enter
 Statement review; shared scripted click helpers await queued scope readiness and
 verify the real clicked row rather than weakening functional assertions.
+
+## Implementation progress: large review sets and coherent loan reads
+
+Reference-scale previewing exposed matching-graph enumeration for every source
+even in category-only sets. Fifty rows across 40 documents took 45.920 seconds
+under profiling, with 40 transfer scans consuming 40.230 seconds. Empty transfer
+sets now skip that work. Explicit, transaction/epoch-bound preflight indexes reuse
+selected-source binding/scope lookups, account/history facts, basis and each
+movement date-policy projection before writes; all references are released before
+apply and after failure. Independent review passed 63 focused checks plus direct
+rolled-back-DML/mutation-flag/lifetime checks, with no findings.
+
+An actual 2,000-row category test on a NEW disposable reference copy prepared in
+5.709 seconds and saved exactly 2,000 entries in 5.907 seconds under profiling.
+Earlier preparation took 13.054 seconds after the empty-scan fix but before the
+selected-source optimization. These were arbitrary disposable test decisions,
+not owner financial interpretations. The original frozen reference remained
+unchanged; test copies carry explicit disposable labels. Reading a copy with
+2,000 additional saved entries also passed (7.914 seconds under profiling).
+
+Transfer posting had a second quadratic path: each inserted side revalidated
+growing history. A 400-side synthetic write took 32.961 seconds under profiling;
+the prepared append path reduced the same probe to 0.425 seconds. All exact
+entries/sole allocations validate before the first write, appends reconstruct
+identities with expected-write guards, and complete current history/bindings
+validate once before commit. Unexpected DML, failure and cancellation roll back
+the complete set. Existing single-side insertion is unchanged. Independent
+integrity review passed 58 checks with no findings. A separate real-copy test
+prepared 200 sides across 61 documents in 6.922 seconds and saved all 200 in
+8.236 seconds under profiling, with all source checks intact.
+
+The actual Wells statement landing was then traced, distinct from the earlier
+funding-only read. It performed four serial snapshot transactions, constructing
+unused bank, counterpart and receipt candidates. Its retained-copy four-call
+baseline took 26.968 seconds under profiling with 7,134 source-verification calls.
+`core/v2_loan_document.py` now supplies one coherent landing read; optional
+candidate lists explicitly report unprepared rather than missing. Funding helper
+lookups refuse unprepared snapshots; opening financial review/writers rebuilds
+full authority. The full payment-review read also shares one verified scope while
+preserving default bank enumeration and correction guards.
+
+The coherent landing took 4.365 seconds under profiling with 946 source checks;
+full manual payment review took 5.463 seconds versus its old 11.714 seconds.
+Independent loan integrity review passed 27 checks plus Wells/Capital parity,
+unchanged-profile and cancellation probes, with no findings. Native synthetic
+loan/setup/Transfers integration passed 29 checks in 12.49 seconds, raw exit 0;
+readable 1050×700 screens were inspected under
+`scratch/transaction-loan-coherent-native`. GUI wording says funding review is
+pending, including when a bank receipt is already imported.
+
+Final real-copy native diagnostic (display suppressed, no private screenshots):
+18,606 ordinary activity rows loaded in 5.160 seconds; local filter/group sequence
+0.321 seconds with no worker; Transfers 3.088 seconds; Wells source landing 2.980
+seconds. Profile hash unchanged and raw app/process exit 0. The earlier 18,638-row
+count included 32 non-activity/header rows subsequently excluded from the ordinary
+transaction queue; this is a projection scope correction, not lost evidence.
+The final focused test/commit inventory follows below.
+
+Final performance hunk: 262 focused core checks across 17 files passed in 59.51
+seconds, raw exit 0. All 12 changed core/test files passed Ruff check/format and
+diff whitespace checks. Independent preflight, prepared-append and coherent-loan
+reviews each found no remaining actionable finding, with separate passing runs
+of 63, 58 and 27 checks respectively. The coupled loan GUI passed its 29-check
+native integration sequence. These counts overlap; they are not a unique total.

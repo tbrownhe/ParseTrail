@@ -166,18 +166,15 @@ class V2LoanDocumentReview(QWidget):
         def read(store, cancelled):
             if cancelled():
                 return None
-            snapshot = store.loan_review_snapshot(preferences, source_sha256=source)
-            resolution = store.resolution_snapshot(preferences=preferences)
-            origination = store.origination_snapshot(source_sha256=source)
-            setup = store.loan_setup_snapshot(source_sha256=source)
-            return snapshot, {item.id: item.status for item in resolution.items}, origination, setup
+            return store.loan_document_snapshot(preferences, source_sha256=source, cancelled=cancelled)
 
         self.jobs.submit("loan_document", read)
 
     def _loaded(self, _key, result):
         if result is None:
             return
-        snapshot, self.resolution_states, origination, setup = result
+        snapshot, origination, setup = result.loan, result.origination, result.setup
+        self.resolution_states = dict(result.resolution_states)
         self.loan_setups = setup.rows
         self.setup_card.setVisible(bool(self.loan_setups))
         if self.loan_setups:
@@ -190,6 +187,9 @@ class V2LoanDocumentReview(QWidget):
                 + (
                     f"Borrowing reviewed · accounting date {row.accounting_date}. Legal origination date remains unknown."
                     if row.status == "reviewed"
+                    else "Funding review pending · initial borrowing not posted. Find and inspect the bank receipt when ready. "
+                    + blocker_text(row.blockers)
+                    if not setup.candidates_prepared
                     else "Waiting for funding evidence · initial borrowing not posted. " + blocker_text(row.blockers)
                 )
             )

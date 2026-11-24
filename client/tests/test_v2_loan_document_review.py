@@ -20,6 +20,47 @@ from .test_v2_loan_payments import PREFERENCES, _post, _profile
 from .v2_job_wait import wait_for_jobs
 
 
+@pytest.mark.parametrize("bank", [False, True], ids=["bank-not-imported", "bank-already-imported"])
+def test_loan_landing_uses_one_coherent_read_without_claiming_unsearched_funding_is_missing(
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, bank
+):
+    from .test_v2_loan_setup import setup_profile
+
+    path = tmp_path / "coherent-loan.db"
+    source, _ = setup_profile(path, bank=bank)
+    workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    original = V2ProfileStore.loan_document_snapshot
+    results = []
+
+    def read(store, preferences, *, source_sha256, cancelled=None):
+        result = original(store, preferences, source_sha256=source_sha256, cancelled=cancelled)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(V2ProfileStore, "loan_document_snapshot", read)
+    before = path.read_bytes()
+    view = V2LoanDocumentReview(workspace, source)
+    qtbot.addWidget(view)
+    view.resize(1050, 700)
+    view.show()
+    wait_for_jobs(view)
+    assert len(results) == 1
+    result = results[0]
+    assert view.snapshot is result.loan and view.resolution_states == dict(result.resolution_states)
+    assert (
+        not result.loan.candidates_prepared
+        and not result.origination.candidates_prepared
+        and not result.setup.candidates_prepared
+    )
+    assert view.setup_card.isVisible() and view.setup_action.isEnabled() and not view.rows
+    assert "Funding review pending" in view.setup_facts.text()
+    assert "Waiting for funding evidence" not in view.setup_facts.text()
+    assert "initial borrowing not posted" in view.setup_facts.text()
+    assert path.read_bytes() == before
+    JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("coherent-loan-source-with-unsearched-funding", view)
+    assert view.request_cancel()
+
+
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050", "1280"])
 def test_printed_components_and_exact_source_handoff_without_date_permission(
     qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size

@@ -240,17 +240,27 @@ def states(store, *, source_sha256=None, include_matches=True, releasing_entry_k
     return tuple(result)
 
 
-def draft(store, row_id, *, expected_revision_id, reason, action="pending"):
+def draft(store, row_id, *, expected_revision_id, reason, action="pending", _source_context=None):
     if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
         raise _error("pending_transfer_reason_required")
-    prior = _latest(store).get(row_id)
+    latest = _latest(store) if _source_context is None else _source_context.pending_reviews(store)
+    prior = latest.get(row_id)
     if expected_revision_id != (prior.revision_id if prior else None):
         raise _error("pending_transfer_changed_since_selection")
     if action == "withdrawn":
         if prior is None or prior.action != "pending":
             raise _error("pending_transfer_not_pending")
         return PendingTransferDraft(row_id, prior.movement, prior.context_sha256, prior.revision_id, action)
-    movement = _all_movements(store).get(row_id)
+    if _source_context is None:
+        movement = _all_movements(store).get(row_id)
+    else:
+        from parsetrail.core.v2_preferences import V2Preferences
+
+        movement = _source_context.transfer_movements(store, V2Preferences(allow_assumed_posting_dates=True)).get(
+            row_id
+        )
+        if movement is not None and movement.tracking_scope != "account_total":
+            movement = None
     if movement is None:
         raise _error("pending_transfer_source_unavailable_or_overlap")
     return PendingTransferDraft(row_id, movement, _context(store, movement), prior.revision_id if prior else None)

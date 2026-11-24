@@ -109,6 +109,8 @@ def test_snapshot_cross_kind_dates_readonly_and_atomic_save_retry(tmp_path):
         assert store.post_profile_review_batch(result).already_posted
         frame = store.profile_review_snapshot(preferences=V2Preferences())
         assert sum(item.pending for item in frame.rows) == 1
+        own = next(item for item in frame.rows if item.row_id == cash[0].payload.rows[0].row_id)
+        assert own.status == "Posted: Food" and own.owner is None and not own.pending
         assert counts(store) == (2, 2, 1, 0, 0)
         assert store._source_read_evidence is None and store._transfer_verified_sources is None
 
@@ -294,6 +296,11 @@ def test_preview_and_writer_verify_whole_archive_once_without_retaining_original
 
         monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
         monkeypatch.setattr(V2ProfileStore, "load_import", bounded)
+
+        def no_matching_graph(*_args, **_kwargs):
+            raise AssertionError("Category-only review must not build transfer candidates")
+
+        monkeypatch.setattr(V2ProfileStore, "_transfer_movements", no_matching_graph)
         groups = (
             ProfileReviewGroup(
                 cash[0].source_sha256,
@@ -312,4 +319,47 @@ def test_preview_and_writer_verify_whole_archive_once_without_retaining_original
         calls.clear()
         store.post_profile_review_batch(result)
         assert len(calls) == len(set(calls)) == 3
+        assert store._source_read_evidence is None and store._transfer_verified_sources is None
+
+
+@pytest.mark.parametrize("operation", ["preview", "post"])
+def test_category_only_global_review_still_refuses_corrupt_unselected_sources(tmp_path, operation):
+    path = tmp_path / "unselected-corrupt.db"
+    card, cash = prepared(path)
+    with V2ProfileStore.open(path) as store:
+        frame = store.profile_review_snapshot(preferences=V2Preferences())
+        groups = (
+            ProfileReviewGroup(
+                cash[0].source_sha256,
+                "cash",
+                (OrdinaryCategorySelection(cash[0].payload.rows[0].row_id, "expense:food", "expense"),),
+            ),
+        )
+        proposed = store.preview_profile_review_batch(
+            groups,
+            reason="Initial Review",
+            expected_basis_sha256=frame.basis_sha256,
+            expected_profile_sha256=frame.profile_sha256,
+            preferences=V2Preferences(),
+        )
+    _tamper(
+        path,
+        card.source_sha256,
+        "Sources",
+        "UPDATE Sources SET content=? WHERE sha256=?",
+        lambda source: (b"changed", source),
+    )
+    with V2ProfileStore.open(path) as store:
+        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+            if operation == "preview":
+                store.preview_profile_review_batch(
+                    groups,
+                    reason="Initial Review",
+                    expected_basis_sha256=frame.basis_sha256,
+                    expected_profile_sha256=frame.profile_sha256,
+                    preferences=V2Preferences(),
+                )
+            else:
+                store.post_profile_review_batch(proposed)
+        assert counts(store) == (0, 0, 0, 0, 0)
         assert store._source_read_evidence is None and store._transfer_verified_sources is None

@@ -6,11 +6,12 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, replace
 
-from parsetrail.core.ledger import LedgerError
+from parsetrail.core.ledger import AccountKind, LedgerAccount, LedgerError, Observation, validate_entry
 from parsetrail.core.v2_liability_register import register_review_scopes
 from parsetrail.core.v2_ordinary_batch import (
     OrdinaryBatchPreview,
     OrdinaryBatchResult,
+    OrdinarySourceContext,
     check_cancelled,
     preview_digest,
 )
@@ -223,7 +224,7 @@ def snapshot(store, *, preferences, cancelled=None):
                                 row,
                                 bindings.get(row.row_id),
                                 transfer,
-                                owners.get(row.row_id),
+                                owners.get(row.row_id) if row.entry_key is None else None,
                                 prior.revision_id if prior is not None and prior.action == "pending" else None,
                             )
                         )
@@ -263,8 +264,9 @@ def preview(store, groups, *, reason, expected_basis_sha256, preferences, expect
         with (
             store._verified_transfer_operation(cancelled),
             store._verified_source_operation(cancelled, retained_sources=frozenset()),
+            OrdinarySourceContext(store) as source_context,
         ):
-            store._require_source_interpretation_basis(expected_basis_sha256, required=True)
+            source_context.require_basis(store, expected_basis_sha256)
             profile = profile_identity(store)
             if profile != expected_profile_sha256:
                 raise ProfileFormatError("profile_review_profile_changed")
@@ -274,13 +276,23 @@ def preview(store, groups, *, reason, expected_basis_sha256, preferences, expect
             for group in groups:
                 check_cancelled(cancelled)
                 entries = store._ordinary_batch_entries(
-                    group.source_sha256, group.kind, group.selections, saved_reason, preferences, cancelled
+                    group.source_sha256,
+                    group.kind,
+                    group.selections,
+                    saved_reason,
+                    preferences,
+                    cancelled,
+                    _source_context=source_context,
                 )
                 pending, withdrawals = store._ordinary_pending_effects(
-                    group.source_sha256, group.kind, group.selections, saved_reason
+                    group.source_sha256, group.kind, group.selections, saved_reason, _source_context=source_context
                 )
                 transfers = store._ordinary_transfer_entries(
-                    pending, preferences=preferences, reason=saved_reason, basis=expected_basis_sha256
+                    pending,
+                    preferences=preferences,
+                    reason=saved_reason,
+                    basis=expected_basis_sha256,
+                    _source_context=source_context,
                 )
                 zeros = store._ordinary_zero_effects(group.source_sha256, group.selections)
                 child = OrdinaryBatchPreview(
@@ -341,13 +353,20 @@ def post(store, preview, *, cancelled=None):
         ):
             # Prepare EVERY child before the first write. Subsequent own writes
             # cannot invalidate a sibling's already verified unchanged basis.
-            prepared = tuple(store._prepare_ordinary_batch(child, cancelled=cancelled) for child in preview.children)
+            with OrdinarySourceContext(store) as source_context:
+                prepared = tuple(
+                    store._prepare_ordinary_batch(child, cancelled=cancelled, _source_context=source_context)
+                    for child in preview.children
+                )
+                legs = _prepare_transfer_leg_set(store, preview.children, prepared, source_context)
             if len({item[0] for item in prepared}) != 1:
                 raise ProfileFormatError("profile_review_partial_retry")
             results = tuple(
-                store._apply_ordinary_batch(child, ready, cancelled=cancelled)
+                store._apply_ordinary_batch(child, ready, cancelled=cancelled, _defer_transfer_legs=bool(legs))
                 for child, ready in zip(preview.children, prepared, strict=True)
             )
+            if legs:
+                _append_transfer_leg_set(store, legs, cancelled=cancelled)
             check_cancelled(cancelled)
             result = OrdinaryBatchResult(
                 tuple(key for child in results for key in child.entry_keys),
@@ -363,3 +382,65 @@ def post(store, preview, *, cancelled=None):
         if isinstance(exc, LedgerError):
             raise ProfileFormatError("ordinary_batch_refused") from None
         raise
+
+
+def _prepare_transfer_leg_set(store, children, prepared, context):
+    """Validate all new transfer allocations before any child can write."""
+    from parsetrail.core.v2_loan_payments import CLEARING
+
+    if not any(child.transfer_entries for child in children) or all(ready[0] for ready in prepared):
+        return ()
+    accounts = dict(context.ledger_accounts(store))
+    # The real row is created only during confirmed application. An existing
+    # clearing row has already passed _ledger_accounts' exact identity guard.
+    accounts.setdefault(CLEARING, LedgerAccount(CLEARING, "Transfer clearing", AccountKind.ASSET, purpose="clearing"))
+    consumed = context.active_consumed(store)
+    categories = {
+        allocation.row_id
+        for child in children
+        for entry in child.entries
+        for posting in entry.postings
+        for allocation in posting.allocations
+    }
+    legs, seen = [], set()
+    for child in children:
+        for draft, entry in zip(child.pending_transfers, child.transfer_entries, strict=True):
+            movement = draft.movement
+            if movement.row_id in seen or movement.row_id in categories:
+                raise ProfileFormatError("ordinary_batch_duplicate_source_use")
+            validate_entry(
+                entry,
+                accounts,
+                {
+                    movement.row_id: Observation(
+                        movement.row_id, movement.account_id, movement.amount_minor, entry.posting_date
+                    )
+                },
+                consumed,
+            )
+            seen.add(movement.row_id)
+            consumed[movement.row_id] = movement.amount_minor
+            legs.append((movement, entry, child.reason, child.basis_sha256))
+    return tuple(legs)
+
+
+def _append_transfer_leg_set(store, legs, *, cancelled):
+    """Append preflighted effects, then independently validate saved history."""
+    from parsetrail.core.v2_resolution import _append_prepared_leg
+
+    store._ensure_transfer_clearing()
+    epoch = store.connection.total_changes
+    for movement, entry, reason, basis in legs:
+        check_cancelled(cancelled)
+        if store.connection.total_changes != epoch:
+            raise ProfileFormatError("ordinary_batch_unexpected_write")
+        _append_prepared_leg(store, movement, entry, reason=reason, basis=basis)
+        if store.connection.total_changes != epoch + 3:
+            raise ProfileFormatError("ordinary_batch_unexpected_write")
+        epoch = store.connection.total_changes
+    check_cancelled(cancelled)
+    if store.connection.total_changes != epoch:
+        raise ProfileFormatError("ordinary_batch_unexpected_write")
+    # This is a fresh full mutable-history read after the complete append phase. No preflight
+    # consumption/history result is reused across the first write.
+    store._active_consumed()

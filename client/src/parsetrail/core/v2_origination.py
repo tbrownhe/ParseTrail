@@ -47,6 +47,7 @@ class OriginationSnapshot:
     basis_sha256: str
     events: tuple
     bank_movements: tuple = ()
+    candidates_prepared: bool = True
 
 
 @dataclass(frozen=True)
@@ -558,7 +559,7 @@ def history(store):
     return tuple(result)
 
 
-def snapshot(store, source_sha256=None):
+def snapshot(store, source_sha256=None, *, include_bank=True, _basis_sha256=None):
     from parsetrail.core.v2_profile_store import _rows
 
     events = history(store)
@@ -600,12 +601,22 @@ def snapshot(store, source_sha256=None):
                     event.event_id if event else None,
                 )
             )
-    bank = tuple(
-        m
-        for m in store._transfer_movements(V2Preferences(allow_assumed_posting_dates=True))
-        if m.account_kind == "asset" and m.amount_minor < 0
+    bank = (
+        tuple(
+            m
+            for m in store._transfer_movements(V2Preferences(allow_assumed_posting_dates=True))
+            if m.account_kind == "asset" and m.amount_minor < 0
+        )
+        if include_bank
+        else ()
     )
-    return OriginationSnapshot(tuple(rows), store._source_overlap_basis(), events, bank)
+    return OriginationSnapshot(
+        tuple(rows),
+        store._source_overlap_basis() if _basis_sha256 is None else _basis_sha256,
+        events,
+        bank,
+        include_bank,
+    )
 
 
 def build_preview(

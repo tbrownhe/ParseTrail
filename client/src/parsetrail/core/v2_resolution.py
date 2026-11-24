@@ -459,8 +459,6 @@ def snapshot(store, *, preferences, max_day_gap=7):
 
 
 def insert_leg(store, movement, *, reason, basis):
-    from parsetrail.core.v2_profile_store import _journal_payload
-
     reason = reason_text(reason)
     payload = canonical(asdict(movement))
     event_id = "review:unresolved:" + digest([payload, basis, reason])
@@ -472,6 +470,27 @@ def insert_leg(store, movement, *, reason, basis):
         {movement.row_id: Observation(movement.row_id, movement.account_id, movement.amount_minor, entry.posting_date)},
         store._active_consumed(),
     )
+    return _append_leg_records(store, movement, entry, payload=payload, reason=reason, basis=basis)
+
+
+def _append_prepared_leg(store, movement, entry, *, reason, basis):
+    """Persist one member of a fully prevalidated atomic set; no history cache.
+
+    The owning service validates the complete allocation set before any write,
+    creates code-owned clearing and validates complete saved history afterward.
+    """
+    reason = reason_text(reason)
+    payload = canonical(asdict(movement))
+    event_id = "review:unresolved:" + digest([payload, basis, reason])
+    if entry != leg_entry(movement, event_id, reason):
+        raise error("ordinary_batch_transfer_changed")
+    return _append_leg_records(store, movement, entry, payload=payload, reason=reason, basis=basis)
+
+
+def _append_leg_records(store, movement, entry, *, payload, reason, basis):
+    from parsetrail.core.v2_profile_store import _journal_payload
+
+    event_id = entry.event_id
     store.connection.execute(
         "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
     )

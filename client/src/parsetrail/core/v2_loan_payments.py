@@ -376,6 +376,7 @@ class LoanReviewSnapshot:
     basis_sha256: str
     actions: tuple[LoanEventAction, ...] = ()
     accounts: tuple = ()
+    candidates_prepared: bool = True
 
 
 @dataclass(frozen=True)

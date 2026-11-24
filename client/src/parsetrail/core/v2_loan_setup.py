@@ -50,6 +50,7 @@ class LoanSetupSnapshot:
     receipts: tuple[FundingReceipt, ...]
     basis_sha256: str
     profile_identity: str
+    candidates_prepared: bool = True
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,8 @@ def funding_receipts_for_setup(snapshot: LoanSetupSnapshot, setup_id: str) -> tu
     Selection is always explicit. Matching amount/date narrows the evidence to
     inspect; it does not establish that a receipt is this loan's funding.
     """
+    if not snapshot.candidates_prepared:
+        raise error("loan_setup_candidates_not_prepared")
     row = next((row for row in snapshot.rows if row.setup_id == setup_id), None)
     if row is None:
         return ()
@@ -262,19 +265,19 @@ def _receipts(store):
     return tuple(result.values())
 
 
-def snapshot(store, source_sha256=None):
+def snapshot(store, source_sha256=None, *, include_receipts=True, _basis_sha256=None):
     # Discovery, receipt enumeration and overlap checking consult the same loan
     # history repeatedly. Reuse its fully verified result only in this caller's
     # unchanged transaction. Do not retain the archive's original bytes/models.
     with store._verified_source_operation(retained_sources=frozenset()):
-        return _snapshot(store, source_sha256)
+        return _snapshot(store, source_sha256, include_receipts=include_receipts, _basis_sha256=_basis_sha256)
 
 
-def _snapshot(store, source_sha256=None):
+def _snapshot(store, source_sha256=None, *, include_receipts=True, _basis_sha256=None):
     from dataclasses import replace
 
     rows = discover(store)
-    receipts = _receipts(store)
+    receipts = _receipts(store) if include_receipts else ()
     rows = tuple(
         replace(row, status="ready")
         if row.status == "waiting_for_funding"
@@ -288,7 +291,13 @@ def _snapshot(store, source_sha256=None):
         for row in rows
         if source_sha256 is None or row.source_sha256 == source_sha256
     )
-    return LoanSetupSnapshot(rows, receipts, store._source_overlap_basis(), profile_identity(store))
+    return LoanSetupSnapshot(
+        rows,
+        receipts,
+        store._source_overlap_basis() if _basis_sha256 is None else _basis_sha256,
+        profile_identity(store),
+        include_receipts,
+    )
 
 
 def entries(data, event_id, reason):

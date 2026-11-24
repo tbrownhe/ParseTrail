@@ -342,6 +342,9 @@ an explicit loan-payment action. Bank evidence is optional: principal and printe
 interest can post while the gross payment waits in Transfers. A zero-value fee can
 be reviewed and categorized without a journal or budget effect. Stage is disabled
 when the selected staged choices and shared reason are unchanged.
+The loan statement landing loads source facts and saved history in one verified
+read. It prepares bank/funding candidates when financial review is requested;
+pending preparation does not mean the bank evidence is absent.
 
 Amount Financed opens **Review loan origination**, separately from repayment.
 The destination may remain unestablished, refer to a financial account awaiting its

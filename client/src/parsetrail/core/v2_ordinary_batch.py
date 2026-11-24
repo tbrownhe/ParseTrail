@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Literal
@@ -59,6 +60,141 @@ class OrdinaryBatchResult:
     pending_transfer_revision_ids: tuple[int, ...] = ()
     resolution_event_ids: tuple[str, ...] = ()
     zero_review_revision_ids: tuple[int, ...] = ()
+
+
+class OrdinarySourceContext:
+    """Selected-source indexes owned by one unchanged verification transaction.
+
+    These indexes never cross a write, even a rolled-back savepoint. They hold
+    evidence references and current bindings, not retained original bytes. The
+    writer releases the context after preflight and before applying any child.
+    """
+
+    def __init__(self, store):
+        self.store = store
+        self.connection = store.connection
+        self.epoch = self.connection.total_changes
+        self.sources = {}
+        self.accounts = None
+        self.financial = None
+        self.basis = None
+        self.movements = {}
+        self.latest_pending = None
+        self.consumed = self.inactive = self.saved_transfer_legs = None
+        self.active = True
+        self.check(store)
+
+    def check(self, store):
+        if (
+            not self.active
+            or store is not self.store
+            or store.connection is not self.connection
+            or not self.connection.in_transaction
+            or self.connection.total_changes != self.epoch
+            or store._source_read_evidence is None
+            or store._source_read_epoch != self.epoch
+            or any(
+                (
+                    store._source_interpretation_mutating,
+                    store._loan_mutating,
+                    store._transfer_mutating,
+                    store._origination_mutating,
+                    store._account_anchors_mutating,
+                )
+            )
+        ):
+            raise ProfileFormatError("ordinary_source_context_changed")
+
+    def source(self, store, source_id):
+        self.check(store)
+        if source_id not in self.sources:
+            from parsetrail.core.v2_liability_register import register_review_scopes
+            from parsetrail.core.v2_profile_store import _card_review_scopes, _cash_review_scopes, _rows
+
+            evidence = store.load_import(source_id).evidence
+            self.sources[source_id] = (
+                evidence,
+                {row.row_id: row for row in _rows(evidence)},
+                {binding.row_id: binding.ledger_account_id for binding in store.account_bindings(source_id)},
+                _cash_review_scopes(evidence),
+                _card_review_scopes(evidence),
+                register_review_scopes(evidence),
+            )
+        return self.sources[source_id]
+
+    def ledger_accounts(self, store):
+        self.check(store)
+        if self.accounts is None:
+            self.accounts = store._ledger_accounts()
+        return self.accounts
+
+    def financial_account(self, store, account_id):
+        self.check(store)
+        if self.financial is None:
+            self.financial = {
+                row[0]: row[1:] for row in self.connection.execute("SELECT id,kind,role,tracking_scope FROM Accounts")
+            }
+        return self.financial.get(account_id)
+
+    def require_basis(self, store, expected):
+        self.check(store)
+        if type(expected) is not str or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+            raise ProfileFormatError("source_interpretation_version_required")
+        if self.basis is None:
+            self.basis = store._source_overlap_basis()
+        if expected != self.basis:
+            raise ProfileFormatError("source_interpretation_changed_since_selection")
+
+    def pending_reviews(self, store):
+        self.check(store)
+        if self.latest_pending is None:
+            from parsetrail.core.v2_pending_transfers import read_history
+
+            self.latest_pending = {review.row_id: review for review in read_history(store)}
+        return self.latest_pending
+
+    def active_consumed(self, store):
+        self.check(store)
+        if self.consumed is None:
+            self.consumed = store._active_consumed()
+        return dict(self.consumed)
+
+    def inactive_keys(self, store):
+        self.check(store)
+        if self.inactive is None:
+            self.inactive = store._inactive_journal_keys()
+        return self.inactive
+
+    def transfer_legs(self, store):
+        self.check(store)
+        if self.saved_transfer_legs is None:
+            from parsetrail.core.v2_resolution import transfer_legs
+
+            self.saved_transfer_legs = {item.row_ids[0]: item for item in transfer_legs(store)}
+        return self.saved_transfer_legs
+
+    def transfer_movements(self, store, preferences):
+        self.check(store)
+        if preferences not in self.movements:
+            self.movements[preferences] = {
+                movement.row_id: movement for movement in store._transfer_movements(preferences, _resolution=True)
+            }
+        return self.movements[preferences]
+
+    def __enter__(self):
+        self.check(self.store)
+        return self
+
+    def __exit__(self, *_args):
+        try:
+            if _args[0] is None:
+                self.check(self.store)
+        finally:
+            self.active = False
+            self.sources = self.movements = {}
+            self.accounts = self.financial = self.basis = self.latest_pending = None
+            self.consumed = self.inactive = self.saved_transfer_legs = None
+            self.store = self.connection = None
 
 
 def preview_digest(preview: OrdinaryBatchPreview) -> str:

@@ -3041,18 +3041,23 @@ class V2ProfileStore:
             for category in self.category_accounts()
         )
 
-    def _cash_category_source(self, row_id: str):
+    def _cash_category_source(self, row_id: str, *, _source_context=None):
         source_row = self.connection.execute(
             "SELECT source_sha256,row_role,date_role,observed_date,amount_minor FROM SourceObservations WHERE row_id=?",
             (row_id,),
         ).fetchone()
         if source_row is None:
             raise ProfileFormatError("source_observation_missing")
-        saved = self.load_import(source_row[0])
-        if not _cash_review_scopes(saved.evidence).get(row_id, False):
+        if _source_context is None:
+            evidence = self.load_import(source_row[0]).evidence
+            scopes = _cash_review_scopes(evidence)
+            bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_row[0])}
+            row = next((item for item in _rows(evidence) if item.row_id == row_id), None)
+        else:
+            evidence, rows, bindings, scopes, _card, _register = _source_context.source(self, source_row[0])
+            row = rows.get(row_id)
+        if not scopes.get(row_id, False):
             raise ProfileFormatError("cash_category_unsupported_source_scope")
-        bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_row[0])}
-        row = next((item for item in _rows(saved.evidence) if item.row_id == row_id), None)
         financial_id = bindings.get(row_id)
         if (
             row is None
@@ -3064,7 +3069,7 @@ class V2ProfileStore:
             or row.amount.provenance != "observed"
             or row.components
             or cash_accounting_description(
-                saved.evidence.parser_id, cash_tracking_scope(saved.evidence.parser_id), row.description.text
+                evidence.parser_id, cash_tracking_scope(evidence.parser_id), row.description.text
             )
             is None
             or financial_id is None
@@ -3072,17 +3077,21 @@ class V2ProfileStore:
             raise ProfileFormatError("cash_category_requires_bound_posted_movement")
         if source_row[1:] != (row.row_role, row.date_role, row.date.iso, row.amount.minor):
             raise ProfileFormatError("source_observation_index_mismatch")
-        financial = self.connection.execute(
-            "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (financial_id,)
-        ).fetchone()
-        if financial != ("asset", "financial", cash_tracking_scope(saved.evidence.parser_id)):
+        financial = (
+            self.connection.execute(
+                "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (financial_id,)
+            ).fetchone()
+            if _source_context is None
+            else _source_context.financial_account(self, financial_id)
+        )
+        if financial != ("asset", "financial", cash_tracking_scope(evidence.parser_id)):
             raise ProfileFormatError("cash_category_requires_asset_account")
         return (
             row,
             financial_id,
-            self._ledger_accounts(),
+            self._ledger_accounts() if _source_context is None else _source_context.ledger_accounts(self),
             cash_accounting_description(
-                saved.evidence.parser_id, cash_tracking_scope(saved.evidence.parser_id), row.description.text
+                evidence.parser_id, cash_tracking_scope(evidence.parser_id), row.description.text
             ),
         )
 
@@ -3102,20 +3111,24 @@ class V2ProfileStore:
             for account_id, name, kind, currency, role, purpose in account_rows
         }
 
-    def _card_purchase_source(self, row_id: str, *, _register: bool = False):
+    def _card_purchase_source(self, row_id: str, *, _register: bool = False, _source_context=None):
         source_row = self.connection.execute(
             "SELECT source_sha256,row_role,date_role,observed_date,amount_minor FROM SourceObservations WHERE row_id=?",
             (row_id,),
         ).fetchone()
         if source_row is None:
             raise ProfileFormatError("source_observation_missing")
-        saved = self.load_import(source_row[0])
-        if not (register_review_scopes(saved.evidence) if _register else _card_review_scopes(saved.evidence)).get(
-            row_id, False
-        ):
+        if _source_context is None:
+            evidence = self.load_import(source_row[0]).evidence
+            scopes = register_review_scopes(evidence) if _register else _card_review_scopes(evidence)
+            row = next((item for item in _rows(evidence) if item.row_id == row_id), None)
+            bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_row[0])}
+        else:
+            evidence, rows, bindings, _cash, card_scopes, register_scopes = _source_context.source(self, source_row[0])
+            scopes = register_scopes if _register else card_scopes
+            row = rows.get(row_id)
+        if not scopes.get(row_id, False):
             raise ProfileFormatError("card_purchase_unsupported_source_scope")
-        row = next((item for item in _rows(saved.evidence) if item.row_id == row_id), None)
-        bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_row[0])}
         financial_id = bindings.get(row_id)
         if (
             row is None
@@ -3130,15 +3143,24 @@ class V2ProfileStore:
             raise ProfileFormatError("card_purchase_requires_bound_negative_movement")
         if source_row[1:] != (row.row_role, row.date_role, row.date.iso, row.amount.minor):
             raise ProfileFormatError("source_observation_index_mismatch")
-        financial = self.connection.execute(
-            "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (financial_id,)
-        ).fetchone()
+        financial = (
+            self.connection.execute(
+                "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (financial_id,)
+            ).fetchone()
+            if _source_context is None
+            else _source_context.financial_account(self, financial_id)
+        )
         if financial != ("liability", "financial", "account_total"):
             raise ProfileFormatError("card_purchase_requires_liability_account")
         candidate = register_posting_date(row) if _register else posting_date_candidate(row)
         if candidate is None:
             raise ProfileFormatError("card_purchase_posting_date_unavailable")
-        return row, financial_id, self._ledger_accounts(), candidate
+        return (
+            row,
+            financial_id,
+            self._ledger_accounts() if _source_context is None else _source_context.ledger_accounts(self),
+            candidate,
+        )
 
     def _active_consumed(self, *, excluding: str | None = None) -> dict[str, int]:
         self._validate_journal_retirements()
@@ -7022,6 +7044,11 @@ class V2ProfileStore:
             for row in result
         )
 
+    def loan_document_snapshot(self, preferences, *, source_sha256, cancelled=None):
+        from parsetrail.core.v2_loan_document import snapshot
+
+        return snapshot(self, preferences, source_sha256=source_sha256, cancelled=cancelled)
+
     def loan_review_snapshot(
         self, preferences: V2Preferences, *, source_sha256: str | None = None, replacing_event_id: str | None = None
     ) -> LoanReviewSnapshot:
@@ -7029,29 +7056,30 @@ class V2ProfileStore:
             raise ProfileFormatError("loan_requires_committed_snapshot")
         self.connection.execute("BEGIN")
         try:
-            history, actions = self._read_loan_history()
-            event = next((e for e in history if e.event_id == replacing_event_id and e.status == "active"), None)
-            if replacing_event_id is not None and event is None:
-                raise ProfileFormatError("loan_event_not_active")
-            releasing = event.entry_keys if event else ()
-            rows = (
-                self._loan_component_rows(preferences, releasing)
-                if source_sha256 is None
-                else self._loan_component_rows(preferences, releasing, source_sha256=source_sha256)
-            )
-            bank = tuple(
-                m
-                for m in self._transfer_movements(preferences, releasing)
-                if m.account_kind == "asset" and m.amount_minor < 0
-            )
-            return LoanReviewSnapshot(
-                bank,
-                tuple(r for r in rows if source_sha256 is None or r.source_sha256 == source_sha256),
-                history,
-                self._source_overlap_basis(),
-                actions,
-                self.financial_accounts(),
-            )
+            with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
+                history, actions = self._read_loan_history()
+                event = next((e for e in history if e.event_id == replacing_event_id and e.status == "active"), None)
+                if replacing_event_id is not None and event is None:
+                    raise ProfileFormatError("loan_event_not_active")
+                releasing = event.entry_keys if event else ()
+                rows = (
+                    self._loan_component_rows(preferences, releasing)
+                    if source_sha256 is None
+                    else self._loan_component_rows(preferences, releasing, source_sha256=source_sha256)
+                )
+                bank = tuple(
+                    m
+                    for m in self._transfer_movements(preferences, releasing)
+                    if m.account_kind == "asset" and m.amount_minor < 0
+                )
+                return LoanReviewSnapshot(
+                    bank,
+                    tuple(r for r in rows if source_sha256 is None or r.source_sha256 == source_sha256),
+                    history,
+                    self._source_overlap_basis(),
+                    actions,
+                    self.financial_accounts(),
+                )
         finally:
             self.connection.execute("ROLLBACK")
 
@@ -8019,12 +8047,14 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("ordinary_batch_preferences_invalid")
 
-    def _ordinary_batch_entries(self, source_sha256, kind, selections, reason, preferences, cancelled, *, retry=False):
+    def _ordinary_batch_entries(
+        self, source_sha256, kind, selections, reason, preferences, cancelled, *, retry=False, _source_context=None
+    ):
         from parsetrail.core.v2_ordinary_batch import OrdinaryTransferSelection, check_cancelled
 
         check_cancelled(cancelled)
-        consumed = self._active_consumed()
-        inactive = self._inactive_journal_keys()
+        consumed = self._active_consumed() if _source_context is None else _source_context.active_consumed(self)
+        inactive = self._inactive_journal_keys() if _source_context is None else _source_context.inactive_keys(self)
         accounts = self._ledger_accounts()
         entries = []
         for item in selections:
@@ -8052,13 +8082,15 @@ class V2ProfileStore:
             if category not in {("expense", "category"), ("income", "category")}:
                 raise ProfileFormatError("ordinary_batch_category_invalid")
             if kind == "cash":
-                row, financial_id, _accounts, description = self._cash_category_source(item.row_id)
+                row, financial_id, _accounts, description = self._cash_category_source(
+                    item.row_id, _source_context=_source_context
+                )
                 posting_date = date.fromisoformat(row.date.iso)
                 if item.accounting_date is not None and item.accounting_date != posting_date:
                     raise ProfileFormatError("ordinary_batch_source_date_required")
             else:
                 row, financial_id, _accounts, candidate = self._card_purchase_source(
-                    item.row_id, _register=kind == "register"
+                    item.row_id, _register=kind == "register", _source_context=_source_context
                 )
                 description = row.description.text
                 permitted = (
@@ -8127,11 +8159,15 @@ class V2ProfileStore:
         if prior is not None and prior.action == "pending":
             raise ProfileFormatError("pending_transfer_withdrawal_required")
 
-    def _ordinary_pending_effects(self, source_sha256, kind, selections, reason):
+    def _ordinary_pending_effects(self, source_sha256, kind, selections, reason, *, _source_context=None):
         from parsetrail.core.v2_ordinary_batch import OrdinaryTransferSelection
         from parsetrail.core.v2_pending_transfers import draft, read_history
 
-        latest = {r.row_id: r for r in read_history(self)}
+        latest = (
+            {r.row_id: r for r in read_history(self)}
+            if _source_context is None
+            else _source_context.pending_reviews(self)
+        )
         pending, withdrawals = [], []
         evidence = self.load_import(source_sha256).evidence
         scopes = (
@@ -8146,7 +8182,15 @@ class V2ProfileStore:
             if type(item) is OrdinaryTransferSelection:
                 if not scopes.get(item.row_id, False):
                     raise ProfileFormatError("ordinary_batch_row_outside_source")
-                pending.append(draft(self, item.row_id, expected_revision_id=item.expected_revision_id, reason=reason))
+                pending.append(
+                    draft(
+                        self,
+                        item.row_id,
+                        expected_revision_id=item.expected_revision_id,
+                        reason=reason,
+                        _source_context=_source_context,
+                    )
+                )
             elif item.pending_transfer_revision_id is not None:
                 withdrawals.append(
                     draft(
@@ -8155,6 +8199,7 @@ class V2ProfileStore:
                         expected_revision_id=item.pending_transfer_revision_id,
                         reason=reason,
                         action="withdrawn",
+                        _source_context=_source_context,
                     )
                 )
             elif prior is not None and prior.action == "pending":
@@ -8191,13 +8236,19 @@ class V2ProfileStore:
                 result.append(zero_draft(self, selected.row_id, selected.category_id, selected.purpose))
         return tuple(result)
 
-    def _ordinary_transfer_entries(self, pending, *, preferences, reason, basis, retry=False):
+    def _ordinary_transfer_entries(self, pending, *, preferences, reason, basis, retry=False, _source_context=None):
         from parsetrail.core.v2_loan_payments import digest
         from parsetrail.core.v2_resolution import canonical, leg_entry, transfer_legs
 
+        if not pending:
+            return ()
         preferences = preferences or V2Preferences()
         if retry:
-            saved = {item.row_ids[0]: item for item in transfer_legs(self)}
+            saved = (
+                {item.row_ids[0]: item for item in transfer_legs(self)}
+                if _source_context is None
+                else _source_context.transfer_legs(self)
+            )
             entries = []
             for draft in pending:
                 payload = canonical(asdict(draft.movement))
@@ -8207,7 +8258,11 @@ class V2ProfileStore:
                     raise ProfileFormatError("ordinary_batch_transfer_changed")
                 entries.append(leg_entry(draft.movement, identity, reason))
             return tuple(entries)
-        available = {m.row_id: m for m in self._transfer_movements(preferences, _resolution=True)}
+        available = (
+            {m.row_id: m for m in self._transfer_movements(preferences, _resolution=True)}
+            if _source_context is None
+            else _source_context.transfer_movements(self, preferences)
+        )
         entries = []
         for draft in pending:
             movement = available.get(draft.row_id)
@@ -8311,7 +8366,7 @@ class V2ProfileStore:
 
         return post(self, preview, cancelled=cancelled)
 
-    def _prepare_ordinary_batch(self, preview, *, cancelled=None):
+    def _prepare_ordinary_batch(self, preview, *, cancelled=None, _source_context=None):
         """Validate a child completely before any member of a shared batch writes."""
         from parsetrail.core.v2_ordinary_batch import (
             OrdinaryBatchPreview,
@@ -8348,7 +8403,11 @@ class V2ProfileStore:
             for entry in preview.entries
         )
         pending_effects = preview.pending_transfers + preview.pending_transfer_withdrawals
-        latest = {r.row_id: r for r in read_history(self)}
+        latest = (
+            {r.row_id: r for r in read_history(self)}
+            if _source_context is None
+            else _source_context.pending_reviews(self)
+        )
         latest_zeros = {r.row_id: r for r in zero_history(self)}
 
         def saved_effect(item):
@@ -8390,9 +8449,12 @@ class V2ProfileStore:
             and all(saved_zero(item) for item in preview.zero_reviews)
         )
         if not retry:
-            self._require_source_interpretation_basis(preview.basis_sha256, required=True)
+            if _source_context is None:
+                self._require_source_interpretation_basis(preview.basis_sha256, required=True)
+            else:
+                _source_context.require_basis(self, preview.basis_sha256)
             pending, withdrawals = self._ordinary_pending_effects(
-                preview.source_sha256, preview.kind, preview.selections, preview.reason
+                preview.source_sha256, preview.kind, preview.selections, preview.reason, _source_context=_source_context
             )
             if pending != preview.pending_transfers or withdrawals != preview.pending_transfer_withdrawals:
                 raise ProfileFormatError("ordinary_batch_preview_changed")
@@ -8402,6 +8464,7 @@ class V2ProfileStore:
             reason=preview.reason,
             basis=preview.basis_sha256,
             retry=retry,
+            _source_context=_source_context,
         )
         zeros = self._ordinary_zero_effects(preview.source_sha256, preview.selections, retry=retry)
         if transfers != preview.transfer_entries or zeros != preview.zero_reviews:
@@ -8414,12 +8477,13 @@ class V2ProfileStore:
             preview.preferences,
             cancelled,
             retry=retry,
+            _source_context=_source_context,
         )
         if entries != preview.entries:
             raise ProfileFormatError("ordinary_batch_preview_changed")
         return retry, entries, transfers, zeros, latest, latest_zeros, pending_effects
 
-    def _apply_ordinary_batch(self, preview, prepared, *, cancelled=None):
+    def _apply_ordinary_batch(self, preview, prepared, *, cancelled=None, _defer_transfer_legs=False):
         """Apply only a freshly prepared child inside its owning write transaction."""
         from parsetrail.core.v2_ordinary_batch import (
             OrdinaryBatchResult,
@@ -8451,10 +8515,14 @@ class V2ProfileStore:
             for item in pending_effects:
                 check_cancelled(cancelled)
                 revision_ids.append(insert_draft(self, item, basis=preview.basis_sha256, reason=preview.reason))
-            resolution_ids = [
-                insert_leg(self, item.movement, reason=preview.reason, basis=preview.basis_sha256)
-                for item in preview.pending_transfers
-            ]
+            resolution_ids = (
+                [entry.event_id for entry in transfers]
+                if _defer_transfer_legs
+                else [
+                    insert_leg(self, item.movement, reason=preview.reason, basis=preview.basis_sha256)
+                    for item in preview.pending_transfers
+                ]
+            )
             zero_ids = [insert_zero(self, item, reason=preview.reason, basis=preview.basis_sha256) for item in zeros]
         else:
             revision_ids = [latest[item.row_id].revision_id for item in pending_effects]
