@@ -64,3 +64,23 @@ Only public generated/disposable data used. Windows AMD64, Python 3.13.15,
 Qt 6.11.2/native windows plugin, Qt software events and normal GC. Other platforms,
 scaling/accessibility and owner archive latency remain unverified. Previous pinned
 test runtimes and their imported data remain unchanged.
+
+## Same-workspace runtime handoff
+
+At the owner's request, prepared a new public runtime bundle at
+`scratch/v2-owner-runtime-20261123-loan-feedback-c7177c/`, code `a6ff143`, schema
+30, 338 hash-verified runtime files. `Open-current-workspace.cmd` targets the
+previously delivered `scratch/v2-owner-fresh-20261123-browsing-2ba6cf/` directly;
+no profile, catalog, preferences or original is copied or migrated. Preparation
+reads only the existing profile's schema through SQLite `mode=ro`; it does not
+launch or modify the owner's populated workspace. The older launcher/runtime
+remains intact. Close its old window before opening the new launcher.
+
+The pinned helper validates the new bundle's manifest independently of the
+selected workspace's catalog/trust. Verified actual pinned native startup against
+a newly created synthetic validation workspace in the bundle: ready, six
+destinations, new funding API present, profile byte-identical, raw app/process
+exit 0. That validation fixture intentionally has no signed catalog and therefore
+import is disabled; the launch target retains the owner's existing catalog and
+preferences. This startup check does not inspect owner data or establish owner
+archive performance/acceptance.
