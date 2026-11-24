@@ -6,12 +6,12 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Transaction review and transfer resolution](docs/work/2026-11-24-transaction-review-transfers.md)
-is the owner-selected next phase: profile-wide historical review with description
-grouping and bulk categorization, unresolved-transfer preparation with one final
-confirmation, and populated-profile optimization. The phase plan records owner
-decisions, disposable-reference isolation, ownership and verification criteria.
-Native discovery, detailed design and implementation have not started.
+No active implementation packet. Latest completed:
+[transaction review and transfer resolution](docs/work/2026-11-24-transaction-review-transfers.md).
+Profile-wide review, one-confirmation prepared transfers and populated-profile
+optimizations pass focused/native/independent checks. Fresh screenshot discovery
+and a new pinned disposable review copy are recorded; owner/platform/release
+acceptance remains separate.
 
 [Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
 is implemented and agent-verified: primary folder import, every extracted row in

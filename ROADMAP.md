@@ -176,13 +176,14 @@ post-import reference is frozen locally for disposable account-name/transfer-flo
 tests next. Owner feedback on imports/Accounts/setup is positive; financial/native
 and independent checks pass, with broader acceptance remaining separate.
 
-The selected [transaction review and transfer resolution phase](docs/work/2026-11-24-transaction-review-transfers.md)
-plans profile-wide historical review with sorting/filtering, description grouping
-and atomic bulk decisions, plus unresolved-transfer preparation for one final
-confirmation. Populated-profile profiling includes reported Wells loan-review
-latency. The retained reference is authorized for relevant investigation; mutations
-use disposable copies. Native discovery, detailed design and implementation remain
-pending; no unattended posting or release authorization is selected.
+The [transaction review and transfer resolution phase](docs/work/2026-11-24-transaction-review-transfers.md)
+implements profile-wide historical review with sorting/filtering, description
+grouping and atomic bulk decisions, plus full-scope transfer preparation for one
+final confirmation. Measured populated-profile improvements include bulk writes
+and coherent Wells loan reads. Focused/native/integrity checks and fresh screenshot
+discovery/recheck pass; significant saved-result and native selection findings are
+resolved. A new pinned disposable reference copy is verified. Human/platform/
+release gates remain separate; no unattended posting or daily-profile activation.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,

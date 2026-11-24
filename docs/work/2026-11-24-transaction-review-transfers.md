@@ -6,14 +6,16 @@ Owner selected the next phase's focus and requested planning on November 24.
 Planning baseline: `ba5421e`, same branch, initially clean working tree.
 Roadmap scope: V2-4/5/UX; desktop and local financial services only.
 Planning: revised for owner context and confirmation decision on November 24.
-Implementation: active; documentation committed before code as `093ed6b`.
-Native discovery: historical synthetic screens inspected; integrated current UI pending.
-Automated behavior verification: first loan-performance hunk passes focused checks;
-profile-wide review/resolution verification remains in progress.
-Design review: preliminary read-only agent review; integrated UI inspection pending.
+Implementation: complete within the scope/limits below; documentation committed
+before code as `093ed6b`. Code commits: `d7f76ef`, `ae058bb`, `84c3ac9`, `034dd5c`.
+Native discovery: fresh screenshot-led synthetic task attempts/recheck complete.
+Automated behavior verification: focused core and combined native sequences pass;
+real-copy scale and pinned-startup diagnostics pass with raw exit 0.
+Design review: integrated native screens inspected at 1050×700 and 1280×800;
+significant discovery and input-boundary findings resolved and rechecked.
 Specialist input: read-only ui_ux and ledger planning reviews complete.
-Independent review: initial and revised plans passed integrity review, no material
-findings; implementation review and integrated acceptance remain pending.
+Independent review: material financial/performance changes passed integrity
+review; fresh UI-focused task discovery completed with limits recorded below.
 Owner acceptance: not performed for this phase. Release authorization: not granted.
 Continue this single record through the next phase rather than creating a second
 plan, acceptance log or handover. No release authorization is implied.
@@ -128,9 +130,11 @@ Transfers should prepare compatible unambiguous matches across unresolved activi
 for one explicit confirmation; focus individual attention on conflicts. Saved work
 must remain inspectable, correctable and recoverable after navigation and restart.
 
-This request selects planning. The implementation sequence below is a proposed
-execution plan, not a report of completed discovery or authorization to author
-accounting decisions in the owner's workspace. Use representative cases on copies;
+The initial request selected planning; the subsequent owner instruction authorized
+development and logical tested commits, with documentation committed first.
+The sequence below records that execution plan; completed evidence follows later
+in this record. No accounting mutation of the owner's workspace is authorized.
+Use representative cases on copies;
 clearing the entire historical backlog is not an assumed completion requirement.
 Account nickname presentation is included where it improves the journey. Decisions
 that two records represent the same actual obligation need an explicit factual
@@ -417,9 +421,10 @@ findings. Runtime behavior remains unverified.
 Planning documentation checks passed: `git diff --check` and a stdlib
 local-link target check across the four changed documents (224 targets, none
 missing). These checks do not establish application behavior or owner acceptance.
-Native discovery, final interaction design, implementation,
-automated/native verification and independent integrated acceptance remain future
-work. Owner context and the single-confirmation policy are incorporated above.
+At planning closeout, native discovery, final interaction design, implementation
+and automated/native/independent verification remained future work. Subsequent
+implementation and closeout evidence below records their actual disposition.
+Owner context and the single-confirmation policy are incorporated above.
 Keep this as the single phase record.
 
 The original-document authorization points to
@@ -646,3 +651,60 @@ diff whitespace checks. Independent preflight, prepared-append and coherent-loan
 reviews each found no remaining actionable finding, with separate passing runs
 of 63, 58 and 27 checks respectively. The coupled loan GUI passed its 29-check
 native integration sequence. These counts overlap; they are not a unique total.
+
+## Final verification inventory and closeout
+
+Commands ran from the repository root using the locked interpreter and synthetic
+client fixtures. Native uses the Windows Qt platform, readable fonts and normal
+GC; software input does not establish human or other-platform acceptance.
+
+```powershell
+$env:PYTHONPATH='.;client/src;client'
+$env:QT_QPA_PLATFORM='offscreen'
+.\client\.venv\Scripts\python.exe -m pytest -p no:cacheprovider client/tests/test_v2_profile_review.py client/tests/test_v2_profile_review_preflight.py client/tests/test_v2_resolution_batch.py client/tests/test_v2_resolution_index.py client/tests/test_v2_resolution.py client/tests/test_v2_ordinary_batch.py client/tests/test_v2_pending_transfers.py client/tests/test_v2_review_read_performance.py client/tests/test_v2_transfer_batch.py client/tests/test_v2_transfer_planning.py client/tests/test_v2_transfer_corrections.py client/tests/test_v2_liability_register.py client/tests/test_v2_loan_payments.py client/tests/test_v2_loan_setup.py client/tests/test_v2_origination.py client/tests/test_v2_loan_import_performance.py client/tests/test_v2_loan_document_snapshot.py -q
+# 262 passed, 59.51 seconds, raw exit 0
+
+.\client\.venv\Scripts\python.exe -m pytest -p no:cacheprovider client/tests/test_v2_review_input_boundary.py client/tests/test_v2_global_review.py client/tests/test_v2_transfer_workspace.py client/tests/test_v2_multirow_review.py client/tests/test_v2_review_cues.py client/tests/test_v2_core_journey.py client/tests/test_v2_review_advance.py client/tests/test_v2_transfer_review_async.py client/tests/test_v2_document_browser.py --journey-native --journey-artifacts scratch/transaction-repaired-combined-native2 -x -q
+# 66 passed, 41.23 seconds, raw exit 0
+
+.\client\.venv\Scripts\python.exe -m pytest -p no:cacheprovider client/tests/test_v2_loan_document_review.py client/tests/test_v2_loan_funding_desktop.py client/tests/test_v2_loan_setup_tasks_desktop.py client/tests/test_v2_transfer_workspace.py --journey-native --journey-artifacts scratch/transaction-loan-coherent-native -x -q
+# 29 passed, 12.49 seconds, raw exit 0
+
+.\client\.venv\Scripts\python.exe -m pytest -p no:cacheprovider client/tests/test_v2_global_review.py -x -q
+# final read-count assertions: 7 passed, 4.07 seconds, raw exit 0
+```
+
+`--journey-native` removes an inherited offscreen setting in the test fixture.
+Changed-file Ruff check/format and commit hooks passed for each implementation
+hunk. Final documentation checks passed: 284 local link targets, none missing,
+and `git diff --check`; reference digest/size/read-only checks also passed.
+The initial docs commit was made before implementation, and every subsequent
+code commit followed passing focused checks for its hunk. Commit hooks' temporary
+stashing was coordinated with paused writers; no branch switch or private input
+was committed.
+
+Prepared a NEW pinned historical-review copy at ignored
+`scratch/transaction-review-20261124-c132f736`, pointed to by
+`scratch/current-transaction-review-runtime.txt`. Its **Open-transaction-review.cmd**
+launches Pending transactions from source code `034dd5c`, schema 30, with 344
+hash-verified public runtime files and isolated settings/catalog/home. This fresh
+SQLite backup includes the reference's captured decisions; it contains none of
+the arbitrary performance-test postings. Existing owner workspace, launchers and
+the frozen reference remain unchanged. Initial pinning refused an unrecognized
+helper bootstrap; the helper was corrected and a new destination prepared rather
+than overwriting the refused partial bundle.
+
+The pinned helper's `--smoke` path verified both global Review and Transfers from
+the exact pinned runtime: native Windows, display suppressed, profile hash
+unchanged and raw app/process exit 0. It verifies all manifest files before
+startup and produces only aggregate diagnostics. The original reference's final
+hash, size and read-only attribute match its manifest after development.
+
+No selected implementation finding remains open. Material limits: deterministic
+description grouping is not inferred categorization; supported specialist/repair
+decisions remain in Statement review; sets are bounded to 2,000 rows/pairs;
+unsupported/missing historical facts remain explicitly unresolved. Ordinary
+historical data and originals stay local. Full archive accounting acceptance,
+uncoached human/assistive-technology review, other native platforms and installed/
+offline/release gates remain separate. No daily-profile activation, signing,
+publication or release was performed or authorized.
