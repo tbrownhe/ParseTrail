@@ -99,6 +99,14 @@ def workspace(tmp_path, *, ambiguous=False, structure=False, accountless=False, 
 
 
 def open_import(qtbot, workspace, source, size=(1050, 700)):
+    # Import review starts after first-run choices, tested separately.
+    current = workspace.preferences()
+    workspace.save_import_options(
+        loan_payments=current.auto_post_loan_payments,
+        statement_values=current.auto_record_statement_values,
+        expected_preferences=current,
+        introduce=True,
+    )
     window = V2WorkspaceWindow(workspace)
     qtbot.addWidget(window, before_close_func=lambda widget: prepare_close(qtbot, widget))
     window.resize(*size)
@@ -169,8 +177,8 @@ def test_all_groups_account_first_back_preserves_drafts_final_import_assigns_wit
     assert view.pages.currentIndex() == 1 and not view.preview.format_selector.isVisible()
     assert_task_focus(qtbot, view, view.import_button)
     assert "Review import" in view.step_label.text()
-    assert view.preview.rows.rowCount() == 5 and view.preview.rows.item(0, 3).text() == "-$4.00"
-    assert "7 activity rows" in view.preview.interpretation.text()
+    assert view.preview.rows.model().rowCount() == 7 and view.preview.rows.model().index(0, 3).data() == "-$4.00"
+    assert "7 extracted rows" in view.preview.interpretation.text()
     assert (
         "Everyday checking" in view.assignment_summary.toPlainText()
         and "Rainy day savings" in view.assignment_summary.toPlainText()
@@ -218,7 +226,7 @@ def test_unresolved_same_header_formats_are_blocked_without_column_choices_and_k
     create(qtbot, view, "My cash account")
     qtbot.mouseClick(view.next_button, Qt.LeftButton)
     assert not view.preview.format_selector.isVisible() and not view.import_button.isEnabled()
-    assert view.preview.format_selector.count() == 0 and view.preview.rows.rowCount() == 0
+    assert view.preview.format_selector.count() == 0 and view.preview.rows.model().rowCount() == 0
     assert "more than one supported format" in view.status.text()
     assert "Nothing has been imported" in view.preview.interpretation.text()
     assert_task_focus(qtbot, view, view.back_button)
@@ -248,7 +256,7 @@ def test_account_institution_routes_same_header_declared_formats_without_a_forma
     assert_task_focus(qtbot, view, view.import_button)
     assert not view.preview.format_selector.isVisible()
     assert view.preview.format_selector.currentData() == "synthetic_posted_cash_csv"
-    assert view.preview.rows.item(0, 3).text() == "-$4.00"
+    assert view.preview.rows.model().index(0, 3).data() == "-$4.00"
     assert "recognized automatically" in view.preview.format_label.text()
     assert not view.preview.mapping.isVisible()
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
@@ -264,6 +272,13 @@ def test_account_institution_routes_same_header_declared_formats_without_a_forma
 
 def test_different_declared_account_structures_refuse_before_any_mapping_question(qtbot, tmp_path):
     model, source = workspace(tmp_path, structure=True)
+    current = model.preferences()
+    model.save_import_options(
+        loan_payments=current.auto_post_loan_payments,
+        statement_values=current.auto_record_statement_values,
+        expected_preferences=current,
+        introduce=True,
+    )
     window = V2WorkspaceWindow(model)
     qtbot.addWidget(window, before_close_func=lambda widget: prepare_close(qtbot, widget))
     window.show()
@@ -324,7 +339,7 @@ def family_workspace(tmp_path, family):
 
 
 @pytest.mark.parametrize("family", ["yamaha", "mohela", "occu"])
-def test_reliable_source_defaults_only_identified_product_and_keeps_unknown_product_a_choice(
+def test_reliable_source_defaults_follow_identified_statement_sections(
     qtbot, qapp, tmp_path, journey_artifacts, family
 ):
     model, source = family_workspace(tmp_path, family)
@@ -333,19 +348,9 @@ def test_reliable_source_defaults_only_identified_product_and_keeps_unknown_prod
         qtbot, view.account_choice, view.account_choice.itemData(view.account_choice.findText("Create a new account…"))
     )
     assert not view.institution.isEnabled() and view.institution.currentData() == family
-    if family == "occu":
-        assert view.product.currentData() is None and view.product.isEnabled()
-        assert not view.name.text()
-        product = next(
-            view.product.itemData(i)
-            for i in range(1, view.product.count())
-            if view.product.itemData(i).product_type == "checking"
-        )
-        choose_combo(qtbot, view.product, product)
-        assert "your choice" in view.detected.text() and "Identified product" not in view.detected.text()
-    else:
-        assert view.product.currentData().product_type == "loan" and not view.product.isEnabled()
-        assert view.name.text() and "Identified product" in view.detected.text()
+    assert view.product.currentData().product_type == ("savings" if family == "occu" else "loan")
+    assert not view.product.isEnabled()
+    assert view.name.text() and "Account details identified from this statement" in view.detected.text()
     enter_text(qtbot, view.name, "My recognizable account")
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("01-source-identified-versus-authored-product", view)
     qtbot.mouseClick(view.cancel_button, Qt.LeftButton)
@@ -509,9 +514,9 @@ def test_known_pdf_and_component_csv_complete_interpretation_import_and_assignme
         )
         assert "normalized financial direction" in view.preview.mapping.text()
         assert "column" not in view.preview.retained_format_notice.text()
-        assert "2026-02-07 (derived)" == view.preview.rows.item(0, 0).text()
+        assert "2026-02-07 (derived)" == view.preview.rows.model().index(0, 0).data()
         assert "printed" in view.preview.interpretation.text()
-        assert "Raw amount:" in view.preview.rows.item(0, 3).toolTip()
+        assert "Raw amount:" in view.preview.rows.model().index(0, 3).data(Qt.ToolTipRole)
     else:
         assert "activity export recognized automatically" in view.preview.format_label.text()
         assert (

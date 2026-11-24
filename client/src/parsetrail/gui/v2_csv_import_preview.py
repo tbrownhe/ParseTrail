@@ -12,8 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPlainTextEdit,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
+    QTableView,
     QVBoxLayout,
 )
 from shiboken6 import isValid
@@ -22,16 +21,8 @@ from parsetrail.core.v2_import_warnings import ImportWarning
 from parsetrail.core.v2_institutions import institution_label
 from parsetrail.gui.v2_evidence_preview import _location, _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
+from parsetrail.gui.v2_import_rows import ImportRowsModel, _date
 from parsetrail.gui.v2_original_document import open_selected_original
-
-
-def _date(value, *, statement=False):
-    provenance = (
-        {"observed": "printed", "assumed": "estimated"}.get(value.provenance, value.provenance)
-        if statement
-        else value.provenance
-    )
-    return f"{value.iso or 'Unknown'} ({provenance})"
 
 
 class _FormatChoice(QComboBox):
@@ -141,11 +132,11 @@ class V2CsvImportPreview(QDialog):
         self.attention_notice.setWordWrap(True)
         self.attention_notice.hide()
         layout.addWidget(self.attention_notice)
-        self.rows = QTableWidget(0, 6)
+        self.rows = QTableView(self)
+        self.rows_model = ImportRowsModel(self.rows)
+        self.rows.setModel(self.rows_model)
         self.rows.setAccessibleName("Recognized source activity preview")
-        self.rows.setHorizontalHeaderLabels(
-            ("Source date", "Source account", "Description", "Amount", "Balance", "Source location")
-        )
+        self.rows.horizontalHeader().setResizeContentsPrecision(100)
         self.rows.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.rows.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.rows.setTabKeyNavigation(False)
@@ -234,7 +225,7 @@ class V2CsvImportPreview(QDialog):
             return
         parser_id = self.format_selector.currentData()
         candidate = next((item for item in self.request.recognition.candidates if item.parser_id == parser_id), None)
-        self.rows.setRowCount(0)
+        self.rows_model.replace(())
         self.import_button.setEnabled(candidate is not None and not self.request.decided.is_set())
         set_field_state(self.import_button, "ready" if self.import_button.isEnabled() else "neutral")
         if candidate is None:
@@ -295,37 +286,39 @@ class V2CsvImportPreview(QDialog):
                 self.format_label.setText(
                     "PDF statement recognized by one signed route. Check the extracted rows and account assignments before importing."
                 )
+        complete = next(
+            (
+                bundle
+                for bundle in getattr(self.request, "review_rows", ())
+                if (
+                    bundle.source_sha256,
+                    bundle.parser_id,
+                    bundle.revision,
+                    bundle.definition_sha256,
+                    bundle.engine_version,
+                    bundle.extractor_version,
+                )
+                == (
+                    self.request.recognition.source_sha256,
+                    candidate.parser_id,
+                    candidate.revision,
+                    candidate.definition_sha256,
+                    candidate.engine_version,
+                    candidate.extractor_version,
+                )
+                and len(bundle.rows) == candidate.row_count
+            ),
+            None,
+        )
+        rows = complete.rows if complete is not None else candidate.preview_rows
+        shown = f"all {len(rows)}" if len(rows) == candidate.row_count else f"{len(rows)} of {candidate.row_count}"
         self.interpretation.setText(
             f"From document: {institution_label(candidate.institution_key, self.institutions)} · "
-            f"{candidate.account_kind or 'Account type not identified'} · {candidate.row_count} activity rows\n"
+            f"{candidate.account_kind or 'Account type not identified'} · {candidate.row_count} extracted rows\n"
             f"{'Statement period' if statement else 'Activity dates'}: {_date(candidate.start, statement=statement)} to {_date(candidate.end, statement=statement)}. "
-            f"Showing the first {len(candidate.preview_rows)} rows; this is not a reviewed spending total."
+            f"Showing {shown} extracted rows; this is not a reviewed spending total."
         )
-        self.rows.setRowCount(len(candidate.preview_rows))
-        for index, row in enumerate(candidate.preview_rows):
-            values = (
-                _date(row.date, statement=statement),
-                row.source_account or "Not identified in source",
-                row.description or "Not printed",
-                _money(row.amount.minor),
-                _money(row.running_balance.minor) if row.running_balance else "Not printed",
-                "; ".join(_location(location) for location in row.locations),
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                raw_detail = (
-                    f"Raw date: {row.date.raw!r}; provenance: {row.date.provenance}."
-                    if column == 0
-                    else f"Raw amount: {row.amount.raw!r}; provenance: {row.amount.provenance}."
-                    if column == 3
-                    else f"Raw balance: {row.running_balance.raw!r}; provenance: {row.running_balance.provenance}."
-                    if column == 4 and row.running_balance
-                    else ""
-                )
-                item.setToolTip(value + ("\n" + raw_detail if raw_detail else ""))
-                if column in (3, 4):
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                self.rows.setItem(index, column, item)
+        self.rows_model.replace(rows, statement=statement)
         self.mapping.setText(
             "Statement preview · Amounts use the normalized financial direction. Printed values and source locations are available in row details."
             if statement
@@ -342,6 +335,7 @@ class V2CsvImportPreview(QDialog):
             f"Source SHA-256: {self.request.recognition.source_sha256}\n"
             + (f"Header: {', '.join(candidate.header)}\n" if not statement else "")
             + f"Engine: {candidate.engine_version}; extractor: {candidate.extractor_version}\n\n"
+            + f"Raw details for {min(len(rows), 16)} row(s); full raw dates/amounts are available in table tooltips.\n"
             + "\n".join(
                 f"{'Requires review' if warning.classification == 'requires_review' else 'Informational'} [{warning.code}]: {warning.message}"
                 + ("; " + "; ".join(_location(location) for location in warning.locations) if warning.locations else "")
@@ -357,7 +351,7 @@ class V2CsvImportPreview(QDialog):
                 f"Row {index + 1}: raw date {row.date.raw!r} → {row.date.iso or 'Unknown'} ({row.date.provenance}); "
                 f"raw amount {row.amount.raw!r} → {_money(row.amount.minor)} ({row.amount.provenance}); "
                 + "; ".join(_location(location) for location in row.locations)
-                for index, row in enumerate(candidate.preview_rows)
+                for index, row in enumerate(rows[:16])
             )
         )
         set_status(
@@ -410,7 +404,7 @@ class V2CsvImportPreview(QDialog):
     def wait_for_next(self, index, total, path):
         self.file_context.setText(f"File {index} of {total}: {path.name} · Recognizing document…")
         self.interpretation.setText("Reading the next document. No interpretation is ready to review yet.")
-        self.rows.setRowCount(0)
+        self.rows_model.replace(())
         self.mapping.clear()
         self.details.clear()
         self.format_selector.hide()
@@ -420,6 +414,8 @@ class V2CsvImportPreview(QDialog):
         self._cancel_original()
         self._finished = True
         self.request = None
+        self.rows_model.replace(())
+        self.details.clear()
         self.hide()
 
     def reject(self):

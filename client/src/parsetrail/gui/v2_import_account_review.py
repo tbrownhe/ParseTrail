@@ -145,6 +145,38 @@ class _RecognizedPreview(V2CsvImportPreview):
         wrapper = QVBoxLayout(self)
         wrapper.setContentsMargins(0, 0, 0, 0)
         wrapper.addWidget(scroll)
+        self._reveal_tail = False
+        self._row_reveal_timer = QTimer(self)
+        self._row_reveal_timer.setSingleShot(True)
+        self._row_reveal_timer.timeout.connect(self._reveal_row)
+        self.rows.selectionModel().currentChanged.connect(self._queue_row_reveal)
+        self.rows.verticalScrollBar().valueChanged.connect(self._queue_tail_reveal)
+        self.rows_model.modelReset.connect(self._row_reveal_timer.stop)
+
+    def _queue_row_reveal(self, *_args):
+        self._reveal_tail = False
+        self._row_reveal_timer.start(0)
+
+    def _queue_tail_reveal(self, value):
+        bar = self.rows.verticalScrollBar()
+        if bar.maximum() > 0 and value == bar.maximum():
+            self._reveal_tail = True
+            self._row_reveal_timer.start(0)
+
+    def _reveal_row(self):
+        if not self.isVisible() or not self.rows_model.rowCount():
+            return
+        if self._reveal_tail:
+            point, margin = self.rows.viewport().rect().bottomLeft(), 4
+        else:
+            index = self.rows.currentIndex()
+            if not index.isValid():
+                return
+            self.rows.scrollTo(index)
+            rect = self.rows.visualRect(index)
+            point, margin = rect.center(), rect.height() // 2 + 2
+        point = self.rows.viewport().mapTo(self.scroll.widget(), point)
+        self.scroll.ensureVisible(point.x(), point.y(), 0, margin)
 
     def reject(self):
         if (owner := self._decision_owner()) is not None:
@@ -1270,6 +1302,8 @@ class V2ImportAccountReview(QDialog):
         self._cancel_original()
         self._finished = True
         self.request = None
+        self.review = None
+        self.preview.finish_queue()
         self.hide()
 
     def reject(self):
@@ -1293,6 +1327,7 @@ class V2ImportAccountReview(QDialog):
 class _PreviewRequest:
     def __init__(self, request, recognition):
         self.recognition = recognition
+        self.review_rows = getattr(getattr(request, "review", None), "review_rows", ())
         self.path, self.index, self.total, self.completed, self.decided = (
             request.path,
             request.index,

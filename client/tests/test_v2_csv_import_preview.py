@@ -69,6 +69,14 @@ def workspace_for(tmp_path, *, ambiguous=False):
 
 
 def open_window(qtbot, workspace, size=(1050, 700)):
+    # These scenarios start after first-run choices; onboarding has its own tests.
+    current = workspace.preferences()
+    workspace.save_import_options(
+        loan_payments=current.auto_post_loan_payments,
+        statement_values=current.auto_record_statement_values,
+        expected_preferences=current,
+        introduce=True,
+    )
     window = V2WorkspaceWindow(workspace)
     qtbot.addWidget(window, before_close_func=lambda widget: prepare_close(qtbot, widget))
     window.resize(*size)
@@ -104,10 +112,10 @@ def test_unique_csv_shows_full_file_validated_preview_then_explicit_local_import
     assert not preview.format_selector.isVisible()
     assert "complete header matches a supported format" in preview.format_label.text()
     assert "posting" in preview.format_label.text().lower()
-    assert preview.rows.rowCount() == 3 and preview.rows.item(0, 3).text() == "-$4.00"
-    assert "observed" in preview.rows.item(0, 0).text()
-    assert "Raw amount" in preview.rows.item(0, 3).toolTip()
-    assert "row 2" in preview.rows.item(0, 5).text()
+    assert preview.rows.model().rowCount() == 3 and preview.rows.model().index(0, 3).data() == "-$4.00"
+    assert "observed" in preview.rows.model().index(0, 0).data()
+    assert "Raw amount" in preview.rows.model().index(0, 3).data(Qt.ToolTipRole)
+    assert "row 2" in preview.rows.model().index(0, 5).data()
     assert "no transactions are posted" in " ".join(
         label.text() for label in preview.findChildren(type(preview.format_label))
     )
@@ -136,7 +144,7 @@ def test_same_header_conflicting_declarations_cannot_be_selected_by_the_user(qtb
     new_import_account(qtbot, review)
     preview = review.preview
     assert not preview.format_selector.isVisible() and preview.format_selector.count() == 0
-    assert not review.import_button.isEnabled() and preview.rows.rowCount() == 0
+    assert not review.import_button.isEnabled() and preview.rows.model().rowCount() == 0
     assert "more than one supported format" in review.status.text()
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
         "01-same-header-catalog-conflict-blocks-import", review

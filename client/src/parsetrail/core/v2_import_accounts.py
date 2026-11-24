@@ -19,6 +19,7 @@ from parsetrail.core.v2_account_matching import (
 from parsetrail.core.v2_format_recognition import (
     FormatCandidate,
     FormatRecognition,
+    FormatReviewRows,
     FormatSelection,
     _recognize_catalog_source,
     candidate_from_evidence,
@@ -60,6 +61,7 @@ class ImportAccountReview:
     import_preview_mode: str = DEFAULT_IMPORT_PREVIEW_MODE
     operation_id: str | None = None
     show_original_for_new_accounts: bool = True
+    review_rows: tuple[FormatReviewRows, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

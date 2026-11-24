@@ -81,7 +81,9 @@ def test_remembered_partial_identity_obeys_preference_without_inventing_full_num
         assert store.financial_accounts()[0].full_account_number is None
 
 
-def test_default_attention_only_routine_import_skips_dialog_and_posts_no_money(known_pdf):
+def test_default_attention_only_routine_import_skips_dialog_and_posts_no_money(known_pdf, monkeypatch):
+    from parsetrail.core.v2_prepared_import import PreparedImportSession
+
     workspace, source = known_pdf
     workspace.set_allow_abbreviated_account_matching(True)
     assert workspace.preferences().import_preview_mode == "when_needed"
@@ -92,6 +94,7 @@ def test_default_attention_only_routine_import_skips_dialog_and_posts_no_money(k
     def unexpected(*_args):
         raise AssertionError("Routine import should not request an import preview")
 
+    monkeypatch.setattr(PreparedImportSession, "materialize_review_rows", unexpected)
     result = workspace.import_file(source, review_import=unexpected)
     assert result.status == "imported"
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:

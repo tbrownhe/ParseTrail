@@ -14,6 +14,7 @@ from parsetrail.core.v2_format_recognition import (
     ImportCancelled,
     _recognize_catalog_source,
     candidate_from_evidence,
+    review_rows_from_evidence,
     selected_definition,
     validate_catalog_evidence,
 )
@@ -123,6 +124,38 @@ class PreparedImportSession:
             raise ProfileFormatError("import_account_format_changed")
         self._plan = deepcopy(expected)
         self._select_output(self._plan.selection, self._plan.candidate, cancelled)
+
+    def materialize_review_rows(self, *, cancelled=None):
+        """Expand only the active manual review from bounded retained outputs.
+
+        Background preparations and automatic plans keep their five-row
+        candidates. Reconstruct one complete model at a time from the existing
+        aggregate evidence budget; no source read or decoder operation occurs.
+        Presentation rows never become part of the private review/plan proof.
+        """
+        self._require("reviewed")
+        rows = []
+        for candidate in self._recognition.candidates:
+            if cancelled is not None and cancelled():
+                raise ImportCancelled("cancelled")
+            content, digest = self._outputs[candidate.parser_id]
+            if hashlib.sha256(content).digest() != digest:
+                raise ProfileFormatError("import_account_format_changed")
+            evidence = SourceEvidence.model_validate_json(content)
+            definition = selected_definition(
+                self._source,
+                catalog=self._catalog,
+                suffix=self._suffix,
+                selection=self._recognition.selection(candidate.parser_id),
+            )
+            validate_catalog_evidence(evidence, self._recognition.source_sha256, definition)
+            if candidate_from_evidence(definition, evidence, self._catalog) != candidate:
+                raise ProfileFormatError("import_account_format_changed")
+            rows.append(review_rows_from_evidence(evidence, cancelled=cancelled))
+            del evidence
+        if cancelled is not None and cancelled():
+            raise ImportCancelled("cancelled")
+        return replace(deepcopy(self._review), review_rows=tuple(rows))
 
     def format_review(self, store):
         """Bind a legacy explicit-format preview to its physical profile."""

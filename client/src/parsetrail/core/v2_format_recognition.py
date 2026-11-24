@@ -73,6 +73,63 @@ class FormatPreviewRow:
 
 
 @dataclass(frozen=True, slots=True)
+class FormatReviewRows:
+    """Complete presentation rows for one active import, separate from authority."""
+
+    source_sha256: str
+    parser_id: str
+    revision: str
+    definition_sha256: str
+    engine_version: str
+    extractor_version: str
+    rows: tuple[FormatPreviewRow, ...]
+
+
+def review_rows_from_evidence(
+    evidence: SourceEvidence, *, cancelled: Callable[[], bool] | None = None
+) -> FormatReviewRows:
+    """Project retained evidence without parsing or truncating source strings.
+
+    Statement section order and each section's row order are preserved. These
+    are extracted source rows, including any declared summary rows; their
+    presentation does not establish activity coverage or authorize posting.
+    """
+    _check_cancelled(cancelled)
+    payload = evidence.payload
+    source_rows = (
+        (row for account in payload.accounts for row in account.rows)
+        if isinstance(payload, StatementPayload)
+        else iter(payload.rows)
+    )
+    rows = []
+    for row in source_rows:
+        _check_cancelled(cancelled)
+        rows.append(
+            FormatPreviewRow(
+                row.row_id,
+                row.date,
+                row.date_role,
+                row.description.text or row.description.raw or "",
+                row.amount,
+                row.running_balance,
+                row.components,
+                row.source_account,
+                tuple(fragment.location for fragment in row.fragments),
+            )
+        )
+    _check_cancelled(cancelled)
+    return FormatReviewRows(
+        evidence.source_sha256,
+        evidence.parser_id,
+        evidence.definition_revision,
+        evidence.definition_sha256,
+        evidence.engine_version,
+        evidence.extractor_version,
+        tuple(rows),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class FormatSourceAccount:
     source_identity: str | None
     source_form: str | None

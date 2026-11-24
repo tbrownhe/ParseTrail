@@ -179,7 +179,10 @@ def test_both_steps_keep_original_and_unclipped_account_context(qtbot, qapp, tmp
     assert view._original_open.viewer is content and content.find_text.text() == "Balance"
     assert view.import_button.hasFocus() and view.import_button.isEnabled()
     assert "automation" in view.scope.text()
-    assert view.preview.rows.rowCount() > 0 and view.preview.rows.editTriggers() == QAbstractItemView.NoEditTriggers
+    assert (
+        view.preview.rows.model().rowCount() > 0
+        and view.preview.rows.editTriggers() == QAbstractItemView.NoEditTriggers
+    )
     view.preview.scroll.ensureWidgetVisible(view.preview.rows)
     qtbot.wait(150)
     artifacts.capture(f"review-and-original-{size[0]}", view)

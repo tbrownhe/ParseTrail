@@ -666,6 +666,7 @@ class V2Workspace:
                 decision = automatic_import_plan(review)
                 automatic = decision is not None
                 if not automatic:
+                    review = prepared.materialize_review_rows(cancelled=cancelled)
                     decision = review_import(source_path, review)
                 if cancelled is not None and cancelled():
                     raise ImportCancelled("cancelled")

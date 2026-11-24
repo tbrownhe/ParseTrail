@@ -364,7 +364,6 @@ class V2WorkspaceWindow(QMainWindow):
         document_menu = QMenu(self.document_more_button)
         self.document_more_button.setMenu(document_menu)
         imports.addWidget(self.document_more_button)
-        self.import_folder_button.hide()
         self.batch_accounts_button.hide()
         self.folder_action = document_menu.addAction("Import folder…", self.import_folder_button.click)
         self.document_assign_action = document_menu.addAction(

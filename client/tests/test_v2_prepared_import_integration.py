@@ -43,6 +43,9 @@ def test_complete_selected_evidence_is_saved_then_queried_without_parsing(tmp_pa
     def choose(_path, review):
         seen.append(review)
         assert len(review.recognition.candidates) == 2
+        assert len(review.review_rows) == 2
+        full = next(bundle for bundle in review.review_rows if bundle.parser_id == parser)
+        assert len(full.rows) == 7 and full.rows[-1].description == "Purchase 7"
         assert len(parsed) == 2 and len(set(parsed)) == 2
         plan = prepare_import_accounts(
             review,
