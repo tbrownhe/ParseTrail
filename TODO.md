@@ -6,6 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Transaction review and transfer resolution](docs/work/2026-11-24-transaction-review-transfers.md)
+is the owner-selected next phase. Handover prepared; discovery/design and
+implementation have not started. Begin from disposable copies of the frozen
+post-import reference and inspect native journeys before selecting changes.
+
 [Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
 is implemented and agent-verified: primary folder import, every extracted row in
 interactive review, lazy/read-only rendering and scoped summary/loan validation

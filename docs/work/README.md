@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Transaction review and transfer resolution](2026-11-24-transaction-review-transfers.md) | V2-4/5/UX | Owner-selected next phase; handover/reference boundaries recorded. Discovery, design, implementation and acceptance not started. |
 | [Import closeout and post-import reference](2026-11-23-import-closeout.md) | V2-3/4/UX/P2-4 | Primary folder action, all interactive extracted rows, lazy read-only table and scoped loan validation. Owner-designated historical reference frozen for disposable next-phase tests; native/financial/independent verification and limits recorded. |
 | [Loan funding wording and loading feedback](2026-11-23-loan-funding-feedback.md) | V2-4/UX/P2-4 | Correct deposit/loan direction, visible worker progress and a consistent funding/history read that avoids unused candidate construction. Native/financial and independent integrity checks pass; owner archive latency remains unverified. |
 | [Document browsing and sustained imports](2026-11-23-document-browsing-import-followup.md) | V2-3/4/UX/P2-4 | Implemented Documents/original and Accounts/statements/original browsing, draft-safe return, setup colors and loan recovery. Statement-value validation takes about half the measured time; financial/native/design/independent checks pass. Owner/platform/release gates remain separate. |
