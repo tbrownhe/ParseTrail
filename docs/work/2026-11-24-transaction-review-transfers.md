@@ -510,3 +510,75 @@ Separate public synthetic native screenshots at 1050×700 and 1280×800 were
 inspected for the actual new Review/Transfers surfaces; no clipping observed.
 These are agent/software/native-render checks, not human or other-platform
 acceptance. Fresh source-blind screenshot discovery is in progress separately.
+
+## Implementation progress: integrated Review and Transfers
+
+Desktop owns the new global Review surface, prepared Transfers, workspace wiring,
+saved-note presentation, ordinary selection-boundary repair and focused GUI tests.
+Review defaults to profile-wide pending transactions; Statement review retains
+specialized decisions, repair/history and evidence with draft-safe return. Local
+search/account/date/kind/status filters, exact sorting and description grouping
+do not reread the database. Explicit staged selections survive hidden filters;
+one preview/confirmation saves their complete atomic set. Card date permission
+and explicit supported overrides have visible recovery; no guessed date is
+silently accepted. Complete sets retain the 2,000-row/pair limit with explanatory
+controls rather than silent truncation.
+
+Transfers automatically prepares full-scope ready pairs and exposes separate
+conflicts, missing/blocked sides and history. Ready pairs start included, explicit
+compatible conflict decisions can join them, and one confirmation explains
+existing-link versus missing-side effects. Saved notes show the user's text;
+internal request markers remain discoverable in supporting history/details.
+
+Fresh UI-focused discovery used public synthetic data and screenshots, without
+code, tests, work-record access or control-by-control coaching. CUA could not see
+the sandbox desktop, so a screenshot-coordinate Qt input harness operated the
+native-rendered app. The reviewer saved the two negative cafe purchases across
+accounts/documents as Food, excluded the positive item, cancelled a preview once
+without loss, opened original evidence/returned, and confirmed two ready transfer
+pairs together. It inspected competing alternatives and a missing counterpart,
+left both unresolved, found saved history and correction routes, and cancelled
+match withdrawal after correctly explaining that posted sides remain. Category
+correction cues required a fresh reason; no correction was committed.
+
+The reviewer found own ordinary results misleadingly labelled Reviewed elsewhere
+without the saved category in the global queue. Core owner projection and GUI
+saved-choice presentation were fixed; independent screenshot recheck now sees
+Reviewed / Expense · Food and finds correction at both window sizes. Recheck had
+prior first-pass UI knowledge. Initial wrong turn: source details was tried for
+history before locating Transfers history. Description grouping was exercised by
+scripted native checks, not by this reviewer, which used Ctrl multi-selection.
+Sampled keyboard focus was visible; screen-reader/native keyboard completeness,
+long-list human discovery and scaling remain unverified. Both reviewer app
+instances closed with raw exit 0; all authored changes stayed synthetic/local.
+
+Public screenshots are local under `scratch/transaction-ui-discovery` and
+`scratch/transaction-ui-native-final`; final recheck examples are
+`discovery-1795536854282989100.png` (saved queue, 1050×700) and
+`discovery-1795536879207355200.png` (correction, 1280×800).
+
+Combined native verification exposed an actual retained statement-view input
+bug: synchronous form-layout changes during mouse press shrank the viewport
+before selection finished, sometimes leaving the previous/adjacent row selected.
+Instrumentation recorded the changed viewport/hit target. Ordinary form updates
+now coalesce through an owner-bound timer after the native input boundary;
+readiness/close guards include it and old-row drafts remain bound to their owner.
+A held-press regression verifies stable geometry through event processing and
+the exact released tail-row identity. No blanket signal queuing or GC suppression.
+
+Earlier combined native runs failed behavior assertions (raw 1, not a native
+crash); isolated passes were not used to close them. The repaired combined native
+sequence passed 66 checks in 41.23 seconds with raw exit 0 and normal GC, covering
+global review, Transfers, input boundary, multi-row source review, cues, core
+journey, advance/return, async transfers and document browsing. Artifacts:
+`scratch/transaction-repaired-combined-native2`. Current main GUI files passed
+Ruff check/format. A final focused seven-test run also verifies own-save refresh
+requests coalesce to one actual global snapshot read and external category changes
+cause one fresh read; no extra cache was introduced.
+
+Two pre-existing scripted expectations were repaired: register multi-selection
+can offer explicit transfer review (the same assertion failed in an isolated
+public HEAD archive), and the protected Loan interest category is present even
+when no optional Food category exists. Source-specific tests explicitly enter
+Statement review; shared scripted click helpers await queued scope readiness and
+verify the real clicked row rather than weakening functional assertions.

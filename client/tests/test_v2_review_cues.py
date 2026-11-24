@@ -37,6 +37,7 @@ def open_review(qtbot, workspace, *, size=(1050, 700)):
     window.resize(*size)
     window.show()
     qtbot.waitUntil(lambda: not window.inventory_pending, timeout=15000)
+    window.review_tabs.setCurrentIndex(1)
     click_list_row(qtbot, window.navigation, window.REVIEW)
     qtbot.waitUntil(
         lambda: (

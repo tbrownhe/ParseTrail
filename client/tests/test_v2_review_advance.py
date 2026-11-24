@@ -62,6 +62,7 @@ def test_initial_post_advances_and_back_keeps_completed_source(qtbot, qapp, tmp_
     try:
         wait_for_inventory(window)
         window._select_review_source(first)
+        window.review_tabs.setCurrentIndex(1)
         window.navigation.setCurrentRow(window.REVIEW)
         review = window._review_widget
         wait_for_jobs(review)
@@ -98,6 +99,7 @@ def test_cancel_refresh_and_source_return_do_not_advance(qtbot, tmp_path, monkey
     try:
         wait_for_inventory(window)
         window._select_review_source(first)
+        window.review_tabs.setCurrentIndex(1)
         window.navigation.setCurrentRow(window.REVIEW)
         review = window._review_widget
         wait_for_jobs(review)

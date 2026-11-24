@@ -11,7 +11,7 @@ from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
 from parsetrail.gui.v2_transfer_workspace import V2TransferWorkspace
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
 
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps
 from .test_v2_document_browser import wait_for_inventory
@@ -49,22 +49,39 @@ def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
     view.show()
     wait_for_jobs(view)
     assert view.table.rowCount() == 2
-    view.table.selectRow(next(i for i, item in enumerate(view._visible) if item.id == loan.event_id))
-    assert view.counterpart.count() == 2 and not view.match_button.isEnabled()
-    view.counterpart.setCurrentIndex(1)
-    assert view.match_button.isEnabled()
+    assert view.ready_table.rowCount() == 1 and view.batch_button.isEnabled()
+    view.ready_table.selectRow(0)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     artifacts.capture("01-two-posted-sides", view)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         count = store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0]
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
-    qtbot.mouseClick(view.match_button, Qt.LeftButton)
-    assert view.table.rowCount() == 2
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    qtbot.mouseClick(view.match_button, Qt.LeftButton)
+    modals = ModalSteps(qtbot)
+    modals.arm(
+        (
+            QDialog,
+            lambda dialog: qtbot.mouseClick(
+                dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel), Qt.LeftButton
+            ),
+        )
+    )
+    qtbot.mouseClick(view.batch_button, Qt.LeftButton)
+    modals.finish()
     wait_for_jobs(view)
-    assert view.table.rowCount() == 0
-    view.filter.setCurrentIndex(1)
+    assert view.table.rowCount() == 2
+
+    def accept(dialog):
+        button = next(
+            button for button in dialog.findChild(QDialogButtonBox).buttons() if button.text() == "Confirm matches"
+        )
+        qtbot.mouseClick(button, Qt.LeftButton)
+
+    modals.arm((QDialog, accept))
+    qtbot.mouseClick(view.batch_button, Qt.LeftButton)
+    modals.finish()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+    wait_for_jobs(view)
+    assert view.table.rowCount() == 0, view.status.text()
+    view.tabs.setCurrentIndex(3)
     assert view.table.rowCount() == 2
     assert "Matched:" in view.saved_context.text() and "Initial Review" in view.saved_context.text()
     assert "assumed" in view.saved_context.text() and view.counterpart_source.isEnabled()
@@ -93,6 +110,7 @@ def test_unreviewed_source_requires_separate_manual_choice(qtbot, tmp_path, monk
     qtbot.addWidget(view)
     view.show()
     wait_for_jobs(view)
+    view.tabs.setCurrentIndex(1)
     assert view.table.rowCount() == 1 and view.counterpart.count() == 1
     qtbot.mouseClick(view.manual_candidates_button, Qt.LeftButton)
     assert view.counterpart.count() == 2 and "manual" in view.counterpart.itemText(1)
@@ -106,7 +124,20 @@ def test_unreviewed_source_requires_separate_manual_choice(qtbot, tmp_path, monk
     monkeypatch.setattr(QMessageBox, "question", confirm)
     qtbot.mouseClick(view.match_button, Qt.LeftButton)
     wait_for_jobs(view)
-    assert "Manual selection" in confirmations[0]
+    assert "unreviewed source" in confirmations[0]
+    assert "no matches saved" in view.batch_summary.text()
+    modals = ModalSteps(qtbot)
+
+    def accept(dialog):
+        button = next(
+            button for button in dialog.findChild(QDialogButtonBox).buttons() if button.text() == "Confirm matches"
+        )
+        qtbot.mouseClick(button, Qt.LeftButton)
+
+    modals.arm((QDialog, accept))
+    qtbot.mouseClick(view.batch_button, Qt.LeftButton)
+    modals.finish()
+    wait_for_jobs(view)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store._active_journal_entries()) == 2
         assert (
@@ -131,6 +162,40 @@ def test_lender_only_interest_drilldown_retains_loan_source_without_bank(qtbot, 
     dialog.close()
 
 
+def test_prepared_set_limit_is_visible_and_never_silently_splits(qtbot, tmp_path):
+    workspace, _, _ = prepared(tmp_path, posted_bank=True)
+    view = V2TransferWorkspace(workspace)
+    qtbot.addWidget(view)
+    wait_for_jobs(view)
+    view._included_pairs = {(f"out:{i}", f"in:{i}") for i in range(2001)}
+    view._update_batch_actions()
+    assert not view.batch_button.isEnabled() and "2,000" in view.batch_summary.text()
+    assert len(view._included_pairs) == 2001
+    assert view.shutdown()
+
+
+def test_manual_pair_confirmation_cannot_cross_preference_change(qtbot, tmp_path, monkeypatch):
+    workspace, _, _ = prepared(tmp_path, posted_bank=False)
+    view = V2TransferWorkspace(workspace)
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_jobs(view)
+    view.tabs.setCurrentIndex(1)
+    view._show_manual_candidates()
+    view.counterpart.setCurrentIndex(1)
+
+    def changed(*_args):
+        workspace.set_allow_assumed_posting_dates(False)
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", changed)
+    view._include_pair()
+    assert not view._included_pairs and "changed" in view.status.text()
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert len(store._active_journal_entries()) == 1
+    assert view.shutdown()
+
+
 def test_workspace_menu_reflects_date_preference_changed_by_child_review(qtbot, tmp_path):
     workspace, _loan, _bank = prepared(tmp_path, posted_bank=False)
     workspace.set_allow_assumed_posting_dates(False)
@@ -147,7 +212,9 @@ def test_workspace_menu_reflects_date_preference_changed_by_child_review(qtbot, 
 
 
 @pytest.mark.parametrize("posted_bank", [True, False], ids=["link-only", "missing-bank-leg"])
-def test_confirmation_explains_exact_posting_effects(qtbot, qapp, tmp_path, journey_artifacts, posted_bank):
+def test_confirmation_explains_exact_posting_effects(
+    qtbot, qapp, tmp_path, journey_artifacts, posted_bank, monkeypatch
+):
     workspace, _loan, _bank = prepared(tmp_path, posted_bank=posted_bank)
     view = V2TransferWorkspace(workspace)
     qtbot.addWidget(view)
@@ -155,22 +222,26 @@ def test_confirmation_explains_exact_posting_effects(qtbot, qapp, tmp_path, jour
     view.show()
     wait_for_jobs(view)
     if not posted_bank:
+        view.tabs.setCurrentIndex(1)
         qtbot.mouseClick(view.manual_candidates_button, Qt.LeftButton)
-    view.counterpart.setCurrentIndex(1)
+        view.counterpart.setCurrentIndex(1)
+        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+        qtbot.mouseClick(view.match_button, Qt.LeftButton)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
     modals = ModalSteps(qtbot)
 
-    def inspect(message):
-        assert "2026-01-14" in message.text() and "2026-01-15" in message.text()
-        assert "Already posted" in message.text()
-        assert ("No new financial entries" if posted_bank else "Post $220.00 outgoing") in message.text()
-        if not posted_bank:
-            assert "Manual selection" in message.text()
-        artifacts.capture("exact-match-confirmation", message)
-        qtbot.mouseClick(message.button(QMessageBox.No), Qt.LeftButton)
+    def inspect(dialog):
+        text = dialog.findChild(QPlainTextEdit).toPlainText()
+        assert "2026-01-14" in text and "2026-01-15" in text
+        assert "Already posted" in text
+        assert (
+            ("Post this missing source side" not in text) if posted_bank else ("Post this missing source side" in text)
+        )
+        artifacts.capture("exact-match-confirmation", dialog)
+        qtbot.mouseClick(dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel), Qt.LeftButton)
 
-    modals.arm((QMessageBox, inspect))
-    qtbot.mouseClick(view.match_button, Qt.LeftButton)
+    modals.arm((QDialog, inspect))
+    qtbot.mouseClick(view.batch_button, Qt.LeftButton)
     modals.finish()
     assert view.shutdown()
 

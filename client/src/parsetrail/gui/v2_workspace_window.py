@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QStackedWidget,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -147,6 +148,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._closing = False
         self._search_prior_source = None
         self._review_widget = None
+        self._global_review = None
         self._review_source_id = None
         self._initial_post_pending = None
         self._previous_completed_source = None
@@ -435,7 +437,17 @@ class V2WorkspaceWindow(QMainWindow):
         document_layout.addWidget(self.document_technical_details)
 
         review = QWidget()
-        review_layout = QVBoxLayout(review)
+        review_page_layout = QVBoxLayout(review)
+        review_page_layout.setContentsMargins(0, 0, 0, 0)
+        self.review_tabs = QTabWidget()
+        review_page_layout.addWidget(self.review_tabs)
+        pending_review = QWidget()
+        self.global_review_host = QVBoxLayout(pending_review)
+        self.review_tabs.addTab(pending_review, "Pending transactions")
+        statement_review = QWidget()
+        self.review_tabs.addTab(statement_review, "Statement review")
+        self.review_tabs.currentChanged.connect(self._review_tab_changed)
+        review_layout = QVBoxLayout(statement_review)
         self.pages.addWidget(review)
         document_switch = QHBoxLayout()
         document_switch.addWidget(QLabel("Document:"))
@@ -718,7 +730,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.documents_browser.set_active(page == self.DOCUMENTS)
         self.account_documents_browser.set_active(page == self.ACCOUNTS and not self.account_details_toggle.isChecked())
         if page == self.REVIEW:
-            self._ensure_review_view()
+            self._review_tab_changed(self.review_tabs.currentIndex())
         elif page in (self.BUDGET, self.REPORTS):
             view = self._ensure_report_view(self.REPORTS)
             if (
@@ -749,6 +761,45 @@ class V2WorkspaceWindow(QMainWindow):
             item.text().split("\n", 1)[0] if item is not None else "",
         )
 
+    def _review_tab_changed(self, index):
+        if self.navigation.currentRow() != self.REVIEW:
+            return
+        if index == 0:
+            self._ensure_global_review()
+        else:
+            self._ensure_review_view()
+
+    def _ensure_global_review(self):
+        if self._global_review is None:
+            from parsetrail.gui.v2_global_review import V2GlobalReview
+
+            view = self._global_review = V2GlobalReview(self.workspace, self)
+            self.global_review_host.addWidget(view)
+            view.changed.connect(self.refresh)
+            view.source_requested.connect(self._review_global_source)
+            view.original_requested.connect(self._open_global_original)
+            view.jobs.busy_changed.connect(self._embedded_busy)
+        return self._global_review
+
+    def _open_global_original(self, source_id):
+        operation = open_original_document(self.workspace.profile_path, source_id, self)
+        self.statusBar().showMessage(operation.status)
+        operation.status_changed.connect(self.statusBar().showMessage)
+
+    def _review_global_source(self, source_id, row_id):
+        if not self._select_review_source(source_id):
+            return
+        self._report_review_target = None
+        self.back_to_report_button.hide()
+        self.review_tabs.setCurrentIndex(1)
+        self._ensure_review_view()
+        view = self._review_widget
+        navigation = getattr(view, "navigation", None)
+        if navigation is not None:
+            navigation.reveal_row(row_id)
+            if view.review_pending:
+                view._selected_after_read = row_id
+
     def _review_documents_browser_source(self, source_id):
         if not self._discard_review_for_source(source_id):
             return
@@ -777,6 +828,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._review_source_override = source_id
         self._account_browser_review = True
         self.back_to_account_documents.show()
+        self.review_tabs.setCurrentIndex(1)
         self.navigation.setCurrentRow(self.REVIEW)
         self._sync_review_selector()
         self._update_controls()
@@ -1092,6 +1144,7 @@ class V2WorkspaceWindow(QMainWindow):
             return
         self._account_browser_review = False
         self.back_to_account_documents.hide()
+        self.review_tabs.setCurrentIndex(1)
         self.navigation.setCurrentRow(self.REVIEW)
         self._ensure_review_view()
         view = self._review_widget
@@ -1284,6 +1337,7 @@ class V2WorkspaceWindow(QMainWindow):
             or self.profile_jobs.writing
             or self._reports_writing()
             or getattr(getattr(self._review_widget, "jobs", None), "writing", False)
+            or getattr(getattr(self._global_review, "jobs", None), "writing", False)
             or getattr(getattr(self._transfers_view, "jobs", None), "writing", False)
             or getattr(getattr(self._consolidation_dialog, "jobs", None), "writing", False)
         )
@@ -1294,6 +1348,25 @@ class V2WorkspaceWindow(QMainWindow):
     def _reset_embedded_views(self):
         if not self.documents_browser.request_cancel() or not self.account_documents_browser.request_cancel():
             return False
+        if self._global_review is not None:
+            if (
+                self._global_review.has_unsaved_draft()
+                and QMessageBox.question(
+                    self,
+                    "Leave pending transaction review?",
+                    "Discard this staged review set? Saved decisions and original documents remain available.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                != QMessageBox.Yes
+            ):
+                return False
+            if not self._global_review.shutdown():
+                return False
+            self.global_review_host.removeWidget(self._global_review)
+            self._global_review.hide()
+            self._global_review.deleteLater()
+            self._global_review = None
         if self._transfers_view is not None:
             if not self._transfers_view.shutdown():
                 return False
@@ -1392,6 +1465,8 @@ class V2WorkspaceWindow(QMainWindow):
                 refresh_preserving_draft()
             elif not self._review_has_draft():
                 self._review_widget.refresh()
+        if revision_changed and self._global_review is not None:
+            self._global_review.refresh_preserving_draft()
         self.import_button.setEnabled(catalog is not None and self.import_worker is None)
         self.import_folder_button.setEnabled(catalog is not None and self.import_worker is None)
         for action in (
@@ -1899,6 +1974,7 @@ class V2WorkspaceWindow(QMainWindow):
             self._review_source_override = None
             self._account_browser_review = False
             self.back_to_account_documents.hide()
+        self.review_tabs.setCurrentIndex(1)
         self.navigation.setCurrentRow(self.REVIEW)
         if summary.unassigned_source_accounts:
             self._review_source_account()
@@ -2538,12 +2614,14 @@ class V2WorkspaceWindow(QMainWindow):
     def _review_cash_activity(self) -> None:
         source_id = self._selected_source()
         if source_id is not None:
+            self.review_tabs.setCurrentIndex(1)
             self.navigation.setCurrentRow(self.REVIEW)
             self._ensure_review_view()
 
     def _review_card_purchases(self) -> None:
         source_id = self._selected_source()
         if source_id is not None:
+            self.review_tabs.setCurrentIndex(1)
             self.navigation.setCurrentRow(self.REVIEW)
             self._ensure_review_view()
 
@@ -2677,6 +2755,14 @@ class V2WorkspaceWindow(QMainWindow):
         self.auto_record_statement_values_action.blockSignals(False)
         if self._review_widget is not None and hasattr(self._review_widget, "sync_preferences"):
             self._review_widget.sync_preferences(preferences)
+        if self._global_review is not None:
+            self._global_review.sync_preferences(preferences)
+        if (
+            self._transfers_view is not None
+            and self._transfers_view.plan is not None
+            and self._transfers_view.plan.preferences != preferences
+        ):
+            self._transfers_view.refresh()
         self.assumed_posting_action.blockSignals(True)
         self.assumed_posting_action.setChecked(preferences.allow_assumed_posting_dates)
         self.assumed_posting_action.blockSignals(False)
@@ -2696,6 +2782,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.assumed_posting_action.setChecked(not enabled)
             self.assumed_posting_action.blockSignals(False)
             QMessageBox.warning(self, "Preference was not saved", str(exc))
+        self._sync_preference_controls()
 
     def _set_auto_post_loan_payments(self, enabled: bool) -> None:
         error = ""

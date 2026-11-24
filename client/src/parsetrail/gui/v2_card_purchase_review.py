@@ -199,7 +199,7 @@ class V2CardPurchaseReview(OrdinaryReviewMixin, QDialog):
             header.setSectionResizeMode(2, QHeaderView.Interactive)
             self.table.setColumnWidth(2, 220)
             header.setSectionResizeMode(6, QHeaderView.Stretch)
-        self.table.selectionModel().currentRowChanged.connect(self._selected)
+        self.table.selectionModel().currentRowChanged.connect(self._queue_selection_scope)
         layout.addWidget(self.table)
         self.source_context = QLabel()
         self.source_context.setWordWrap(True)

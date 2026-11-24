@@ -289,8 +289,22 @@ demonstrated financial defects require review with specific reasons and source d
 skip account setup while still showing a necessary content preview. Institution and
 product are locked for newly created PDF-import accounts; the nickname stays editable.
 
-Review embeds the selected document's supported cash/card/register activity.
-Search, status filters and exact sorting keep the current task visible.
+Review opens **Pending transactions** across the profile. Search descriptions,
+filter by account/status/date/kind, and sort exact dates/amounts without loading
+each statement. **Group descriptions** groups identical text ignoring case and
+repeated whitespace; expand groups to inspect their members and exclude exceptions.
+Grouping does not assign categories or create future-import rules.
+Choose compatible rows across documents, set Type/Category, **Stage selected**,
+then **Review set** for one explicit atomic confirmation. Hidden staged rows stay
+in the visible set count; changing filters does not alter captured choices. The
+whole review set is limited to 2,000 rows and retains each row's own source/date.
+Original document and **Statement review** open evidence or specialist/correction
+actions for a selected row while preserving the global set and filters. Blocked
+dates and unsupported activity retain their explicit recovery requirements.
+
+The **Statement review** tab embeds a document's supported cash/card/register
+activity and retains individual dates, specialist decisions and repair/history.
+Search, status filters and exact sorting keep that document's task visible.
 All new ordinary reviews use Stage selected → Review staged → Confirm and post;
 there is no competing immediate-post action. Text and row cues distinguish staged
 unsaved proposals from not-staged and reviewed rows, while blockers stay visible.
@@ -316,6 +330,13 @@ in **Transfers**, available when the other statement arrives. Two posted sides l
 without another journal; explicitly selecting an unposted counterpart adds only that
 side. Proposals distinguish reviewed transfers from manual unreviewed alternatives.
 Source dates and their assumptions remain visible. Corrections require fresh reasons.
+Transfers prepares all eligible unresolved activity on entry, with **Ready matches**,
+**Conflicts**, **Missing or blocked** and **History** views. Compatible ready pairs
+start included; inspect or exclude any, add explicitly reviewed conflict choices,
+then **Review prepared matches** and confirm the complete compatible set once.
+Preparation itself saves nothing. The preview distinguishes links between posted
+sides from any newly posted counterpart. Missing evidence, uncertain alternatives,
+withdrawn/stale designations and date restrictions never become automatic matches.
 Supported loan statements instead show payment total, principal and interest with
 an explicit loan-payment action. Bank evidence is optional: principal and printed
 interest can post while the gross payment waits in Transfers. A zero-value fee can

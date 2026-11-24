@@ -200,7 +200,7 @@ class V2CashActivityReview(OrdinaryReviewMixin, QDialog):
         for column in (0, 2, 3, 4, 5):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.selectionModel().currentRowChanged.connect(self._selected)
+        self.table.selectionModel().currentRowChanged.connect(self._queue_selection_scope)
         layout.addWidget(self.table)
         self.source_context = QLabel()
         self.source_context.setTextFormat(Qt.PlainText)

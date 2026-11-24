@@ -73,6 +73,12 @@ def click_table_text(qtbot, table, text):
             if text in str(model.data(index) or ""):
                 table.scrollTo(index)
                 qtbot.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualRect(index).center())
+                owner = table.parentWidget()
+                while owner is not None:
+                    if hasattr(owner, "review_pending"):
+                        qtbot.waitUntil(lambda owner=owner: not owner.review_pending, timeout=10000)
+                        break
+                    owner = owner.parentWidget()
                 return
     raise AssertionError(f"No visible table row containing {text!r}")
 

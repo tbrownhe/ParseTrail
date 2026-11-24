@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from weakref import ref
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -28,6 +28,7 @@ from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, s
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
+from parsetrail.gui.v2_review_notes import user_review_note
 
 INITIAL_REVIEW_REASON = "Initial Review"
 
@@ -70,6 +71,9 @@ class OrdinaryReviewMixin:
         self._form_entry_key = None
         self._form_baseline = (None, None, None)
         self._reset_form_after_write = False
+        self._selection_timer = QTimer(self)
+        self._selection_timer.setSingleShot(True)
+        self._selection_timer.timeout.connect(self._apply_queued_selection)
         self.saved_review_note = QPlainTextEdit()
         self.saved_review_note.setReadOnly(True)
         self.saved_review_note.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
@@ -164,9 +168,28 @@ class OrdinaryReviewMixin:
             self.navigation.layout().addWidget(self.cancel_read_button)
 
     def _selection_membership_changed(self, *_args):
-        # Qt updates selection before emitting this signal. Navigation resolves
-        # a sole selected row even when currentIndex is an old/deselected anchor.
-        self._refresh_selection_scope()
+        self._queue_selection_scope()
+
+    def _queue_selection_scope(self, *_args):
+        # currentRowChanged can run before mouse selection is committed. Changing
+        # form visibility here resizes the table under Qt's active press/release
+        # operation and can select the neighboring tail row. Coalesce presentation
+        # until the input boundary finishes, resolving the current selection then.
+        if not hasattr(self, "_selection_timer"):
+            return
+        for button in (self.action_button, self.withdraw_button, self.batch.stage_button):
+            button.setEnabled(False)
+        self._selection_timer.start(0)
+
+    def _apply_queued_selection(self):
+        if QApplication.mouseButtons() != Qt.NoButton:
+            self._selection_timer.start(16)
+            return
+        if not self._profile_matches():
+            self.basis = None
+            self._update_review_actions()
+            return
+        self._selected()
 
     def _reload_review(self):
         if not self.jobs.writing:
@@ -239,7 +262,8 @@ class OrdinaryReviewMixin:
             )
             return True
         self.decision_group.setTitle("Correct zero-value review")
-        self.saved_review_note.setPlainText(saved.reason)
+        self.saved_review_note.setPlainText(user_review_note(saved.reason))
+        self.saved_review_note.setToolTip(saved.reason)
         self.saved_review_note.setFixedHeight(2 * self.saved_review_note.fontMetrics().lineSpacing() + 10)
         self.reason.setEnabled(usable)
         self.reason.setPlaceholderText("Enter a new reason to change or withdraw this review")
@@ -775,7 +799,7 @@ class OrdinaryReviewMixin:
         owner_route = reviewed_elsewhere(row) or self.purpose.currentData() in {"repayment", "external_history"}
         saved_entry = self.entries.get(row.entry_key) if correction and not owner_route else None
         self.form.setRowVisible(self.saved_review_note, saved_entry is not None)
-        saved_note = saved_entry.reason if saved_entry is not None else ""
+        saved_note = user_review_note(saved_entry.reason) if saved_entry is not None else ""
         if self.saved_review_note.toPlainText() != saved_note:
             self.saved_review_note.setPlainText(saved_note)
         note_width = max(300, self.saved_review_note.viewport().width())
@@ -790,7 +814,7 @@ class OrdinaryReviewMixin:
             + 2 * int(self.saved_review_note.document().documentMargin())
             + 2
         )
-        self.saved_review_note.setToolTip(saved_note)
+        self.saved_review_note.setToolTip(saved_entry.reason if saved_entry is not None else "")
         # Saved corrections need no empty batch strip. Retain any unrelated
         # staged work and its explicit summary/preview controls.
         self.batch.setVisible(not (correction or owner_route) or bool(self.batch.staged) or self.batch.reason_is_dirty)
@@ -992,7 +1016,7 @@ class OrdinaryReviewMixin:
 
     @property
     def review_pending(self):
-        return self.jobs.pending
+        return self.jobs.pending or self._selection_timer.isActive()
 
     @property
     def has_unsaved_draft(self):
@@ -1097,6 +1121,8 @@ class OrdinaryReviewMixin:
 
     def request_cancel(self):
         """Caller obtained any discard decision; never abandon a confirmed write."""
+        if not self.jobs.writing:
+            self._selection_timer.stop()
         return self.jobs.close()
 
     def _profile_matches(self):
@@ -1104,9 +1130,8 @@ class OrdinaryReviewMixin:
         return workspace is None or Path(workspace.profile_path).resolve() == self.jobs.profile
 
     def _capture_draft(self):
-        row = self._current()
         return (
-            row.row_id if row is not None else None,
+            self._form_row_id,
             self.purpose.currentData(),
             self.category.currentData(),
             self.accounting_date.text() if hasattr(self, "accounting_date") else None,

@@ -54,10 +54,13 @@ def select(qtbot, view, text, modifier=Qt.NoModifier):
         if text in str(proxy.data(proxy.index(i, col)) or "")
     )
     view.table.scrollTo(index)
+    qtbot.waitUntil(lambda: view.table.indexAt(view.table.visualRect(index).center()).row() == index.row())
     qtbot.mouseClick(view.table.viewport(), Qt.LeftButton, modifier, pos=view.table.visualRect(index).center())
     qtbot.waitUntil(lambda: not view.review_pending)
     # Flush the membership update after Qt's current-index transition.
     qtbot.waitUntil(lambda: (len(view.navigation.selected()) > 1) == view._in_multi)
+    if modifier == Qt.NoModifier:
+        assert {selected.row() for selected in view.table.selectionModel().selectedRows()} == {index.row()}
 
 
 def choices(qtbot, view):
@@ -328,7 +331,10 @@ def test_register_multiselect_keeps_fixed_dates_and_blocks_owner_actions(
     )
     qtbot.keyClick(view.table, Qt.Key_A, Qt.ControlModifier)
     qtbot.waitUntil(lambda: view._in_multi)
-    assert view.status.property("formState") == "blocked"
+    # Both supported liability signs can be transfers; there is no common
+    # expense purpose. A type still needs an explicit choice before staging.
+    assert view.status.property("formState") == "required"
+    assert view.purpose.findData("transfer") >= 0 and view.purpose.findData("expense") == -1
     assert view.accounting_date.isReadOnly() and not view.accounting_date.isEnabled()
     assert view.purpose.findData("repayment") == -1
     assert not view.action_button.isEnabled() and not view.withdraw_button.isEnabled()
@@ -354,7 +360,8 @@ def test_multi_category_creation_and_cancel_keep_selection_proposal_and_staged(
     selected = {row.row_id for row in view.navigation.selected()}
     choose_combo(qtbot, view.purpose, "expense")
     enter_text(qtbot, review_reason(view), "Keep this shared draft through category setup")
-    assert view.category.count() == 1 and view.manage_categories_button.isEnabled()
+    assert view.category.findData("expense:food") == -1 and view.manage_categories_button.isEnabled()
+    assert view.category.findData("builtin:loan-interest") >= 0
     modals = ModalSteps(qtbot)
 
     def add(dialog):
