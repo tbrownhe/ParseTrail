@@ -66,6 +66,34 @@ def test_funding_read_refuses_nested_transaction_without_ending_it(tmp_path):
             store.connection.execute("ROLLBACK")
 
 
+def test_funding_snapshot_reuses_verified_loan_history_only_during_its_read(tmp_path, monkeypatch):
+    path = tmp_path / "bounded-history.db"
+    _, bank = setup_profile(path)
+    with V2ProfileStore.open(path) as store:
+        store.post_loan_setup_funding(preview(store, bank))
+
+    with V2ProfileStore.open(path, read_only=True) as store:
+        original = store._read_loan_history_uncached
+        calls = 0
+
+        def counted_history():
+            nonlocal calls
+            calls += 1
+            return original()
+
+        monkeypatch.setattr(store, "_read_loan_history_uncached", counted_history)
+        first = store.loan_setup_funding_snapshot()
+        first_calls = calls
+        assert first_calls == 1
+        assert store._source_read_evidence is None
+        assert store._source_read_loan_history is None
+        assert store._source_read_epoch is None
+        assert not store.connection.in_transaction
+        assert store.loan_setup_funding_snapshot() == first
+        assert calls == first_calls * 2
+        assert store._source_read_loan_history is None
+
+
 def test_funding_read_releases_transaction_if_final_history_read_fails(tmp_path, monkeypatch):
     path = tmp_path / "history-failure.db"
     setup_profile(path)

@@ -807,6 +807,10 @@ from one consistent read transaction; it does not build unused acquisition/
 outgoing-bank candidates solely to retrieve history. Loan views show pending
 worker progress. The explicit assertion is that the selected bank deposit came
 from the loan, followed by preview and final posting confirmation.
+Loan-setup discovery and receipt enumeration share transaction-scoped verified
+loan-history reuse within that read, without retaining archive originals/models.
+Writes, rolled-back writes, changed proof context and operation exit invalidate
+reuse; subsequent reads verify afresh.
 
 Successful initial review posting may advance to the next incomplete statement only
 after fresh saved summaries show the current document complete. Posted unmatched sides

@@ -6,8 +6,10 @@ Owner selected the next phase's focus and requested planning on November 24.
 Planning baseline: `ba5421e`, same branch, initially clean working tree.
 Roadmap scope: V2-4/5/UX; desktop and local financial services only.
 Planning: revised for owner context and confirmation decision on November 24.
-Implementation: planned, not started. Native discovery: not performed.
-Automated behavior verification: not run for this planning-only change.
+Implementation: active; documentation committed before code as `093ed6b`.
+Native discovery: historical synthetic screens inspected; integrated current UI pending.
+Automated behavior verification: first loan-performance hunk passes focused checks;
+profile-wide review/resolution verification remains in progress.
 Design review: preliminary read-only agent review; integrated UI inspection pending.
 Specialist input: read-only ui_ux and ledger planning reviews complete.
 Independent review: initial and revised plans passed integrity review, no material
@@ -423,3 +425,35 @@ Keep this as the single phase record.
 The original-document authorization points to
 `C:\Users\tbrow\Documents\ParseTrail\Tobias\SUCCESS`; this path is permission
 context, not an instruction for automated fixture discovery or publication.
+
+## Implementation progress: bounded loan-funding reads
+
+Root owns `core/v2_loan_setup.py` and
+`client/tests/test_v2_loan_funding_snapshot.py` for this hunk. Funding discovery,
+receipt enumeration and overlap checking now share the existing verified-source
+operation inside their owning transaction. Fully validated loan history is reused
+only before a write; no archive originals/models are retained by this new scope.
+Existing epoch, rollback, mutation/proof-context and exit invalidation remain.
+
+Prepared a new ignored disposable reference backup through SQLite read-only
+source/backup. Integrity/schema passed; preferences/catalog/public trust/home are
+isolated and the frozen source hash/read-only attribute remain unchanged. No
+private rows or source identifiers were emitted. Local probe and artifacts remain
+ignored. The reported loan UI delay is not equated with service timing.
+
+Three same-process unprofiled service reads per version on Windows/Python 3.13.15:
+baseline 3.667/3.639/3.577 seconds (median 3.639), scoped version
+2.329/2.337/2.422 seconds (median 2.337), approximately 36% lower median. Profiling
+also showed repeated history validation and substantial source/overlap work.
+The baseline resolution read ran beyond one minute and was interrupted; no
+completed baseline timing is claimed. Its raw outgoing/incoming Cartesian scan
+is being replaced in the ledger-owned hunk with candidate-parity verification.
+
+Focused checks passed (30 tests in 12.33 seconds):
+`python -m pytest -p no:cacheprovider client/tests/test_v2_loan_funding_snapshot.py client/tests/test_v2_loan_setup.py client/tests/test_v2_loan_setup_tasks.py -q`,
+using locked `client/.venv/Scripts/python.exe`, isolated client fixtures and
+`PYTHONPATH=.;client/src;client`. Changed-file Ruff check/format passed. Independent
+integrity review found no actionable finding in this narrow hunk; broader core/UI
+review remains pending. The new regression bounds loan-history validation to one
+pass per read and verifies cleanup/revalidation on the next read; existing tests
+retain corruption, failure, correction and rollback coverage.

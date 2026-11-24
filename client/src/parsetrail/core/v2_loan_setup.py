@@ -263,6 +263,14 @@ def _receipts(store):
 
 
 def snapshot(store, source_sha256=None):
+    # Discovery, receipt enumeration and overlap checking consult the same loan
+    # history repeatedly. Reuse its fully verified result only in this caller's
+    # unchanged transaction. Do not retain the archive's original bytes/models.
+    with store._verified_source_operation(retained_sources=frozenset()):
+        return _snapshot(store, source_sha256)
+
+
+def _snapshot(store, source_sha256=None):
     from dataclasses import replace
 
     rows = discover(store)
