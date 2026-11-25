@@ -983,3 +983,30 @@ suppressed, database hash unchanged and raw app/process exit 0. Final reference
 digest/size/read-only checks pass. Owner review, real archive accounting
 acceptance, other platforms/accessibility/scaling and release gates remain
 separate; this phase authorizes no daily-profile activation or release.
+
+## November 25 second followup: category return and measured latency plan
+
+The owner confirms the new same-day policy eliminated false duplicate detections
+and accepts the compatible-tab behavior. New scope: first fix category choices
+not appearing immediately after category-dialog closure, and place compatible
+tabs below all shared filters. Preserve selection, form choices, common staging
+and current write validation. Verify a newly created compatible category is
+available/selected before a deliberately held full refresh completes, and inspect
+the implemented filter/tab order at both existing window sizes.
+
+Then investigate (do not implement the performance redesign in this request):
+roughly eight seconds each for review preview, confirmed write and refresh;
+ten seconds preparing Transfers, five opening its prepared-match confirmation,
+and twenty preparing the workspace afterward. Profile end-to-end calls and
+repeated reads/validation on NEW disposable copies of the current-format import
+of frozen inputs. Identify the dominant causes and propose the optimal design,
+including a fresh database/schema if justified, with exact stale/corruption/
+atomicity/provenance safeguards and measurable acceptance criteria. No earlier
+development compatibility layer or migration is wanted. The frozen source fixture
+and owner-edited test workspace remain read-only; ordinary logs contain aggregate
+timings/counts only. Original-document read authorization remains unchanged.
+
+Primary owns the small fixes, record and integrated recommendation; narrow ledger
+profiling/design and independent integrity critique will follow the verified UI
+fixes. No performance implementation or owner-workspace mutation is in this turn.
+The prior logical-commit/focused-check discipline continues.
