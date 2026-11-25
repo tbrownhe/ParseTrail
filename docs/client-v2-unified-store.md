@@ -5,6 +5,14 @@ This is the current single-store contract approved by the owner on October 24,
 [TODO](../TODO.md) identifies selected work. Implementation and verification
 evidence belong in [packet records](work/README.md).
 
+**Next architecture:** the owner-agreed
+[transaction roadmap](client-v2-transaction-architecture.md) defines complete SQL
+facts/durable candidates, separate posted journals and profile-owned reads with
+changed verification boundaries. It is an implementation target, not current
+format-31 behavior. The per-operation verification rules below remain current
+until their replacement is implemented and verified; update affected sections
+with each corresponding roadmap chunk.
+
 ## Target boundary
 
 - One fresh 2.0 SQLite profile owns immutable source bytes, declarations and

@@ -1,5 +1,11 @@
 # Client double-entry ledger contract
 
+The owner-agreed [transaction architecture roadmap](client-v2-transaction-architecture.md)
+selects a fresh storage/read redesign around durable unposted candidates and
+separate balanced posted journals. Its implementation is pending. The accounting
+meaning and scope below remain constraints on that work; schema capability alone
+does not authorize additional posting shapes or turn candidates into posted money.
+
 This is the accounting contract for the fresh V2 profile. It preserves the
 owner's September 27 ledger decision and October 13 clean-profile decision.
 The rules include accounting targets beyond the currently admitted workflows;

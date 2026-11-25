@@ -1256,3 +1256,33 @@ trace is `scratch/review-latency-ui-trace.py`. No private content entered Git or
 routine logs. Final affected documentation link and whitespace checks pass.
 Only the two requested easy UI fixes are implemented in this followup; further
 performance implementation remains the proposed next task.
+
+## Owner-agreed transaction architecture roadmap
+
+Following the measurements, the owner agreed a structural change: complete durable
+transaction facts/candidates queried in sets; separate unposted drafts and balanced
+posted journals; more trust in profile-owned revision-bound memory. The owner also
+agreed to stop per-click archive-wide hashing/decoding, moving full verification
+to import/open/audit/recovery and relevant selected evidence access. This changes
+corruption-detection timing explicitly. It supersedes the earlier cache-first,
+conditional-persisted-facts and per-operation-byte-sweep proposal above; those
+measurements remain evidence, not the selected implementation architecture.
+
+The requested concrete implementation roadmap is
+[Transaction architecture and implementation roadmap](../client-v2-transaction-architecture.md).
+It is the single target design/sequence, with nine cohesive chunks, dependencies,
+model/state/cardinality rules, service ownership, independent review and measurable
+exit gates. This existing work record remains the home for dated decisions and
+implementation evidence; no parallel execution/acceptance log was created.
+Root ROADMAP/TODO, current contract pointers and the work-record index distinguish the
+agreed target from implemented format-31 behavior. No code, schema, fixture,
+profile, pinned runtime or release state changes as part of this docs-only task.
+
+Read-only ledger and independent integrity reviews of the concrete roadmap
+identified dependency/coverage, occurrence-consumption, preference freshness,
+reconciliation qualification, transfer-graph and known-commit memory-publication
+clarifications. All findings were addressed in the target document and both
+reviewers' disposition rechecks report no remaining actionable findings.
+This is plan review, not implementation verification or owner acceptance of an
+unbuilt client. Documentation links/fragments and whitespace were checked; no
+application tests were run for this documentation-only change.

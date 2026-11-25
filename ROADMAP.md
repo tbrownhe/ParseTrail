@@ -195,11 +195,17 @@ Owner workflow testing and platform/release acceptance remain separate.
 The owner confirms false repeat detections are eliminated and accepts the new
 tab behavior. Immediate category return and filter/tab order are now fixed.
 Further latency research isolates missing join indexes, repeated evidence-model
-construction and hidden-page refresh competition. The same record proposes
-measured index/refresh corrections followed by bulk read contexts and verified
-profile-owned reuse with retained byte/inventory checks. A larger persisted-fact
-schema is conditional on further measured need; no performance redesign is yet
-implemented or implied accepted.
+construction and hidden-page refresh competition. The owner has now agreed the
+[transaction architecture roadmap](docs/client-v2-transaction-architecture.md):
+complete durable SQL facts and unposted candidates, separate balanced posted
+journals, set-based reads and profile-owned revision-bound memory. Full evidence
+verification moves to import/open/audit/recovery and relevant detail access;
+ordinary clicks no longer replay or hash the archive. Nine dependent chunks
+cover fresh schema/import, owned sessions, SQL reads, posting, specialist/transfer
+workflows, remaining consumers/recovery, desktop integration, old-path removal
+and populated independent verification. This supersedes the cache-first research
+proposal. Runtime format 31 remains unchanged; implementation and new-profile
+handoff are pending, with no old-development migration or compatibility layer.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,

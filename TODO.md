@@ -6,6 +6,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Transaction architecture roadmap](docs/client-v2-transaction-architecture.md)
+is the selected implementation plan: durable complete transaction candidates,
+separate posted journals, set-based SQL and profile-owned revision-bound reads.
+The owner agreed the changed verification boundaries. Nine cohesive chunks have
+dependencies and explicit exit gates; begin with C1 fresh schema/import/audit.
+The roadmap is documented; runtime/schema implementation has not started.
+Use fresh reimport for breaking changes, without old-development adapters.
+
 [Transaction review owner followup](docs/work/2026-11-24-transaction-review-transfers.md#november-25-owner-followup-usable-bulk-review-and-repeat-decisions)
 is implemented and agent-verified: readable review colors, compatible pending
 queues, same-day repeat discovery, atomic multi-pair occurrence review and
@@ -19,10 +27,10 @@ financial/platform/release acceptance stays separate.
 The [second followup](docs/work/2026-11-24-transaction-review-transfers.md#november-25-second-followup-category-return-and-measured-latency-plan)
 fixes immediate category return and filter/tab ordering (native verified).
 Latency investigation and independent integrity critique are complete: two
-measured indexes, lazy visible-page refresh, bulk snapshot reads and verified
-profile-owned evidence reuse are proposed. Performance implementation remains
-separate; no schema/cache redesign has been applied. Persisted fact expansion is
-conditional on measured need, with fresh reimport for any format change.
+measured indexes and hidden-page refresh work informed the agreed structural
+roadmap above. Its durable SQL model and admission/audit verification boundaries
+supersede the earlier conditional-fact/per-operation-hash proposal. Research and
+UI-fix verification remain in the same record; no performance redesign is shipped.
 
 [Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
 is implemented and agent-verified: primary folder import, every extracted row in
