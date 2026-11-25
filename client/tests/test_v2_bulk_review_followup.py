@@ -16,7 +16,7 @@ from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
 
-from .qt_journey_helpers import JourneyArtifacts, ModalSteps
+from .qt_journey_helpers import JourneyArtifacts, ModalSteps, close_dialog, enter_text
 from .test_v2_document_browser import wait_for_inventory
 from .test_v2_ordinary_review_async import DEFINITION
 from .test_v2_workspace_window import _workspace
@@ -83,6 +83,66 @@ def stage_cafe(view):
 def accept_dialog(dialog):
     dialog.deleteLater()
     return QDialog.Accepted
+
+
+@pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
+def test_new_category_is_available_before_full_refresh_and_filters_precede_tabs(
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size
+):
+    from parsetrail.gui.v2_categories import V2CategoryDialog
+
+    workspace = followup_workspace(tmp_path)
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    view.resize(*size)
+    view.show()
+    wait_for_jobs(view)
+    stage_cafe(view)
+    staged = dict(view.staged)
+    selected = {item.row_id for item in view.selected_items()}
+    entered, release = Event(), Event()
+    original = V2ProfileStore.profile_review_snapshot
+
+    def held(store, *args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", held)
+    modals = ModalSteps(qtbot)
+
+    def add(dialog):
+        assert dialog.add_kind.currentData() == "expense" and dialog.add_panel.isVisible()
+        enter_text(qtbot, dialog.add_name, "Campus meals")
+        qtbot.mouseClick(dialog.add_button, Qt.LeftButton)
+        close_dialog(qtbot, dialog)
+
+    modals.arm((V2CategoryDialog, add))
+    try:
+        qtbot.mouseClick(view.categories_button, Qt.LeftButton)
+        modals.finish()
+        qtbot.waitUntil(entered.is_set)
+        assert "Campus meals" in view.category.currentText()
+        created = view.category.currentData()
+        assert created is not None
+        assert view.staged == staged and {item.row_id for item in view.selected_items()} == selected
+        assert view.purpose.currentData() == "expense" and not view.stage_button.isEnabled()
+        view.date_toggle.setChecked(True)
+        qapp.processEvents()
+        assert view.search.geometry().bottom() < view.extra_filters.geometry().top()
+        assert view.extra_filters.geometry().bottom() < view.queue_tabs.geometry().top()
+        assert view.queue_tabs.geometry().bottom() < view.table.geometry().top()
+        JourneyArtifacts(journey_artifacts, qapp, size).capture("new-category-before-refresh-and-filter-order", view)
+    finally:
+        release.set()
+    wait_for_jobs(view)
+    assert view.category.currentData() == created and view.staged == staged
+    modals.arm((V2CategoryDialog, lambda dialog: close_dialog(qtbot, dialog)))
+    qtbot.mouseClick(view.categories_button, Qt.LeftButton)
+    modals.finish()
+    wait_for_jobs(view)
+    assert view.category.currentData() == created and view.staged == staged
+    assert view.shutdown()
 
 
 @pytest.mark.parametrize("repeat_state", ["none", "pending", "reviewed"])

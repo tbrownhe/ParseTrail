@@ -1010,3 +1010,18 @@ Primary owns the small fixes, record and integrated recommendation; narrow ledge
 profiling/design and independent integrity critique will follow the verified UI
 fixes. No performance implementation or owner-workspace mutation is in this turn.
 The prior logical-commit/focused-check discipline continues.
+
+The two small fixes are implemented. Global category return now consumes the
+dialog's current category snapshot/selection before GUI-thread disposal, updates
+the dropdown immediately and selects a newly created compatible category. The
+financial basis still refreshes normally, with staging/posting blocked while it
+loads; no stale financial version is relabeled current. Shared filters, including
+expanded date/kind controls, precede the compatible tabs. Twenty native checks
+passed in 9.60 seconds, raw exit 0, using `test_v2_bulk_review_followup.py`,
+`test_v2_global_review.py` and `test_v2_review_input_boundary.py` with
+`--journey-native --journey-artifacts scratch/review-category-order-native`.
+The added two-size test uses the real category dialog and holds the actual
+snapshot worker: the new category is already selected, prior stages/row
+selection survive, and the same category remains selected after refresh and a
+later dialog cancellation. Native screenshots at both sizes were inspected;
+Ruff check/format passed for both changed Python files.

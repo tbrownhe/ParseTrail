@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from PySide6.QtCore import QAbstractItemModel, QItemSelectionModel, QModelIndex, Qt, Signal
@@ -252,7 +252,6 @@ class V2GlobalReview(QWidget):
         for label in ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention"):
             self.queue_tabs.addTab(label)
         self.queue_tabs.currentChanged.connect(self._queue_changed)
-        layout.addWidget(self.queue_tabs)
         filters = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search descriptions")
@@ -305,6 +304,7 @@ class V2GlobalReview(QWidget):
         layout.addWidget(self.extra_filters)
         self.extra_filters.hide()
         self.date_toggle.toggled.connect(self.extra_filters.setVisible)
+        layout.addWidget(self.queue_tabs)
         self.counts = QLabel()
         self.counts.setWordWrap(True)
         layout.addWidget(self.counts)
@@ -920,8 +920,31 @@ class V2GlobalReview(QWidget):
             self.original_requested.emit(rows[0].source_sha256)
 
     def _categories(self):
+        old_ids = {category.id for category in self.snapshot.categories} if self.snapshot is not None else set()
         dialog = V2CategoryDialog(self.workspace.profile_path, self)
-        exec_disposable(dialog)
+        kind = PURPOSE_KINDS.get(self.purpose.currentData())
+        if kind is not None:
+            dialog.add_kind.setCurrentIndex(dialog.add_kind.findData(kind))
+        dialog.begin_add()
+        try:
+            dialog.exec()
+            # Consume the dialog's already-read category data before GUI-thread
+            # disposal. The full financial read below still refreshes its basis.
+            if dialog._readable and self.snapshot is not None:
+                categories = dialog._category_accounts
+                selected = dialog.categories.currentItem()
+                selected_id = selected.data(Qt.UserRole) if selected is not None else None
+                self.snapshot = replace(self.snapshot, categories=categories)
+                self.model.category_labels = category_labels(
+                    (category.id, category.name, category.kind) for category in categories
+                )
+                self._purposes_changed()
+                if selected_id is not None and selected_id not in old_ids:
+                    index = self.category.findData(selected_id)
+                    if index >= 0:
+                        self.category.setCurrentIndex(index)
+        finally:
+            dialog.deleteLater()
         self.refresh()
 
     def _repeat(self):
