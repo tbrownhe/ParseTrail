@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_loan_setup import funding_receipts_for_setup
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
@@ -140,8 +141,7 @@ class V2LoanFundingReview(QDialog):
         self.refresh()
 
     def refresh(self):
-        def read(store, _cancelled):
-            return store.loan_setup_funding_snapshot()
+        read = StoreCommand("loan_setup_funding_snapshot", (), {})
 
         self.jobs.submit("snapshot", read)
 
@@ -258,8 +258,8 @@ class V2LoanFundingReview(QDialog):
             self.status.setText("Checking the selected deposit and preparing the posting…")
             self.jobs.submit(
                 self._preview_key,
-                lambda store, _cancelled: store.preview_loan_setup_funding(
-                    setup, row_id, expected_basis_sha256=basis, reason=reason
+                StoreCommand(
+                    "preview_loan_setup_funding", (setup, row_id), {"expected_basis_sha256": basis, "reason": reason}
                 ),
             )
         else:
@@ -293,7 +293,7 @@ class V2LoanFundingReview(QDialog):
             != QMessageBox.Yes
         ):
             return
-        self.jobs.submit("post", lambda store, _cancelled: store.post_loan_setup_funding(preview), write=True)
+        self.jobs.submit("post", StoreCommand("post_loan_setup_funding", (preview,), {}), write=True)
 
     def _withdraw(self):
         if not self.withdraw.isEnabled():
@@ -311,9 +311,7 @@ class V2LoanFundingReview(QDialog):
             return
         self.jobs.submit(
             "withdraw",
-            lambda store, _cancelled: store.withdraw_loan_setup_funding(
-                event_id, expected_version=version, reason=reason
-            ),
+            StoreCommand("withdraw_loan_setup_funding", (event_id,), {"expected_version": version, "reason": reason}),
             write=True,
         )
 

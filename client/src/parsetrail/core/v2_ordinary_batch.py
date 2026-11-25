@@ -15,6 +15,7 @@ from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import CategoryPurpose, ProfileFormatError
 from parsetrail.core.v2_review_decisions import ZeroReviewDraft
 from parsetrail.core.v2_settlements import TransferMovement
+from parsetrail.core.v2_transactions import snapshot_generation
 
 
 class OrdinaryBatchCancelled(ProfileFormatError):
@@ -74,6 +75,7 @@ class OrdinarySourceContext:
         self.store = store
         self.connection = store.connection
         self.epoch = self.connection.total_changes
+        self.snapshot_token = snapshot_generation(self.connection)
         self.sources = {}
         self.accounts = None
         self.financial = None
@@ -91,6 +93,8 @@ class OrdinarySourceContext:
             or store.connection is not self.connection
             or not self.connection.in_transaction
             or self.connection.total_changes != self.epoch
+            or self.snapshot_token is None
+            or snapshot_generation(self.connection) is not self.snapshot_token
             or any(
                 (
                     store._source_interpretation_mutating,
@@ -181,7 +185,7 @@ class OrdinarySourceContext:
             self.sources = self.movements = {}
             self.accounts = self.financial = self.basis = self.latest_pending = None
             self.consumed = self.inactive = self.saved_transfer_legs = None
-            self.store = self.connection = None
+            self.store = self.connection = self.snapshot_token = None
 
 
 def preview_digest(preview: OrdinaryBatchPreview) -> str:

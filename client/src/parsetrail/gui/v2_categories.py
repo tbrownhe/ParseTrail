@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -29,20 +28,37 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import BUILTIN_CATEGORIES, builtin_category
-from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_cash_activity_review import _category_labels
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
 class V2CategoryDialog(QDialog):
     """Author categories and effective-month budget targets in a fresh profile."""
 
     def __init__(
-        self, profile: Path, parent=None, *, initial_month: date | None = None, selected_category_id: str | None = None
+        self,
+        profile: Path,
+        parent=None,
+        *,
+        initial_month: date | None = None,
+        selected_category_id: str | None = None,
+        preferences_path=None,
     ):
         super().__init__(parent)
         install_form_styles(self)
         self.profile = profile
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs.completed.connect(self._completed)
+        self.jobs.failed.connect(self._failed)
+        self.jobs.busy_changed.connect(self._busy_changed)
+        self._readable = self._budget_ready = False
+        self._initial_loading = True
+        self._explicit_add = self._close_after_job = False
+        self._saved_notice = ""
+        self._category_accounts = ()
         self.setWindowTitle("Categories and budgets")
         self.resize(600, 570)
         self._adding = False
@@ -178,6 +194,7 @@ class V2CategoryDialog(QDialog):
 
     def begin_add(self) -> None:
         """Start a distinct add task; editing a saved category needs no new name."""
+        self._explicit_add = True
         self.status.clear()
         self._set_adding(True)
         self.add_name.setFocus()
@@ -219,7 +236,7 @@ class V2CategoryDialog(QDialog):
     def _update_cues(self, *_args) -> None:
         if not hasattr(self, "budget_clear"):
             return
-        readable = getattr(self, "_readable", False)
+        readable = getattr(self, "_readable", False) and not self.jobs.pending
         name = self.add_name.text().strip()
         adding = self._adding
         set_field_state(
@@ -272,8 +289,9 @@ class V2CategoryDialog(QDialog):
             budget_state,
             "Enter a nonnegative USD amount with at most two decimal places." if budget_state == "invalid" else "",
         )
-        self.budget_save.setEnabled(readable and item is not None and valid and not saved)
+        self.budget_save.setEnabled(readable and self._budget_ready and item is not None and valid and not saved)
         set_field_state(self.budget_save, "ready" if self.budget_save.isEnabled() else "neutral")
+        self.budget_clear.setEnabled(readable and self._budget_ready and item is not None)
 
     def _selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None = None) -> None:
         category_id = current.data(Qt.UserRole) if current is not None else None
@@ -322,61 +340,54 @@ class V2CategoryDialog(QDialog):
 
     def _refresh_budget(self, *_args) -> bool:
         item = self.categories.currentItem()
+        self._budget_ready = False
         self.budget_history.clear()
-        if item is None:
+        if item is None or not self._readable:
             self.budget_current.setText("Select a category to see its monthly budget.")
             self._update_cues()
             return False
-        category_id = item.data(Qt.UserRole)
-        try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                history = store.category_budget_history(category_id)
-                target = next(
-                    target
-                    for target in store.category_budget_targets(self._month())
-                    if target.category_id == category_id
-                )
-        except (ProfileFormatError, sqlite3.Error, OSError, StopIteration):
-            self._readable = False
-            self._category_accounts = ()
-            self.categories.blockSignals(True)
-            self.categories.clear()
-            self.categories.blockSignals(False)
-            self.rename_name.clear()
-            self.rename_button.setEnabled(False)
-            self.add_button.setEnabled(False)
-            self.category_identity.setText("Category state unavailable; reopen this dialog after checking the profile.")
-            self._update_builtin()
-            self.budget_current.setText("Monthly budget unavailable; saved category state could not be verified.")
-            self.budget_amount.clear()
-            self.budget_amount.setEnabled(False)
-            self.budget_save.setEnabled(False)
-            self.budget_clear.setEnabled(False)
-            self.budget_month.setEnabled(False)
-            self.status.setText("Category budgets could not be read. Reopen this dialog after checking the profile.")
-            self._saved_budget_draft = None
-            self._update_cues()
-            return False
-        self._saved_budget_draft = (
-            (category_id, self._month(), target.amount_minor) if target.effective_month == self._month() else None
+        category_id, month = item.data(Qt.UserRole), self._month()
+        self.budget_current.setText("Loading saved monthly budget...")
+        self.jobs.submit(
+            ("budget", category_id, month),
+            CompoundCommand(
+                "read_set",
+                args=(
+                    StoreCommand("category_budget_history", (category_id,)),
+                    StoreCommand("category_budget_targets", (month,)),
+                ),
+            ),
         )
-        self.budget_amount.setEnabled(True)
-        self.budget_save.setEnabled(True)
-        self.budget_clear.setEnabled(True)
+        self._update_cues()
+        return True
+
+    def _apply_budget(self, key, result):
+        _, category_id, month = key
+        item = self.categories.currentItem()
+        if item is None or item.data(Qt.UserRole) != category_id or month != self._month():
+            return
+        history, targets = result
+        target = next((target for target in targets if target.category_id == category_id), None)
+        if target is None:
+            self._failed(key, ValueError("category_budget_target_missing"))
+            return
+        self._budget_ready = True
+        self._saved_budget_draft = (
+            (category_id, month, target.amount_minor) if target.effective_month == month else None
+        )
         for rate in history:
             amount = "No budget" if rate.amount_minor is None else self._money(rate.amount_minor)
             self.budget_history.addItem(f"{rate.effective_month:%Y-%m}: {amount}")
         if target.effective_month is None:
-            self.budget_current.setText(f"No budget set for {self._month():%B %Y}")
+            self.budget_current.setText(f"No budget set for {month:%B %Y}")
         else:
             amount = "No budget" if target.amount_minor is None else self._money(target.amount_minor)
-            self.budget_current.setText(f"{self._month():%Y-%m}: {amount} (effective {target.effective_month:%Y-%m})")
+            self.budget_current.setText(f"{month:%Y-%m}: {amount} (effective {target.effective_month:%Y-%m})")
         self._update_cues()
-        return True
 
     def _save_budget(self, *, clear: bool = False) -> None:
         item = self.categories.currentItem()
-        if item is None:
+        if item is None or not self._budget_ready or self.jobs.pending:
             return
         try:
             amount_minor = None
@@ -385,29 +396,32 @@ class V2CategoryDialog(QDialog):
                 if re.fullmatch(r"\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?", entered) is None:
                     raise ValueError("Enter a nonnegative USD amount with at most two decimal places.")
                 amount_minor = int(Decimal(entered.lstrip("$").replace(",", "")) * 100)
-            with V2ProfileStore.open(self.profile) as store:
-                store.set_category_budget_rate(item.data(Qt.UserRole), self._month(), amount_minor)
-        except (ValueError, ProfileFormatError, sqlite3.Error, OSError) as exc:
-            self._refresh_budget()
+        except ValueError as exc:
             QMessageBox.warning(self, "Budget was not saved", str(exc))
             return
-        if self._refresh_budget():
-            if clear:
-                self.budget_amount.clear()
-            self._update_cues()
-            action = "removed" if clear else "saved"
-            self.status.setText(f"Budget {action} from {self._month():%B %Y}. Transactions are unchanged.")
+        month, category_id = self._month(), item.data(Qt.UserRole)
+        self._submit_write(
+            ("write", "budget", category_id, clear, month),
+            StoreCommand("set_category_budget_rate", (category_id, month, amount_minor)),
+        )
 
     def refresh(self, selected_id: str | None = None) -> None:
+        if self.jobs.writing:
+            return
+        if selected_id is None and self.categories.currentItem() is not None:
+            selected_id = self.categories.currentItem().data(Qt.UserRole)
+        self._readable = False
+        self.jobs.submit(("categories", selected_id), StoreCommand("category_accounts"))
+        self.status.setText((self._saved_notice + " " if self._saved_notice else "") + "Loading saved categories...")
+        self._update_cues()
+
+    def _apply_categories(self, accounts, selected_id):
+        if self._selected_category_id is not None:
+            self._budget_drafts[self._selected_category_id] = self.budget_amount.text()
         self._readable = True
-        try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                accounts = store.category_accounts()
-        except (ProfileFormatError, sqlite3.Error, OSError):
-            self._readable = False
-            accounts = ()
         self._category_accounts = accounts
         labels = _category_labels(accounts)
+        self.categories.blockSignals(True)
         self.categories.clear()
         for account in accounts:
             item = QListWidgetItem(f"{labels[account.id]} ({account.kind.title()})")
@@ -417,15 +431,101 @@ class V2CategoryDialog(QDialog):
             self.categories.addItem(item)
             if account.id == selected_id:
                 self.categories.setCurrentItem(item)
-        self.status.setText(
-            f"{len(accounts)} categories · Transactions are unchanged."
-            if self._readable
-            else "Category state unavailable. Reopen this dialog after checking the profile."
-        )
+        if self.categories.count() and self.categories.currentItem() is None:
+            self.categories.setCurrentRow(0)
+        self.categories.blockSignals(False)
         self._selected(self.categories.currentItem())
-        self.add_button.setEnabled(self._readable)
         self._update_builtin()
+        if self._initial_loading:
+            self._initial_loading = False
+            self._set_adding(
+                self._explicit_add or not any(builtin_category(account.id) is None for account in accounts)
+            )
+        self.status.setText(self._saved_notice or f"{len(accounts)} categories; Transactions are unchanged.")
+
+    def _submit_write(self, key, command):
+        if self.jobs.pending or not self._readable:
+            return
+        if self.jobs.submit(key, CompoundCommand("category_change", (command,)), write=True):
+            self.status.setText("Saving category changes...")
+            self._update_cues()
+
+    def _completed(self, key, result):
+        if key[0] == "categories":
+            self._apply_categories(result, key[1])
+        elif key[0] == "budget":
+            self._apply_budget(key, result)
+        elif key[0] == "write":
+            action, selected_id = key[1:3]
+            if action in {"add", "builtin"}:
+                self.add_name.clear()
+                self._set_adding(False)
+                self._saved_notice = "Category added. Ready to use in reviews; transactions are unchanged."
+            elif action == "rename":
+                self._saved_notice = "Category renamed. Transactions are unchanged."
+            else:
+                if key[3]:
+                    self.budget_amount.clear()
+                self._saved_notice = (
+                    f"Budget {'removed' if key[3] else 'saved'} from {key[4]:%B %Y}. Transactions are unchanged."
+                )
+            self._apply_categories(result, selected_id)
+            if self._close_after_job:
+                self.reject()
+
+    def _failed(self, key, exc):
+        if key[0] == "write":
+            self.status.setText("The requested change was not confirmed. " + str(exc))
+            QMessageBox.warning(
+                self,
+                "Save outcome requires verification"
+                if isinstance(exc, ProfileCommitUncertain)
+                else "Category change was not saved",
+                "Reload saved state and verify the change before retrying."
+                if isinstance(exc, ProfileCommitUncertain)
+                else str(exc),
+            )
+            self.refresh(selected_id=key[2])
+            self._close_after_job = False
+        elif key[0] == "budget":
+            self._budget_ready = False
+            self.budget_current.setText("Monthly budget unavailable. Reopen or change the month to retry.")
+            self.status.setText(
+                (self._saved_notice + " " if self._saved_notice else "") + "The budget view could not refresh."
+            )
+        else:
+            self._readable = False
+            self.status.setText(
+                (self._saved_notice + " " if self._saved_notice else "")
+                + "Category state unavailable. Reopen to retry."
+            )
         self._update_cues()
+
+    def _busy_changed(self, _busy):
+        self._update_cues()
+        self._update_builtin()
+
+    def done(self, result):
+        if not self.jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed category change before closing...")
+            return
+        super().done(result)
+
+    def close(self):
+        if not self.jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed category change before closing...")
+            return False
+        return super().close()
+
+    def closeEvent(self, event):
+        if not self.jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed category change before closing...")
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _update_builtin(self, *_args) -> None:
         if not hasattr(self, "add_builtin_button"):
@@ -438,6 +538,7 @@ class V2CategoryDialog(QDialog):
         self.add_builtin_button.setEnabled(
             bool(
                 getattr(self, "_readable", False)
+                and not self.jobs.pending
                 and builtin_category(account_id) is not None
                 and not any(category.id == account_id for category in self._category_accounts)
             )
@@ -456,43 +557,29 @@ class V2CategoryDialog(QDialog):
 
     def _add_builtin(self) -> None:
         account_id = self.builtin.currentData()
-        if not self.add_builtin_button.isEnabled() or builtin_category(account_id) is None:
-            return
-        try:
-            with V2ProfileStore.open(self.profile) as store:
-                store.ensure_builtin_category(account_id)
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            QMessageBox.warning(self, "Built-in category was not added", str(exc))
-            self.refresh()
-            return
-        self.refresh(selected_id=account_id)
-        self._set_adding(False)
+        if self.add_builtin_button.isEnabled() and builtin_category(account_id) is not None:
+            self._submit_write(("write", "builtin", account_id), StoreCommand("ensure_builtin_category", (account_id,)))
 
     def _add(self) -> None:
-        try:
-            account_id = "category:" + uuid4().hex
-            with V2ProfileStore.open(self.profile) as store:
-                store.add_category_account(account_id, self.add_name.text().strip(), self.add_kind.currentData())
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            QMessageBox.warning(self, "Category was not saved", str(exc))
+        if not self.add_button.isEnabled():
             return
-        self.add_name.clear()
-        self.refresh(selected_id=account_id)
-        self._set_adding(False)
-        self.status.setText(
-            "Category added. You can now set its monthly budget."
-            if self.add_kind.currentData() == "expense"
-            else "Income category added. Ready to use in income reviews."
+        account_id = "category:" + uuid4().hex
+        self._submit_write(
+            ("write", "add", account_id),
+            StoreCommand(
+                "add_category_account",
+                (
+                    account_id,
+                    self.add_name.text().strip(),
+                    self.add_kind.currentData(),
+                ),
+            ),
         )
 
     def _rename(self) -> None:
         item = self.categories.currentItem()
-        if item is None:
-            return
-        try:
-            with V2ProfileStore.open(self.profile) as store:
-                store.rename_category_account(item.data(Qt.UserRole), self.rename_name.text())
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            QMessageBox.warning(self, "Category was not renamed", str(exc))
-            return
-        self.refresh(selected_id=item.data(Qt.UserRole))
+        if item is not None and self.rename_button.isEnabled():
+            self._submit_write(
+                ("write", "rename", item.data(Qt.UserRole)),
+                StoreCommand("rename_category_account", (item.data(Qt.UserRole), self.rename_name.text())),
+            )

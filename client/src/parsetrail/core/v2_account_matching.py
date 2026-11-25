@@ -123,3 +123,39 @@ def match_verified_source_account(
         preferences=preferences,
         require_full_identity=requires_full_source_identity(evidence.parser_id),
     )
+
+
+def match_verified_account_facts(
+    facts,
+    sections,
+    rows,
+    dispositions,
+    source_identity,
+    source_form,
+    *,
+    catalog,
+    candidates,
+    preferences,
+) -> AccountMatch:
+    """Match admitted SQL identities under the same signed family policy as import."""
+    from parsetrail.core.v2_source_account_context import verified_account_context_from_facts
+
+    printed = (
+        {(section.source_identity, section.source_identity_form) for section in sections}
+        if facts.kind == "statement"
+        else {(row.source_account, row.source_account_form) for row in rows if row.source_account is not None}
+    )
+    if (source_identity, source_form) not in printed:
+        return AccountMatch("review", None, (), False)
+    context = verified_account_context_from_facts(facts, sections, rows, dispositions, catalog)
+    if context is None:
+        return AccountMatch("review", None, (), False)
+    return match_source_account(
+        source_identity,
+        source_form,
+        institution_key=context.institution_key,
+        kind=context.kind,
+        candidates=candidates,
+        preferences=preferences,
+        require_full_identity=requires_full_source_identity(facts.parser_id),
+    )

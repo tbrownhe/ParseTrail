@@ -151,7 +151,11 @@ def test_lender_only_interest_drilldown_retains_loan_source_without_bank(qtbot, 
     workspace, _loan, _bank = prepared(tmp_path, posted_bank=False)
     before = workspace.profile_path.read_bytes()
     dialog = V2ReviewedEntryDrilldown(
-        workspace.profile_path, "builtin:loan-interest", start=date(2026, 1, 1), end=date(2026, 2, 1)
+        workspace.profile_path,
+        "builtin:loan-interest",
+        start=date(2026, 1, 1),
+        end=date(2026, 2, 1),
+        preferences_path=workspace.preferences_path,
     )
     qtbot.addWidget(dialog)
     assert dialog.model.rowCount() == 1

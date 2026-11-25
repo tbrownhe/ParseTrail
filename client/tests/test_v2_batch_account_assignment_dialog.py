@@ -262,7 +262,7 @@ def test_cancel_active_planning_drains_worker_before_close_without_writes(app, a
             time.sleep(0.005)
         raise AccountAssignmentCancelled("batch_assignment_cancelled")
 
-    monkeypatch.setattr(gui, "plan_account_assignments", slow_plan)
+    monkeypatch.setattr("parsetrail.core.v2_batch_account_assignment.plan_account_assignments", slow_plan)
     before = _hash(workspace)
     parent = QDialog()
     dialog = gui.V2BatchAccountAssignment(workspace, parent)
@@ -270,7 +270,7 @@ def test_cancel_active_planning_drains_worker_before_close_without_writes(app, a
         parent.show()
         dialog.show()
         _wait(app, started.is_set)
-        assert dialog.pending and dialog._job.isRunning()
+        assert dialog.pending and dialog._job.jobs.pending
         dialog.cancel_button.click()
         assert not dialog._closed
         _wait(app, lambda: dialog._closed and not dialog.pending)
@@ -283,11 +283,11 @@ def test_cancel_active_planning_drains_worker_before_close_without_writes(app, a
         parent.close()
 
 
-def test_cancel_mid_apply_rolls_back_inserted_assignment_before_closing(app, archive, monkeypatch):
+def test_close_mid_apply_waits_for_confirmed_assignment_before_closing(app, archive, monkeypatch):
     workspace, original, _additional = archive
     _seed(workspace, original)
-    inserted = Event()
-    apply = gui.apply_account_assignments
+    inserted, release = Event(), Event()
+    from parsetrail.core.v2_batch_account_assignment import apply_account_assignments as apply
 
     def pause_after_first_insert(store, plan, choices, **kwargs):
         cancelled = kwargs["cancelled"]
@@ -295,14 +295,15 @@ def test_cancel_mid_apply_rolls_back_inserted_assignment_before_closing(app, arc
         def pause():
             if store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone()[0] == 2:
                 inserted.set()
-                while not cancelled():
-                    time.sleep(0.005)
+                assert release.wait(5), "test did not release the confirmed assignment"
             return cancelled()
 
         kwargs["cancelled"] = pause
         return apply(store, plan, choices, **kwargs)
 
-    monkeypatch.setattr(gui, "apply_account_assignments", pause_after_first_insert)
+    monkeypatch.setattr(
+        "parsetrail.core.v2_batch_account_assignment.apply_account_assignments", pause_after_first_insert
+    )
     before = _hash(workspace)
     dialog = gui.V2BatchAccountAssignment(workspace)
     try:
@@ -313,19 +314,21 @@ def test_cancel_mid_apply_rolls_back_inserted_assignment_before_closing(app, arc
         _wait(app, inserted.is_set)
         assert dialog.pending
         dialog.cancel_button.click()
+        assert not dialog._closed and dialog.pending
+        release.set()
         _wait(app, lambda: dialog._closed and not dialog.pending)
-        assert not dialog.changed and dialog.assignment_result is None
+        assert dialog.changed and dialog.assignment_result.assigned_sections == 2
         assert not gui._JOBS
-        assert _hash(workspace) == before
+        assert _hash(workspace) != before
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-            assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (1,)
+            assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (3,)
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
     finally:
         dialog.close()
         _wait(app, lambda: not dialog.pending)
 
 
-def test_parent_destruction_cancels_apply_and_rolls_back_staged_account(app, archive, monkeypatch):
+def test_parent_destruction_preserves_confirmed_account_apply(app, archive, monkeypatch):
     workspace, _original, _additional = archive
     inserted, release = Event(), Event()
     original_add = V2ProfileStore.add_financial_account
@@ -352,17 +355,17 @@ def test_parent_destruction_cancels_apply_and_rolls_back_staged_account(app, arc
         dialog.apply_button.click()
         _wait(app, inserted.is_set)
         job = dialog._job
-        assert job is not None and job.isRunning()
+        assert job is not None and job.jobs.pending
         shiboken6.delete(parent)
         assert not shiboken6.isValid(dialog)
-        assert job.cancel_event.is_set()
+        assert not job.cancel_event.is_set()
         release.set()
         _wait(app, lambda: not gui._JOBS)
         assert job.result is None
-        assert _hash(workspace) == before
+        assert _hash(workspace) != before
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-            assert store.financial_accounts() == ()
-            assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (0,)
+            assert tuple(account.id for account in store.financial_accounts()) == ("staged",)
+            assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (3,)
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
     finally:
         release.set()

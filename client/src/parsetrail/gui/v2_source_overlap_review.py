@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_preferences import V2Preferences
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_source_overlap import nearby_source_reason
 from parsetrail.gui.v2_cash_activity_review import _interpretation_effects, _money
@@ -338,17 +339,7 @@ class V2SourceOverlapReview(QDialog):
         selected_ids = selected_pair or ((pair.left.row_id, pair.right.row_id) if pair is not None else None)
         self._loading = True
 
-        def read(store, _cancelled):
-            inventory = store.source_overlap_inventory()
-            direct = (
-                store.source_overlap_pair(*selected_ids)
-                if selected_ids is not None
-                and not any((item.left.row_id, item.right.row_id) == selected_ids for item in inventory.candidates)
-                else None
-            )
-            if direct is not None and direct.basis_sha256 != inventory.basis_sha256:
-                raise ProfileFormatError("source_overlap_inventory_changed")
-            return inventory, direct, selected_ids
+        read = CompoundCommand("overlap_inventory", (selected_ids,))
 
         self.jobs.submit("inventory", read)
 
@@ -479,7 +470,7 @@ class V2SourceOverlapReview(QDialog):
         edge = self.saved_pair.currentData()
         if edge is None or self.jobs.pending:
             return
-        self.jobs.submit(("saved_pair", tuple(edge)), lambda store, _cancelled: store.source_overlap_pair(*edge))
+        self.jobs.submit(("saved_pair", tuple(edge)), StoreCommand("source_overlap_pair", (*edge,), {}))
 
     def _selected(self) -> None:
         pair = self._current()
@@ -698,12 +689,10 @@ class V2SourceOverlapReview(QDialog):
         basis, profile = self.inventory.basis_sha256, self.inventory.profile_sha256
         self.jobs.submit(
             "preview",
-            lambda store, cancelled: store.preview_source_overlap_batch(
-                selections,
-                reason=reason,
-                expected_basis_sha256=basis,
-                expected_profile_sha256=profile,
-                cancelled=cancelled,
+            StoreCommand(
+                "preview_source_overlap_batch",
+                (selections,),
+                {"reason": reason, "expected_basis_sha256": basis, "expected_profile_sha256": profile},
             ),
         )
 
@@ -747,9 +736,7 @@ class V2SourceOverlapReview(QDialog):
         if exec_disposable(dialog) != QDialog.Accepted:
             self.status.setText("Confirmation cancelled. No selected decision was saved; your choices remain.")
             return
-        self.jobs.submit(
-            "save", lambda store, cancelled: store.post_source_overlap_batch(preview, cancelled=cancelled), write=True
-        )
+        self.jobs.submit("save", StoreCommand("post_source_overlap_batch", (preview,), {}), write=True)
 
     def _job_completed(self, key, result):
         if key == "inventory":
@@ -778,7 +765,14 @@ class V2SourceOverlapReview(QDialog):
             if pair is None or (pair.left.row_id, pair.right.row_id, pair.basis_sha256) != key[1:]:
                 self.status.setText("The selected pair changed. Review its current evidence before repairing.")
                 return
-            self.repair_preview = result
+            self.repair_preview = (
+                tuple(
+                    (row, entry, categories, _interpretation_effects(entry, row, categories, financial_kind=kind))
+                    for row, entry, categories, kind in result
+                )
+                if result is not None
+                else None
+            )
             if result is None:
                 self._repair_refused = key[1:]
                 self._saved_notice = "Posted repeat was not repaired. Its interpretation changed or this monetary repair is unsupported; inspect the owning review instead."
@@ -879,7 +873,7 @@ class V2SourceOverlapReview(QDialog):
             return
         if self.repair_preview is None:
             key = ("repair_preview", pair.left.row_id, pair.right.row_id, pair.basis_sha256)
-            self.jobs.submit(key, lambda store, _cancelled: _repair_details(store, pair))
+            self.jobs.submit(key, CompoundCommand("overlap_repair_details", (pair,)))
             return
         keep_index = 0 if choice == "retain_left" else 1
         retained, redundant = (pair.left, pair.right) if keep_index == 0 else (pair.right, pair.left)
@@ -900,8 +894,8 @@ class V2SourceOverlapReview(QDialog):
         retained_id, redundant_id, basis = retained.row_id, redundant.row_id, pair.basis_sha256
         self.jobs.submit(
             "repair",
-            lambda store, _cancelled: store.repair_posted_repeat(
-                retained_id, redundant_id, expected_basis_sha256=basis, reason=reason
+            StoreCommand(
+                "repair_posted_repeat", (retained_id, redundant_id), {"expected_basis_sha256": basis, "reason": reason}
             ),
             write=True,
         )

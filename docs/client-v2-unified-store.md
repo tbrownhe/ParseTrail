@@ -52,19 +52,6 @@ graphic provenance. Earlier development envelopes and profile formats are
 refused. Fresh source import produces current evidence; snapshots are never
 relabeled or copied from an earlier database.
 
-Revision 30 adds an explicit `bank_funding` borrowing-proof codec to existing
-origination history. Revision-29 readers must refuse this profile rather than
-interpret the new proof as a Capital Amount Financed event. New development uses
-a fresh profile; existing disposable tests remain pinned to their own runtime.
-
-Revision 31 requires same-day source-occurrence groups and posted-repeat proofs,
-and current reconciliation rule 6 with explicit matching scopes. Earlier
-development databases are refused before history decoding, including restore.
-Reimport originals into a fresh database; no migration, wider-day history
-validator or old reconciliation scope backfill is provided. Captured account
-setup can be replayed explicitly for disposable tests; old evidence projections,
-journals and review history are not copied into the new database.
-
 Revision 32 establishes complete typed SQL source facts and durable unposted
 candidates, normalized journal postings/current consumption and transactional
 revisions. Required triggers maintain authored draft versions/current heads with
@@ -108,6 +95,35 @@ still need account confirmation even when they contain no activity rows. Source
 period overlaps remain separate from reviewed occurrence decisions. The positions
 read reuses the reconciliation inventory for pending counts within its transaction;
 unavailable reconciliation must not omit pending sources.
+
+### Relational consumer fields and authority
+
+`v2_source_facts` owns the exact field/foreign-key/trigger schema; the following
+matrix identifies normal consumer authority. Unknown values remain SQL NULL
+with their provenance and raw value. Money uses integer minor units, dates use
+typed ISO values plus raw/provenance, and geometry alone may use real numbers.
+Immutable source identities are SHA-bound; mutable interpretation is joined by
+stable row, account, version and journal keys, never copied into source facts.
+
+| Consumer need | Authoritative records and joins |
+| --- | --- |
+| Source/parser identity, period, capture and coverage qualifications | `SourceFacts`, `SourceFactQualifications`; source SHA joins retained archive metadata, not content. Extraction schema/engine/extractor/declaration revisions stay explicit. |
+| Section/account identity, balance scope, printed endpoints | `SourceSections`, source/section IDs and identity locations; `SourceFactLocations` supplies located scalar provenance. |
+| Description filtering/grouping/sorting, signed amounts and source dates | `SourceObservations`: description text/raw, amount/provenance, row/date roles, observed/transaction/assumed dates and running balance. Section/source/row IDs preserve order and occurrence. |
+| Components, literal fields and selected source locations | `SourceObservationComponents`, `SourceObservationFragments`, `SourceFactRawFields`, `SourceFactLocations`, `SourceDispositions`; stable node/row IDs preserve exact supporting links. |
+| Pending work, saved zero decisions and authored interpretation | `DraftTransactions`, `DraftVersions`, `DraftHeads`, effects/claims/blockers/membership; current zero/pending-review records qualify readiness. Candidate existence authorizes no posting. |
+| Financial ownership and compatible choices | Accounts, current source/file/row bindings, binding corrections and consolidation identity; historical journals retain original owners. |
+| Posted totals, registers and category reports | `JournalEntryFacts`, `JournalPostings`, `JournalPostingAllocations`, `CurrentJournalEntries`; current consumption unions ordinary, loan and origination source uses. Drafts never contribute posted money. |
+| Matching, clearing and specialist drill-down | Active leg/link/event records and finite admitted financial manifests, joined to normalized journals and source/component facts; all competitors participate in preflight. |
+| Openings, dated values, reconciliation and completeness | Saved decisions and current histories plus typed source endpoints, periods, pending counts and active posted effects; missing scope/history stays qualified. |
+| Exact confirmed-set acknowledgment | Canonical request/effect receipts and immutable event/decision identities; correction/withdrawal histories retain original audit links. |
+
+Bulk fact readers have source-count-independent query shapes. A snapshot builds
+source/binding and normalized-journal indexes once; selected-source preflight
+looks into that context instead of issuing queries for each statement. Normal
+consumer and financial preflight tests deny archive content, full-evidence
+constructors/loaders and canonical journal payload replay. Independent full audit
+and explicit selected inspection retain their separate thorough paths.
 
 ## Authored accounts and decisions
 
@@ -214,17 +230,23 @@ disposes unused authorities and preserves completed writes. Source-only and
 explicit-format batch paths use the same queue/admission boundary; single-file
 import remains available without speculation. No schema or accounting change.
 
-The ordered batch consumer owns a thread-local, bounded-lifetime admitted profile
-session. It reuses one SQLite connection through sequential fresh store leases;
-decoder producers never receive it. Each lease checks physical file identity,
-external data/schema/application/version stamps and transaction state. External
-changes require complete stable-version admission again, including ordinary
-format, quick and foreign-key checks. Ordinary non-batch opens remain unchanged.
-Read-only leases enforce SQL write refusal independently of mutable `query_only`;
-released stores, methods, cursors and iterators retain no connection authority.
-Nested/cross-thread leases are refused; unfinished transactions roll back and the
-session closes after ordered queue cleanup on completion, cancellation or error.
-This reuses admission only for the validated batch, never stale posting proofs.
+One profile service owns its thread, SQLite connection and admitted generation.
+Desktop reads and writes submit named data commands; widgets and callbacks never
+enter the financial worker. Import uses that same service. Its bounded ordered
+preparation queue runs source-only parser workers, transfers completed private
+preparations to the service and retains only the active review between commands.
+Current file/catalog/account inputs are checked before apply. Shutdown joins
+producers, disposes preparations and closes the connection on its owning thread.
+There is no separate connection-lease runtime or store-shaped GUI proxy.
+
+Full independent audit occurs at open/admission, explicit audit, backup/recovery
+and relevant evidence access. Normal commands pin a read snapshot or immediate
+write lock, check profile UUID/file identity/revision/preferences generation, and
+use admitted relational facts. Unknown outside commits or replacement require new
+admission. File identity and outside-commit stamps are checked again before a
+write commits. SQLite authorization denies archive content to normal commands,
+mutation to read commands and transaction-control SQL inside handlers. Confirmed
+writes finish during close; canceled or obsolete reads cannot replace newer UI.
 
 Automatic loan posting reads only the imported source's components, and builds a
 posting-only overlap index once per unchanged verified transaction epoch. A local
@@ -369,13 +391,14 @@ Document/batch windows check profile/WAL metadata on activation and queue change
 reads off the GUI thread. Metadata is a freshness hint, never a write authority;
 write-time validation and stale-plan refusal remain mandatory.
 
-Ordinary cash/card/register review reads one committed snapshot on a worker-owned
-connection. All retained sources and observation inventories are still verified;
-the selected evidence model and small verified period/guard facts are reused only
-within that transaction. Cache validity includes the transaction and connection
-change count. It does not create a process-wide source cache or waive corrupt
-unselected-source refusal. Closing or superseding a read discards its presentation
-result; confirmed writes remain owned until their real outcome is delivered.
+Ordinary cash/card/register review reads one committed service-owned SQL snapshot.
+It does not load, construct or consult a cached full evidence object, or read
+archive content. Complete source and journal projections were checked at admission;
+current bindings, decisions, consumption and financial guards remain authoritative
+under the actual command snapshot. Bounded fact/journal indexes are invalidated
+by revisions, local DML (including rolled-back writes) and snapshot boundaries.
+Closing or superseding a read discards its presentation result; confirmed writes
+remain owned until their real outcome is delivered.
 
 The retained document-specific ordinary category batch belongs to one explicitly
 selected document and kind.
@@ -513,8 +536,8 @@ without extra profile scans. Apply rechecks the same profile, current source/acc
 verified catalog and preferences under the write lock. Stale plans and failed or
 cancelled transactions leave no partial accounts/bindings; exact retries report
 already-applied sections. The operation never posts journals or alters sources.
-Planning and applying use worker-owned connections and one verified source pass
-per operation. Original access uses retained bytes as described in the
+Planning and applying use the profile service and bulk typed source facts,
+without a per-document evidence pass. Original access uses retained bytes as described in the
 [privacy contract](privacy-and-data-flow.md#v2-retained-original-preview).
 
 Financial display/identity edits retain the account ID and ledger class. Tracking

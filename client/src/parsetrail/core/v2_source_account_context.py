@@ -14,9 +14,9 @@ import re
 from parsetrail.core.source_evidence import ActivityExportPayload, SourceEvidence
 from parsetrail.core.v2_account_products import AccountProductProfile, account_product
 from parsetrail.core.v2_data_catalog import CatalogAccountContext, VerifiedCatalog
-from parsetrail.core.v2_occu_products import retained_occu_product
+from parsetrail.core.v2_occu_products import retained_occu_product, retained_occu_product_from_facts
 from parsetrail.core.v2_parser_engine import ENGINE_VERSION, Definition, load_definition
-from parsetrail.core.v2_wells_products import retained_wells_product
+from parsetrail.core.v2_wells_products import retained_wells_product, retained_wells_product_from_facts
 
 _MOHELA_HEADERS = {
     "mohela_account_history_export": ("Date", "Description", "Principal", "Interest", "Fees", "Total"),
@@ -68,13 +68,12 @@ def _wells_printed_product(evidence: SourceEvidence) -> str | None:
     return found[0].product_type if found is not None else None
 
 
-def _identified_product(context, evidence):
-    parser_id = evidence.parser_id
+def _identified_product(context, parser_id, printed_wells):
     if parser_id in {"wells_business_table_pilot", "pdf_wfbankper_202105"} and (
         context.institution_key,
         context.kind,
     ) == ("wellsfargo", "asset"):
-        printed = _wells_printed_product(evidence)
+        printed = printed_wells
         if printed is not None:
             # A conflicting catalog hint must not silently relabel the printed
             # account. Its institution/class remain context; product stays open.
@@ -133,18 +132,12 @@ def _csv_cell(field, *, row: int, column: int) -> bool:
     )
 
 
-def _reviewed_mohela_evidence(evidence: SourceEvidence, definition: Definition) -> bool:
-    payload = evidence.payload
-    if (
-        not isinstance(payload, ActivityExportPayload)
-        or not payload.rows
-        or evidence.engine_version != ENGINE_VERSION
-        or not evidence.extractor_version.startswith("python-csv-")
-    ):
+def _reviewed_mohela_rows(rows, engine_version, extractor_version, definition):
+    if not rows or engine_version != ENGINE_VERSION or not extractor_version.startswith("python-csv-"):
         return False
     columns = {name: index + 1 for index, name in enumerate(definition.header)}
     detailed = definition.parser_id == "mohela_detailed_export"
-    for row in payload.rows:
+    for row in rows:
         if (
             row.row_role != "activity"
             or row.date_role != "activity_date"
@@ -182,14 +175,55 @@ def verified_source_account_context(
     parses or the user chose that format. PDF keeps its exact signed context;
     mandatory unique routing is enforced by the import boundary. XLSX is excluded.
     """
+    payload = evidence.payload
+    rows = payload.rows if isinstance(payload, ActivityExportPayload) else ()
+    return _verified_context(
+        evidence.parser_id,
+        evidence.definition_revision,
+        evidence.definition_sha256,
+        evidence.engine_version,
+        evidence.extractor_version,
+        payload.kind,
+        rows,
+        _wells_printed_product(evidence),
+        catalog,
+    )
+
+
+def verified_account_context_from_facts(facts, sections, rows, dispositions, catalog):
+    printed = retained_wells_product_from_facts(facts, sections, dispositions)
+    return _verified_context(
+        facts.parser_id,
+        facts.definition_revision,
+        facts.definition_sha256,
+        facts.engine_version,
+        facts.extractor_version,
+        facts.kind,
+        rows,
+        printed[0].product_type if printed is not None else None,
+        catalog,
+    )
+
+
+def _verified_context(
+    parser_id,
+    definition_revision,
+    definition_sha256,
+    engine_version,
+    extractor_version,
+    kind,
+    rows,
+    printed_wells,
+    catalog,
+):
     if catalog is None:
         return None
     entries = tuple(
         item
         for item in catalog.definitions
-        if item.identity.parser_id == evidence.parser_id
-        and item.identity.revision == evidence.definition_revision
-        and item.sha256 == evidence.definition_sha256
+        if item.identity.parser_id == parser_id
+        and item.identity.revision == definition_revision
+        and item.sha256 == definition_sha256
     )
     if len(entries) != 1 or entries[0].account_context is None:
         return None
@@ -207,7 +241,7 @@ def verified_source_account_context(
     ):
         return None
     if entry.identity.suffix == ".pdf":
-        return _identified_product(entry.account_context, evidence)
+        return _identified_product(entry.account_context, parser_id, printed_wells)
     if entry.identity.suffix != ".csv" or (entry.account_context.institution_key, entry.account_context.kind) != (
         "mohela",
         "liability",
@@ -217,9 +251,11 @@ def verified_source_account_context(
         definition, _digest = load_definition(entry.content)
     except (ValueError, TypeError):
         return None
-    if not _reviewed_mohela_declaration(definition) or not _reviewed_mohela_evidence(evidence, definition):
+    if not _reviewed_mohela_declaration(definition) or not (
+        kind == "activity_export" and _reviewed_mohela_rows(rows, engine_version, extractor_version, definition)
+    ):
         return None
-    return _identified_product(entry.account_context, evidence)
+    return _identified_product(entry.account_context, parser_id, printed_wells)
 
 
 def source_account_product_type(evidence, catalog, source_identity, source_form):
@@ -229,6 +265,22 @@ def source_account_product_type(evidence, catalog, source_identity, source_form)
         return None
     if evidence.parser_id == "pdf_occubank_201409":
         printed = retained_occu_product(evidence, source_identity, source_form)
+        if (
+            printed is not None
+            and (context.institution_key, context.kind) == ("occu", "asset")
+            and context.product_type in {None, printed[0]}
+        ):
+            return printed[0]
+        return None
+    return context.product_type
+
+
+def account_product_type_from_facts(facts, sections, rows, dispositions, catalog, identity, form):
+    context = verified_account_context_from_facts(facts, sections, rows, dispositions, catalog)
+    if context is None:
+        return None
+    if facts.parser_id == "pdf_occubank_201409":
+        printed = retained_occu_product_from_facts(facts, sections, dispositions, identity, form)
         if (
             printed is not None
             and (context.institution_key, context.kind) == ("occu", "asset")

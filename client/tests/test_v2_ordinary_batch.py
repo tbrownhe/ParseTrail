@@ -77,10 +77,7 @@ def test_exact_preview_does_not_write_and_successful_retry_is_deterministic(tmp_
             (401, -401),
             (999, -999),
         ]
-        assert all(
-            e.reason == "Explicit shared review reason" and sum(p.amount_minor for p in e.postings) == 0
-            for e in preview.entries
-        )
+        assert all(e.reason == preview.reason and sum(p.amount_minor for p in e.postings) == 0 for e in preview.entries)
     assert path.read_bytes() == before
     with V2ProfileStore.open(path) as store:
         result = store.post_reviewed_ordinary_batch(preview)

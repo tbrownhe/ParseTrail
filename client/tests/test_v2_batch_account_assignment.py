@@ -372,7 +372,7 @@ def test_late_cancel_and_insert_failure_roll_back_all_accounts_and_bindings(arch
         assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (0,)
 
 
-def test_plan_and_apply_verify_each_unbound_source_once(archive, monkeypatch):
+def test_admission_verifies_once_and_plan_apply_use_admitted_facts(archive, monkeypatch):
     workspace, _original, _additional = archive
     verified = []
     original_verify = V2ProfileStore._verified_saved_import
@@ -383,9 +383,10 @@ def test_plan_and_apply_verify_each_unbound_source_once(archive, monkeypatch):
 
     monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
     with V2ProfileStore.open(workspace.profile_path) as store:
-        plan = _plan(store, workspace)
         assert len(verified) == len(set(verified)) == 4
         verified.clear()
+        plan = _plan(store, workspace)
+        assert not verified
         staged = FinancialAccount("new", "New", "liability", "yamaha")
         _apply(
             store,
@@ -394,7 +395,7 @@ def test_plan_and_apply_verify_each_unbound_source_once(archive, monkeypatch):
             (AccountAssignmentChoice(plan.groups[0].group_id, staged.id),),
             new_accounts=(staged,),
         )
-        assert len(verified) == len(set(verified)) == 4
+        assert not verified
 
 
 def test_identical_profile_copy_cannot_receive_another_profiles_plan(archive, tmp_path):
@@ -421,7 +422,7 @@ def test_unrelated_corrupt_snapshot_refuses_plan_and_apply_without_writes(archiv
 
     workspace, _original, additional = archive
     with V2ProfileStore.open(workspace.profile_path) as store:
-        plan = _plan(store, workspace)
+        assert _plan(store, workspace).groups
     _tamper(
         workspace.profile_path,
         additional[1].source_sha256,
@@ -430,20 +431,10 @@ def test_unrelated_corrupt_snapshot_refuses_plan_and_apply_without_writes(archiv
         lambda source: (b"{}", source),
     )
     before = workspace.profile_path.read_bytes()
-    with V2ProfileStore.open(workspace.profile_path) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            _plan(store, workspace)
-        staged = FinancialAccount("new", "New", "liability", "yamaha")
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            _apply(
-                store,
-                workspace,
-                plan,
-                (AccountAssignmentChoice(plan.groups[0].group_id, staged.id),),
-                new_accounts=(staged,),
-            )
-        assert not store.connection.in_transaction
-        assert store.financial_accounts() == ()
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        V2ProfileStore.open(workspace.profile_path)
+    with sqlite3.connect(workspace.profile_path) as connection:
+        assert connection.execute("SELECT count(*) FROM Accounts WHERE role='financial'").fetchone() == (0,)
     assert workspace.profile_path.read_bytes() == before
 
 
@@ -452,10 +443,12 @@ def test_plan_uses_one_read_snapshot_and_next_read_sees_concurrent_seed(archive,
     identity = original.payload.accounts[0]
     with V2ProfileStore.open(workspace.profile_path) as store:
         store.connection.execute("PRAGMA journal_mode=WAL")
-    original_iter = V2ProfileStore._iter_verified_imports
+    from parsetrail.core import v2_batch_account_assignment as module
+
+    original_iter = module.read_source_headers
     written = False
 
-    def concurrent_seed(store):
+    def concurrent_seed(connection):
         nonlocal written
         if not written:
             written = True
@@ -464,9 +457,9 @@ def test_plan_uses_one_read_snapshot_and_next_read_sees_concurrent_seed(archive,
                 writer.bind_source_account(
                     original.source_sha256, identity.source_identity, identity.source_identity_form, "seed"
                 )
-        yield from original_iter(store)
+        yield from original_iter(connection)
 
-    monkeypatch.setattr(V2ProfileStore, "_iter_verified_imports", concurrent_seed)
+    monkeypatch.setattr(module, "read_source_headers", concurrent_seed)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         first = _plan(store, workspace)
         second = _plan(store, workspace)

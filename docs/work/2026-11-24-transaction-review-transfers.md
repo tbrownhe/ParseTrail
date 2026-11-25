@@ -1354,3 +1354,86 @@ budgets instead of weakening unexpected-DML guards. Remaining binding/opening/
 value/report ports, full command receipts, GUI adapters, performance and native/
 fresh-discovery gates are not complete. Intermediate passing foundation is not
 an accepted replacement for the old client or a release.
+
+### Shared command service and relational consumer integration
+
+The next structural hunk routes desktop reads, previews and confirmed writes
+through named data commands on one profile-owned service. A window-local modal
+progress adapter supports short existing dialog journeys; main views remain
+asynchronous. No GUI opens a profile store directly. Reports/inventory/export,
+account/source binding, openings/values, loan/setup, global Review and Transfers
+now use this boundary. Only visible views launch heavy refreshes; hidden views
+become dirty and preserve choices. Delivery checks prevent an older read from
+replacing a newer committed state. Category return uses the authoritative saved
+list. Anchor forms scroll while preserving readable history at smaller sizes.
+
+Ordered import uses the same service and keeps bounded parallel source-only
+parser workers. The service owns completed private preparations and their ordered
+account review/apply; source/catalog changes require refreshed confirmation.
+An explicit account choice can retain its meaning when matching preferences are
+changed during the import dialog. Automatic confirmation and financial date
+consent still require fresh authorization. The superseded thread-local store/
+connection-lease runtime and duplicate workspace import orchestration are removed.
+No old/reference database was accessed or copied. An older synthetic fixture's
+attempt to write default application preferences was blocked by filesystem
+isolation; the fixture now explicitly uses temporary preferences.
+
+Bulk source contexts and normalized journal indexes replace selected-source
+query loops and journal-payload replay. Account suggestions use typed section/
+row/disposition facts under the same signed family policy as import. Normal
+financial commands deny archive content and direct canonical journal-payload
+reads; the exact admitted new-journal materialization trigger is allowed to
+distill an inserted entry. Standalone full audit retains independent canonical
+verification. Current-financial postconditions remain after binding/consolidation
+and specialist writes.
+
+Canonical receipts bind global/ordinary review and resolution sets to exact
+requests, effects and authorization generations. Independent review found that
+generic receipt hashes alone admitted a truncated global set or a deleted receipt,
+including an ordinary zero-only set. Audit now recomputes domain set identities
+and derives mandatory receipt inventory from durable effects. All three original
+adversarial reproductions were independently rechecked and refused. The same
+review found missing bank-side loan/transfer/settlement ownership labels; active
+SQL event ownership now preserves those routes and clears them after withdrawal.
+
+The service rechecks physical identity before COMMIT. A synthetic replacement
+barrier independently proved rollback before stale-file writes persist. If COMMIT
+loses its acknowledgment, receipt-backed commands reopen and independently audit,
+then check the exact receipt and original authorization generation before returning
+the original saved result. They never repeat a write to discover its outcome.
+Real-profile fault tests distinguish two saved entries/one receipt from a rolled
+back zero-entry/zero-receipt outcome; an unproved result stays explicitly uncertain.
+Known saves survive failed refresh/publication and close. Derived handoff data is
+deeply frozen; completed detail requests retain only outcome metadata in the GUI
+controller. Normal GC and GUI-thread disposal remain enabled.
+
+Focused store/ordinary/global/resolution checks passed 69 tests. Independent C6
+review passed 94 tests with one obsolete error-code assertion deselected (the
+shared ownership refusal itself was observed and its regression updated).
+Separate current import/preparation/concurrency checks passed 59 tests. Native
+Windows report/anchor/category/inventory checks passed 85 of 87 before the final
+receipt fixes; the two receipt failures then passed targeted rechecks. Additional
+native global Review/loan journeys passed 13 checks at 1050/1280 widths, with
+actual screenshots inspected. These runs overlap and are not a summed test count.
+The integrated final hunk checks are recorded with the commit after completion.
+
+Further binding readiness/focus and combined lifetime checks, remaining older
+standalone test adapters, populated performance, fresh screenshot discovery,
+contract convergence and final empty disposable handoff are still open. This
+integration hunk is not owner acceptance, daily-profile activation or release.
+
+The integrated hunk gate passed 177 core tests (123.95 seconds) and 40 native
+Windows command/journey tests (62.29 seconds), raw exits 0. Subsequent focused
+checks passed 32 service/preflight/bridge/Review tests, 13 cash-movement tests and
+29 store tests. Snapshot-owned identity/journal indexes avoid per-row revision
+queries; an explicit savepoint rollback refreshes the snapshot token and clears
+every affected derived cache, including contexts built after the rolled-back
+writes. The new regression proves restored facts/identity/journals within the
+same outer transaction despite unchanged `total_changes`.
+
+Independent follow-up also exercised lost-COMMIT races: a different same-key
+category receipt cannot acknowledge the original choice, and a confirmed save
+superseded by a concurrent withdrawal remains a historical saved acknowledgment
+with `current=False`, without stale publication. Permanent synthetic regressions
+cover both. Exact pre-COMMIT request/result/record proof and profile identity are
+compared after fresh audit. Changed Python files pass Ruff check/format.

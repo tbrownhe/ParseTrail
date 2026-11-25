@@ -204,25 +204,32 @@ def test_inventory_connection_finishes_before_process_teardown(tmp_path: Path, e
     code = """
 import hashlib,json,sys,time
 from pathlib import Path
-from threading import Event
+from threading import Event, get_ident
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_workspace import V2Workspace
-from parsetrail.gui.v2_document_browser import _INVENTORY_READERS
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 root=Path(sys.argv[1]);use_loop=sys.argv[2]=='True'
 app=QApplication([])
 workspace=V2Workspace.create(root/'profile.db',root/'catalog',trusted_keys={},preferences_path=root/'prefs.json')
 before=hashlib.sha256(workspace.profile_path.read_bytes()).hexdigest()
 original=V2ProfileStore.document_summaries
+original_exit=V2ProfileStore.__exit__
 started=Event()
+read_thread=[]
+def connection_exit(store,*args):
+ original_exit(store,*args)
+ assert get_ident()==read_thread[0]
+ (root/'connection-closed.txt').write_text('closed on service thread')
+V2ProfileStore.__exit__=connection_exit
 def delayed(store):
- started.set();time.sleep(.3)
+ read_thread.append(get_ident());started.set();time.sleep(.3)
  try:return original(store)
  finally:(root/'finished.txt').write_text('finished')
 V2ProfileStore.document_summaries=delayed
 window=V2WorkspaceWindow(workspace)
+service=window.profile_jobs.service
 deadline=time.monotonic()+5
 while not started.is_set() and time.monotonic()<deadline:
  app.processEvents();time.sleep(.005)
@@ -230,7 +237,8 @@ assert started.is_set()
 window.close()
 if use_loop:
  QTimer.singleShot(0,app.quit);app.exec()
- assert not any(reader.isRunning() for reader in _INVENTORY_READERS)
+ assert not service._thread.is_alive()
+ assert service._store is None
 assert hashlib.sha256(workspace.profile_path.read_bytes()).hexdigest()==before
 print(json.dumps({'closed':True}))
 """
@@ -243,3 +251,4 @@ print(json.dumps({'closed':True}))
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "finished.txt").read_text() == "finished"
+    assert (tmp_path / "connection-closed.txt").read_text() == "closed on service thread"

@@ -16,12 +16,18 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from parsetrail.core.source_evidence import StatementPayload
-from parsetrail.core.v2_account_creation import AccountCreationDraft, suggest_account_creation
+from parsetrail.core.v2_account_creation import AccountCreationDraft, suggest_account_from_facts
 from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_source_account
 from parsetrail.core.v2_data_catalog import VerifiedCatalog
 from parsetrail.core.v2_preferences import V2Preferences
-from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore, _rows
+from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_source_facts import (
+    read_source_dispositions,
+    read_source_headers,
+    read_source_observations,
+    read_source_sections,
+)
+from parsetrail.core.v2_transactions import transaction_scope
 
 RULE = "explicit-archive-account-assignment-1"
 
@@ -120,32 +126,7 @@ def _authority(catalog, preferences) -> str:
 
 def _state_basis(store, authority):
     """Conservative current-state guard without embedding source bytes in a plan."""
-    state = [authority]
-    for table, columns in (
-        ("Sources", "sha256,size,suffix"),
-        ("Definitions", "sha256,size"),
-        ("EvidenceSnapshots", "source_sha256,definition_sha256,sha256,size"),
-        ("Institutions", "*"),
-        ("Accounts", "*"),
-        ("AccountConsolidations", "*"),
-        ("SourceAccountBindings", "*"),
-        ("FileAccountAssertions", "*"),
-        ("RowAccountAssignments", "*"),
-        ("BindingCorrections", "*"),
-        ("JournalEntries", "*"),
-        ("JournalAllocations", "*"),
-        ("LoanSourceUses", "*"),
-        ("SourceOverlapReviews", "*"),
-        ("TransferPairReviews", "*"),
-        ("StatementSourceReviews", "*"),
-        ("OpeningDecisions", "*"),
-        ("OpeningDecisionRevisions", "*"),
-        ("AccountDatedValues", "*"),
-        ("DatedValueWithdrawals", "*"),
-    ):
-        values = store.connection.execute(f"SELECT {columns} FROM {table}").fetchall()
-        state.append([table, sorted(values, key=lambda row: json.dumps(row, separators=(",", ":")))])
-    return _digest(state)
+    return _digest([authority, store.profile_identity(), store.profile_revision()])
 
 
 def _profile_identity(store):
@@ -236,29 +217,44 @@ def _build_plan(store, catalog, preferences, cancelled=None):
     pending = {}
     seeds = {}
     sections = {}
-    for source_id, saved in store._iter_verified_imports():
+    section_groups, row_groups, disposition_groups = {}, {}, {}
+    for item in read_source_sections(store.connection):
+        section_groups.setdefault(item.source_sha256, []).append(item)
+    for item in read_source_observations(store.connection):
+        row_groups.setdefault(item.source_sha256, []).append(item)
+    for item in read_source_dispositions(store.connection):
+        disposition_groups.setdefault(item.source_sha256, []).append(item)
+    for facts in read_source_headers(store.connection):
         _cancel(cancelled)
-        evidence = saved.evidence
-        payload = evidence.payload
-        rows = _rows(evidence)
+        source_id = facts.source_sha256
+        source_sections = tuple(section_groups.get(source_id, ()))
+        rows = tuple(row_groups.get(source_id, ()))
+        dispositions = tuple(disposition_groups.get(source_id, ()))
         identities = (
-            tuple((section.source_identity, section.source_identity_form) for section in payload.accounts)
-            if isinstance(payload, StatementPayload)
+            tuple((section.source_identity, section.source_identity_form) for section in source_sections)
+            if facts.kind == "statement"
             else tuple(dict.fromkeys((row.source_account, row.source_account_form) for row in rows))
         )
-        start = payload.start if isinstance(payload, StatementPayload) else payload.activity_start
-        end = payload.end if isinstance(payload, StatementPayload) else payload.activity_end
+        start, end = facts.start, facts.end
         for identity, form in identities:
             selected_rows = tuple(
                 row for row in rows if (row.source_account, row.source_account_form) == (identity, form)
             )
-            draft = suggest_account_creation(evidence, catalog=catalog, source_identity=identity, source_form=form)
+            draft = suggest_account_from_facts(
+                facts,
+                source_sections,
+                rows,
+                dispositions,
+                catalog=catalog,
+                source_identity=identity,
+                source_form=form,
+            )
             target = SourceAccountTarget(
                 source_id,
                 identity,
                 form,
-                evidence.parser_id,
-                payload.kind,
+                facts.parser_id,
+                facts.kind,
                 len(selected_rows),
                 date.fromisoformat(start.iso) if start.iso else None,
                 date.fromisoformat(end.iso) if end.iso else None,
@@ -401,15 +397,10 @@ def plan_account_assignments(
     cancelled: Callable[[], bool] | None = None,
 ) -> AccountAssignmentPlan:
     """Read all unassigned sections without changing accounts, bindings or policy."""
-    if store.connection.in_transaction:
-        raise ProfileFormatError("batch_assignment_requires_committed_snapshot")
-    store.connection.execute("BEGIN")
-    try:
+    with transaction_scope(store):
         plan, _sections = _build_plan(store, catalog, preferences, cancelled)
         _cancel(cancelled)
         return plan
-    finally:
-        store.connection.execute("ROLLBACK")
 
 
 def apply_account_assignments(
@@ -430,8 +421,6 @@ def apply_account_assignments(
     the saved result is returned without reporting an unperformed cancellation.
     """
     store._require_writable()
-    if store.connection.in_transaction:
-        raise ProfileFormatError("batch_assignment_requires_committed_snapshot")
     if not isinstance(plan, AccountAssignmentPlan) or not isinstance(choices, tuple) or not choices:
         raise ProfileFormatError("batch_assignment_choices_required")
     if any(not isinstance(choice, AccountAssignmentChoice) for choice in choices) or len(
@@ -446,8 +435,7 @@ def apply_account_assignments(
         raise ProfileFormatError("batch_assignment_new_accounts_invalid")
     for account in new_accounts:
         store._financial_account_values(account)
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
+    with transaction_scope(store, write=True):
         _cancel(cancelled)
         catalog = catalog_loader()
         current, sections = _build_plan(store, catalog, preferences_loader(), cancelled)
@@ -485,7 +473,6 @@ def apply_account_assignments(
                 for account_id in {choice.account_id for choice in choices}
             ):
                 _cancel(cancelled)
-                store.connection.execute("COMMIT")
                 return AccountAssignmentResult(0, 0, len(selected_targets))
             raise ProfileFormatError("batch_assignment_plan_stale")
         if any(current_groups.get(choice.group_id) != supplied_groups[choice.group_id] for choice in choices):
@@ -507,8 +494,4 @@ def apply_account_assignments(
                 (target.source_sha256, target.source_identity, target.source_identity_form, account_id),
             )
         _cancel(cancelled)
-        store.connection.execute("COMMIT")
         return AccountAssignmentResult(len(selected_targets), created)
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise

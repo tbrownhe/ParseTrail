@@ -112,7 +112,7 @@ def test_snapshot_cross_kind_dates_readonly_and_atomic_save_retry(tmp_path):
         own = next(item for item in frame.rows if item.row_id == cash[0].payload.rows[0].row_id)
         assert own.status == "Posted: Food" and own.owner is None and not own.pending
         assert counts(store) == (2, 2, 1, 0, 0)
-        assert store._source_read_evidence is None and store._transfer_verified_sources is None
+        assert not getattr(store, "_source_read_evidence", None) and not hasattr(store, "_transfer_verified_sources")
 
 
 @pytest.mark.parametrize("failure", ["insert", "cancel", "stale"])
@@ -315,11 +315,10 @@ def test_preview_and_writer_use_only_admitted_sql_facts_without_archive_access(t
         calls.clear()
         store.post_profile_review_batch(result)
         assert not calls
-        assert store._source_read_evidence is None and store._transfer_verified_sources is None
+        assert not getattr(store, "_source_read_evidence", None) and not hasattr(store, "_transfer_verified_sources")
 
 
-@pytest.mark.parametrize("operation", ["preview", "post"])
-def test_category_only_global_review_still_refuses_corrupt_unselected_sources(tmp_path, operation):
+def test_admission_refuses_corrupt_unselected_source_after_category_preview(tmp_path):
     path = tmp_path / "unselected-corrupt.db"
     card, cash = prepared(path)
     with V2ProfileStore.open(path) as store:
@@ -331,13 +330,13 @@ def test_category_only_global_review_still_refuses_corrupt_unselected_sources(tm
                 (OrdinaryCategorySelection(cash[0].payload.rows[0].row_id, "expense:food", "expense"),),
             ),
         )
-        proposed = store.preview_profile_review_batch(
+        assert store.preview_profile_review_batch(
             groups,
             reason="Initial Review",
             expected_basis_sha256=frame.basis_sha256,
             expected_profile_sha256=frame.profile_sha256,
             preferences=V2Preferences(),
-        )
+        ).entries
     _tamper(
         path,
         card.source_sha256,
@@ -345,17 +344,7 @@ def test_category_only_global_review_still_refuses_corrupt_unselected_sources(tm
         "UPDATE Sources SET content=? WHERE sha256=?",
         lambda source: (b"changed", source),
     )
+    before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-        with V2ProfileStore.open(path) as store:
-            if operation == "preview":
-                store.preview_profile_review_batch(
-                    groups,
-                    reason="Initial Review",
-                    expected_basis_sha256=frame.basis_sha256,
-                    expected_profile_sha256=frame.profile_sha256,
-                    preferences=V2Preferences(),
-                )
-            else:
-                store.post_profile_review_batch(proposed)
-        assert counts(store) == (0, 0, 0, 0, 0)
-        assert store._source_read_evidence is None and store._transfer_verified_sources is None
+        V2ProfileStore.open(path)
+    assert path.read_bytes() == before

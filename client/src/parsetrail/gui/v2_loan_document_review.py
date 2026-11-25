@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_loan_automation import AUTOMATIC_REASON
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
@@ -162,10 +163,7 @@ class V2LoanDocumentReview(QWidget):
         source, preferences = self.source_sha256, self.workspace.preferences()
         self.status.setText("Checking loan activity and initial setup…")
 
-        def read(store, cancelled):
-            if cancelled():
-                return None
-            return store.loan_document_snapshot(preferences, source_sha256=source, cancelled=cancelled)
+        read = StoreCommand("loan_document_snapshot", (preferences,), {"source_sha256": source})
 
         self.jobs.submit("loan_document", read)
 
@@ -387,10 +385,12 @@ class V2LoanDocumentReview(QWidget):
             try:
                 dialog.exec()
                 posted = dialog.initial_posting_succeeded
+                saved = dialog.jobs.commit_count > 0
             finally:
                 dialog.deleteLater()
-            self.refresh()
-            self.changed.emit()
+            if saved:
+                self.refresh()
+                self.changed.emit()
             if posted:
                 self.initial_posted.emit(self.source_sha256)
             return
@@ -405,10 +405,12 @@ class V2LoanDocumentReview(QWidget):
         try:
             dialog.exec()
             posted = dialog.initial_posting_succeeded
+            saved = dialog.jobs.commit_count > 0
         finally:
             dialog.deleteLater()
-        self.refresh()
-        self.changed.emit()
+        if saved:
+            self.refresh()
+            self.changed.emit()
         if posted:
             self.initial_posted.emit(self.source_sha256)
 
@@ -421,10 +423,12 @@ class V2LoanDocumentReview(QWidget):
         try:
             dialog.exec()
             posted = dialog.initial_posting_succeeded
+            saved = dialog.jobs.commit_count > 0
         finally:
             dialog.deleteLater()
-        self.refresh()
-        self.changed.emit()
+        if saved:
+            self.refresh()
+            self.changed.emit()
         if posted:
             self.initial_posted.emit(self.source_sha256)
 

@@ -8,22 +8,30 @@ from parsetrail.core.source_evidence import StatementPayload, TextValue
 
 
 def retained_occu_product(evidence, identity, form):
-    if evidence.parser_id != "pdf_occubank_201409" or evidence.engine_version != "occu-bank-lines-pilot-2":
-        return None
     payload = evidence.payload
-    if not isinstance(payload, StatementPayload) or form != "last_four":
+    if not isinstance(payload, StatementPayload):
+        return None
+    return _retained_occu_product(
+        evidence.parser_id, evidence.engine_version, payload.accounts, payload.dispositions, identity, form
+    )
+
+
+def retained_occu_product_from_facts(facts, sections, dispositions, identity, form):
+    if facts.kind != "statement":
+        return None
+    return _retained_occu_product(facts.parser_id, facts.engine_version, sections, dispositions, identity, form)
+
+
+def _retained_occu_product(parser_id, engine_version, sections, dispositions, identity, form):
+    if parser_id != "pdf_occubank_201409" or engine_version != "occu-bank-lines-pilot-2" or form != "last_four":
         return None
     accounts = tuple(
-        account
-        for account in payload.accounts
-        if (account.source_identity, account.source_identity_form) == (identity, form)
+        account for account in sections if (account.source_identity, account.source_identity_form) == (identity, form)
     )
     if len(accounts) != 1 or accounts[0].balance_scope != "account_total" or len(accounts[0].identity_locations) != 1:
         return None
     location = accounts[0].identity_locations[0]
-    labels = tuple(
-        item for item in payload.dispositions if item.code == "occu_account_product" and item.location == location
-    )
+    labels = tuple(item for item in dispositions if item.code == "occu_account_product" and item.location == location)
     if (
         len(labels) != 1
         or len(labels[0].raw_values) != 1

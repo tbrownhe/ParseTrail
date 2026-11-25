@@ -401,7 +401,11 @@ def _entries(data, event_id, reason):
 
 
 def history(store):
-    from parsetrail.core.v2_profile_store import _INACTIVE_JOURNAL_SQL, _decode_journal, _journal_payload
+    from parsetrail.core.v2_journal_reads import journal_index
+
+    journal = journal_index(store)
+    entries_by_key = journal.entries
+    from parsetrail.core.v2_profile_store import _INACTIVE_JOURNAL_SQL, _journal_payload
 
     actions = {}
     for saved in store.connection.execute("SELECT * FROM LoanOriginationActions ORDER BY action_id"):
@@ -520,8 +524,7 @@ def history(store):
                     (a.observation_id, a.amount_minor) for posting in entry.postings for a in posting.allocations
                 ]
                 if (
-                    store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
-                    != (_journal_payload(entry),)
+                    entries_by_key.get(entry.key) != entry
                     or store.connection.execute(
                         "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (entry.key,)
                     ).fetchall()
@@ -580,10 +583,12 @@ def history(store):
             != 1
         ):
             raise error("origination_history_integrity")
-    for key, payload in store.connection.execute(
-        "SELECT key,payload FROM JournalEntries WHERE key LIKE 'review:origination:%'"
-    ):
-        if key not in expected_keys and _decode_journal(payload).origin != "reversal":
+    for entry in journal.entries.values():
+        if (
+            entry.key.startswith("review:origination:")
+            and entry.key not in expected_keys
+            and entry.origin != "reversal"
+        ):
             raise error("origination_history_integrity")
     return tuple(result)
 
@@ -919,7 +924,7 @@ def post(store, preview):
 
 
 def withdraw(store, event_id, *, expected_version, reason):
-    from parsetrail.core.v2_profile_store import _decode_journal
+    from parsetrail.core.v2_journal_reads import journal_index
 
     reason = reason_text(reason)
     store._require_writable()
@@ -946,9 +951,7 @@ def withdraw(store, event_id, *, expected_version, reason):
                 basis = store._source_overlap_basis()
                 store._origination_mutating = True
                 for key in event.entry_keys:
-                    entry = _decode_journal(
-                        store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-                    )
+                    entry = journal_index(store).entries[key]
                     store._retire_journal_entry(entry, reason=reason)
                 number = store.connection.execute(
                     "SELECT COALESCE(MAX(action_id),0)+1 FROM LoanOriginationActions"

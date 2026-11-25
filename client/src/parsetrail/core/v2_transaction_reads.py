@@ -22,6 +22,7 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
     connection = store.connection
     accounts = {row[0]: row[1:] for row in connection.execute("SELECT id,name,kind,role,tracking_scope FROM Accounts")}
     bindings = {binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings(source_sha256)}
+    canonical = {account.id: store.canonical_account_id(account.id) for account in store.financial_accounts()}
     index = journal_index(store)
     where, args = ("", ()) if source_sha256 is None else (" WHERE o.source_sha256=?", (source_sha256,))
     rows = connection.execute(
@@ -55,9 +56,33 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             "ON h.revision_id=p.revision_id WHERE p.action='pending'"
         )
     )
-    origination_rows = dict(connection.execute("SELECT row_id,event_id FROM LoanOriginationSourceUses"))
-    loan_rows = dict(connection.execute("SELECT row_id,event_id FROM LoanSourceUses"))
-    leg_rows = dict(connection.execute("SELECT row_id,event_id FROM UnresolvedTransferLegs"))
+    origination_events = {
+        event
+        for (event,) in connection.execute(
+            "SELECT e.event_id FROM LoanOriginationEvents e WHERE NOT EXISTS "
+            "(SELECT 1 FROM LoanOriginationActions a WHERE a.event_id=e.event_id)"
+        )
+    }
+    loan_events = dict(
+        connection.execute(
+            "SELECT e.event_id,json_type(e.manifest,'$.bank')='null' FROM LoanEvents e WHERE NOT EXISTS "
+            "(SELECT 1 FROM LoanEventActions a WHERE a.event_id=e.event_id)"
+        )
+    )
+    transfer_events = dict(
+        connection.execute(
+            "SELECT e.event_id,CASE WHEN json_extract(e.pair_payload,'$.format')='settlement-2' "
+            "THEN 'settlement' ELSE 'transfer' END FROM TransferEvents e WHERE NOT EXISTS "
+            "(SELECT 1 FROM TransferEventActions a WHERE a.event_id=e.event_id)"
+        )
+    )
+    leg_events = {
+        event
+        for (event,) in connection.execute(
+            "SELECT e.event_id FROM UnresolvedTransferLegs e WHERE NOT EXISTS "
+            "(SELECT 1 FROM UnresolvedTransferActions a WHERE a.event_id=e.event_id)"
+        )
+    }
     matched = {
         identity
         for pair in connection.execute(
@@ -105,7 +130,8 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         if role != "activity" or row_kind is None or not supported_scope or kind is not None and row_kind != kind:
             excluded += int(role == "activity")
             continue
-        account_id = bindings.get(row_id)
+        bound_account_id = bindings.get(row_id)
+        account_id = canonical.get(bound_account_id, bound_account_id)
         financial = accounts.get(account_id)
         account_name, financial_kind, account_role, tracking_scope = financial or (None, None, None, None)
         entries = index.by_row.get(row_id, ())
@@ -135,7 +161,7 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
                     entry.origin == "imported"
                     and entry.reviewed
                     and len(entry.postings) == 2
-                    and entry.postings[0].account_id == account_id
+                    and entry.postings[0].account_id == bound_account_id
                     and entry.postings[0].allocations == (Allocation(row_id, amount),)
                     and category is not None
                     and category[1:3] in {("expense", "category"), ("income", "category")}
@@ -193,13 +219,16 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         if entry_key is None and entries:
             entry = entries[0]
             owner_kind, owner_event, label = "other", entry.event_id, "Reviewed in another activity workflow"
-            if row_id in origination_rows:
-                owner_kind, owner_event, label = "origination", origination_rows[row_id], "Reviewed loan origination"
-            elif row_id in leg_rows:
-                owner_kind, owner_event = "resolution", leg_rows[row_id]
-                label = "Posted transfer · matched" if owner_event in matched else "Posted transfer · awaiting match"
-            elif row_id in loan_rows:
-                owner_kind, owner_event, label = "loan", loan_rows[row_id], "Reviewed loan payment"
+            if owner_event in origination_events:
+                owner_kind, label = "origination", "Reviewed loan origination"
+            elif owner_event in leg_events or loan_events.get(owner_event) is True or loan_events.get(owner_event) == 1:
+                owner_kind = "resolution"
+                label = "Posted transfer ? matched" if owner_event in matched else "Posted transfer ? awaiting match"
+            elif owner_event in transfer_events:
+                owner_kind = transfer_events[owner_event]
+                label = "Reviewed " + owner_kind
+            elif owner_event in loan_events:
+                owner_kind, label = "loan", "Reviewed loan payment"
             owner = SourceInterpretationOwner(row_id, owner_kind, owner_event, label)
         if row_kind == "cash":
             row = CashActivityReviewRow(

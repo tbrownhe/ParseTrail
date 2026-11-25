@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 from datetime import date
 from pathlib import Path
 
@@ -18,10 +17,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -30,11 +31,14 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_cash_movement import cash_account_labels
-from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.core.v2_source_values import dated_value_conflicts
 from parsetrail.gui.v2_cash_activity_review import _money
-from parsetrail.gui.v2_evidence_preview import _location, preview_saved_source
+from parsetrail.gui.v2_evidence_preview import V2EvidencePreview, _location
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 SOURCE_VALUE_REASONS = {
     "source_value_family_unsupported": "This source family has no admitted statement-closing rule. Running activity-export balances are not statement endpoints.",
@@ -126,10 +130,20 @@ class V2AccountAnchors(QDialog):
         initial_tab: str | None = None,
         as_of: date | None = None,
         focus_value_id: int | None = None,
+        preferences_path=None,
     ):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs.completed.connect(self._completed)
+        self.jobs.failed.connect(self._failed)
+        self.jobs.busy_changed.connect(self._busy_changed)
+        self._close_after_job = False
+        self._saved_notice = ""
+        self._last_failure = ""
+        self._requires_edit = self._rendering = False
+        self._draft_account_id = None
         self._as_of = as_of
         self._focus_value_id = focus_value_id
         self.snapshot = None
@@ -171,21 +185,12 @@ class V2AccountAnchors(QDialog):
         close = QDialogButtonBox(QDialogButtonBox.Close)
         close.rejected.connect(self.reject)
         layout.addWidget(close)
-        self.account.blockSignals(True)
-        try:
-            with V2ProfileStore.open(profile, read_only=True) as store:
-                accounts = store.active_financial_accounts()
-                if account_id is not None:
-                    account_id = store.canonical_account_id(account_id)
-            labels = cash_account_labels(accounts)
-            for account in accounts:
-                self.account.addItem(labels[account.id], account.id)
-        except (ProfileFormatError, sqlite3.Error, OSError):
-            pass
+        requests = [StoreCommand("active_financial_accounts")]
         if account_id is not None:
-            self.account.setCurrentIndex(self.account.findData(account_id))
-        self.account.blockSignals(False)
-        self.refresh()
+            requests.append(StoreCommand("canonical_account_id", (account_id,)))
+        self.jobs.submit(("accounts", account_id), CompoundCommand("read_set", tuple(requests)))
+        self.status.setText("Loading saved accounts...")
+        self._update_actions()
         if initial_tab in {"opening", "values", "tracking", "source_values"}:
             self.tabs.setCurrentIndex({"opening": 0, "values": 1, "tracking": 2, "source_values": 3}[initial_tab])
 
@@ -211,6 +216,7 @@ class V2AccountAnchors(QDialog):
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.setMinimumHeight(135)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         for column in range(len(headers)):
             table.setColumnWidth(column, 125 if column < 4 else 220)
@@ -219,8 +225,14 @@ class V2AccountAnchors(QDialog):
     def _panel(self, title, note):
         panel = QWidget()
         layout = QVBoxLayout(panel)
+        layout.setSizeConstraint(QLayout.SetMinimumSize)
         layout.addWidget(self._label(note))
-        self.tabs.addTab(panel, title)
+        scroll = QScrollArea(self.tabs)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(panel)
+        self.tabs.addTab(scroll, title)
         return layout
 
     def _opening_tab(self):
@@ -442,26 +454,35 @@ class V2AccountAnchors(QDialog):
             + ("; stale source basis." if opening.stale else ".")
         )
 
-    def refresh(self, *_args):
+    def refresh(self, *_args, reset_fields=False):
+        if self.jobs.writing:
+            return
+        account_id = self.account.currentData()
+        clear_fields = reset_fields or account_id != self._draft_account_id
+        self._draft_account_id = account_id
+        value_target, source_target = self.value_target.currentData(), self.source_target.currentData()
+        if clear_fields:
+            value_target = source_target = None
         self.snapshot = None
         self.consolidation_history.clear()
         self.history_boundary_note.setToolTip("")
-        for field in (
-            self.opening_amount,
-            self.opening_date,
-            self.opening_reference,
-            self.opening_reason,
-            self.value_amount,
-            self.value_date,
-            self.value_reference,
-            self.value_reason,
-            self.lifecycle_date,
-            self.lifecycle_reason,
-            self.value_withdraw_reason,
-            self.source_reference,
-            self.source_reason,
-        ):
-            field.clear()
+        if clear_fields:
+            for field in (
+                self.opening_amount,
+                self.opening_date,
+                self.opening_reference,
+                self.opening_reason,
+                self.value_amount,
+                self.value_date,
+                self.value_reference,
+                self.value_reason,
+                self.lifecycle_date,
+                self.lifecycle_reason,
+                self.value_withdraw_reason,
+                self.source_reference,
+                self.source_reason,
+            ):
+                field.clear()
         self.opening_ack.setChecked(False)
         self.value_ack.setChecked(False)
         self.value_origin_notice.setText(
@@ -470,7 +491,8 @@ class V2AccountAnchors(QDialog):
         self.source_ack.setChecked(False)
         self.value_allow_conflict.setChecked(False)
         self.source_allow_conflict.setChecked(False)
-        self.lifecycle_choice.setCurrentIndex(0)
+        if clear_fields:
+            self.lifecycle_choice.setCurrentIndex(0)
         self.value_target.blockSignals(True)
         self.value_target.clear()
         self.value_target.addItem("New manual dated observation", None)
@@ -481,38 +503,27 @@ class V2AccountAnchors(QDialog):
             table.setRowCount(0)
         for details in (self.opening_details, self.value_details, self.lifecycle_details, self.source_details):
             details.clear()
-        account_id = self.account.currentData()
-        try:
-            if account_id is not None:
-                with V2ProfileStore.open(self.profile, read_only=True) as store:
-                    self.snapshot = store.account_anchor_snapshot(account_id, as_of=self._as_of or date.today())
-                    members = set(store.account_members(account_id))
-                    names = {account.id: account.name for account in store.financial_accounts()}
-                    numbers = (
-                        ", ".join(
-                            dict.fromkeys(
-                                f"ending {identity[-4:]}" if form in {"full", "last_four"} else identity
-                                for identity, form in store.account_source_identities(account_id)
-                            )
-                        )
-                        or "None established"
-                    )
-                    records = [
-                        f"{item.created_at}\nCombined {names[item.absorbed_account_id]} into {names[item.kept_account_id]}.\n"
-                        f"Reference: {item.reference}\nReason: {item.reason}"
-                        for item in store.account_consolidation_history()
-                        if item.absorbed_account_id in members
-                    ]
-                    self.consolidation_history.setPlainText(
-                        "Known statement identifiers: "
-                        + numbers
-                        + "\n\n"
-                        + ("\n\n".join(records) if records else "No account records have been consolidated here.")
-                        + "\n\nOriginal statement identities and financial entries remain in their saved history. "
-                        "Number changes do not establish complete history or create a transfer."
-                    )
-        except (ProfileFormatError, sqlite3.Error, OSError):
-            pass
+        if account_id is not None:
+            self.jobs.submit(
+                ("snapshot", account_id, value_target, source_target),
+                CompoundCommand(
+                    "read_set",
+                    (
+                        StoreCommand("account_anchor_snapshot", (account_id,), {"as_of": self._as_of or date.today()}),
+                        StoreCommand("account_members", (account_id,)),
+                        StoreCommand("financial_accounts"),
+                        StoreCommand("account_source_identities", (account_id,)),
+                        StoreCommand("account_consolidation_history"),
+                    ),
+                ),
+            )
+        self._render_snapshot()
+        if account_id is not None:
+            self.status.setText(
+                (self._saved_notice + " " if self._saved_notice else "") + "Loading saved account facts..."
+            )
+
+    def _render_snapshot(self):
         if self.snapshot is None:
             self.scope.setText("Account scope unavailable.")
             self.books.setText("Books unavailable; unknown is not zero.")
@@ -899,7 +910,9 @@ class V2AccountAnchors(QDialog):
     def _update_actions(self, *_args):
         if not hasattr(self, "source_save"):
             return
-        ready = self.snapshot is not None
+        if _args and self.snapshot is not None and not self.jobs.pending and not self._rendering:
+            self._requires_edit = False
+        ready = self.snapshot is not None and not self.jobs.pending and not self._requires_edit
         opening = self.snapshot.opening if ready else None
         self.opening_save.setText(
             "Replace source with manual opening"
@@ -982,43 +995,154 @@ class V2AccountAnchors(QDialog):
         )
 
     def _write(self, title, message, action):
+        if self.jobs.pending or self.snapshot is None:
+            return
         if QMessageBox.question(self, title, message) != QMessageBox.Yes:
             return
-        try:
-            with V2ProfileStore.open(self.profile) as store:
-                action(store)
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            self.refresh()
-            explanation = {
-                "account_anchor_changed_since_selection": "Account information, books or another saved review changed after selection. Review the refreshed facts.",
-                "opening_decision_changed_since_selection": "The saved opening changed after selection. Review the refreshed opening and history.",
-                "account_lifecycle_changed_since_selection": "The saved tracking decision changed after selection. Review the refreshed history.",
-                "account_lifecycle_date_order": "The effective date cannot precede the previous tracking phase. Review the saved tracking dates and enter a date in the correct order.",
-                "account_lifecycle_history_integrity": "Saved tracking history could not be verified. Check the profile before reviewing another tracking decision.",
-                "opening_correction_requires_changed_basis": "The proposed opening matches the saved opening information. Enter a changed opening fact for a correction.",
-                "opening_earlier_posting_conflict": "Known activity predates the proposed opening. An opening cannot skip known activity or serve as a later balancing adjustment.",
-                "opening_earlier_activity_conflict": "The proposed opening conflicts with known account history. Review the dated boundaries below; an opening cannot skip history or serve as a later balancing adjustment.",
-                "account_anchor_scope_mismatch": "The account tracking scope changed or does not match this review. Review the refreshed account scope.",
-                "account_anchor_value_invalid": "The amount, date or manual reference is invalid or outside the supported range. Review exact USD values with at most two decimal places.",
-                "source_value_candidate_changed_since_selection": "The immutable candidate or authored source assessment changed after selection. Inspect the reloaded source facts and annotations.",
-                "source_value_candidate_unavailable": "That source closing is no longer available for this account and section. Inspect the current binding and finite source rule.",
-                "source_value_review_changed_since_selection": "The source closing context changed after selection. Inspect the refreshed candidate before recording it.",
-                "account_dated_value_changed_since_selection": "The selected dated point changed or was already retired. Inspect the refreshed value history.",
-                "account_dated_value_conflict": "A different current value exists at the selected date. Choose an explicit correction or withdrawal, or acknowledge retaining an additional unresolved conflict.",
-                "account_dated_value_conflict_requires_review": "A different current value exists at the selected date. Choose an explicit correction or withdrawal, or acknowledge retaining an additional unresolved conflict.",
-                "account_dated_value_history_integrity": "Saved dated-value history or source proof could not be verified. Check the profile before reviewing another value.",
-                "account_dated_value_correction_unavailable": "That dated point was already corrected or withdrawn. Inspect refreshed history before choosing another action.",
-            }.get(
-                str(exc),
-                "This review could not be saved. Check the date, exact amount, reference and account scope, then inspect the refreshed state.",
-            )
-            self.status.setText("Action was not recorded. " + explanation)
-            QMessageBox.warning(self, "Account review was not saved", explanation)
-            return
+        if self.jobs.submit(("write", title), action, write=True):
+            self._last_failure = ""
+            self.status.setText("Saving the confirmed account review...")
+            self._update_actions()
+
+    def _write_failed(self, exc):
         self.refresh()
-        self.status.setText(
-            "The selected review action is recorded. Refreshed facts and history show current state; dated values and tracking decisions post no money."
+        self._requires_edit = True
+        if isinstance(exc, ProfileCommitUncertain):
+            self._last_failure = "Save outcome requires verification. Reload saved state before retrying."
+            self.status.setText(self._last_failure)
+            QMessageBox.warning(self, "Save outcome requires verification", self.status.text())
+            return
+        explanation = {
+            "profile_command_stale": "Account or profile state changed after selection. Review the refreshed current state before confirming again.",
+            "account_anchor_changed_since_selection": "Account information, books or another saved review changed after selection. Review the refreshed facts.",
+            "opening_decision_changed_since_selection": "The saved opening changed after selection. Review the refreshed opening and history.",
+            "account_lifecycle_changed_since_selection": "The saved tracking decision changed after selection. Review the refreshed history.",
+            "account_lifecycle_date_order": "The effective date cannot precede the previous tracking phase. Review the saved tracking dates and enter a date in the correct order.",
+            "account_lifecycle_history_integrity": "Saved tracking history could not be verified. Check the profile before reviewing another tracking decision.",
+            "opening_correction_requires_changed_basis": "The proposed opening matches the saved opening information. Enter a changed opening fact for a correction.",
+            "opening_earlier_posting_conflict": "Known activity predates the proposed opening. An opening cannot skip known activity or serve as a later balancing adjustment.",
+            "opening_earlier_activity_conflict": "The proposed opening conflicts with known account history. Review the dated boundaries below; an opening cannot skip history or serve as a later balancing adjustment.",
+            "account_anchor_scope_mismatch": "The account tracking scope changed or does not match this review. Review the refreshed account scope.",
+            "account_anchor_value_invalid": "The amount, date or manual reference is invalid or outside the supported range. Review exact USD values with at most two decimal places.",
+            "source_value_candidate_changed_since_selection": "The immutable candidate or authored source assessment changed after selection. Inspect the reloaded source facts and annotations.",
+            "source_value_candidate_unavailable": "That source closing is no longer available for this account and section. Inspect the current binding and finite source rule.",
+            "source_value_review_changed_since_selection": "The source closing context changed after selection. Inspect the refreshed candidate before recording it.",
+            "account_dated_value_changed_since_selection": "The selected dated point changed or was already retired. Inspect the refreshed value history.",
+            "account_dated_value_conflict": "A different current value exists at the selected date. Choose an explicit correction or withdrawal, or acknowledge retaining an additional unresolved conflict.",
+            "account_dated_value_conflict_requires_review": "A different current value exists at the selected date. Choose an explicit correction or withdrawal, or acknowledge retaining an additional unresolved conflict.",
+            "account_dated_value_history_integrity": "Saved dated-value history or source proof could not be verified. Check the profile before reviewing another value.",
+            "account_dated_value_correction_unavailable": "That dated point was already corrected or withdrawn. Inspect refreshed history before choosing another action.",
+        }.get(
+            str(exc),
+            "This review could not be saved. Check the date, exact amount, reference and account scope, then inspect the refreshed state.",
         )
+        self._last_failure = "The action was not confirmed. " + explanation
+        self.status.setText(self._last_failure)
+        QMessageBox.warning(self, "Account review was not saved", explanation)
+
+    def _completed(self, key, result):
+        if key[0] == "accounts":
+            accounts = result[0]
+            account_id = result[1] if len(result) > 1 else key[1]
+            labels = cash_account_labels(accounts)
+            self.account.blockSignals(True)
+            self.account.clear()
+            for account in accounts:
+                self.account.addItem(labels[account.id], account.id)
+            if account_id is not None:
+                self.account.setCurrentIndex(self.account.findData(account_id))
+            self.account.blockSignals(False)
+            self.refresh()
+        elif key[0] == "snapshot" and key[1] == self.account.currentData():
+            self.snapshot, members, accounts, identities, history = result
+            names = {account.id: account.name for account in accounts}
+            numbers = (
+                ", ".join(
+                    dict.fromkeys(
+                        f"ending {identity[-4:]}" if form in {"full", "last_four"} else identity
+                        for identity, form in identities
+                    )
+                )
+                or "None established"
+            )
+            records = [
+                f"{item.created_at}\nCombined {names[item.absorbed_account_id]} into {names[item.kept_account_id]}.\n"
+                f"Reference: {item.reference}\nReason: {item.reason}"
+                for item in history
+                if item.absorbed_account_id in members
+            ]
+            self.consolidation_history.setPlainText(
+                "Known statement identifiers: "
+                + numbers
+                + "\n\n"
+                + ("\n\n".join(records) if records else "No account records have been consolidated here.")
+                + "\n\nOriginal statement identities and financial entries remain in their saved history. "
+                "Number changes do not establish complete history or create a transfer."
+            )
+            self._rendering = True
+            self._render_snapshot()
+            for box, target in ((self.value_target, key[2]), (self.source_target, key[3])):
+                index = box.findData(target)
+                if index >= 0:
+                    box.setCurrentIndex(index)
+            self._rendering = False
+            self._update_actions()
+            if self._last_failure or self._saved_notice:
+                self.status.setText(self._last_failure or self._saved_notice)
+        elif key[0] == "write":
+            self._saved_notice = (
+                "The selected review action is recorded. Dated values and tracking decisions post no money."
+            )
+            if self._close_after_job:
+                self.reject()
+            else:
+                self.refresh(reset_fields=True)
+        elif key[0] == "evidence":
+            exec_disposable(V2EvidencePreview(result, self))
+
+    def _failed(self, key, exc):
+        if key[0] == "write":
+            self._close_after_job = False
+            self._write_failed(exc)
+        elif key[0] == "evidence":
+            self.snapshot = None
+            self._render_snapshot()
+            self.status.setText("The selected immutable source could not be opened. Reload saved state to retry.")
+        else:
+            self.snapshot = None
+            self._render_snapshot()
+            self.status.setText(
+                (self._saved_notice + " " if self._saved_notice else "")
+                + "Current account facts are unavailable. Reload saved state to retry."
+            )
+            self.status.setToolTip(str(exc))
+
+    def _busy_changed(self, _busy):
+        self.account.setEnabled(not self.jobs.writing)
+        self.reload.setEnabled(not self.jobs.writing)
+        self._update_actions()
+
+    def close(self):
+        if not self.jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed review before closing...")
+            return False
+        return super().close()
+
+    def closeEvent(self, event):
+        if not self.jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed review before closing...")
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def done(self, result):
+        if not self.jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed review before closing...")
+            return
+        super().done(result)
 
     def _save_opening(self):
         if not self.opening_save.isEnabled() or self.snapshot is None:
@@ -1039,15 +1163,18 @@ class V2AccountAnchors(QDialog):
         self._write(
             "Confirm manual opening",
             message,
-            lambda store: store.post_reviewed_manual_opening(
-                account.id,
-                amount_minor=amount * (1 if account.kind == "asset" else -1),
-                cutoff_date=cutoff,
-                tracking_scope=account.tracking_scope,
-                reference=reference,
-                reason=reason,
-                expected_decision_version=snapshot.opening.version if snapshot.opening else None,
-                expected_basis_sha256=snapshot.basis_sha256,
+            StoreCommand(
+                "post_reviewed_manual_opening",
+                (account.id,),
+                {
+                    "amount_minor": amount * (1 if account.kind == "asset" else -1),
+                    "cutoff_date": cutoff,
+                    "tracking_scope": account.tracking_scope,
+                    "reference": reference,
+                    "reason": reason,
+                    "expected_decision_version": snapshot.opening.version if snapshot.opening else None,
+                    "expected_basis_sha256": snapshot.basis_sha256,
+                },
             ),
         )
 
@@ -1064,10 +1191,10 @@ class V2AccountAnchors(QDialog):
         self._write(
             "Confirm opening withdrawal",
             message,
-            lambda store: store.withdraw_reviewed_opening(
-                opening.account_id,
-                expected_decision_version=opening.version,
-                reason=reason,
+            StoreCommand(
+                "withdraw_reviewed_opening",
+                (opening.account_id,),
+                {"expected_decision_version": opening.version, "reason": reason},
             ),
         )
 
@@ -1098,30 +1225,29 @@ class V2AccountAnchors(QDialog):
         self._write(
             "Confirm manual dated value",
             message,
-            lambda store: store.record_reviewed_dated_value(
-                owner,
-                amount_minor=amount * (1 if account.kind == "asset" else -1),
-                value_date=value_date,
-                tracking_scope=account.tracking_scope,
-                reference=reference,
-                reason=reason,
-                expected_basis_sha256=snapshot.basis_sha256,
-                corrects_value_id=corrects,
-                allow_conflict=allow_conflict,
+            StoreCommand(
+                "record_reviewed_dated_value",
+                (owner,),
+                {
+                    "amount_minor": amount * (1 if account.kind == "asset" else -1),
+                    "value_date": value_date,
+                    "tracking_scope": account.tracking_scope,
+                    "reference": reference,
+                    "reason": reason,
+                    "expected_basis_sha256": snapshot.basis_sha256,
+                    "corrects_value_id": corrects,
+                    "allow_conflict": allow_conflict,
+                },
             ),
         )
 
     def _preview_source_value(self):
         candidate = self._source_candidate()
-        if candidate is None:
-            return
-        try:
-            preview_saved_source(self.profile, candidate.source_sha256, parent=self).exec()
-        except (ProfileFormatError, sqlite3.Error, OSError):
-            self.refresh()
-            self.status.setText(
-                "The immutable source could not be opened. Inspect the reloaded candidate and profile before reviewing it."
+        if candidate is not None and not self.jobs.pending:
+            self.jobs.submit(
+                ("evidence", candidate.source_sha256), StoreCommand("load_import", (candidate.source_sha256,))
             )
+            self.status.setText("Loading selected immutable source...")
 
     def _save_source_value(self):
         candidate, snapshot = self._source_candidate(), self.snapshot
@@ -1154,15 +1280,17 @@ class V2AccountAnchors(QDialog):
         self._write(
             "Confirm nonposting source closing value",
             message,
-            lambda store: store.record_reviewed_source_value(
-                candidate.account_id,
-                candidate.candidate_id,
-                expected_candidate_sha256=candidate.version,
-                expected_basis_sha256=snapshot.basis_sha256,
-                reference=reference,
-                reason=reason,
-                corrects_value_id=corrects,
-                allow_conflict=allow_conflict,
+            StoreCommand(
+                "record_reviewed_source_value",
+                (candidate.account_id, candidate.candidate_id),
+                {
+                    "expected_candidate_sha256": candidate.version,
+                    "expected_basis_sha256": snapshot.basis_sha256,
+                    "reference": reference,
+                    "reason": reason,
+                    "corrects_value_id": corrects,
+                    "allow_conflict": allow_conflict,
+                },
             ),
         )
 
@@ -1183,12 +1311,14 @@ class V2AccountAnchors(QDialog):
         self._write(
             "Confirm dated-value withdrawal",
             message,
-            lambda store: store.withdraw_reviewed_dated_value(
-                row.account_id,
-                row.value_id,
-                expected_value_version=row.version,
-                expected_basis_sha256=snapshot.basis_sha256,
-                reason=reason,
+            StoreCommand(
+                "withdraw_reviewed_dated_value",
+                (row.account_id, row.value_id),
+                {
+                    "expected_value_version": row.version,
+                    "expected_basis_sha256": snapshot.basis_sha256,
+                    "reason": reason,
+                },
             ),
         )
 
@@ -1205,12 +1335,15 @@ class V2AccountAnchors(QDialog):
         self._write(
             "Confirm tracking decision",
             message,
-            lambda store: store.record_account_lifecycle(
-                snapshot.account.id,
-                state=state,
-                effective_date=effective,
-                reason=reason,
-                expected_version=snapshot.lifecycle.version if snapshot.lifecycle else None,
-                expected_basis_sha256=snapshot.basis_sha256,
+            StoreCommand(
+                "record_account_lifecycle",
+                (snapshot.account.id,),
+                {
+                    "state": state,
+                    "effective_date": effective,
+                    "reason": reason,
+                    "expected_version": snapshot.lifecycle.version if snapshot.lifecycle else None,
+                    "expected_basis_sha256": snapshot.basis_sha256,
+                },
             ),
         )

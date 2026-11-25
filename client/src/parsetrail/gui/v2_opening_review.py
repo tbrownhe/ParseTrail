@@ -26,16 +26,18 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import (
     EarliestSourceOpening,
     OpeningDecisionHistoryRow,
     ProfileFormatError,
-    V2ProfileStore,
 )
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending
+from parsetrail.gui.v2_profile_request import run_profile_request
 
 
 class _OpeningHistoryModel(QAbstractTableModel):
@@ -125,6 +127,7 @@ class V2OpeningReview(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.workspace = workspace
+        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self.candidate: EarliestSourceOpening | None = None
         self.reviews = {}
         self.decision = None
@@ -263,8 +266,7 @@ class V2OpeningReview(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.account.blockSignals(True)
-        with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-            accounts = store.active_financial_accounts()
+        accounts = run_profile_request(self, workspace.profile_path, StoreCommand("active_financial_accounts", (), {}))
         labels = cash_account_labels(accounts)
         for account in accounts:
             self.account.addItem(labels[account.id], account.id)
@@ -359,8 +361,9 @@ class V2OpeningReview(QDialog):
             self.history_details.setText("No opening decisions saved for this account.")
             self._source_changed()
             return
-        with V2ProfileStore.open(self.workspace.profile_path, read_only=True) as store:
-            snapshot = store.opening_review_snapshot(account_id)
+        snapshot = run_profile_request(
+            self, self.workspace.profile_path, StoreCommand("opening_review_snapshot", (account_id,), {})
+        )
         self.candidate = snapshot.candidate
         self.reviews = {review.source_sha256: review for review in snapshot.reviews}
         self.decision = snapshot.decision
@@ -486,8 +489,9 @@ class V2OpeningReview(QDialog):
     def _preview(self) -> None:
         source_id = self.source.currentData()
         if source_id is not None:
-            with V2ProfileStore.open(self.workspace.profile_path, read_only=True) as store:
-                saved = store.load_import(source_id)
+            saved = run_profile_request(
+                self, self.workspace.profile_path, StoreCommand("load_import", (source_id,), {})
+            )
             V2EvidencePreview(saved, self).exec()
 
     def _record(self) -> None:
@@ -499,20 +503,26 @@ class V2OpeningReview(QDialog):
         if loaded_section is None or self.source_review_basis is None:
             return
         try:
-            with V2ProfileStore.open(self.workspace.profile_path) as store:
-                store.record_statement_source_review(
-                    account_id,
-                    source_id,
-                    expected_revision_id=loaded_review.revision_id if loaded_review else None,
-                    expected_section=(loaded_section.source_identity, loaded_section.source_identity_form),
-                    expected_basis_sha256=self.source_review_basis,
-                    opening_origin=self.origin.currentData(),
-                    closing_origin=loaded_review.closing_origin if loaded_review else "unestablished",
-                    timing_confirmed=self.timing.isChecked(),
-                    posting_dates=loaded_review.posting_dates if loaded_review else "unverified",
-                    source_reference=self.reference.text(),
-                    note=self.note.text(),
-                )
+            run_profile_request(
+                self,
+                self.workspace.profile_path,
+                StoreCommand(
+                    "record_statement_source_review",
+                    (account_id, source_id),
+                    {
+                        "expected_revision_id": loaded_review.revision_id if loaded_review else None,
+                        "expected_section": (loaded_section.source_identity, loaded_section.source_identity_form),
+                        "expected_basis_sha256": self.source_review_basis,
+                        "opening_origin": self.origin.currentData(),
+                        "closing_origin": loaded_review.closing_origin if loaded_review else "unestablished",
+                        "timing_confirmed": self.timing.isChecked(),
+                        "posting_dates": loaded_review.posting_dates if loaded_review else "unverified",
+                        "source_reference": self.reference.text(),
+                        "note": self.note.text(),
+                    },
+                ),
+                write=True,
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             message = (
                 "This source review changed after the form was loaded. The latest saved assessment has been reloaded."
@@ -553,8 +563,12 @@ class V2OpeningReview(QDialog):
         if QMessageBox.question(self, "Confirm opening position", message) != QMessageBox.StandardButton.Yes:
             return
         try:
-            with V2ProfileStore.open(self.workspace.profile_path) as store:
-                store.post_reviewed_opening(candidate.account_id, expected_basis_sha256=self.basis)
+            run_profile_request(
+                self,
+                self.workspace.profile_path,
+                StoreCommand("post_reviewed_opening", (candidate.account_id,), {"expected_basis_sha256": self.basis}),
+                write=True,
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Opening was not confirmed", str(exc))
             self.refresh()
@@ -604,13 +618,20 @@ class V2OpeningReview(QDialog):
         if QMessageBox.question(self, "Confirm opening correction", message) != QMessageBox.StandardButton.Yes:
             return
         try:
-            with V2ProfileStore.open(self.workspace.profile_path) as store:
-                store.correct_reviewed_opening(
-                    candidate.account_id,
-                    expected_decision_version=decision.version,
-                    expected_basis_sha256=self.basis,
-                    reason=reason,
-                )
+            run_profile_request(
+                self,
+                self.workspace.profile_path,
+                StoreCommand(
+                    "correct_reviewed_opening",
+                    (candidate.account_id,),
+                    {
+                        "expected_decision_version": decision.version,
+                        "expected_basis_sha256": self.basis,
+                        "reason": reason,
+                    },
+                ),
+                write=True,
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             messages = {
                 "opening_review_changed_since_selection": "The source basis changed. Review the refreshed candidate before correcting it.",
@@ -644,10 +665,16 @@ class V2OpeningReview(QDialog):
         if QMessageBox.question(self, "Confirm opening withdrawal", message) != QMessageBox.Yes:
             return
         try:
-            with V2ProfileStore.open(self.workspace.profile_path) as store:
-                store.withdraw_reviewed_opening(
-                    decision.account_id, expected_decision_version=decision.version, reason=reason
-                )
+            run_profile_request(
+                self,
+                self.workspace.profile_path,
+                StoreCommand(
+                    "withdraw_reviewed_opening",
+                    (decision.account_id,),
+                    {"expected_decision_version": decision.version, "reason": reason},
+                ),
+                write=True,
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             self.refresh()
             self.status.setText("Opening withdrawal was not recorded. Review refreshed state before trying again.")
@@ -658,3 +685,11 @@ class V2OpeningReview(QDialog):
         self.status.setText(
             "The selected opening withdrawal is recorded. Refreshed state and history show the current opening; unknown is not zero."
         )
+
+    def done(self, result):
+        if profile_write_pending(self.workspace.profile_path):
+            self.status.setText("Finishing the confirmed opening review?")
+            return
+        self.jobs.close()
+        super().done(result)
+        self.deleteLater()

@@ -46,17 +46,17 @@ def test_auto_resolves_current_resources_when_queue_is_created(monkeypatch):
 
 
 def test_saved_manual_workers_apply_to_workspace_batch(tmp_path, monkeypatch):
-    from parsetrail.core import v2_workspace
+    from parsetrail.core import v2_profile_imports
 
     workspace = _workspace(tmp_path)
     workspace.set_preparation_workers(6)
-    real_queue, counts = v2_workspace.OrderedPreparation, []
+    real_queue, counts = v2_profile_imports.OrderedPreparation, []
 
     def queue(*args, **kwargs):
         counts.append(kwargs["workers"])
         return real_queue(*args, **kwargs)
 
-    monkeypatch.setattr(v2_workspace, "OrderedPreparation", queue)
+    monkeypatch.setattr(v2_profile_imports, "OrderedPreparation", queue)
     path = tmp_path / "source.csv"
     path.write_bytes(SOURCE)
     assert workspace.import_files((path,)).files[0].status == "imported"
@@ -271,7 +271,9 @@ def test_prefetched_failure_is_retried_if_source_changed_before_its_turn(tmp_pat
     second = tmp_path / "second.csv"
     second.write_bytes(b"not a valid export")
     failed_ready, seen = Event(), []
-    original = workspace._prepare_batch_source
+    from parsetrail.core import v2_profile_imports
+
+    original = v2_profile_imports._prepare
 
     def prepare(path, *args, **kwargs):
         result = original(path, *args, **kwargs)
@@ -280,7 +282,7 @@ def test_prefetched_failure_is_retried_if_source_changed_before_its_turn(tmp_pat
             failed_ready.set()
         return result
 
-    monkeypatch.setattr(workspace, "_prepare_batch_source", prepare)
+    monkeypatch.setattr(v2_profile_imports, "_prepare", prepare)
 
     def review(path, current):
         seen.append(path)

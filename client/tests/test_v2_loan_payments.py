@@ -36,6 +36,7 @@ from parsetrail.core.v2_profile_store import (
 from parsetrail.core.v2_settlements import ExpectedOwnedDestination, TransferMovement
 from parsetrail.core.v2_source_facts import SourceObservationFacts
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import TransactionOwnershipError
 from parsetrail.core.v2_wells_loan_lines import parse_wells_loan
 
 from devtools.parser_engine_pilot import test_loan_history_lines as capital
@@ -373,7 +374,7 @@ def _tamper(store, table, sql, values=()):
         ("JournalDerivedAllocations", "UPDATE JournalDerivedAllocations SET amount_minor=amount_minor+1", ()),
     ],
 )
-def test_loan_corrupt_current_or_retired_proof_index_refuses_common_reads_and_backup(tmp_path, table, sql, values):
+def test_loan_corrupt_current_or_retired_proof_index_refuses_audit_admission_and_backup(tmp_path, table, sql, values):
     path = tmp_path / "corrupt.db"
     bank, rows = _profile(path)
     with V2ProfileStore.open(path) as store:
@@ -383,15 +384,10 @@ def test_loan_corrupt_current_or_retired_proof_index_refuses_common_reads_and_ba
                 event.event_id, expected_event_version=event.version, reason="Keep immutable original proof"
             )
         _tamper(store, table, sql, values)
-        for read in (
-            store.loan_history,
-            lambda: store.loan_review_snapshot(PREFERENCES),
-            lambda: store.reviewed_journal_export(start=date(2026, 1, 1), end=date(2026, 2, 1)),
-            lambda: store.account_positions(as_of=date(2026, 1, 31)),
-            store.statement_reconciliation_checks,
-        ):
-            with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
-                read()
+        with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
+            store.audit_profile()
+    with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
@@ -614,7 +610,7 @@ def test_stale_snapshot_read_only_nested_and_prior_schema_refusals(tmp_path):
         with pytest.raises(ProfileFormatError, match="loan_changed_since_selection"):
             _post(store, bank, rows, expected_basis_sha256=snapshot.basis_sha256)
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="transaction_not_owned"):
             store.loan_review_snapshot(PREFERENCES)
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")
@@ -744,7 +740,7 @@ def test_raw_bank_source_cannot_be_spent_twice_and_loan_legs_refuse_ordinary_rep
         assert store.loan_history() == (event,)
 
 
-def test_action_and_journal_corruption_refuse_public_history_and_backups(tmp_path):
+def test_action_and_journal_corruption_refuse_audit_admission_and_backups(tmp_path):
     for target in ("action", "entry", "inverse"):
         path = tmp_path / (target + ".db")
         bank, rows = _profile(path)
@@ -774,7 +770,7 @@ def test_action_and_journal_corruption_refuse_public_history_and_backups(tmp_pat
                     (json.dumps(payload), key),
                 )
             with pytest.raises(ProfileFormatError):
-                store.loan_history()
+                store.audit_profile()
         with pytest.raises(ProfileFormatError):
             V2ProfileStore.snapshot_to(path, tmp_path / (target + "-refused.db"))
 

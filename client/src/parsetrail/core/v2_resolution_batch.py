@@ -242,19 +242,45 @@ def post(store, preview, *, cancelled=None):
                 if profile_identity(store) != preview.plan.profile_sha256:
                     raise ProfileFormatError("resolution_batch_profile_changed")
                 check_cancelled(cancelled)
+                from parsetrail.core.v2_transaction_posting import read_request_receipt, record_request_receipt
+                from parsetrail.core.v2_transactions import authorization_generation
+
+                receipt_payload = json.loads(json.dumps(asdict(preview), sort_keys=True, default=str))
+                authorization = authorization_generation(store.connection) or _digest(asdict(preview.plan.preferences))
+                request_id = "resolution-review:" + preview.preview_sha256
+                expected_revision = store.profile_revision()
+                prior_receipt = read_request_receipt(
+                    store.connection,
+                    request_id,
+                    receipt_payload,
+                    authorization_generation=authorization,
+                )
                 items, history = validate_history(store)
                 retried = _retry(store, preview, reason, items, history)
                 if retried is not None:
                     # Saved links and source journals have been fully validated.
                     # No later withdrawal may recreate a retired set via retry.
+                    from parsetrail.core.v2_resolution import canonical
+
                     keys = tuple(
-                        key
-                        for item in items
-                        for key in item.entry_keys
-                        if any(item.id in pair_key(link) for link in retried) and item.reason == reason
+                        "review:unresolved:"
+                        + record_digest(
+                            [
+                                canonical(asdict(movement)),
+                                preview.plan.snapshot.basis_sha256,
+                                reason,
+                            ]
+                        )
+                        + ":leg"
+                        for movement in preview.added_movements
                     )
+                    effects = {"entry_keys": list(keys), "resolution_link_ids": [link.link_id for link in retried]}
+                    if prior_receipt != effects:
+                        raise ProfileFormatError("resolution_batch_receipt_missing_or_changed")
                     check_cancelled(cancelled)
                     return ResolutionBatchResult(retried, keys, True)
+                if prior_receipt is not None:
+                    raise ProfileFormatError("resolution_batch_receipt_effects_changed")
                 current = _prepare(
                     store,
                     preferences=preview.plan.preferences,
@@ -294,6 +320,15 @@ def post(store, preview, *, cancelled=None):
                 saved_links = {link.link_id: link for link in links(store, tuple(by_id.values()))}
                 check_cancelled(cancelled)
                 result = ResolutionBatchResult(tuple(saved_links[identity] for identity in new_ids), tuple(added_keys))
+                record_request_receipt(
+                    store.connection,
+                    request_id=request_id,
+                    request_kind="resolution_review",
+                    payload=receipt_payload,
+                    expected_revision=expected_revision,
+                    authorization_generation=authorization,
+                    result={"entry_keys": list(added_keys), "resolution_link_ids": new_ids},
+                )
                 return result
         except BaseException:
             raise

@@ -50,7 +50,12 @@ class JournalIndex:
 def journal_index(store):
     connection = store.connection
     epoch = connection.total_changes
-    revision = store.profile_revision()
+    # The public command scope pins one snapshot. Its fresh token avoids a
+    # revision SELECT for every selected row; total_changes still sees rollback.
+    from parsetrail.core.v2_transactions import snapshot_generation
+
+    scope = snapshot_generation(connection)
+    revision = scope if scope is not None else store.profile_revision()
     cached = getattr(store, "_normal_journal_index", None)
     if connection.in_transaction and cached is not None and cached[:2] == (epoch, revision):
         return cached[2]

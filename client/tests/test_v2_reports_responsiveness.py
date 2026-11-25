@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
+from parsetrail.gui.v2_profile_jobs import _JOBS
 from parsetrail.gui.v2_reviewed_reports import _REPORT_READERS, V2ReviewedReportsDialog
 from PySide6.QtCore import QDate, QTimer
 from PySide6.QtWidgets import QApplication
@@ -75,7 +76,7 @@ def test_shell_opens_and_remains_interactive_while_only_selected_view_reads(prof
     monkeypatch.setattr(V2ProfileStore, "monthly_budget_summary", unexpected)
     monkeypatch.setattr(V2ProfileStore, "account_positions", unexpected)
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     try:
         assert dialog.spending_report is None
         assert "Loading" in dialog.total.text()
@@ -112,7 +113,7 @@ def test_filter_edits_coalesce_and_superseded_read_cannot_publish(profile, monke
         return original(store, **kwargs)
 
     monkeypatch.setattr(V2ProfileStore, "reviewed_category_summary", delayed)
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     try:
         _wait_until(started.is_set)
         dialog.start.setDate(QDate(2026, 3, 1))
@@ -136,7 +137,7 @@ def test_filter_edits_coalesce_and_superseded_read_cannot_publish(profile, monke
 def test_tab_dates_compact_positions_details_and_history(profile):
     with V2ProfileStore.open(profile) as store:
         add_test_financial_account(store, FinancialAccount("card", "Synthetic checking", "liability", "synthetic"))
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     try:
         wait_for_reports(dialog)
         assert not dialog.period_controls.isHidden()
@@ -168,45 +169,50 @@ def test_tab_dates_compact_positions_details_and_history(profile):
         assert dialog.positions_table.currentIndex().row() == selected
         assert "Unknown" == dialog.positions_model.data(dialog.positions_model.index(0, 3))
         assert "pending" in dialog.qualification.text()
-        assert "across the whole profile and all dates" in dialog.qualification.text()
+        assert "across all dates" in dialog.qualification.text()
+        assert "whole profile" in dialog.scope.text()
     finally:
         dialog.close()
         _wait_until(lambda: not _REPORT_READERS)
 
 
-def test_result_from_previous_profile_is_discarded(profile, tmp_path, monkeypatch):
+def test_profile_switch_closes_previous_owner_and_opens_new_session(profile, tmp_path, monkeypatch):
     other = tmp_path / "other.db"
     with V2ProfileStore.create(other) as store:
         store.add_category_account("expense:other", "Other profile category", "expense")
     original = V2ProfileStore.reviewed_category_summary
     started, release = threading.Event(), threading.Event()
-    first = True
 
     def delayed(store, **kwargs):
-        nonlocal first
-        if first:
-            first = False
-            started.set()
-            assert release.wait(5)
+        started.set()
+        assert release.wait(5)
         return original(store, **kwargs)
 
     monkeypatch.setattr(V2ProfileStore, "reviewed_category_summary", delayed)
-    dialog = V2ReviewedReportsDialog(profile)
+    previous = V2ReviewedReportsDialog(profile, preferences_path=tmp_path / "first-preferences.json")
+    first_service = previous.read_jobs.service
+    current = None
     try:
         _wait_until(started.is_set)
-        dialog.profile = other
+        previous.close()
+        assert first_service._thread.is_alive()
         release.set()
-        wait_for_reports(dialog)
-        assert [row.name for row in dialog.model.rows] == ["Other profile category"]
-        assert dialog._loaded[0][0] == str(other)
+        _wait_until(lambda: not first_service._thread.is_alive())
+        assert previous.spending_report is None
+        current = V2ReviewedReportsDialog(other, preferences_path=tmp_path / "second-preferences.json")
+        wait_for_reports(current)
+        assert {row.name for row in current.model.rows} == {"Other profile category", "Loan interest"}
+        assert current._loaded[0][0] == str(other)
+        assert current.read_jobs.service is not first_service
     finally:
         release.set()
-        dialog.close()
-        _wait_until(lambda: not _REPORT_READERS)
+        previous.close()
+        if current is not None:
+            current.close()
 
 
 def test_failed_read_clears_shared_success_and_can_retry(profile, monkeypatch):
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     try:
         wait_for_reports(dialog)
         assert dialog.spending_report is not None
@@ -242,22 +248,24 @@ def test_closing_during_read_is_nonblocking_and_worker_finishes_safely(profile, 
         return original(store, **kwargs)
 
     monkeypatch.setattr(V2ProfileStore, "reviewed_category_summary", delayed)
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     dialog.show()
     try:
         _wait_until(started.is_set)
         dialog.reject()
         assert not dialog.isVisible()
-        assert _REPORT_READERS
+        assert _JOBS
+        service = dialog.read_jobs.service
+        assert service is None  # The view detached; its active job retains the service.
         assert dialog.spending_report is None
     finally:
         release.set()
-        _wait_until(lambda: not _REPORT_READERS)
+        _wait_until(lambda: not _JOBS)
         assert dialog.spending_report is None
 
 
 def test_application_exit_drains_python_read_before_interpreter_teardown(profile):
-    """A real child exit must not destroy a running native QThread."""
+    """A real child exit must close the service connection on its owning thread."""
     script = textwrap.dedent(
         """
         import json
@@ -287,7 +295,7 @@ def test_application_exit_drains_python_read_before_interpreter_teardown(profile
 
         V2ProfileStore.reviewed_category_summary = delayed
         V2ProfileStore.__exit__ = connection_exit
-        dialog = V2ReviewedReportsDialog(Path(sys.argv[1]))
+        dialog = V2ReviewedReportsDialog(Path(sys.argv[1]), preferences_path=Path(sys.argv[1]).with_name("synthetic-preferences.json"))
         dialog.show()
         result = {}
 
@@ -360,7 +368,7 @@ def test_hidden_dialog_close_and_exit_without_app_exec(profile, tmp_path, start_
 
         V2ProfileStore.reviewed_category_summary = delayed
         V2ProfileStore.__exit__ = connection_exit
-        dialog = V2ReviewedReportsDialog(profile)
+        dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
         assert not dialog.isVisible()
         if start_read:
             deadline = time.monotonic() + 5
@@ -396,9 +404,9 @@ def test_hidden_dialog_close_and_exit_without_app_exec(profile, tmp_path, start_
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
         "started": start_read,
-        "closed_before_connection_close": True,
+        "closed_before_connection_close": start_read,
         "queued_read": False,
-        "retained_readers": int(start_read),
+        "retained_readers": 0,
     }
-    assert marker.exists() == start_read
+    assert marker.exists()
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before

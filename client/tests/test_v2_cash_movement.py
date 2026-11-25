@@ -192,7 +192,8 @@ def test_scope_is_explicit_and_unknown_reviewed_shape_is_not_inferred_from_categ
     }
     with V2ProfileStore.open(profile) as store:
         store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (payload["key"], json.dumps(payload))
+            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
+            (payload["key"], json.dumps(payload, sort_keys=True, separators=(",", ":"))),
         )
     report = _read(profile, ("cash",), start=START, end=END)
     assert report.total_minor == 423
@@ -246,7 +247,8 @@ def test_openings_and_unreviewed_entries_stay_excluded_and_empty_period_is_only_
             ],
         }
         store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (pending["key"], json.dumps(pending))
+            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
+            (pending["key"], json.dumps(pending, sort_keys=True, separators=(",", ":"))),
         )
     before = profile.read_bytes()
     report = _read(profile, ("cash",), start=date(2025, 12, 1))
@@ -268,7 +270,11 @@ def app(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    yield app
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    finish_profile_jobs()
 
 
 def test_dialog_requires_scope_previews_saved_sources_inspects_common_entries_and_clears_failures(
@@ -292,7 +298,7 @@ def test_dialog_requires_scope_previews_saved_sources_inspects_common_entries_an
     monkeypatch.setattr("parsetrail.gui.v2_cash_movement.V2EvidencePreview", Preview)
     monkeypatch.setattr(V2ReviewedEntryDrilldown, "exec", lambda dialog: inspected.append(dialog.drilldown) or 0)
     before = profile.read_bytes()
-    dialog = V2CashMovementDialog(profile)
+    dialog = V2CashMovementDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     wait_for_jobs(dialog)
     try:
         assert dialog.report is None and not dialog.inspect.isEnabled() and not dialog.preview.isEnabled()
@@ -370,7 +376,7 @@ def test_duplicate_account_names_remain_distinguishable_in_scope_and_inspection(
         store.post_reviewed_cash_category(
             evidence.payload.rows[0].row_id, "income:pay", reason="Reviewed second account income"
         )
-    dialog = V2CashMovementDialog(profile)
+    dialog = V2CashMovementDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     wait_for_jobs(dialog)
     try:
         dialog.start.setDate(QDate(2026, 10, 1))

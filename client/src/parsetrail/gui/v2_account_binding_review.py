@@ -21,14 +21,14 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.source_evidence import ObservationEvidence
-from parsetrail.core.v2_account_creation import suggest_account_creation
+from parsetrail.core.v2_account_creation import suggest_account_from_facts
 from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import (
     AccountBinding,
     BindingCorrectionTarget,
     FinancialAccount,
     ProfileFormatError,
-    V2ProfileStore,
 )
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_binding_correction import V2BindingCorrection, ordinary_binding_lock_notice
@@ -36,6 +36,7 @@ from parsetrail.gui.v2_evidence_preview import _location, _money
 from parsetrail.gui.v2_financial_account import create_financial_account
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
 class _BindingsModel(QAbstractTableModel):
@@ -91,12 +92,23 @@ class _BindingsModel(QAbstractTableModel):
 class V2AccountBindingReview(QDialog):
     """Review account ownership without changing source facts or posting entries."""
 
-    def __init__(self, profile: Path, source_sha256: str, parent=None, *, workspace: V2Workspace | None = None):
+    def __init__(
+        self,
+        profile: Path,
+        source_sha256: str,
+        parent=None,
+        *,
+        workspace: V2Workspace | None = None,
+        preferences_path=None,
+    ):
         super().__init__(parent)
         install_form_styles(self)
         self.profile = profile
         self.workspace = workspace
         self.source_sha256 = source_sha256
+        self.jobs = ProfileJobs(self, self.profile, preferences_path=preferences_path)
+        self.jobs.completed.connect(self._loaded)
+        self.jobs.failed.connect(self._failed)
         self._snapshot = None
         self._read_error: str | None = None
         self._file_mode = self._row_mode = False
@@ -208,8 +220,17 @@ class V2AccountBindingReview(QDialog):
         selected_rows = self._selected_row_ids()
         current = self.table.currentIndex()
         current_row_id = self.model.rows[current.row()].row_id if current.isValid() else None
-        with V2ProfileStore.open(self.profile, read_only=True) as store:
-            snapshot = store.accountless_binding_review_snapshot(self.source_sha256)
+        self.jobs.submit(
+            ("snapshot", selected_rows, current_row_id),
+            CompoundCommand("accountless_binding_workspace", (self.source_sha256,)),
+        )
+
+    def _loaded(self, key, result):
+        if key == "write":
+            self._reload()
+            return
+        selected_rows, current_row_id = key[1:]
+        snapshot, self._source_fact_context, institutions = result
         self._snapshot, self._read_error = snapshot, None
         accounts, rows, bindings = snapshot.accounts, snapshot.rows, snapshot.bindings
         self._file_eligible = snapshot.file_eligible
@@ -219,7 +240,7 @@ class V2AccountBindingReview(QDialog):
         self._file_mode = any(binding.basis == "file" for binding in bindings)
         self._row_mode = any(binding.basis == "row" for binding in bindings)
         selected_account = self.account_combo.currentData()
-        names = cash_account_labels(accounts, self.workspace.institutions() if self.workspace else ())
+        names = cash_account_labels(accounts, institutions)
         self.account_combo.blockSignals(True)
         self.account_combo.clear()
         self.account_combo.addItem("Choose an account…", None)
@@ -342,28 +363,28 @@ class V2AccountBindingReview(QDialog):
             set_field_state(button, "ready" if state == "ready" and button.isEnabled() else "neutral")
 
     def _write(self, action) -> None:
-        try:
-            with V2ProfileStore.open(self.profile) as store:
-                action(store)
-            self._reload()
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            message = ordinary_binding_lock_notice((str(exc),)) if str(exc).startswith("account_binding_") else str(exc)
-            QMessageBox.warning(self, "Account assignment was not saved", message)
-            self._reload()
+        self.jobs.submit("write", action, write=True)
+
+    def _failed(self, key, error):
+        self._read_error = str(error)
+        self.status.setText("Assignments unavailable. Choices retained; reload and review current facts. " + str(error))
+        self._update_controls()
+
+    def done(self, result):
+        if self.jobs.close():
+            super().done(result)
 
     def _assert_file(self) -> None:
         account_id = self.account_combo.currentData()
-        self._write(lambda store: store.assert_file_account(self.source_sha256, account_id))
+        self._write(StoreCommand("assert_file_account", (self.source_sha256, account_id), {}))
 
     def _new_account(self) -> None:
         if not self.new_account_button.isEnabled():
             return
         selected = frozenset(self._selected_row_ids())
         try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                evidence = store.load_import(self.source_sha256).evidence
             catalog = self.workspace.catalog_cache.load_current() if self.workspace is not None else None
-            draft = suggest_account_creation(evidence, catalog=catalog)
+            draft = suggest_account_from_facts(*self._source_fact_context, catalog=catalog)
         except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
             QMessageBox.warning(self, "Account suggestions are unavailable", str(exc))
             return
@@ -376,16 +397,16 @@ class V2AccountBindingReview(QDialog):
         (self.assign_rows_button if selected else self.file_button).setFocus()
 
     def _clear_file(self) -> None:
-        self._write(lambda store: store.clear_file_account_assertion(self.source_sha256))
+        self._write(StoreCommand("clear_file_account_assertion", (self.source_sha256,), {}))
 
     def _assign_selected(self) -> None:
         row_ids = self._selected_row_ids()
         account_id = self.account_combo.currentData()
-        self._write(lambda store: store.assign_rows_account(self.source_sha256, row_ids, account_id))
+        self._write(StoreCommand("assign_rows_account", (self.source_sha256, row_ids, account_id), {}))
 
     def _clear_selected(self) -> None:
         row_ids = self._selected_row_ids()
-        self._write(lambda store: store.clear_row_account_assignments(self.source_sha256, row_ids))
+        self._write(StoreCommand("clear_row_account_assignments", (self.source_sha256, row_ids), {}))
 
     def _correct_file(self) -> None:
         if not self.correct_file_button.isEnabled():
@@ -404,6 +425,8 @@ class V2AccountBindingReview(QDialog):
 
 
 def review_accountless_export(
-    profile: Path, source_sha256: str, *, parent=None, workspace: V2Workspace | None = None
+    profile: Path, source_sha256: str, *, parent=None, workspace: V2Workspace | None = None, preferences_path=None
 ) -> V2AccountBindingReview:
-    return V2AccountBindingReview(profile, source_sha256, parent, workspace=workspace)
+    return V2AccountBindingReview(
+        profile, source_sha256, parent, workspace=workspace, preferences_path=preferences_path
+    )

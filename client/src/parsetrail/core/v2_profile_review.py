@@ -260,6 +260,17 @@ def post(store, preview, *, cancelled=None):
         raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
     with transaction_scope(store, write=True):
         try:
+            from parsetrail.core.v2_transaction_posting import read_request_receipt, record_request_receipt
+
+            receipt_payload = json.loads(json.dumps(asdict(preview), sort_keys=True, default=str))
+            authorization = hashlib.sha256(
+                json.dumps(asdict(preview.preferences), sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            request_id = "profile-review:" + preview.request_sha256
+            expected_revision = store.profile_revision()
+            prior_receipt = read_request_receipt(
+                store.connection, request_id, receipt_payload, authorization_generation=authorization
+            )
             with (
                 store._verified_transfer_operation(cancelled),
                 store._verified_source_operation(cancelled, retained_sources=frozenset()),
@@ -288,6 +299,23 @@ def post(store, preview, *, cancelled=None):
                     tuple(key for child in results for key in child.resolution_event_ids),
                     tuple(key for child in results for key in child.zero_review_revision_ids),
                 )
+                effects = asdict(result)
+                effects.pop("already_posted")
+                effects = json.loads(json.dumps(effects, sort_keys=True))
+                if prior_receipt is None:
+                    if result.already_posted:
+                        raise ProfileFormatError("profile_review_receipt_missing")
+                    record_request_receipt(
+                        store.connection,
+                        request_id=request_id,
+                        request_kind="profile_review",
+                        payload=receipt_payload,
+                        expected_revision=expected_revision,
+                        authorization_generation=authorization,
+                        result=effects,
+                    )
+                elif not result.already_posted or prior_receipt != effects:
+                    raise ProfileFormatError("profile_review_receipt_effects_changed")
                 return result
         except BaseException as exc:
             if isinstance(exc, LedgerError):

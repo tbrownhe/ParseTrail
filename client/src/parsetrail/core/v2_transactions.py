@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 
 class TransactionOwnershipError(RuntimeError):
@@ -13,6 +13,8 @@ class TransactionOwnershipError(RuntimeError):
 class _Owner:
     connection_id: int
     write: bool
+    authorization_generation: str | None = None
+    snapshot_id: object = field(default_factory=object)
 
 
 _OWNER = ContextVar("parsetrail_transaction_owner", default=None)
@@ -23,17 +25,38 @@ def owns_transaction(connection):
     return bool(connection.in_transaction and owner is not None and owner.connection_id == id(connection))
 
 
+def snapshot_generation(connection):
+    owner = _OWNER.get()
+    if owns_transaction(connection):
+        return owner.snapshot_id
+    return None
+
+
+def invalidate_snapshot(connection):
+    """Explicit savepoint rollback invalidates derived data built after its writes."""
+    if owns_transaction(connection):
+        _OWNER.set(replace(_OWNER.get(), snapshot_id=object()))
+
+
+def authorization_generation(connection):
+    owner = _OWNER.get()
+    if owner is not None and owner.connection_id == id(connection):
+        return owner.authorization_generation
+    return None
+
+
 def require_transaction_start(store, code):
     if store.connection.in_transaction and not owns_transaction(store.connection):
         raise TransactionOwnershipError(code)
 
 
 @contextmanager
-def command_transaction(connection, *, write):
+def command_transaction(connection, *, write, authorization_generation=None):
     """The profile actor already acquired the SQLite snapshot/write lock."""
-    if not connection.in_transaction or _OWNER.get() is not None:
+    owner = _OWNER.get()
+    if not connection.in_transaction or owner is not None and owner.connection_id == id(connection):
         raise TransactionOwnershipError("profile_command_transaction_invalid")
-    token = _OWNER.set(_Owner(id(connection), write))
+    token = _OWNER.set(_Owner(id(connection), write, authorization_generation))
     try:
         yield
     finally:
@@ -50,7 +73,7 @@ def transaction_scope(store, *, write=False):
             raise TransactionOwnershipError("profile_transaction_not_owned")
         yield
         return
-    if owner is not None:
+    if owner is not None and owner.connection_id == id(connection):
         raise TransactionOwnershipError("profile_transaction_ownership_leaked")
     connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
     token = _OWNER.set(_Owner(id(connection), write))

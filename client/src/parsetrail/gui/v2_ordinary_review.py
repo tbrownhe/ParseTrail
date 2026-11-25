@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
@@ -49,7 +50,7 @@ class OrdinaryReviewMixin:
             for row in snapshot.rows
         )
 
-    def _setup_jobs(self, profile, *, embedded=False):
+    def _setup_jobs(self, profile, *, embedded=False, preferences_path=None):
         install_form_styles(self)
         self.decision_group.setProperty("formRole", "decision")
         self.embedded = embedded
@@ -89,7 +90,7 @@ class OrdinaryReviewMixin:
         set_field_state(self.saved_review_note, "readonly")
         self.setTabOrder(getattr(self, "accounting_date", self.manage_categories_button), self.saved_review_note)
         self.setTabOrder(self.saved_review_note, self.reason)
-        self.jobs = ProfileJobs(self, profile)
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.jobs.busy_changed.connect(self._job_busy)
@@ -307,8 +308,10 @@ class OrdinaryReviewMixin:
         ):
             return True
         self._submit_review_write(
-            lambda store, _cancelled: store.review_zero_amount(
-                row_id, category, purpose, reason=reason, expected_basis_sha256=basis, expected_revision_id=revision
+            StoreCommand(
+                "review_zero_amount",
+                (row_id, category, purpose),
+                {"reason": reason, "expected_basis_sha256": basis, "expected_revision_id": revision},
             ),
             message="$0.00 review corrected. No money posted.",
             row_id=row_id,
@@ -333,8 +336,10 @@ class OrdinaryReviewMixin:
         ):
             return True
         self._submit_review_write(
-            lambda store, _cancelled: store.withdraw_zero_amount_review(
-                row_id, reason=reason, expected_basis_sha256=basis, expected_revision_id=revision
+            StoreCommand(
+                "withdraw_zero_amount_review",
+                (row_id,),
+                {"reason": reason, "expected_basis_sha256": basis, "expected_revision_id": revision},
             ),
             message="$0.00 review withdrawn. No money posted.",
             row_id=row_id,
@@ -529,8 +534,10 @@ class OrdinaryReviewMixin:
                 return True
             row_id = row.row_id
             self._submit_review_write(
-                lambda store, _cancelled: store.set_pending_transfer(
-                    row_id, expected_basis_sha256=basis, expected_revision_id=revision, reason=reason
+                StoreCommand(
+                    "set_pending_transfer",
+                    (row_id,),
+                    {"expected_basis_sha256": basis, "expected_revision_id": revision, "reason": reason},
                 ),
                 message="Transfer designation saved. No money posted.",
                 row_id=row_id,
@@ -550,14 +557,16 @@ class OrdinaryReviewMixin:
             preferences = self.review_preferences if kind == "card" else None
             self.jobs.submit(
                 ("preview_pending_correction", row.row_id),
-                lambda store, cancelled: store.preview_reviewed_ordinary_batch(
-                    source,
-                    kind=kind,
-                    selections=(selection,),
-                    reason=reason,
-                    expected_basis_sha256=basis,
-                    preferences=preferences,
-                    cancelled=cancelled,
+                StoreCommand(
+                    "preview_reviewed_ordinary_batch",
+                    (source,),
+                    {
+                        "kind": kind,
+                        "selections": (selection,),
+                        "reason": reason,
+                        "expected_basis_sha256": basis,
+                        "preferences": preferences,
+                    },
                 ),
             )
         return True
@@ -583,8 +592,10 @@ class OrdinaryReviewMixin:
             return True
         row_id, basis, revision = row.row_id, self.basis, state.revision_id
         self._submit_review_write(
-            lambda store, _cancelled: store.withdraw_pending_transfer(
-                row_id, expected_basis_sha256=basis, expected_revision_id=revision, reason=reason
+            StoreCommand(
+                "withdraw_pending_transfer",
+                (row_id,),
+                {"expected_basis_sha256": basis, "expected_revision_id": revision, "reason": reason},
             ),
             message="Transfer designation withdrawn. No money posted.",
             row_id=row_id,
@@ -1162,10 +1173,7 @@ class OrdinaryReviewMixin:
         self.operation_status.setText("Loading saved review… You can still search and inspect loaded rows.")
         self.operation_status.show()
 
-        def read(store, cancelled):
-            if cancelled():
-                return None
-            return store.source_interpretation_snapshot(source, kind=kind, preferences=preferences, cancelled=cancelled)
+        read = StoreCommand("source_interpretation_snapshot", (source,), {"kind": kind, "preferences": preferences})
 
         self.jobs.submit(("snapshot", source, kind), read)
 
@@ -1355,22 +1363,10 @@ class OrdinaryReviewMixin:
             )
             return
         self._selected_after_read = row_id
-        preferences = self.review_preferences if self.review_kind == "card" else None
-        preferences_path = self.workspace.preferences_path if preferences is not None else None
-
-        def guarded(store, cancelled):
-            if preferences_path is not None:
-                from parsetrail.core.v2_preferences import load_preferences
-                from parsetrail.core.v2_profile_store import ProfileFormatError
-
-                if load_preferences(preferences_path) != preferences:
-                    raise ProfileFormatError("review_preferences_changed")
-            return operation(store, cancelled)
-
         self.basis = None
         self.operation_status.setText("Saving confirmed review… Please wait for the saved result.")
         self.operation_status.show()
-        self.jobs.submit(("write", "batch" if batch else "single", message, initial), guarded, write=True)
+        self.jobs.submit(("write", "batch" if batch else "single", message, initial), operation, write=True)
 
     def _preview_evidence(self):
         if self.jobs.pending or self.basis is None or not self._profile_matches():
@@ -1378,7 +1374,7 @@ class OrdinaryReviewMixin:
         source = self.source_sha256
         self.operation_status.setText("Loading saved source evidence…")
         self.operation_status.show()
-        self.jobs.submit(("evidence", source), lambda store, _cancelled: store.load_import(source))
+        self.jobs.submit(("evidence", source), StoreCommand("load_import", (source,), {}))
 
     def _update_review_actions(self):
         if hasattr(self, "_update_action"):
@@ -1474,7 +1470,7 @@ class OrdinaryBatchPanel(QGroupBox):
         layout.setSpacing(2)
         self.reason_label = QLabel("Shared reason for all rows in this review *")
         self.reason = QLineEdit(self)
-        self.reason.setMaxLength(500)
+        self.reason.setMaxLength(410)
         self.reason.setText(INITIAL_REVIEW_REASON)
         self.reason.setAccessibleName(self.reason_label.text())
         self.reason.setPlaceholderText("Why you are accepting these transactions")
@@ -1825,16 +1821,17 @@ class OrdinaryBatchPanel(QGroupBox):
         )
         preferences = review.review_preferences if kind == "card" else None
 
-        def prepare(store, cancelled):
-            return store.preview_reviewed_ordinary_batch(
-                source,
-                kind=kind,
-                selections=selections,
-                reason=reason,
-                expected_basis_sha256=basis,
-                preferences=preferences,
-                cancelled=cancelled,
-            )
+        prepare = StoreCommand(
+            "preview_reviewed_ordinary_batch",
+            (source,),
+            {
+                "kind": kind,
+                "selections": selections,
+                "reason": reason,
+                "expected_basis_sha256": basis,
+                "preferences": preferences,
+            },
+        )
 
         review.operation_status.setText("Preparing exact staged review…")
         review.operation_status.show()
@@ -2043,8 +2040,7 @@ class OrdinaryBatchPanel(QGroupBox):
             )
             return
 
-        def post(store, cancelled):
-            return store.post_reviewed_ordinary_batch(preview, cancelled=cancelled)
+        post = StoreCommand("post_reviewed_ordinary_batch", (preview,), {})
 
         review._submit_review_write(
             post,

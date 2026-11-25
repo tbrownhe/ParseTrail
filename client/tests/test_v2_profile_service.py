@@ -197,3 +197,90 @@ def test_cancelled_queued_read_does_not_run(tmp_path):
     finally:
         release.set()
         assert service.close(5)
+
+
+def test_refused_read_retains_admitted_authority_and_deep_freezes_arguments(tmp_path):
+    from dataclasses import dataclass
+
+    from parsetrail.core.v2_profile_service import _data
+
+    @dataclass(frozen=True)
+    class Request:
+        values: tuple
+
+    original = {"amount": [10]}
+    frozen = _data(Request((original,)))
+    original["amount"].append(20)
+    assert frozen.values[0]["amount"] == (10,)
+    with pytest.raises(TypeError):
+        frozen.values[0]["amount"] = (99,)
+
+    def refuse(_store, _args, _cancelled):
+        raise ValueError("date permission is disabled")
+
+    service, audits, _ = make_service(
+        profile(tmp_path),
+        {
+            "read": ProfileOperation(read),
+            "refuse": ProfileOperation(refuse),
+            "write": ProfileOperation(write, write=True),
+        },
+    )
+    try:
+        before = service.submit("read").result(5)
+        with pytest.raises(ValueError, match="permission"):
+            service.submit("refuse", expected=before.token).result(5)
+        saved = service.submit("write", 20, expected=before.token).result(5)
+        assert saved.committed and len(audits) == 1
+    finally:
+        assert service.close(5)
+
+
+def test_current_token_cannot_authorize_preview_carrying_old_preferences(tmp_path):
+    from dataclasses import replace
+
+    from parsetrail.core.v2_preferences import V2Preferences, save_preferences
+
+    preferences = tmp_path / "preferences.json"
+    old = V2Preferences()
+    save_preferences(preferences, old)
+    service, _, _ = make_service(
+        profile(tmp_path),
+        {
+            "read": ProfileOperation(read),
+            "write": ProfileOperation(lambda store, args, stop: write(store, args[1], stop), write=True),
+        },
+        preferences_path=preferences,
+    )
+    try:
+        first = service.submit("read").result(5)
+        save_preferences(preferences, replace(old, allow_assumed_posting_dates=not old.allow_assumed_posting_dates))
+        refreshed = service.submit("read").result(5)
+        assert refreshed.token.preferences_sha256 != first.token.preferences_sha256
+        with pytest.raises(ProfileServiceError, match="authorization_preferences_stale"):
+            service.submit("write", (old, 99), expected=refreshed.token).result(5)
+        assert service.submit("read").result(5).value[0] == 10
+    finally:
+        assert service.close(5)
+
+
+def test_file_identity_change_before_commit_rolls_back(tmp_path, monkeypatch):
+    from parsetrail.core import v2_profile_service as module
+
+    state = [1]
+    monkeypatch.setattr(module, "_file_instance", lambda _path: (1, state[0]))
+
+    def changed(store, amount, cancelled):
+        value = write(store, amount, cancelled)
+        state[0] = 2
+        return value
+
+    path = profile(tmp_path)
+    service, _, _ = make_service(path, {"write": ProfileOperation(changed, write=True)})
+    try:
+        with pytest.raises(ProfileServiceError, match="profile_changed_before_commit"):
+            service.submit("write", 99).result(5)
+        with sqlite3.connect(path) as connection:
+            assert connection.execute("SELECT amount FROM Facts").fetchone() == (10,)
+    finally:
+        assert service.close(5)

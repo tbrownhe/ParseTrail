@@ -80,7 +80,7 @@ def test_mixed_link_only_and_missing_side_preview_save_retry_and_unlink(tmp_path
         with pytest.raises(ProfileFormatError, match="retired"):
             store.post_transfer_resolutions(preview)
         assert counts(store) == (4, 4, 4, 2, 1)
-        assert store._transfer_verified_sources is None and store._source_read_evidence is None
+        assert not hasattr(store, "_transfer_verified_sources") and not getattr(store, "_source_read_evidence", None)
 
 
 @pytest.mark.parametrize("failure", ["link", "cancel"])
@@ -99,7 +99,7 @@ def test_missing_side_and_first_link_roll_back_with_the_whole_set(tmp_path, fail
                 preview, cancelled=(lambda: counts(store)[3] > 0) if failure == "cancel" else None
             )
         assert counts(store) == (3, 3, 3, 0, 0)
-        assert not store.connection.in_transaction and store._transfer_verified_sources is None
+        assert not store.connection.in_transaction and not hasattr(store, "_transfer_verified_sources")
 
 
 def test_undesigned_and_ambiguous_competitors_are_not_automatically_ready(tmp_path):
@@ -167,7 +167,7 @@ def test_cancel_and_corruption_do_not_leave_operation_trust(tmp_path):
     with V2ProfileStore.open(path, read_only=True) as store:
         with pytest.raises((OrdinaryBatchCancelled, TransferBatchCancelled)):
             store.prepare_transfer_resolutions(preferences=PREFS, cancelled=lambda: True)
-        assert store._transfer_verified_sources is None and not store.connection.in_transaction
+        assert not hasattr(store, "_transfer_verified_sources") and not store.connection.in_transaction
     _tamper(
         path,
         evidence.source_sha256,
@@ -175,10 +175,10 @@ def test_cancel_and_corruption_do_not_leave_operation_trust(tmp_path):
         "UPDATE Sources SET content=? WHERE sha256=?",
         lambda source: (b"changed", source),
     )
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            store.prepare_transfer_resolutions(preferences=PREFS)
-        assert store._transfer_verified_sources is None and not store.connection.in_transaction
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        V2ProfileStore.open(path, read_only=True)
+    assert path.read_bytes() == before
 
 
 def test_withdrawn_intent_stays_manual_and_reclassification_stays_consumed(tmp_path):

@@ -158,7 +158,7 @@ class PreparedImportSession:
         return replace(deepcopy(self._review), review_rows=tuple(rows))
 
     def format_review(self, store):
-        """Bind a legacy explicit-format preview to its physical profile."""
+        """Bind an explicit-format preview to its physical profile."""
         self._require("recognized")
         self._format_profile = _profile_identity(store)
         self._phase = "format_reviewed"

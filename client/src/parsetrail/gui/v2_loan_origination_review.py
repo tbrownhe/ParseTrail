@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_account_products import account_product
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
@@ -139,22 +140,7 @@ class V2LoanOriginationReview(QDialog):
     def refresh(self):
         source, preferences = self._source, self.workspace.preferences()
 
-        def read(store, _cancelled):
-            accounts = tuple(
-                a
-                for a in store.active_financial_accounts()
-                if a.kind in {"asset", "liability"}
-                and (
-                    a.tracking_scope in {"account_total", "cash_component"}
-                    or a.kind == "liability"
-                    and a.tracking_scope == "principal_component"
-                )
-            )
-            return (
-                store.origination_snapshot(source_sha256=source),
-                accounts,
-                {item.id: item.status for item in store.resolution_snapshot(preferences=preferences).items},
-            )
+        read = CompoundCommand("origination_workspace", (source, preferences))
 
         self.jobs.submit("snapshot", read)
 
@@ -333,14 +319,17 @@ class V2LoanOriginationReview(QDialog):
         )
         self.jobs.submit(
             "preview",
-            lambda store, _cancelled: store.preview_loan_funding(
-                row_id,
-                destination_account_id=destination,
-                tangible_allocation_date=allocated,
-                confirm_tangible_allocation=linked,
-                preferences=preferences,
-                expected_basis_sha256=basis,
-                reason=reason,
+            StoreCommand(
+                "preview_loan_funding",
+                (row_id,),
+                {
+                    "destination_account_id": destination,
+                    "tangible_allocation_date": allocated,
+                    "confirm_tangible_allocation": linked,
+                    "preferences": preferences,
+                    "expected_basis_sha256": basis,
+                    "reason": reason,
+                },
             ),
             delay=100,
         )
@@ -445,9 +434,7 @@ class V2LoanOriginationReview(QDialog):
         event_id, version = event.event_id, event.version
         self.jobs.submit(
             "withdraw",
-            lambda store, _cancelled: store.withdraw_loan_origination(
-                event_id, expected_version=version, reason=reason
-            ),
+            StoreCommand("withdraw_loan_origination", (event_id,), {"expected_version": version, "reason": reason}),
             write=True,
         )
 
@@ -481,7 +468,7 @@ class V2LoanOriginationReview(QDialog):
         if preview.preferences != self.workspace.preferences():
             self._draft_changed()
             return
-        self.jobs.submit("post", lambda store, _cancelled: store.post_loan_origination(preview), write=True)
+        self.jobs.submit("post", StoreCommand("post_loan_origination", (preview,), {}), write=True)
 
     def _toggle_dates(self, enabled):
         try:

@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import atexit
-import time
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QThread, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from parsetrail.core.v2_institutions import Institution, institution_label
-from parsetrail.core.v2_profile_store import DocumentSummary, V2ProfileStore
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.v2_profile_service import ProfileCommandCancelled
+from parsetrail.core.v2_profile_store import DocumentSummary
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 
-_INVENTORY_READERS: set[QThread] = set()
+_INVENTORY_READERS: set[DocumentInventoryWorker] = set()
 
 
 def profile_revision(profile: Path) -> tuple:
@@ -28,66 +29,106 @@ def profile_revision(profile: Path) -> tuple:
 
 
 def _finish_inventory_readers() -> None:
-    readers = tuple(_INVENTORY_READERS)
-    for reader in readers:
-        reader.requestInterruption()
-    for reader in readers:
-        while reader.isRunning():
-            reader.wait(10)
-            time.sleep(0.001)
-        reader.wait()
+    finish_profile_jobs()
+    for reader in tuple(_INVENTORY_READERS):
         reader._release()
 
 
-atexit.register(_finish_inventory_readers)
+class DocumentInventoryWorker(QObject):
+    """GUI delivery adapter; the shared service owns the read connection."""
 
+    finished = Signal()
 
-class DocumentInventoryWorker(QThread):
-    """Own the SQLite connection in this thread; return immutable summaries only."""
-
-    def __init__(self, profile: Path, generation: int, parent=None):
-        # The window may be destroyed before the read connection has closed.
-        # Retention below, rather than QObject parenting, owns that lifetime.
+    def __init__(self, profile: Path, generation: int, parent=None, *, preferences_path=None):
+        # Registry retention owns this adapter through GUI-thread delivery even
+        # when its requesting view has already been destroyed.
         super().__init__()
-        self.profile = profile
+        self.profile = Path(profile)
         self.generation = generation
         self.result: tuple[DocumentSummary, ...] = ()
         self.accounts = ()
         self.revision = profile_revision(profile)
         self.error: Exception | None = None
         self._released = False
+        self._cancel_requested = self._delivered = False
+        self.jobs = None
+        current = parent
+        while preferences_path is None and current is not None:
+            workspace = getattr(current, "workspace", None)
+            preferences_path = getattr(workspace, "preferences_path", None)
+            current = current.parent()
+        self.preferences_path = preferences_path
 
     def start(self) -> None:
-        app = QCoreApplication.instance()
-        if app is not None and not app.property("parsetrail_inventory_exit_hook"):
-            app.setProperty("parsetrail_inventory_exit_hook", True)
-            app.aboutToQuit.connect(_finish_inventory_readers)
         _INVENTORY_READERS.add(self)
-        # Callers connect result delivery before start(). Keep cleanup queued
-        # on this object's GUI thread, even if the caller has been destroyed.
         self.finished.connect(self._release, Qt.QueuedConnection)
-        super().start()
+        QTimer.singleShot(0, self, self._start)
+
+    @Slot()
+    def _start(self):
+        if self._released:
+            return
+        if self._cancel_requested:
+            self._failed("inventory", ProfileCommandCancelled("inventory_cancelled"))
+            return
+        try:
+            self.jobs = ProfileJobs(self, self.profile, preferences_path=self.preferences_path)
+            self.jobs.completed.connect(self._completed)
+            self.jobs.failed.connect(self._failed)
+            self.jobs.busy_changed.connect(self._busy_changed)
+            self.revision = profile_revision(self.profile)
+            self.jobs.submit(
+                "inventory",
+                CompoundCommand(
+                    "read_set",
+                    args=(
+                        StoreCommand("document_summaries"),
+                        StoreCommand("active_financial_accounts"),
+                    ),
+                ),
+            )
+        except Exception as exc:
+            self._failed("inventory", exc)
+
+    def requestInterruption(self):
+        self._cancel_requested = True
+        if self.jobs is not None:
+            self.jobs.cancel_reads()
+            if not self.jobs.pending:
+                self._busy_changed(False)
+        return True
+
+    @Slot(bool)
+    def _busy_changed(self, busy):
+        if self._cancel_requested and not busy and not self._delivered:
+            self._failed("inventory", ProfileCommandCancelled("inventory_cancelled"))
+
+    @Slot(object, object)
+    def _completed(self, _key, result):
+        self._delivered = True
+        self.result, self.accounts = result
+        self.finished.emit()
+
+    @Slot(object, object)
+    def _failed(self, _key, error):
+        if self._delivered:
+            return
+        self._delivered = True
+        clear_exception_tracebacks(error)
+        self.error = error
+        self.finished.emit()
 
     @Slot()
     def _release(self) -> None:
         if self._released:
             return
-        self.wait()
         self._released = True
+        if self.jobs is not None:
+            self.jobs.close()
         clear_exception_tracebacks(self.error)
         self.result, self.accounts, self.error = (), (), None
         _INVENTORY_READERS.discard(self)
         self.deleteLater()
-
-    def run(self) -> None:
-        try:
-            self.revision = profile_revision(self.profile)
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                store.connection.set_progress_handler(lambda: int(self.isInterruptionRequested()), 1000)
-                self.result = store.document_summaries()
-                self.accounts = store.active_financial_accounts()
-        except Exception as exc:
-            self.error = exc
 
 
 def document_title(summary: DocumentSummary, institutions: tuple[Institution, ...] = ()) -> str:

@@ -166,7 +166,7 @@ def test_changes_during_selected_evidence_validation_require_fresh_confirmation(
 
 @pytest.mark.parametrize("drift", ["source", "catalog"])
 def test_changes_before_atomic_apply_require_fresh_confirmation(tmp_path, monkeypatch, drift):
-    from parsetrail.core import v2_workspace as module
+    from parsetrail.core import v2_profile_imports as module
 
     workspace, path, activate = workspace_with_choices(tmp_path)
     original = module.commit_import_accounts

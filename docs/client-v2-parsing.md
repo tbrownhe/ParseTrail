@@ -364,11 +364,11 @@ paths or executable code. Declaration bytes and revision remain unchanged.
 Envelope version 3 adds explicit PDF image/region locations and bounded supporting
 locations on source dispositions. Regions use `(x0, top, x1, bottom)` in PDF points.
 The image fingerprint includes its declared
-recipe, and the saved original remains authoritative. Version 2 snapshots keep
-their shape and cannot carry these new provenance fields. Source-line details show
+recipe, and the saved original remains authoritative. Earlier development
+envelopes are refused; fresh import produces version 3. Source-line details show
 the supporting locations/fingerprint beside their primary line; selecting a line
-also exposes the full proof in the copyable Evidence details area. Profile revision
-29 prevents an older reader from accepting the new evidence types. Exact-source
+also exposes the full proof in the copyable Evidence details area. Current fresh
+profile admission checks the complete version-3 facts and provenance. Exact-source
 retries still return their immutable saved snapshot without another decode.
 
 The graphic amount check retains actual glyph boxes and requires full horizontal

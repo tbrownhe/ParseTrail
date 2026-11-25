@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 
 def _error(code):
@@ -50,7 +51,7 @@ def audit_transaction_records(connection, decode_journal):
         connection.execute("SELECT key,payload FROM JournalEntries ORDER BY rowid"), 1
     ):
         entry = decode_journal(payload)
-        if entry.key != key:
+        if entry.key != key or _canonical(entry.payload()) != payload:
             raise _error("journal_projection_integrity")
         entries[key] = entry
         expected_facts.append(
@@ -210,67 +211,539 @@ def audit_transaction_records(connection, decode_journal):
             heads[draft_id] = version_id
     if dict(connection.execute("SELECT draft_id,version_id FROM DraftHeads")) != heads:
         raise _error("draft_head_integrity")
-    for (
-        request_id,
-        request_kind,
-        digest,
-        expected_revision,
-        committed_revision,
-        generation,
-        result,
-    ) in connection.execute(
-        "SELECT request_id,request_kind,request_sha256,expected_revision,committed_revision,authorization_generation,result_payload "
-        "FROM PostingRequestReceipts"
-    ):
-        try:
-            if (
-                not request_id
-                or not request_kind
-                or len(digest) != 64
-                or not generation
-                or expected_revision < 0
-                or committed_revision < expected_revision
-            ):
-                raise ValueError
-            json.loads(result)
-        except (TypeError, ValueError):
-            raise _error("posting_receipt_integrity") from None
+    audit_request_receipts(connection, decode_journal, entries=entries)
 
 
 def request_digest(payload):
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(_canonical(payload).encode()).hexdigest()
+
+
+def _canonical(payload):
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def ordinary_request_digest(payload, *, user_reason=None):
+    """Bind an ordinary set before its derived entries/review rows exist."""
+    if user_reason is None:
+        match = re.fullmatch(r"(.*)\n\[Ordinary review set ([0-9a-f]{64})\]", payload["reason"], flags=re.DOTALL)
+        if match is None:
+            raise _error("posting_receipt_integrity")
+        user_reason, claimed = match.groups()
+    else:
+        claimed = None
+    digest = request_digest(
+        [
+            "ordinary-review-request-1",
+            payload["source_sha256"],
+            payload["kind"],
+            payload["selections"],
+            payload["basis_sha256"],
+            payload["profile_sha256"],
+            payload["preferences"],
+            user_reason,
+        ]
+    )
+    if claimed is not None and claimed != digest:
+        raise _error("posting_receipt_integrity")
+    return digest
+
+
+_RECEIPT_COLUMNS = (
+    "request_id",
+    "request_kind",
+    "request_sha256",
+    "request_payload",
+    "expected_revision",
+    "committed_revision",
+    "authorization_generation",
+    "result_payload",
+    "result_sha256",
+    "record_sha256",
+    "created_at",
+)
+
+
+def _checked_receipt(row):
+    try:
+        (
+            request_id,
+            kind,
+            digest,
+            request,
+            expected,
+            committed,
+            generation,
+            result,
+            result_digest,
+            record_digest,
+            created,
+        ) = row
+        request_data, result_data = json.loads(request), json.loads(result)
+        fields = [request_id, kind, digest, request, expected, committed, generation, result, result_digest, created]
+        if (
+            type(request_id) is not str
+            or not request_id
+            or type(kind) is not str
+            or not kind
+            or type(expected) is not int
+            or type(committed) is not int
+            or not 0 <= expected < committed
+            or type(generation) is not str
+            or not generation
+            or not created
+            or request != _canonical(request_data)
+            or digest != request_digest(request_data)
+            or result != _canonical(result_data)
+            or result_digest != request_digest(result_data)
+            or record_digest != request_digest(fields)
+        ):
+            raise ValueError
+        _verify_request_digests(kind, request_data)
+        identities = {
+            "profile_review": lambda: "profile-review:" + request_data["request_sha256"],
+            "ordinary_review": lambda: "ordinary-review:" + ordinary_request_digest(request_data),
+            "category_post": lambda: "category-post:" + request_data["entries"][0]["key"],
+            "category_correction": lambda: "category-correction:" + request_data["entries"][1]["key"],
+            "resolution_review": lambda: "resolution-review:" + request_data["preview_sha256"],
+        }
+        if kind not in identities or request_id != identities[kind]():
+            raise ValueError
+        return request_data, result_data
+    except (TypeError, ValueError, KeyError, IndexError, RecursionError):
+        raise _error("posting_receipt_integrity") from None
+
+
+def _verify_request_digests(kind, payload):
+    """Recompute domain identities from the complete saved selection/plan."""
+
+    def check(prefix, value, field, *, compact):
+        values = dict(value)
+        claimed = values.pop(field)
+        separators = (",", ":") if compact else None
+        actual = hashlib.sha256(
+            json.dumps([prefix, values], sort_keys=True, separators=separators, default=str).encode()
+        ).hexdigest()
+        if claimed != actual:
+            raise ValueError
+
+    if kind in {"profile_review", "ordinary_review"}:
+        children = payload["children"] if kind == "profile_review" else [payload]
+        for child in children:
+            check("ordinary-category-batch-1", child, "preview_sha256", compact=True)
+        if kind == "profile_review":
+            groups = [{name: child[name] for name in ("source_sha256", "kind", "selections")} for child in children]
+            expected = hashlib.sha256(
+                json.dumps(
+                    [
+                        "profile-review-request-1",
+                        groups,
+                        payload["basis_sha256"],
+                        payload["profile_sha256"],
+                        payload["preferences"],
+                        payload["reason"],
+                    ],
+                    sort_keys=True,
+                    default=str,
+                ).encode()
+            ).hexdigest()
+            if payload["request_sha256"] != expected:
+                raise ValueError
+            check("profile-review-1", payload, "preview_sha256", compact=False)
+        else:
+            ordinary_request_digest(payload)
+    elif kind == "resolution_review":
+        check("resolution-plan-1", payload["plan"], "plan_sha256", compact=True)
+        check("resolution-set-1", payload, "preview_sha256", compact=True)
+
+
+def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entries=None):
+    """Independent exact request/result linkage, including nonfinancial reviews."""
+    try:
+        if kind == "resolution_review":
+            _resolution_receipt_effects(connection, payload, result, entries=entries)
+            return
+        if kind == "profile_review":
+            children = payload["children"]
+            if type(children) is not list or not children:
+                raise ValueError
+        elif kind == "ordinary_review":
+            children = [payload]
+        elif kind in {"category_post", "category_correction"}:
+            children = [payload]
+        else:
+            raise ValueError
+        if kind in {"profile_review", "ordinary_review"}:
+            source_rows = {
+                row: (source, amount)
+                for row, source, amount in connection.execute(
+                    "SELECT row_id,source_sha256,amount_minor FROM SourceObservations"
+                )
+            }
+            categories = {
+                account: (account_kind, role)
+                for account, account_kind, role in connection.execute("SELECT id,kind,role FROM Accounts")
+            }
+            seen = set()
+            for child in children:
+                selected = _ordinary_request_rows(child, source_rows, categories)
+                if seen.intersection(selected):
+                    raise ValueError
+                seen.update(selected)
+                if kind == "profile_review" and any(
+                    child[name] != payload[name] for name in ("basis_sha256", "profile_sha256", "preferences")
+                ):
+                    raise ValueError
+                if (
+                    kind == "profile_review"
+                    and child["reason"] != f"{payload['reason'].strip()}\n[Review set {payload['request_sha256']}]"
+                ):
+                    raise ValueError
+        elif kind == "category_post":
+            if set(payload) != {"entries"} or len(payload["entries"]) != 1:
+                raise ValueError
+            entry = payload["entries"][0]
+            if (
+                not entry["key"].startswith(("review:cash:", "review:card:", "review:register:"))
+                or ":correction:" in entry["key"]
+                or entry["origin"] != "imported"
+            ):
+                raise ValueError
+        elif kind == "category_correction" and (
+            set(payload) != {"entries", "original_key", "reason"}
+            or len(payload["entries"]) != 2
+            or payload["entries"][0]["origin"] != "reversal"
+            or not payload["entries"][1]["key"].startswith(
+                ("review:cash:correction:", "review:card:correction:", "review:register:correction:")
+            )
+        ):
+            raise ValueError
+        expected_entries = []
+        expected_pending = []
+        expected_zeros = []
+        expected_events = []
+        for child in children:
+            expected_entries.extend(child.get("entries", ()))
+            expected_entries.extend(child.get("transfer_entries", ()))
+            expected_events.extend(entry["event_id"] for entry in child.get("transfer_entries", ()))
+            expected_pending.extend(
+                (draft, child)
+                for name in ("pending_transfers", "pending_transfer_withdrawals")
+                for draft in child.get(name, ())
+            )
+            expected_zeros.extend((draft, child) for draft in child.get("zero_reviews", ()))
+        allowed = {"entry_keys", "pending_transfer_revision_ids", "resolution_event_ids", "zero_review_revision_ids"}
+        if type(result) is not dict or not set(result) <= allowed:
+            raise ValueError
+        keys = result.get("entry_keys", [])
+        if keys != [entry["key"] for entry in expected_entries] or len(set(keys)) != len(keys):
+            raise ValueError
+        if entries is None:
+            from parsetrail.core.v2_journal_reads import read_journal_entries
+
+            entries = {entry.key: entry for entry in read_journal_entries(connection)}
+        for requested in expected_entries:
+            saved = entries.get(requested["key"])
+            if saved is None or _canonical(saved.payload()) != _canonical(requested):
+                raise ValueError
+        if result.get("resolution_event_ids", []) != expected_events:
+            raise ValueError
+        for event in expected_events:
+            if connection.execute("SELECT 1 FROM UnresolvedTransferLegs WHERE event_id=?", (event,)).fetchone() is None:
+                raise ValueError
+        pending_ids = result.get("pending_transfer_revision_ids", [])
+        zero_ids = result.get("zero_review_revision_ids", [])
+        if len(pending_ids) != len(expected_pending) or len(zero_ids) != len(expected_zeros):
+            raise ValueError
+        if any(type(identity) is not int or identity <= 0 for identity in (*pending_ids, *zero_ids)):
+            raise ValueError
+        if len(set(pending_ids)) != len(pending_ids) or len(set(zero_ids)) != len(zero_ids):
+            raise ValueError
+        for identity, (draft, child) in zip(pending_ids, expected_pending, strict=True):
+            saved = connection.execute(
+                "SELECT row_id,source_sha256,account_id,movement_payload,prior_revision_id,action,request_basis,reason "
+                "FROM PendingTransferReviews WHERE revision_id=?",
+                (identity,),
+            ).fetchone()
+            movement = draft["movement"]
+            expected = (
+                draft["row_id"],
+                movement["source_sha256"],
+                movement["account_id"],
+                draft["prior_revision_id"],
+                draft["action"],
+                child["basis_sha256"],
+                child["reason"],
+            )
+            if saved is None or (*saved[:3], *saved[4:]) != expected or json.loads(saved[3]) != movement:
+                raise ValueError
+        for identity, (draft, child) in zip(zero_ids, expected_zeros, strict=True):
+            saved = connection.execute(
+                "SELECT row_id,source_sha256,account_id,category_id,purpose,prior_revision_id,action,request_basis,reason "
+                "FROM ZeroAmountReviews WHERE revision_id=?",
+                (identity,),
+            ).fetchone()
+            if saved != (
+                draft["row_id"],
+                draft["source_sha256"],
+                draft["account_id"],
+                draft["category_id"],
+                draft["purpose"],
+                draft["prior_revision_id"],
+                draft["action"],
+                child["basis_sha256"],
+                child["reason"],
+            ):
+                raise ValueError
+        if kind == "category_correction":
+            saved = connection.execute(
+                "SELECT reversal_key,replacement_key,reason FROM JournalCorrections WHERE original_key=?",
+                (payload["original_key"],),
+            ).fetchone()
+            if saved != (keys[0], keys[1], payload["reason"]):
+                raise ValueError
+        if not (expected_entries or expected_pending or expected_zeros):
+            raise ValueError
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError, RecursionError, OverflowError):
+        raise _error("posting_receipt_effects_integrity") from None
+
+
+def _ordinary_request_rows(child, source_rows, categories):
+    """Verify the request's selected set independently of its result manifest."""
+    if (
+        child["kind"] not in {"cash", "card", "register"}
+        or type(child["selections"]) is not list
+        or not child["selections"]
+    ):
+        raise ValueError
+    category_keys = {"row_id", "category_id", "purpose", "accounting_date", "pending_transfer_revision_id"}
+    transfer_keys = {"row_id", "expected_revision_id"}
+    selected_categories = []
+    selected_transfers = []
+    selected_rows = set()
+    for selected in child["selections"]:
+        row = selected["row_id"]
+        if row in selected_rows or row not in source_rows or source_rows[row][0] != child["source_sha256"]:
+            raise ValueError
+        selected_rows.add(row)
+        if set(selected) == category_keys:
+            selected_categories.append(selected)
+        elif set(selected) == transfer_keys:
+            selected_transfers.append(selected)
+        else:
+            raise ValueError
+    zeros = {item["row_id"]: item for item in child["zero_reviews"]}
+    if len(zeros) != len(child["zero_reviews"]):
+        raise ValueError
+    monetary = [selected for selected in selected_categories if selected["row_id"] not in zeros]
+    if len(monetary) != len(child["entries"]):
+        raise ValueError
+    for selected, entry in zip(monetary, child["entries"], strict=True):
+        row = selected["row_id"]
+        amount = source_rows[row][1]
+        kind = "expense" if selected["purpose"] in {"expense", "expense_refund"} else "income"
+        purposes = ("expense", "income_adjustment") if amount < 0 else ("expense_refund", "income")
+        if (
+            amount == 0
+            or selected["purpose"] not in purposes
+            or categories.get(selected["category_id"]) != (kind, "category")
+            or not entry["key"].startswith("review:" + child["kind"] + ":")
+            or entry["origin"] != "imported"
+            or not entry["reviewed"]
+            or entry["reason"] != child["reason"]
+            or len(entry["postings"]) != 2
+            or entry["postings"][0]["amount_minor"] != amount
+            or entry["postings"][0]["allocations"] != [{"observation_id": row, "amount_minor": amount}]
+            or entry["postings"][1]
+            != {"account_id": selected["category_id"], "amount_minor": -amount, "allocations": []}
+            or selected["accounting_date"] is not None
+            and entry["posting_date"] != selected["accounting_date"]
+        ):
+            raise ValueError
+    for row, draft in zeros.items():
+        selected = next((item for item in selected_categories if item["row_id"] == row), None)
+        if (
+            selected is None
+            or source_rows[row][1] != 0
+            or draft["source_sha256"] != child["source_sha256"]
+            or draft["action"] != "reviewed"
+            or any(draft[name] != selected[name] for name in ("category_id", "purpose"))
+        ):
+            raise ValueError
+    withdrawals = [item for item in selected_categories if item["pending_transfer_revision_id"] is not None]
+    for selected, drafts, field, action in (
+        (selected_transfers, child["pending_transfers"], "expected_revision_id", "pending"),
+        (withdrawals, child["pending_transfer_withdrawals"], "pending_transfer_revision_id", "withdrawn"),
+    ):
+        if len(selected) != len(drafts):
+            raise ValueError
+        for item, draft in zip(selected, drafts, strict=True):
+            if (
+                item["row_id"] != draft["row_id"]
+                or draft["movement"]["row_id"] != item["row_id"]
+                or draft["movement"]["source_sha256"] != child["source_sha256"]
+                or draft["prior_revision_id"] != item[field]
+                or draft["action"] != action
+            ):
+                raise ValueError
+    if len(child["transfer_entries"]) != len(selected_transfers):
+        raise ValueError
+    for item, entry in zip(selected_transfers, child["transfer_entries"], strict=True):
+        amount = source_rows[item["row_id"]][1]
+        if len(entry["postings"]) != 2 or entry["postings"][0]["allocations"] != [
+            {"observation_id": item["row_id"], "amount_minor": amount}
+        ]:
+            raise ValueError
+    return selected_rows
+
+
+def _resolution_receipt_effects(connection, payload, result, *, entries=None):
+    from parsetrail.core.v2_loan_payments import digest
+    from parsetrail.core.v2_resolution import canonical, leg_entry
+    from parsetrail.core.v2_settlements import TransferMovement
+
+    if set(result) != {"entry_keys", "resolution_link_ids"} or not payload["pairs"]:
+        raise ValueError
+    if entries is None:
+        from parsetrail.core.v2_journal_reads import read_journal_entries
+
+        entries = {entry.key: entry for entry in read_journal_entries(connection)}
+    reason = f"{payload['reason']}\n[Resolution set {payload['preview_sha256']}]"
+    basis = payload["plan"]["snapshot"]["basis_sha256"]
+    by_id = {item["id"]: item["version"] for item in payload["plan"]["snapshot"]["items"]}
+    added = {}
+    keys = []
+    for movement_data in payload["added_movements"]:
+        movement = TransferMovement(**movement_data)
+        row_identity = "row:" + movement.row_id
+        if row_identity in added:
+            raise ValueError
+        event = "review:unresolved:" + digest([canonical(movement_data), basis, reason])
+        expected = leg_entry(movement, event, reason)
+        if entries.get(expected.key) != expected:
+            raise ValueError
+        saved = connection.execute(
+            "SELECT row_id,movement_payload,entry_key,reason,request_basis,record_sha256 FROM UnresolvedTransferLegs WHERE event_id=?",
+            (event,),
+        ).fetchone()
+        if saved is None or saved[:5] != (movement.row_id, canonical(movement_data), expected.key, reason, basis):
+            raise ValueError
+        added[row_identity] = event
+        by_id[event] = saved[5]
+        keys.append(expected.key)
+    raw_ids = {
+        identity
+        for pair in payload["pairs"]
+        for identity in (pair["outgoing_id"], pair["incoming_id"])
+        if identity.startswith("row:")
+    }
+    if set(added) != raw_ids or result["entry_keys"] != keys:
+        raise ValueError
+    link_ids = []
+    used = set()
+    for pair in payload["pairs"]:
+        out_id = added.get(pair["outgoing_id"], pair["outgoing_id"])
+        in_id = added.get(pair["incoming_id"], pair["incoming_id"])
+        if out_id in used or in_id in used or out_id == in_id:
+            raise ValueError
+        used.update((out_id, in_id))
+        out_version, in_version = by_id[out_id], by_id[in_id]
+        link = "resolution:" + digest([out_id, in_id, out_version, in_version, basis, reason])
+        saved = connection.execute(
+            "SELECT outgoing_id,incoming_id,outgoing_version,incoming_version,reason,request_basis "
+            "FROM TransferResolutionLinks WHERE link_id=?",
+            (link,),
+        ).fetchone()
+        if saved != (out_id, in_id, out_version, in_version, reason, basis):
+            raise ValueError
+        link_ids.append(link)
+    if result["resolution_link_ids"] != link_ids:
+        raise ValueError
+
+
+def audit_request_receipts(connection, decode_journal, *, entries=None):
+    revision = connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()[0]
+    receipts = set()
+    covered = set()
+    for row in connection.execute("SELECT " + ",".join(_RECEIPT_COLUMNS) + " FROM PostingRequestReceipts"):
+        payload, result = _checked_receipt(row)
+        if row[5] > revision:
+            raise _error("posting_receipt_integrity")
+        _receipt_effects(connection, row[1], payload, result, decode_journal, entries=entries)
+        receipts.add(row[0])
+        covered.update(result.get("entry_keys", ()))
+    required = set()
+    for table in (
+        "JournalEntryFacts",
+        "PendingTransferReviews",
+        "ZeroAmountReviews",
+        "UnresolvedTransferLegs",
+        "TransferResolutionLinks",
+    ):
+        for (reason,) in connection.execute(f"SELECT reason FROM {table}"):
+            marker = re.search(r"\n\[(Ordinary review|Review|Resolution) set ([0-9a-f]{64})\]\Z", reason)
+            if marker is not None:
+                prefixes = {
+                    "Review": "profile-review:",
+                    "Ordinary review": "ordinary-review:",
+                    "Resolution": "resolution-review:",
+                }
+                required.add(prefixes[marker[1]] + marker[2])
+    ordinary = {
+        key
+        for (key,) in connection.execute(
+            "SELECT entry_key FROM JournalEntryFacts WHERE origin='imported' AND reviewed=1 "
+            "AND (entry_key LIKE 'review:cash:%' OR entry_key LIKE 'review:card:%' OR entry_key LIKE 'review:register:%')"
+        )
+    }
+    if required - receipts or ordinary - covered:
+        raise _error("posting_receipt_inventory_mismatch")
 
 
 def read_request_receipt(connection, request_id, payload, *, authorization_generation):
     """Exact full-set retry identity; callers still verify active result heads."""
     row = connection.execute(
-        "SELECT request_sha256,authorization_generation,result_payload FROM PostingRequestReceipts WHERE request_id=?",
-        (request_id,),
+        "SELECT " + ",".join(_RECEIPT_COLUMNS) + " FROM PostingRequestReceipts WHERE request_id=?", (request_id,)
     ).fetchone()
     if row is None:
         return None
-    if row[:2] != (request_digest(payload), authorization_generation):
+    stored, result = _checked_receipt(row)
+    if stored != payload or row[2] != request_digest(payload) or row[6] != authorization_generation:
         raise _error("posting_request_conflict")
-    return json.loads(row[2])
+    return result
 
 
 def record_request_receipt(
     connection, *, request_id, request_kind, payload, expected_revision, authorization_generation, result
 ):
-    """Record inside the same caller-owned financial transaction, never commit."""
+    """Record exact canonical request/result inside the owning financial transaction."""
     if not connection.in_transaction:
         raise _error("posting_requires_write_transaction")
+    from parsetrail.core.v2_profile_store import _decode_journal
+
+    _receipt_effects(connection, request_kind, payload, result, _decode_journal)
     revision = connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()[0]
+    created = connection.execute("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')").fetchone()[0]
+    request, result_json = _canonical(payload), _canonical(result)
+    digest, result_digest = request_digest(payload), request_digest(result)
+    fields = [
+        request_id,
+        request_kind,
+        digest,
+        request,
+        expected_revision,
+        revision + 1,
+        authorization_generation,
+        result_json,
+        result_digest,
+        created,
+    ]
+    row = (*fields[:-1], request_digest(fields), created)
+    _checked_receipt(row)
     connection.execute(
-        "INSERT INTO PostingRequestReceipts(request_id,request_kind,request_sha256,expected_revision,committed_revision,"
-        "authorization_generation,result_payload) VALUES (?,?,?,?,?,?,?)",
-        (
-            request_id,
-            request_kind,
-            request_digest(payload),
-            expected_revision,
-            revision + 1,
-            authorization_generation,
-            json.dumps(result, sort_keys=True, separators=(",", ":")),
-        ),
+        "INSERT INTO PostingRequestReceipts("
+        + ",".join(_RECEIPT_COLUMNS)
+        + ") VALUES ("
+        + ",".join("?" for _ in row)
+        + ")",
+        row,
     )

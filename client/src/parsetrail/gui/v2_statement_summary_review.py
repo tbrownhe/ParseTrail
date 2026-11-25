@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_statement_value_automation import AUTOMATIC_REASON
 from parsetrail.gui.v2_account_anchors import V2AccountAnchors
 from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
@@ -192,8 +193,7 @@ class V2StatementSummaryReview(QWidget):
     def refresh(self):
         source = self.source_sha256
 
-        def read(store, cancelled):
-            return None if cancelled() else store.statement_summary_snapshot(source)
+        read = StoreCommand("statement_summary_snapshot", (source,), {})
 
         self.jobs.submit("summary", read)
 
@@ -448,16 +448,17 @@ class V2StatementSummaryReview(QWidget):
         profile_identity = snapshot.profile_identity
         reference, reason = self.reference.text().strip(), self.reason.text().strip()
 
-        def write(store, _cancelled):
-            return store.record_reviewed_source_value(
-                account,
-                candidate_id,
-                expected_candidate_sha256=version,
-                expected_basis_sha256=basis,
-                expected_profile_identity=profile_identity,
-                reference=reference,
-                reason=reason,
-            )
+        write = StoreCommand(
+            "record_reviewed_source_value",
+            (account, candidate_id),
+            {
+                "expected_candidate_sha256": version,
+                "expected_basis_sha256": basis,
+                "expected_profile_identity": profile_identity,
+                "reference": reference,
+                "reason": reason,
+            },
+        )
 
         self._notice = ""
         self._awaiting_completion = not snapshot.complete

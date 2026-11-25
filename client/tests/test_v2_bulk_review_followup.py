@@ -14,7 +14,7 @@ from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QWidget
 
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, close_dialog, enter_text
 from .test_v2_document_browser import wait_for_inventory
@@ -112,6 +112,7 @@ def test_new_category_is_available_before_full_refresh_and_filters_precede_tabs(
     modals = ModalSteps(qtbot)
 
     def add(dialog):
+        wait_for_jobs(dialog)
         assert dialog.add_kind.currentData() == "expense" and dialog.add_panel.isVisible()
         enter_text(qtbot, dialog.add_name, "Campus meals")
         qtbot.mouseClick(dialog.add_button, Qt.LeftButton)
@@ -256,7 +257,10 @@ def test_repeat_select_all_common_reason_cancel_then_one_atomic_confirmation(
     qtbot, qapp, tmp_path, journey_artifacts, size
 ):
     workspace = followup_workspace(tmp_path, repeats=True)
-    dialog = V2SourceOverlapReview(workspace.profile_path)
+    owner = QWidget()
+    owner.workspace = workspace
+    qtbot.addWidget(owner)
+    dialog = V2SourceOverlapReview(workspace.profile_path, owner)
     qtbot.addWidget(dialog)
     dialog.resize(*size)
     dialog.show()
@@ -362,39 +366,46 @@ def test_precommit_snapshot_cannot_render_after_an_external_commit(qtbot, tmp_pa
     target = next(
         item for item in view.snapshot.rows if item.description == "Harbor Cafe" and item.amount_minor == -400
     )
-    entered, release = Event(), Event()
-    original = V2ProfileStore.profile_review_snapshot
-    reads, rendered = [], []
+    entered = Event()
+    original_snapshot = V2ProfileStore.profile_review_snapshot
+    original_delivery = view._completed
+    reads, rendered, held = [], [], []
 
-    def delayed(store, *args, **kwargs):
-        result = original(store, *args, **kwargs)
+    def snapshot(store, *args, **kwargs):
+        result = original_snapshot(store, *args, **kwargs)
         reads.append(result.basis_sha256)
-        if len(reads) == 1:
-            entered.set()
-            assert release.wait(10)
         return result
 
-    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", delayed)
+    def delayed_delivery(key, result):
+        if isinstance(key, tuple) and key[0] == "snapshot" and not held:
+            # The service has ended its read transaction. Delay only GUI delivery
+            # so an outside connection can really commit before this renders.
+            held.append((key, result))
+            entered.set()
+            return
+        original_delivery(key, result)
+
+    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", snapshot)
+    view.jobs.completed.disconnect(view._completed)
+    view.jobs.completed.connect(delayed_delivery)
     view.model.modelReset.connect(lambda: rendered.append(view.snapshot.basis_sha256))
     view.refresh()
     qtbot.waitUntil(entered.is_set)
-    try:
-        with V2ProfileStore.open(workspace.profile_path) as store:
-            group = ProfileReviewGroup(
-                target.source_sha256,
-                target.kind,
-                (OrdinaryCategorySelection(target.row_id, "expense:food", "expense"),),
-            )
-            preview = store.preview_profile_review_batch(
-                (group,),
-                reason="External confirmed review",
-                expected_basis_sha256=old_basis,
-                expected_profile_sha256=view.snapshot.profile_sha256,
-                preferences=workspace.preferences(),
-            )
-            store.post_profile_review_batch(preview)
-    finally:
-        release.set()
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        group = ProfileReviewGroup(
+            target.source_sha256,
+            target.kind,
+            (OrdinaryCategorySelection(target.row_id, "expense:food", "expense"),),
+        )
+        preview = store.preview_profile_review_batch(
+            (group,),
+            reason="External confirmed review",
+            expected_basis_sha256=old_basis,
+            expected_profile_sha256=view.snapshot.profile_sha256,
+            preferences=workspace.preferences(),
+        )
+        store.post_profile_review_batch(preview)
+    original_delivery(*held[0])
     wait_for_jobs(view)
     assert len(reads) == 2 and reads[0] == old_basis and reads[1] != old_basis
     assert rendered and old_basis not in rendered
@@ -410,34 +421,36 @@ def test_late_inventory_cannot_regress_revision_or_restart_a_current_queue_read(
     window.navigation.setCurrentRow(window.REVIEW)
     view = window._global_review
     wait_for_jobs(view)
-    entered, release = Event(), Event()
-    original_inventory, original_snapshot = DocumentInventoryWorker.run, V2ProfileStore.profile_review_snapshot
-    starts, reads = [], []
+    entered = Event()
+    original_inventory = DocumentInventoryWorker._completed
+    original_snapshot = V2ProfileStore.profile_review_snapshot
+    starts, reads, held = [], [], []
 
-    def inventory(worker):
-        original_inventory(worker)
+    def inventory(worker, key, result):
         starts.append(worker.revision)
         if len(starts) == 1:
+            # Hold immutable delivery data on the GUI thread, leaving the one
+            # service connection free for the competing refresh command.
+            held.append((worker, key, result))
             entered.set()
-            assert release.wait(10)
+            return
+        original_inventory(worker, key, result)
 
     def snapshot(store, *args, **kwargs):
         result = original_snapshot(store, *args, **kwargs)
         reads.append(result.basis_sha256)
         return result
 
-    monkeypatch.setattr(DocumentInventoryWorker, "run", inventory)
+    monkeypatch.setattr(DocumentInventoryWorker, "_completed", inventory)
     monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", snapshot)
     window.refresh()
     qtbot.waitUntil(entered.is_set)
-    try:
-        with V2ProfileStore.open(workspace.profile_path) as store:
-            store.add_category_account("expense:later", "External category", "expense")
-        view.refresh()
-        wait_for_jobs(view)
-        assert any(category.id == "expense:later" for category in view.snapshot.categories)
-    finally:
-        release.set()
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        store.add_category_account("expense:later", "External category", "expense")
+    view.refresh()
+    wait_for_jobs(view)
+    assert any(category.id == "expense:later" for category in view.snapshot.categories)
+    original_inventory(*held[0])
     wait_for_inventory(window)
     wait_for_jobs(view)
     assert len(starts) == 2 and len(reads) == 1

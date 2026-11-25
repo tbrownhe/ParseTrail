@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections import Counter
 from pathlib import Path
 
@@ -26,11 +25,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parsetrail.core.source_evidence import StatementPayload
 from parsetrail.core.v2_cash_movement import cash_account_labels
-from parsetrail.core.v2_profile_store import BindingCorrectionTarget, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.core.v2_profile_store import BindingCorrectionTarget
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
 def _scope(target: BindingCorrectionTarget) -> str:
@@ -93,6 +93,9 @@ class V2BindingCorrection(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile, self.target = profile, target
+        self.jobs = ProfileJobs(self, profile)
+        self.jobs.completed.connect(self._loaded)
+        self.jobs.failed.connect(self._failed)
         self.snapshot = None
         self.affected_items = ()
         self.changed = False
@@ -224,21 +227,19 @@ class V2BindingCorrection(QDialog):
 
     def refresh(self, *_args):
         prior_index, account_id = self.destination.currentIndex(), self.destination.currentData()
-        try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                snapshot = store.binding_correction_snapshot(self.target, destination_account_id=account_id)
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            self.snapshot = None
-            self.affected_items = ()
-            _fill(self.rows_table, ())
-            _fill(self.affected_table, ())
-            self.affected_details.clear()
-            _fill(self.history_table, ())
-            self.history_details.clear()
-            self.summary.setText("Account-correction review is unavailable. Reload saved state to retry.")
-            self.blockers.setText(str(exc))
-            self._update_action()
+        self.jobs.submit(
+            ("snapshot", prior_index, account_id),
+            StoreCommand("binding_correction_snapshot", (self.target,), {"destination_account_id": account_id}),
+        )
+
+    def _loaded(self, key, snapshot):
+        if key == "write":
+            self.changed = True
+            self.reason.clear()
+            self.refresh()
+            self.status.setText("Account correction saved. Updating current assignments and history?")
             return
+        prior_index, account_id = key[1:]
         self.snapshot = snapshot
         self.destination.blockSignals(True)
         self.destination.clear()
@@ -259,12 +260,8 @@ class V2BindingCorrection(QDialog):
             "Historical journals retain their original financial accounts."
         )
         bindings = {binding.row_id: binding for binding in snapshot.current_bindings}
-        payload = snapshot.evidence.payload
-        rows = (
-            tuple(row for account in payload.accounts for row in account.rows)
-            if isinstance(payload, StatementPayload)
-            else payload.rows
-        )
+        rows = snapshot.rows
+
         _fill(
             self.rows_table,
             tuple(
@@ -413,27 +410,25 @@ class V2BindingCorrection(QDialog):
         )
         if QMessageBox.question(self, "Confirm reviewed binding correction", message) != QMessageBox.Yes:
             return
-        try:
-            with V2ProfileStore.open(self.profile) as store:
-                store.correct_reviewed_binding(
-                    snapshot.target,
-                    destination_account_id=snapshot.destination_account_id,
-                    expected_basis_sha256=snapshot.basis_sha256,
-                    reason=reason,
-                )
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            message = (
-                "The assignment context changed. Inspect the reloaded state before confirming again."
-                if "changed_since_selection" in str(exc)
-                else str(exc)
-            )
-            QMessageBox.warning(self, "Account assignment was not corrected", message)
-            self.refresh()
-            self.status.setText(message)
-            return
-        self.changed = True
-        self.reason.clear()
-        self.refresh()
-        self.status.setText(
-            "The selected account correction is recorded. Refreshed assignments and history show the current state. No journal entries were posted."
+        self.jobs.submit(
+            "write",
+            StoreCommand(
+                "correct_reviewed_binding",
+                (snapshot.target,),
+                {
+                    "destination_account_id": snapshot.destination_account_id,
+                    "expected_basis_sha256": snapshot.basis_sha256,
+                    "reason": reason,
+                },
+            ),
+            write=True,
         )
+
+    def _failed(self, key, error):
+        self.snapshot = None
+        self.status.setText("Choices retained; reload and review the current assignment context. " + str(error))
+        self._update_action()
+
+    def done(self, result):
+        if self.jobs.close():
+            super().done(result)

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from parsetrail.core.v2_account_products import account_product
 from parsetrail.core.v2_institutions import institution_label
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.gui.v2_csv_import_preview import _ExplicitDecisionButton
 from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
@@ -154,11 +155,7 @@ class V2AccountConsolidation(QDialog):
         self.same_account.setChecked(False)
         selected = self.keep.currentData() or self._preferred
 
-        def read(store, cancelled):
-            if cancelled():
-                return None
-            accounts = store.active_financial_accounts()
-            return accounts, store.canonical_account_id(selected) if selected is not None else None
+        read = CompoundCommand("consolidation_accounts", (selected,))
 
         self.jobs.submit("accounts", read)
 
@@ -199,8 +196,7 @@ class V2AccountConsolidation(QDialog):
             return
         self.scope.setText("Checking the statements and accounting history for these records…")
 
-        def read(store, cancelled):
-            return None if cancelled() else store.account_consolidation_snapshot(kept, absorbed)
+        read = StoreCommand("account_consolidation_snapshot", (kept, absorbed), {})
 
         self.jobs.submit(("preview", kept, absorbed), read)
 
@@ -314,15 +310,16 @@ class V2AccountConsolidation(QDialog):
         basis, profile = self.snapshot.basis_sha256, self.snapshot.profile_sha256
         reason, reference = self.reason.text().strip(), self.reference.text().strip()
 
-        def write(store, _cancelled):
-            return store.consolidate_accounts(
-                kept,
-                absorbed,
-                expected_basis_sha256=basis,
-                expected_profile_sha256=profile,
-                reason=reason,
-                reference=reference,
-            )
+        write = StoreCommand(
+            "consolidate_accounts",
+            (kept, absorbed),
+            {
+                "expected_basis_sha256": basis,
+                "expected_profile_sha256": profile,
+                "reason": reason,
+                "reference": reference,
+            },
+        )
 
         self.jobs.submit(("save", kept, absorbed), write, write=True)
 

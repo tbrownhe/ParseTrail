@@ -370,6 +370,7 @@ def build_preview(store, setup_id, bank_row_id, *, expected_basis_sha256, reason
     data = {"mode": "bank_funding", "proof": proof, "bank": asdict(bank), "receipt_event_id": receipt.existing_event_id}
     manifest = canonical(data)
     event_id = "review:origination:" + digest([manifest, expected_basis_sha256, reason])
+
     journal = entries(data, event_id, reason)
     accounts = store._loan_accounts(interest=False, materialize=False)
     for entry in journal:
@@ -426,6 +427,8 @@ def validate_saved(store, saved, *, active, receipt_legs, _context=None):
         raise ValueError
     if active and not _bank_binding_current(store, bank):
         raise ValueError
+    from parsetrail.core.v2_journal_reads import journal_index
+
     journal = entries(data, event_id, reason)
     if versions != json.dumps([[e.key, digest(_journal_payload(e))] for e in journal], separators=(",", ":")):
         raise ValueError
@@ -433,8 +436,7 @@ def validate_saved(store, saved, *, active, receipt_legs, _context=None):
     for entry in journal:
         validate_entry(entry, store._ledger_accounts(), {}, {})
         if (
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
-            != (_journal_payload(entry),)
+            journal_index(store).entries.get(entry.key) != entry
             or (entry.key in inactive) == active
             or store.connection.execute("SELECT 1 FROM JournalAllocations WHERE entry_key=?", (entry.key,)).fetchone()
         ):
@@ -591,8 +593,8 @@ def withdraw(store, event_id, *, expected_version, reason):
     leg created with this setup belongs to this operation and is retired with it.
     Independently changed links require explicit correction rather than silent loss.
     """
+    from parsetrail.core.v2_journal_reads import journal_index
     from parsetrail.core.v2_origination import history
-    from parsetrail.core.v2_profile_store import _decode_journal
     from parsetrail.core.v2_resolution import validate_history
 
     reason = reason_text(reason)
@@ -655,15 +657,11 @@ def withdraw(store, event_id, *, expected_version, reason):
                 )
             store._origination_mutating = True
             for key in event.entry_keys:
-                entry = _decode_journal(
-                    store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-                )
+                entry = journal_index(store).entries[key]
                 store._retire_journal_entry(entry, reason=reason)
             if owned_receipt and receipt.status != "withdrawn":
                 for key in receipt.entry_keys:
-                    entry = _decode_journal(
-                        store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-                    )
+                    entry = journal_index(store).entries[key]
                     store._retire_journal_entry(entry, reason=reason)
                 number = store.connection.execute(
                     "SELECT COALESCE(MAX(action_id),0)+1 FROM UnresolvedTransferActions"

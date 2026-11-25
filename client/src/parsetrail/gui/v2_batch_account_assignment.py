@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import atexit
 import sqlite3
-import time
 from threading import Event
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, Qt, QThread, QTimer
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -32,28 +31,24 @@ from parsetrail.core.v2_batch_account_assignment import (
     AccountAssignmentCancelled,
     AccountAssignmentChoice,
     account_compatible,
-    apply_account_assignments,
-    plan_account_assignments,
 )
 from parsetrail.core.v2_cash_movement import cash_account_labels
-from parsetrail.core.v2_institutions import catalog_institutions, institution_label, merge_institutions
-from parsetrail.core.v2_profile_store import V2ProfileStore
+from parsetrail.core.v2_institutions import institution_label
+from parsetrail.core.v2_profile_commands import CompoundCommand
 from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 
-_JOBS: set[QThread] = set()
+_JOBS: set[QObject] = set()
 _EXITING = False
 
 
 def _finish_jobs():
+    finish_profile_jobs()
     for job in tuple(_JOBS):
-        job.cancel()
-        while job.isRunning():
-            job.wait(10)
-            time.sleep(0.001)
-        job.wait()
+        job.jobs.close()
         _JOBS.discard(job)
 
 
@@ -66,48 +61,64 @@ def _begin_shutdown():
 atexit.register(_begin_shutdown)
 
 
-class _AssignmentJob(QThread):
-    def __init__(self, workspace, generation, *, plan=None, choices=(), new_accounts=()):
+class _AssignmentJob(QObject):
+    finished = Signal()
+
+    def __init__(self, workspace, generation, *, plan=None, choices=(), new_accounts=(), token=None):
         super().__init__()
         self.workspace, self.generation = workspace, generation
         self.plan, self.choices, self.new_accounts = plan, choices, new_accounts
         self.cancel_event = Event()
-        self.result, self.error = None, None
+        self.result = self.error = None
         self.institutions = ()
         self.revision = profile_revision(workspace.profile_path)
+        self._delivered = False
+        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self.jobs.token = token
+        self.jobs.completed.connect(self._completed)
+        self.jobs.failed.connect(self._failed)
+        self.jobs.busy_changed.connect(self._busy)
 
     def cancel(self):
+        if self.plan is not None:
+            return False
         self.cancel_event.set()
-        self.requestInterruption()
+        self.jobs.cancel_reads()
+        if not self.jobs.pending:
+            self._busy(False)
+        return True
 
-    def run(self):
-        try:
-            self.revision = profile_revision(self.workspace.profile_path)
-            with V2ProfileStore.open(self.workspace.profile_path, read_only=self.plan is None) as store:
-                catalog = self.workspace.catalog_cache.load_current()
-                self.institutions = merge_institutions(
-                    store.institutions(), catalog_institutions(catalog) if catalog else ()
-                )
-                store.connection.set_progress_handler(lambda: int(self.cancel_event.is_set()), 1000)
-                if self.plan is None:
-                    self.result = plan_account_assignments(
-                        store,
-                        catalog=self.workspace.catalog_cache.load_current(),
-                        preferences=self.workspace.preferences(),
-                        cancelled=self.cancel_event.is_set,
-                    )
-                else:
-                    self.result = apply_account_assignments(
-                        store,
-                        self.plan,
-                        self.choices,
-                        new_accounts=self.new_accounts,
-                        catalog_loader=self.workspace.catalog_cache.load_current,
-                        preferences_loader=self.workspace.preferences,
-                        cancelled=self.cancel_event.is_set,
-                    )
-        except Exception as exc:
-            self.error = exc
+    def start(self):
+        config = {
+            "profile_path": self.workspace.profile_path,
+            "catalog_cache_path": self.workspace.catalog_cache.root,
+            "trusted_keys": self.workspace.catalog_cache.trusted_keys,
+            "preferences_path": self.workspace.preferences_path,
+        }
+        command = (
+            CompoundCommand("account_assignment_prepare", kwargs=config)
+            if self.plan is None
+            else CompoundCommand("account_assignment_save", (self.plan, self.choices, self.new_accounts), config)
+        )
+        self.jobs.submit("assignment", command, write=self.plan is not None)
+
+    def _completed(self, _key, result):
+        self._delivered = True
+        self.result, self.institutions = result
+        self.finished.emit()
+        self.result = self.error = None
+        self.jobs.close()
+
+    def _failed(self, _key, error):
+        self._delivered = True
+        self.error = error
+        self.finished.emit()
+        self.result = self.error = None
+        self.jobs.close()
+
+    def _busy(self, busy):
+        if self.cancel_event.is_set() and not busy and not self._delivered:
+            self._failed("assignment", AccountAssignmentCancelled("batch_assignment_cancelled"))
 
 
 def _period(target):
@@ -166,6 +177,7 @@ class V2BatchAccountAssignment(QDialog):
     def __init__(self, workspace, parent=None):
         super().__init__(parent)
         self.workspace = workspace
+        self._profile_owner = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self.institutions = ()
         self.plan = None
         self.choices, self.new_accounts = {}, {}
@@ -335,6 +347,7 @@ class V2BatchAccountAssignment(QDialog):
         job, self._job = self._job, None
         if job is None:
             return
+        self._service_token = job.jobs.token
         if job.plan is not None and job.result is not None:
             self._profile_revision = profile_revision(self.workspace.profile_path)
             self.assignment_result = job.result
@@ -369,7 +382,11 @@ class V2BatchAccountAssignment(QDialog):
             )
             if cancelled:
                 self.status.setText("Cancelled. No batch accounts or assignments were saved.")
-            elif str(job.error) == "batch_assignment_plan_stale":
+            elif str(job.error) in {
+                "batch_assignment_plan_stale",
+                "profile_command_stale",
+                "profile_preferences_changed",
+            }:
                 self._apply_blocked = True
                 self.status.setText(
                     "The profile or parser context changed. Reload proposals and review the choices again. Nothing was saved."
@@ -657,6 +674,7 @@ class V2BatchAccountAssignment(QDialog):
                 plan=self.plan,
                 choices=choices,
                 new_accounts=tuple(self.new_accounts.values()),
+                token=getattr(self, "_service_token", None),
             )
         )
 
@@ -686,7 +704,13 @@ class V2BatchAccountAssignment(QDialog):
         set_field_state(self.review_button, "ready" if self.review_button.isEnabled() else "neutral")
         set_field_state(self.apply_button, "ready" if self.apply_button.isEnabled() else "neutral")
         self.cancel_button.setText(
-            "Cancel operation" if self.pending else "Close" if self.assignment_result else "Cancel"
+            "Close when saved"
+            if self._job is not None and self._job.plan is not None
+            else "Cancel operation"
+            if self.pending
+            else "Close"
+            if self.assignment_result
+            else "Cancel"
         )
 
     def done(self, result):
@@ -714,6 +738,7 @@ class V2BatchAccountAssignment(QDialog):
             self.status.setText("Finishing the current operation before closing…")
             return
         self._closed = True
+        self._profile_owner.close()
         super().done(result)
 
     def _confirm_discard(self):

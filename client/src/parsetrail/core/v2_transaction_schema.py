@@ -82,8 +82,10 @@ CREATE TABLE DraftJournalLinks (
 );
 CREATE TABLE PostingRequestReceipts (
     request_id TEXT PRIMARY KEY, request_kind TEXT NOT NULL, request_sha256 TEXT NOT NULL,
+    request_payload TEXT NOT NULL,
     expected_revision INTEGER NOT NULL, committed_revision INTEGER NOT NULL,
     authorization_generation TEXT NOT NULL, result_payload TEXT NOT NULL,
+    result_sha256 TEXT NOT NULL, record_sha256 TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX source_observations_source_row ON SourceObservations(source_sha256,row_id);

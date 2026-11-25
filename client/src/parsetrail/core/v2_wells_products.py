@@ -64,6 +64,19 @@ def wells_product_disposition(lines, *, business: bool) -> tuple[SourceDispositi
 
 def retained_wells_product(evidence) -> tuple[WellsProduct, TextValue] | None:
     """Read only previously retained, located header proof from reviewed engines."""
+    payload = evidence.payload
+    if payload.kind != "statement":
+        return None
+    return _retained_wells_product(evidence.parser_id, evidence.engine_version, payload.accounts, payload.dispositions)
+
+
+def retained_wells_product_from_facts(facts, sections, dispositions):
+    if facts.kind != "statement":
+        return None
+    return _retained_wells_product(facts.parser_id, facts.engine_version, sections, dispositions)
+
+
+def _retained_wells_product(parser_id, engine_version, sections, dispositions):
     versions = {
         "wells_business_table_pilot": {
             "wells-table-pilot-2+statement-v2",
@@ -73,16 +86,11 @@ def retained_wells_product(evidence) -> tuple[WellsProduct, TextValue] | None:
         },
         "pdf_wfbankper_202105": {"wells-personal-source-pilot-4"},
     }
-    if evidence.engine_version not in versions.get(evidence.parser_id, set()):
+    if engine_version not in versions.get(parser_id, set()):
         return None
-    payload = evidence.payload
-    if (
-        payload.kind != "statement"
-        or len(payload.accounts) != 1
-        or payload.accounts[0].balance_scope != "account_total"
-    ):
+    if len(sections) != 1 or sections[0].balance_scope != "account_total":
         return None
-    labels = tuple(item for item in payload.dispositions if item.code == "wells_account_product")
+    labels = tuple(item for item in dispositions if item.code == "wells_account_product")
     if len(labels) != 1:
         return None
     label = labels[0]
@@ -94,13 +102,10 @@ def retained_wells_product(evidence) -> tuple[WellsProduct, TextValue] | None:
         or label.location.end_line is not None
     ):
         return None
-    product = printed_wells_product(label.raw_values[0], business=evidence.parser_id == "wells_business_table_pilot")
+    product = printed_wells_product(label.raw_values[0], business=parser_id == "wells_business_table_pilot")
     if product is None:
         return None
-    if (
-        evidence.parser_id == "wells_business_table_pilot"
-        and evidence.engine_version != "wells-table-pilot-2+statement-v5"
-    ):
+    if parser_id == "wells_business_table_pilot" and engine_version != "wells-table-pilot-2+statement-v5":
         # Earlier engines retained only these literal headings. New typography
         # and historical products require the newly audited source-role engine.
         if " ".join(label.raw_values[0].split()).casefold() not in {

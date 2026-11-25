@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from parsetrail.core.v2_account_creation import AccountCreationDraft, suggest_account_creation
+from parsetrail.core.v2_account_creation import AccountCreationDraft
 from parsetrail.core.v2_account_matching import (
     LedgerAccountCandidate,
     match_source_account,
@@ -123,7 +123,13 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
     A partial/opaque source identifier remains partial/opaque. Generic CSV account
     text cannot acquire institution authority through a previous authored choice.
     """
-    from parsetrail.core.source_evidence import StatementPayload
+    from parsetrail.core.v2_account_creation import suggest_account_from_facts
+    from parsetrail.core.v2_source_facts import (
+        read_source_dispositions,
+        read_source_facts,
+        read_source_observations,
+        read_source_sections,
+    )
 
     account_ids = {account.id for account in eligible}
     expected = (candidate.institution_key, candidate.account_kind, section.source_scope)
@@ -135,16 +141,24 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
         account_id = store.canonical_account_id(account_id)
         if account_id not in account_ids or account_id in found:
             continue
-        saved = store.load_import(source)
-        draft = suggest_account_creation(saved.evidence, catalog=catalog, source_identity=identity, source_form=form)
+        facts = read_source_facts(store.connection, source)
+        sections = read_source_sections(store.connection, source)
+        draft = suggest_account_from_facts(
+            facts,
+            sections,
+            read_source_observations(store.connection, source),
+            read_source_dispositions(store.connection, source),
+            catalog=catalog,
+            source_identity=identity,
+            source_form=form,
+        )
         if not draft.verified_context or (draft.institution_key, draft.kind, draft.tracking_scope) != expected:
             continue
-        payload = saved.evidence.payload
-        if isinstance(payload, StatementPayload) and any(
+        if facts.kind == "statement" and any(
             item.source_identity == identity
             and item.source_identity_form == form
             and item.balance_scope == section.source_scope
-            for item in payload.accounts
+            for item in sections
         ):
             found.add(account_id)
     return tuple(sorted(found))
@@ -159,10 +173,9 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
         # not present an invented union of incompatible source-account groups.
         raise ProfileFormatError("import_account_routing_conflict")
     preferences = preferences or V2Preferences()
-    owns = not store.connection.in_transaction
-    if owns:
-        store.connection.execute("BEGIN")
-    try:
+    from parsetrail.core.v2_transactions import transaction_scope
+
+    with transaction_scope(store):
         accounts = store.active_financial_accounts()
         institutions = merge_institutions(store.institutions(), catalog_institutions(catalog))
         grouped = {}
@@ -243,9 +256,6 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
             import_preview_mode=preferences.import_preview_mode,
             show_original_for_new_accounts=preferences.show_original_for_new_accounts,
         )
-    finally:
-        if owns:
-            store.connection.execute("ROLLBACK")
 
 
 def _compatible(candidate, section, account):
@@ -526,7 +536,7 @@ def _commit_import_accounts(
     candidate = candidate_from_evidence(entry, prepared.evidence, catalog)
     if candidate != plan.candidate:
         raise ProfileFormatError("import_account_format_changed")
-    # Legacy caller-built DTOs require complete recognition and full selected
+    # Standalone freshly parsed DTOs require complete recognition and full selected
     # output equality. A live operation already owns that authenticated proof.
     if not session:
 

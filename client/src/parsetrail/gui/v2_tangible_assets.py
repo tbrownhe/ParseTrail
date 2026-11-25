@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import FinancialAccount
 from parsetrail.gui.v2_account_anchors import _typed_minor
 from parsetrail.gui.v2_evidence_preview import _money
@@ -131,16 +132,20 @@ class V2TangibleAssets(QDialog):
     def refresh(self):
         today = date.today()
 
-        def read(store, _cancelled):
-            accounts = tuple(a for a in store.active_financial_accounts() if a.product_type == "tangible_asset")
-            return accounts, store.tangible_asset_values(as_of=today)
+        read = CompoundCommand(
+            "read_set",
+            (StoreCommand("active_financial_accounts"), StoreCommand("tangible_asset_values", kwargs={"as_of": today})),
+        )
 
         self.jobs.submit("snapshot", read)
 
     def _completed(self, key, result):
+        if key != "snapshot":
+            result = self._pending_account_id
         if key == "snapshot":
             self._rendering = True
             accounts, values = result
+            accounts = tuple(a for a in accounts if a.product_type == "tangible_asset")
             current = self.selected_account_id or self.account.currentData()
             self._accounts = {account.id: account for account in accounts}
             self.account.blockSignals(True)
@@ -337,26 +342,28 @@ class V2TangibleAssets(QDialog):
             account = FinancialAccount(
                 "tangible:" + uuid4().hex, self.name.text().strip(), "asset", None, product_type="tangible_asset"
             )
-
-            def write(store, _cancelled):
-                if amount is None:
-                    store.add_financial_account(account)
-                else:
-                    store.create_tangible_asset(
-                        account,
-                        value_date=value_date,
-                        amount_minor=amount,
-                        annual_rate_basis_points=rate,
-                        reason=reason,
-                    )
-                return account.id
-        else:
-
-            def write(store, _cancelled):
-                store.set_tangible_asset_value(
-                    account_id, value_date=value_date, amount_minor=amount, annual_rate_basis_points=rate, reason=reason
+            self._pending_account_id = account.id
+            write = (
+                StoreCommand("add_financial_account", (account,))
+                if amount is None
+                else StoreCommand(
+                    "create_tangible_asset",
+                    (account,),
+                    {
+                        "value_date": value_date,
+                        "amount_minor": amount,
+                        "annual_rate_basis_points": rate,
+                        "reason": reason,
+                    },
                 )
-                return account_id
+            )
+        else:
+            self._pending_account_id = account_id
+            write = StoreCommand(
+                "set_tangible_asset_value",
+                (account_id,),
+                {"value_date": value_date, "amount_minor": amount, "annual_rate_basis_points": rate, "reason": reason},
+            )
 
         self.jobs.submit("save", write, write=True)
 

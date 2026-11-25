@@ -196,3 +196,44 @@ def test_new_context_fields_are_optional_and_frozen_for_existing_draft_callers()
     assert draft.opening_balance is draft.closing_balance is None
     with pytest.raises(FrozenInstanceError):
         draft.source_sha256 = "a" * 64
+
+
+def test_account_suggestions_from_admitted_facts_preserve_section_and_policy(monkeypatch):
+    from parsetrail.core import v2_source_facts as facts
+    from parsetrail.core.v2_account_creation import suggest_account_from_facts
+
+    from .test_v2_source_facts import database
+
+    evidence = _evidence()
+    catalog = _catalog(evidence)
+    expected = [_suggest(evidence, identity, catalog=catalog) for identity in ("2215", "3479")]
+    connection = database(evidence)
+    try:
+        facts.insert_source_facts(connection, evidence, ".pdf")
+        header = facts.read_source_facts(connection, evidence.source_sha256)
+        sections = facts.read_source_sections(connection, evidence.source_sha256)
+        rows = facts.read_source_observations(connection, evidence.source_sha256)
+        dispositions = facts.read_source_dispositions(connection, evidence.source_sha256)
+
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("normal suggestion reconstructed evidence")
+
+        monkeypatch.setattr(SourceEvidence, "model_validate_json", forbidden)
+        monkeypatch.setattr(SourceEvidence, "model_validate", forbidden)
+        actual = [
+            suggest_account_from_facts(
+                header,
+                sections,
+                rows,
+                dispositions,
+                catalog=catalog,
+                source_identity=identity,
+                source_form="last_four",
+            )
+            for identity in ("2215", "3479")
+        ]
+        assert actual == expected
+        assert actual[0].product_type == "savings" and actual[1].product_type == "checking"
+        assert actual[0].source_locations != actual[1].source_locations
+    finally:
+        connection.close()

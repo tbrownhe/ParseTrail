@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -13,15 +12,17 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
 
-from parsetrail.core.v2_profile_store import ProfileFormatError, StatementCoverageRow, V2ProfileStore
+from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.core.v2_profile_store import StatementCoverageRow
 from parsetrail.core.v2_review_dates import posting_date_candidate
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
 class V2StatementSourceReview(QDialog):
@@ -31,23 +32,35 @@ class V2StatementSourceReview(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
-        with V2ProfileStore.open(profile, read_only=True) as store:
-            snapshot = store.statement_source_review_snapshot(section.account_id, section.source_sha256)
+        self.section = section
+        self.jobs = ProfileJobs(self, profile)
+        self.jobs.completed.connect(self._completed)
+        self.jobs.failed.connect(self._failed)
+        self._context_valid = False
+        self._loading = QLabel("Checking bound statement facts?")
+        QVBoxLayout(self).addWidget(self._loading)
+        self.jobs.submit(
+            "snapshot", StoreCommand("statement_source_review_snapshot", (section.account_id, section.source_sha256))
+        )
+
+    def _build(self, snapshot):
         self.section = section = snapshot.section
-        payload, account = snapshot.payload, snapshot.source_account
-        self.saved, self.review = snapshot.saved, snapshot.review
+        payload, account = snapshot.facts, snapshot.source_account
+        self.review = snapshot.review
         self.expected_section = account.source_identity, account.source_identity_form
         self.basis = snapshot.basis_sha256
         self._context_valid = True
         self._loaded = None
         self.reported_dates_available = all(
             (candidate := posting_date_candidate(row)) is not None and candidate.provenance in {"observed", "derived"}
-            for row in account.rows
+            for row in snapshot.rows
             if row.row_role == "activity"
         )
         self.setWindowTitle("2.0 statement source review")
         self.resize(760, 480)
-        layout = QVBoxLayout(self)
+        layout = self.layout()
+        self._loading.hide()
+        self._loading.deleteLater()
         scope = QLabel(
             "This saves a source-provenance assertion only. It does not post transactions, "
             "confirm an opening, or reconcile a statement. Printed source evidence remains unchanged."
@@ -159,39 +172,45 @@ class V2StatementSourceReview(QDialog):
         )
 
     def _preview(self) -> None:
-        V2EvidencePreview(self.saved, self).exec()
+        self.jobs.submit("evidence", StoreCommand("load_import", (self.section.source_sha256,)))
 
     def _save(self) -> None:
         opening, closing, timing, dates, reference, note = self._form()
-        try:
-            with V2ProfileStore.open(self.profile) as store:
-                store.record_statement_source_review(
-                    self.section.account_id,
-                    self.section.source_sha256,
-                    expected_revision_id=self.review.revision_id if self.review else None,
-                    expected_section=self.expected_section,
-                    expected_basis_sha256=self.basis,
-                    opening_origin=opening,
-                    closing_origin=closing,
-                    timing_confirmed=timing,
-                    posting_dates=dates,
-                    source_reference=reference,
-                    note=note,
-                )
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            changed = str(exc) in {
-                "statement_source_review_context_changed_since_selection",
-                "statement_source_review_changed_since_selection",
-            }
-            if changed or isinstance(exc, (sqlite3.Error, OSError)):
-                self._context_valid = False
-                self._update_action()
-            message = (
-                "The loaded source section, assignment or saved review changed. Close and reopen this source review; no assessment was recorded from this stale form."
-                if changed
-                else "The source assessment could not be recorded. Check its printed facts, date assessment and required reference before trying again."
-            )
-            self.status.setText(message)
-            QMessageBox.warning(self, "Source review was not saved", message)
+        command = StoreCommand(
+            "record_statement_source_review",
+            (self.section.account_id, self.section.source_sha256),
+            {
+                "expected_revision_id": self.review.revision_id if self.review else None,
+                "expected_section": self.expected_section,
+                "expected_basis_sha256": self.basis,
+                "opening_origin": opening,
+                "closing_origin": closing,
+                "timing_confirmed": timing,
+                "posting_dates": dates,
+                "source_reference": reference,
+                "note": note,
+            },
+        )
+        self.save.setEnabled(False)
+        self.status.setText("Saving the confirmed source review?")
+        self.jobs.submit("save", command, write=True)
+
+    def _completed(self, key, result):
+        if key == "snapshot":
+            self._build(result)
+        elif key == "evidence":
+            exec_disposable(V2EvidencePreview(result, self))
+        else:
+            self.accept()
+
+    def _failed(self, key, error):
+        self._context_valid = False
+        message = "Source review unavailable. Reopen and inspect current facts before confirming. " + str(error)
+        (self.status if hasattr(self, "status") else self._loading).setText(message)
+        self._update_action()
+
+    def done(self, result):
+        if not self.jobs.close():
+            self.status.setText("Finishing the confirmed source review?")
             return
-        self.accept()
+        super().done(result)

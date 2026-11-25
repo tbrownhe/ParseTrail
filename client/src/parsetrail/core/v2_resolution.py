@@ -12,6 +12,7 @@ from parsetrail.core.ledger import Allocation, JournalEntry, Observation, Postin
 from parsetrail.core.v2_loan_payments import CLEARING, digest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_settlements import TransferMovement, validate_movement
+from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,7 @@ def leg_entry(movement, event_id, reason):
         event_id + ":leg",
         event_id,
         date.fromisoformat(movement.posting_date),
-        "Reviewed transfer — counterpart unresolved",
+        "Reviewed transfer â€” counterpart unresolved",
         (
             Posting(movement.account_id, movement.amount_minor, (Allocation(movement.row_id, movement.amount_minor),)),
             Posting(CLEARING, -movement.amount_minor),
@@ -113,7 +114,9 @@ def _inactive(store):
 
 def transfer_legs(store):
     """Validate immutable records, journals, source reconstruction and withdrawal inverses."""
-    from parsetrail.core.v2_profile_store import _decode_journal, _journal_payload
+    from parsetrail.core.v2_journal_reads import journal_index
+
+    entries = journal_index(store).entries
 
     records, actions = [], {}
     inactive = _inactive(store)
@@ -148,8 +151,7 @@ def transfer_legs(store):
                 or event != "review:unresolved:" + digest([payload, basis, reason])
                 or (row_id, source, account, key)
                 != (movement.row_id, movement.source_sha256, movement.account_id, entry.key)
-                or store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()
-                != (_journal_payload(entry),)
+                or entries.get(key) != entry
                 or store.connection.execute(
                     "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (key,)
                 ).fetchall()
@@ -203,10 +205,12 @@ def transfer_legs(store):
         )
     } - expected_keys:
         # Reversal keys are checked by the common retirement validator.
-        for key, payload in store.connection.execute(
-            "SELECT key,payload FROM JournalEntries WHERE key LIKE 'review:unresolved:%'"
-        ):
-            if key not in expected_keys and _decode_journal(payload).origin != "reversal":
+        for entry in entries.values():
+            if (
+                entry.key.startswith("review:unresolved:")
+                and entry.key not in expected_keys
+                and entry.origin != "reversal"
+            ):
                 raise error("resolution_history_integrity")
     return tuple(records)
 
@@ -509,171 +513,158 @@ def _append_leg_records(store, movement, entry, *, payload, reason, basis):
 def post_leg(store, row_id, *, preferences, expected_basis_sha256, reason):
     reason = reason_text(reason)
     store._require_writable()
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise error("resolution_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        for item in transfer_legs(store):
-            prior = store.connection.execute(
-                "SELECT request_basis FROM UnresolvedTransferLegs WHERE event_id=?", (item.id,)
-            ).fetchone()[0]
-            if item.row_ids == (row_id,) and prior == expected_basis_sha256 and item.reason == reason:
-                if item.status == "withdrawn":
-                    raise error("resolution_leg_retired")
-                store.connection.execute("COMMIT")
-                return item
-        store._require_source_interpretation_basis(expected_basis_sha256, required=True)
-        movement = next(
-            (m for m in store._transfer_movements(preferences, _resolution=True) if m.row_id == row_id), None
-        )
-        if movement is None:
-            raise error("resolution_source_unavailable")
-        event_id = insert_leg(store, movement, reason=reason, basis=expected_basis_sha256)
-        result = next(item for item in transfer_legs(store) if item.id == event_id)
-        store.connection.execute("COMMIT")
-        return result
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
+    with transaction_scope(store, write=True):
+        try:
+            for item in transfer_legs(store):
+                prior = store.connection.execute(
+                    "SELECT request_basis FROM UnresolvedTransferLegs WHERE event_id=?", (item.id,)
+                ).fetchone()[0]
+                if item.row_ids == (row_id,) and prior == expected_basis_sha256 and item.reason == reason:
+                    if item.status == "withdrawn":
+                        raise error("resolution_leg_retired")
+                    return item
+            store._require_source_interpretation_basis(expected_basis_sha256, required=True)
+            movement = next(
+                (m for m in store._transfer_movements(preferences, _resolution=True) if m.row_id == row_id), None
+            )
+            if movement is None:
+                raise error("resolution_source_unavailable")
+            event_id = insert_leg(store, movement, reason=reason, basis=expected_basis_sha256)
+            result = next(item for item in transfer_legs(store) if item.id == event_id)
+            return result
+        except BaseException:
+            raise
 
 
 def resolve(store, outgoing_id, incoming_id, *, preferences, expected_basis_sha256, reason, max_day_gap=7):
     reason = reason_text(reason)
     store._require_writable()
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise error("resolution_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        current = snapshot(store, preferences=preferences, max_day_gap=max_day_gap)
-        retry_ids = [outgoing_id, incoming_id]
-        for index, identity in enumerate(retry_ids):
-            if identity.startswith("row:"):
-                saved = store.connection.execute(
-                    "SELECT event_id FROM UnresolvedTransferLegs WHERE row_id=? AND request_basis=? AND reason=?",
-                    (identity[4:], expected_basis_sha256, reason),
-                ).fetchall()
-                if len(saved) == 1:
-                    retry_ids[index] = saved[0][0]
-        for link in current.links:
-            if (link.outgoing_id, link.incoming_id, link.reason) == (*retry_ids, reason):
-                prior = store.connection.execute(
-                    "SELECT request_basis FROM TransferResolutionLinks WHERE link_id=?", (link.link_id,)
-                ).fetchone()[0]
-                if prior == expected_basis_sha256:
-                    if link.status != "active":
-                        raise error("resolution_link_retired")
-                    store.connection.execute("COMMIT")
-                    return link
-        store._require_source_interpretation_basis(expected_basis_sha256, required=True)
-        candidate = next(
-            (c for c in current.candidates if (c.outgoing_id, c.incoming_id) == (outgoing_id, incoming_id)), None
-        )
-        if candidate is None or not candidate.posting_allowed:
-            raise error("resolution_candidate_unavailable")
-        ids = [outgoing_id, incoming_id]
-        for index, identity in enumerate(ids):
-            if identity.startswith("row:"):
-                row_id = identity[4:]
-                movement = next(
-                    (m for m in store._transfer_movements(preferences, _resolution=True) if m.row_id == row_id), None
-                )
-                if movement is None:
-                    raise error("resolution_source_unavailable")
-                ids[index] = insert_leg(store, movement, reason=reason, basis=expected_basis_sha256)
-        by_id = {item.id: item for item in transfer_legs(store) + loan_items(store) + origination_items(store)}
-        outgoing, incoming = (by_id[identity] for identity in ids)
-        created = now(store)
-        link_id = "resolution:" + digest([*ids, outgoing.version, incoming.version, expected_basis_sha256, reason])
-        values = (link_id, *ids, outgoing.version, incoming.version, reason, expected_basis_sha256)
-        store.connection.execute(
-            "INSERT INTO TransferResolutionLinks VALUES (?,?,?,?,?,?,?,?,?)",
-            (*values, digest([*values, created]), created),
-        )
-        result = next(link for link in links(store, tuple(by_id.values())) if link.link_id == link_id)
-        store.connection.execute("COMMIT")
-        return result
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
+    with transaction_scope(store, write=True):
+        try:
+            current = snapshot(store, preferences=preferences, max_day_gap=max_day_gap)
+            retry_ids = [outgoing_id, incoming_id]
+            for index, identity in enumerate(retry_ids):
+                if identity.startswith("row:"):
+                    saved = store.connection.execute(
+                        "SELECT event_id FROM UnresolvedTransferLegs WHERE row_id=? AND request_basis=? AND reason=?",
+                        (identity[4:], expected_basis_sha256, reason),
+                    ).fetchall()
+                    if len(saved) == 1:
+                        retry_ids[index] = saved[0][0]
+            for link in current.links:
+                if (link.outgoing_id, link.incoming_id, link.reason) == (*retry_ids, reason):
+                    prior = store.connection.execute(
+                        "SELECT request_basis FROM TransferResolutionLinks WHERE link_id=?", (link.link_id,)
+                    ).fetchone()[0]
+                    if prior == expected_basis_sha256:
+                        if link.status != "active":
+                            raise error("resolution_link_retired")
+                        return link
+            store._require_source_interpretation_basis(expected_basis_sha256, required=True)
+            candidate = next(
+                (c for c in current.candidates if (c.outgoing_id, c.incoming_id) == (outgoing_id, incoming_id)), None
+            )
+            if candidate is None or not candidate.posting_allowed:
+                raise error("resolution_candidate_unavailable")
+            ids = [outgoing_id, incoming_id]
+            for index, identity in enumerate(ids):
+                if identity.startswith("row:"):
+                    row_id = identity[4:]
+                    movement = next(
+                        (m for m in store._transfer_movements(preferences, _resolution=True) if m.row_id == row_id),
+                        None,
+                    )
+                    if movement is None:
+                        raise error("resolution_source_unavailable")
+                    ids[index] = insert_leg(store, movement, reason=reason, basis=expected_basis_sha256)
+            by_id = {item.id: item for item in transfer_legs(store) + loan_items(store) + origination_items(store)}
+            outgoing, incoming = (by_id[identity] for identity in ids)
+            created = now(store)
+            link_id = "resolution:" + digest([*ids, outgoing.version, incoming.version, expected_basis_sha256, reason])
+            values = (link_id, *ids, outgoing.version, incoming.version, reason, expected_basis_sha256)
+            store.connection.execute(
+                "INSERT INTO TransferResolutionLinks VALUES (?,?,?,?,?,?,?,?,?)",
+                (*values, digest([*values, created]), created),
+            )
+            result = next(link for link in links(store, tuple(by_id.values())) if link.link_id == link_id)
+            return result
+        except BaseException:
+            raise
 
 
 def withdraw_link(store, link_id, *, expected_version, reason):
     reason = reason_text(reason)
     store._require_writable()
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise error("resolution_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        _, history = validate_history(store)
-        link = next((item for item in history if item.link_id == link_id), None)
-        if link is None or link.version != expected_version:
-            raise error("resolution_link_changed")
-        prior = store.connection.execute(
-            "SELECT reason FROM TransferResolutionActions WHERE link_id=?", (link_id,)
-        ).fetchone()
-        if prior:
-            if prior != (reason,):
+    with transaction_scope(store, write=True):
+        try:
+            _, history = validate_history(store)
+            link = next((item for item in history if item.link_id == link_id), None)
+            if link is None or link.version != expected_version:
                 raise error("resolution_link_changed")
-        else:
-            number = store.connection.execute(
-                "SELECT COALESCE(MAX(action_id),0)+1 FROM TransferResolutionActions"
-            ).fetchone()[0]
-            created = now(store)
-            values = (number, link_id, expected_version, reason)
-            store.connection.execute(
-                "INSERT INTO TransferResolutionActions VALUES (?,?,?,?,?,?)",
-                (*values, digest([*values, created]), created),
-            )
-        store.connection.execute("COMMIT")
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
+            prior = store.connection.execute(
+                "SELECT reason FROM TransferResolutionActions WHERE link_id=?", (link_id,)
+            ).fetchone()
+            if prior:
+                if prior != (reason,):
+                    raise error("resolution_link_changed")
+            else:
+                number = store.connection.execute(
+                    "SELECT COALESCE(MAX(action_id),0)+1 FROM TransferResolutionActions"
+                ).fetchone()[0]
+                created = now(store)
+                values = (number, link_id, expected_version, reason)
+                store.connection.execute(
+                    "INSERT INTO TransferResolutionActions VALUES (?,?,?,?,?,?)",
+                    (*values, digest([*values, created]), created),
+                )
+        except BaseException:
+            raise
 
 
 def withdraw_leg(store, event_id, *, expected_version, reason):
-    from parsetrail.core.v2_profile_store import _decode_journal
+    from parsetrail.core.v2_journal_reads import journal_index
 
     reason = reason_text(reason)
     store._require_writable()
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise error("resolution_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        item = require_unmatched(store, event_id)
-        if item is None or item.kind != "transfer" or item.version != expected_version:
-            raise error("resolution_leg_changed")
-        from parsetrail.core.v2_origination import history as origination_history
-
-        if any(
-            event.status == "active" and event.mode == "bank_funding" and event.row_id in item.row_ids
-            for event in origination_history(store)
-        ):
-            raise error("loan_setup_withdraw_borrowing_before_receipt")
-        prior = store.connection.execute(
-            "SELECT reason FROM UnresolvedTransferActions WHERE event_id=?", (event_id,)
-        ).fetchone()
-        if prior:
-            if prior != (reason,):
+    with transaction_scope(store, write=True):
+        try:
+            item = require_unmatched(store, event_id)
+            if item is None or item.kind != "transfer" or item.version != expected_version:
                 raise error("resolution_leg_changed")
-        else:
-            basis = store._source_overlap_basis()
-            entry = _decode_journal(
-                store.connection.execute(
-                    "SELECT payload FROM JournalEntries WHERE key=?", (item.entry_keys[0],)
+            from parsetrail.core.v2_origination import history as origination_history
+
+            if any(
+                event.status == "active" and event.mode == "bank_funding" and event.row_id in item.row_ids
+                for event in origination_history(store)
+            ):
+                raise error("loan_setup_withdraw_borrowing_before_receipt")
+            prior = store.connection.execute(
+                "SELECT reason FROM UnresolvedTransferActions WHERE event_id=?", (event_id,)
+            ).fetchone()
+            if prior:
+                if prior != (reason,):
+                    raise error("resolution_leg_changed")
+            else:
+                basis = store._source_overlap_basis()
+                entry = journal_index(store).entries[item.entry_keys[0]]
+                store._retire_journal_entry(entry, reason=reason)
+                number = store.connection.execute(
+                    "SELECT COALESCE(MAX(action_id),0)+1 FROM UnresolvedTransferActions"
                 ).fetchone()[0]
-            )
-            store._retire_journal_entry(entry, reason=reason)
-            number = store.connection.execute(
-                "SELECT COALESCE(MAX(action_id),0)+1 FROM UnresolvedTransferActions"
-            ).fetchone()[0]
-            created = now(store)
-            values = (number, event_id, expected_version, reason, basis)
-            store.connection.execute(
-                "INSERT INTO UnresolvedTransferActions VALUES (?,?,?,?,?,?,?)",
-                (*values, digest([*values, created]), created),
-            )
-        validate_history(store)
-        store.connection.execute("COMMIT")
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
+                created = now(store)
+                values = (number, event_id, expected_version, reason, basis)
+                store.connection.execute(
+                    "INSERT INTO UnresolvedTransferActions VALUES (?,?,?,?,?,?,?)",
+                    (*values, digest([*values, created]), created),
+                )
+            validate_history(store)
+        except BaseException:
+            raise

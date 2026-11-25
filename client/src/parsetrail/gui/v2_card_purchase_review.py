@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import CardPurchaseReviewRow
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_cash_activity_review import (
@@ -668,31 +669,37 @@ class V2CardPurchaseReview(OrdinaryReviewMixin, QDialog):
             return
         register_mode, preferences = self.register_mode, self.review_preferences
 
-        def write(store, _cancelled):
-            if register_mode and correction:
-                return store.correct_reviewed_register_category(
-                    row.entry_key, category_id, reason=reason, expected_basis_sha256=basis
-                )
-            if register_mode:
-                return store.post_reviewed_register_category(
-                    row.row_id, category_id, purpose=purpose, reason=reason, expected_basis_sha256=basis
-                )
-            if correction:
-                return store.correct_reviewed_card_purchase(
-                    row.entry_key,
-                    category_id,
-                    reason=reason,
-                    accounting_date=accounting_date,
-                    expected_basis_sha256=basis,
-                )
-            return store.post_reviewed_card_purchase(
-                row.row_id,
-                category_id,
-                purpose=purpose,
-                reason=reason,
-                preferences=preferences,
-                accounting_date=accounting_date if accounting_date.isoformat() != row.posting_candidate else None,
-                expected_basis_sha256=basis,
+        if register_mode and correction:
+            write = StoreCommand(
+                "correct_reviewed_register_category",
+                (row.entry_key, category_id),
+                {"reason": reason, "expected_basis_sha256": basis},
+            )
+        elif register_mode:
+            write = StoreCommand(
+                "post_reviewed_register_category",
+                (row.row_id, category_id),
+                {"purpose": purpose, "reason": reason, "expected_basis_sha256": basis},
+            )
+        elif correction:
+            write = StoreCommand(
+                "correct_reviewed_card_purchase",
+                (row.entry_key, category_id),
+                {"reason": reason, "accounting_date": accounting_date, "expected_basis_sha256": basis},
+            )
+        else:
+            write = StoreCommand(
+                "post_reviewed_card_purchase",
+                (row.row_id, category_id),
+                {
+                    "purpose": purpose,
+                    "reason": reason,
+                    "preferences": preferences,
+                    "accounting_date": accounting_date
+                    if accounting_date.isoformat() != row.posting_candidate
+                    else None,
+                    "expected_basis_sha256": basis,
+                },
             )
 
         self._submit_review_write(
@@ -729,8 +736,9 @@ class V2CardPurchaseReview(OrdinaryReviewMixin, QDialog):
         if QMessageBox.question(self, "Confirm interpretation withdrawal", message) != QMessageBox.Yes:
             return
 
-        def write(store, _cancelled):
-            return store.withdraw_reviewed_interpretation(entry.key, expected_basis_sha256=basis, reason=reason)
+        write = StoreCommand(
+            "withdraw_reviewed_interpretation", (entry.key,), {"expected_basis_sha256": basis, "reason": reason}
+        )
 
         self._submit_review_write(
             write,

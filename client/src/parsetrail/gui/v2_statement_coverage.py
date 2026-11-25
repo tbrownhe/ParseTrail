@@ -25,18 +25,18 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.source_evidence import MoneyValue
-from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import (
     EarliestSourceOpening,
     ReconciliationDecision,
     StatementCoverageRow,
     StatementJournalComparison,
     StatementReconciliationCheck,
-    V2ProfileStore,
 )
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview, _money
 from parsetrail.gui.v2_form_state import install_initial_focus
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_statement_source_review import V2StatementSourceReview
 
 
@@ -454,11 +454,11 @@ class _ReconciliationHistoryModel(QAbstractTableModel):
 class V2StatementCoverageDialog(QDialog):
     """Show source facts, live checks and append-only saved reconciliation decisions."""
 
-    def __init__(self, profile: Path, parent=None):
+    def __init__(self, profile: Path, parent=None, *, preferences_path=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
-        self.jobs = ProfileJobs(self, profile)
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.jobs.busy_changed.connect(self._busy_changed)
@@ -654,15 +654,19 @@ class V2StatementCoverageDialog(QDialog):
     def _preview(self, index: QModelIndex) -> None:
         if not index.isValid():
             return
-        with V2ProfileStore.open(self.profile, read_only=True) as store:
-            saved = store.load_import(self.model.rows[index.row()].source_sha256)
+        saved = run_profile_request(
+            self, self.profile, StoreCommand("load_import", (self.model.rows[index.row()].source_sha256,), {})
+        )
         V2EvidencePreview(saved, self).exec()
 
     def _preview_comparison(self, index: QModelIndex) -> None:
         if not index.isValid():
             return
-        with V2ProfileStore.open(self.profile, read_only=True) as store:
-            saved = store.load_import(self.comparison_model.rows[index.row()].source_sha256)
+        saved = run_profile_request(
+            self,
+            self.profile,
+            StoreCommand("load_import", (self.comparison_model.rows[index.row()].source_sha256,), {}),
+        )
         V2EvidencePreview(saved, self).exec()
 
     def _update_review_source_button(self, *_args) -> None:
@@ -728,28 +732,7 @@ class V2StatementCoverageDialog(QDialog):
         self.save_reconciliation_button.setEnabled(False)
         self.summary.setText("Loading bound statement periods, independent checks and saved history...")
 
-        def read(store, cancelled):
-            reconciliation = store.reconciliation_snapshot()
-            if cancelled():
-                return None
-            store.connection.execute("BEGIN")
-            try:
-                rows = store.statement_coverage()
-                openings = store.earliest_source_openings()
-                comparisons = store.statement_journal_comparisons()
-                accounts = store.financial_accounts()
-                active = store.active_financial_accounts()
-                reviewed = frozenset(
-                    (account.id, review.source_sha256)
-                    for account in accounts
-                    for review in store.statement_source_reviews(account.id)
-                )
-                active_labels = cash_account_labels(active)
-                labels = {account.id: active_labels[store.canonical_account_id(account.id)] for account in accounts}
-                result = rows, openings, comparisons, reconciliation, reviewed, len(active), labels
-            finally:
-                store.connection.execute("ROLLBACK")
-            return result
+        read = CompoundCommand("statement_coverage")
 
         self.jobs.submit(("snapshot", selected_key), read)
 
@@ -828,10 +811,11 @@ class V2StatementCoverageDialog(QDialog):
             return
         account_id, source, input_version = row.account_id, row.source_sha256, row.input_version
 
-        def write(store, _cancelled):
-            return store.save_reconciliation_decision(
-                account_id, source, expected_input_version=input_version, reason=reason
-            )
+        write = StoreCommand(
+            "save_reconciliation_decision",
+            (account_id, source),
+            {"expected_input_version": input_version, "reason": reason},
+        )
 
         self.jobs.submit(("save",), write, write=True)
         self.reconciliation_status.setText("Saving the explicitly confirmed reconciliation decision...")

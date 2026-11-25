@@ -23,10 +23,18 @@ from PySide6.QtWidgets import (
 
 from parsetrail.core.v2_account_creation import AccountCreationDraft
 from parsetrail.core.v2_account_products import ACCOUNT_PRODUCTS, account_product
-from parsetrail.core.v2_institutions import BUILTIN_INSTITUTIONS, Institution, institution_label
-from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_institutions import (
+    BUILTIN_INSTITUTIONS,
+    Institution,
+    catalog_institutions,
+    institution_label,
+    merge_institutions,
+)
+from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_profile_request import run_profile_request
 
 
 class InstitutionChoice(QComboBox):
@@ -86,11 +94,17 @@ def account_institutions(parent=None, profile=None):
     while current is not None:
         workspace = getattr(current, "workspace", None)
         if workspace is not None and hasattr(workspace, "institutions"):
-            return workspace.institutions()
+            registered = run_profile_request(
+                parent,
+                workspace.profile_path,
+                StoreCommand("institutions"),
+                preferences_path=workspace.preferences_path,
+            )
+            catalog = workspace.catalog_cache.load_current()
+            return merge_institutions(registered, catalog_institutions(catalog) if catalog is not None else ())
         current = current.parent() if hasattr(current, "parent") else None
     if profile is not None:
-        with V2ProfileStore.open(profile, read_only=True) as store:
-            return store.institutions()
+        return run_profile_request(parent, profile, StoreCommand("institutions"))
     return BUILTIN_INSTITUTIONS
 
 
@@ -149,8 +163,9 @@ class V2FinancialAccountDialog(QDialog):
         self.profile = profile
         self.identity_lock = None
         if existing is not None and profile is not None:
-            with V2ProfileStore.open(profile, read_only=True) as store:
-                self.identity_lock = store.account_identity_lock(existing.id)
+            self.identity_lock = run_profile_request(
+                parent, profile, StoreCommand("account_identity_lock", (existing.id,))
+            )
         self.original_open = None
         self._account_id = existing.id if existing is not None else uuid4().hex
         self.setWindowTitle(
@@ -637,9 +652,13 @@ def create_financial_account(profile: Path, *, draft: AccountCreationDraft, pare
     while dialog.exec() == QDialog.Accepted:
         try:
             account = dialog.account()
-            with V2ProfileStore.open(profile) as store:
-                catalog = _parent_catalog(parent)
-                store.add_financial_account(account, catalog=catalog)
+            run_profile_request(
+                dialog,
+                profile,
+                StoreCommand("add_financial_account", (account,), {"catalog": _parent_catalog(parent)}),
+                write=True,
+                title="Saving financial account",
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             set_status(
                 dialog.save_error,

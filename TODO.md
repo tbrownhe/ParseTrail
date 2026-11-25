@@ -10,9 +10,12 @@ queue position does not authorize a candidate. Keep it short and link details.
 is the selected implementation plan: durable complete transaction candidates,
 separate posted journals, set-based SQL and profile-owned revision-bound reads.
 The owner agreed the changed verification boundaries. Nine cohesive chunks have
-dependencies and explicit exit gates; begin with C1 fresh schema/import/audit.
-The roadmap is documented; runtime/schema implementation has not started.
-Use fresh reimport for breaking changes, without old-development adapters.
+dependencies and explicit exit gates. Fresh format 32 facts/candidates are
+implemented; shared service, normalized consumers, receipts and desktop integration
+are undergoing verification. Performance, independent integrity and fresh UI
+discovery gates remain open; this is not an owner-ready cutover.
+Use a complete fresh database/settings reset, without copying old/reference data,
+accounts or history and without old-development adapters.
 Each phase materializes efficient records with stable audit links. Common source
 metadata is queryable SQL; zero evidence-object/blob access in ordinary views and
 financial preflight is an enforced implementation gate, not merely a cache goal.

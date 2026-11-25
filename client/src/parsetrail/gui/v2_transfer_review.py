@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import atexit
-import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -30,17 +29,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parsetrail.core.v2_profile_store import TransferCandidate, V2ProfileStore
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.v2_profile_store import TransferCandidate
 from parsetrail.core.v2_transfer_planning import (
     max_user_reason_length,
     pair_key,
-    plan_transfers,
-    post_reviewed_transfer_selection,
-    select_transfer_plan,
 )
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.v2_settlement_review import (
     V2SettlementReview,
     expected_identity,
@@ -54,7 +52,7 @@ from parsetrail.gui.v2_transfer_plan import (
     V2TransferSelectionManifest,
 )
 
-_TRANSFER_WORKERS: set[QThread] = set()
+_TRANSFER_WORKERS: set[QObject] = set()
 
 
 def _planning_error(exc):
@@ -69,47 +67,63 @@ def _planning_error(exc):
 
 
 def _finish_transfer_workers():
-    workers = tuple(_TRANSFER_WORKERS)
-    for worker in workers:
-        worker.requestInterruption()
-    for worker in workers:
-        while worker.isRunning():
-            worker.wait(10)
-            time.sleep(0.001)
-        worker.wait()
+    finish_profile_jobs()
+    for worker in tuple(_TRANSFER_WORKERS):
+        worker.jobs.close()
         _TRANSFER_WORKERS.discard(worker)
 
 
 atexit.register(_finish_transfer_workers)
 
 
-class _TransferWorker(QThread):
-    """Connections and transactions belong solely to this worker."""
+class _TransferWorker(QObject):
+    """GUI delivery adapter for the shared, profile-owned command service."""
 
-    def __init__(self, profile, kind, generation, operation):
+    finished = Signal()
+
+    def __init__(self, profile, kind, generation, command, preferences_path, token):
         super().__init__()
         self.profile, self.kind, self.generation = Path(profile), kind, generation
-        self.operation = operation
-        self.result, self.error = None, None
-        self.completed = False
+        self.command = command
+        self.result = self.error = None
+        self.completed = self._cancelled = self._delivered = False
+        self.jobs = ProfileJobs(self, self.profile, preferences_path=preferences_path)
+        self.jobs.token = token
+        self.jobs.completed.connect(self._completed)
+        self.jobs.failed.connect(self._failed)
+        self.jobs.busy_changed.connect(self._busy)
 
-    def run(self):
-        try:
-            if self.isInterruptionRequested():
-                return
-            if self.kind == "prepare":
-                self.result = self.operation(None, self)
-                self.completed = True
-                return
-            with V2ProfileStore.open(self.profile, read_only=self.kind != "write") as store:
-                if self.kind != "write":
-                    store.connection.set_progress_handler(lambda: int(self.isInterruptionRequested()), 1000)
-                self.result = self.operation(store, self)
-                self.completed = True
-        except Exception as exc:
-            self.error = exc
-        finally:
-            self.operation = None
+    def start(self):
+        self.jobs.submit("transfer", self.command, write=self.kind == "write")
+
+    def requestInterruption(self):
+        if self.kind == "write":
+            return False
+        self._cancelled = True
+        self.jobs.cancel_reads()
+        if not self.jobs.pending:
+            self._busy(False)
+        return True
+
+    def _busy(self, busy):
+        if self._cancelled and not busy and not self._delivered:
+            self._delivered = True
+            self.finished.emit()
+            self.jobs.close()
+
+    def _completed(self, _key, result):
+        self._delivered = self.completed = True
+        self.result = result
+        self.finished.emit()
+        self.result = self.error = None
+        self.jobs.close()
+
+    def _failed(self, _key, error):
+        self._delivered = True
+        self.error = error
+        self.finished.emit()
+        self.result = self.error = None
+        self.jobs.close()
 
 
 def _pair_key(pair):
@@ -176,6 +190,7 @@ class V2TransferReview(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.workspace = workspace
+        self._profile_owner = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self._focus_row_id = focus_row_id
         self.require_pending_intents = require_pending_intents
         self._worker = None
@@ -470,23 +485,19 @@ class V2TransferReview(QDialog):
         self.assumed_dates.setChecked(preferences.allow_assumed_posting_dates)
         self.assumed_dates.blockSignals(False)
 
-        def read(store, job):
-            snapshot = store.transfer_review_snapshot(
-                preferences=preferences,
-                max_day_gap=gap,
-                **({"require_pending_intents": True} if require_pending else {}),
-            )
-            plan = plan_transfers(snapshot, cancelled=job.isInterruptionRequested)
-            note_limit = 200
-            if plan.selectable_pairs:
-                sample = select_transfer_plan(plan, (pair_key(plan.selectable_pairs[0]),))
-                note_limit = max_user_reason_length(sample) - len(PLAN_REASON) - 2
-            return snapshot, plan, note_limit
+        read = CompoundCommand("transfer_review", (preferences, gap, require_pending, len(PLAN_REASON)))
 
         self._launch("read", read)
 
     def _launch(self, kind, operation, *, profile=None):
-        worker = _TransferWorker(profile or self.workspace.profile_path, kind, self._generation, operation)
+        worker = _TransferWorker(
+            profile or self.workspace.profile_path,
+            kind,
+            self._generation,
+            operation,
+            self.workspace.preferences_path,
+            getattr(self, "_service_token", None),
+        )
         self._worker = worker
         _TRANSFER_WORKERS.add(worker)
         worker.finished.connect(self._finished)
@@ -499,6 +510,7 @@ class V2TransferReview(QDialog):
         worker, self._worker = self._worker, None
         if worker is None or self._closed:
             return
+        self._service_token = worker.jobs.token
         current = worker.generation == self._generation and worker.profile == Path(self.workspace.profile_path)
         if worker.kind == "write":
             self._set_writing(False)
@@ -528,7 +540,7 @@ class V2TransferReview(QDialog):
             self.pending = False
             self._set_writing(False)
             if worker.kind == "prepare":
-                selection, context = worker.result
+                selection, context = worker.result, self._pending_plan_context
                 self.plan_page.set_available(True)
                 self._show_plan_manifest(selection, context)
             elif worker.kind == "replacement":
@@ -681,14 +693,7 @@ class V2TransferReview(QDialog):
         self.event_status.setText("Loading replacement pairs…")
         self._launch(
             "replacement",
-            lambda store, _job: (
-                event_id,
-                store.transfer_review_snapshot(
-                    preferences=preferences,
-                    max_day_gap=gap,
-                    replacing_event_id=event_id,
-                ),
-            ),
+            CompoundCommand("transfer_replacements", (event_id, preferences, gap)),
         )
 
     def _clear_event(self):
@@ -912,13 +917,15 @@ class V2TransferReview(QDialog):
         self._write(
             "Transfer was not posted",
             "Transfer pair posted; both source movements are allocated.",
-            lambda store, _job: store.post_reviewed_transfer(
-                outgoing.row_id,
-                incoming.row_id,
-                preferences=preferences,
-                reason=reason,
-                expected_basis_sha256=basis,
-                **({"require_pending_intents": True} if require_pending else {}),
+            StoreCommand(
+                "post_reviewed_transfer",
+                (outgoing.row_id, incoming.row_id),
+                {
+                    "preferences": preferences,
+                    "reason": reason,
+                    "expected_basis_sha256": basis,
+                    **({"require_pending_intents": True} if require_pending else {}),
+                },
             ),
             profile=profile,
         )
@@ -963,12 +970,10 @@ class V2TransferReview(QDialog):
         self._write(
             "Suggestion was not dismissed",
             "Suggestion dismissed; source rows remain pending. See Suggestion history to reopen it.",
-            lambda store, _job: store.record_transfer_pair_review(
-                *_pair_key(pair),
-                decision="dismiss",
-                expected_basis_sha256=basis,
-                preferences=preferences,
-                reason=reason,
+            StoreCommand(
+                "record_transfer_pair_review",
+                (*_pair_key(pair),),
+                {"decision": "dismiss", "expected_basis_sha256": basis, "preferences": preferences, "reason": reason},
             ),
             profile=profile,
         )
@@ -994,8 +999,10 @@ class V2TransferReview(QDialog):
         self._write(
             "Suggestion was not reopened",
             "Suggestion reopened; no money was posted or allocated.",
-            lambda store, _job: store.record_transfer_pair_review(
-                *_pair_key(pair), decision="reopen", expected_basis_sha256=basis, preferences=preferences, reason=reason
+            StoreCommand(
+                "record_transfer_pair_review",
+                (*_pair_key(pair),),
+                {"decision": "reopen", "expected_basis_sha256": basis, "preferences": preferences, "reason": reason},
             ),
             profile=profile,
         )
@@ -1030,8 +1037,8 @@ class V2TransferReview(QDialog):
         self._write(
             "Transfer was not withdrawn",
             "Selected match withdrawn; original and reversing entries remain history. Select an Active row to correct another match.",
-            lambda store, _job: store.withdraw_reviewed_transfer(
-                event.event_id, expected_basis_sha256=basis, reason=reason
+            StoreCommand(
+                "withdraw_reviewed_transfer", (event.event_id,), {"expected_basis_sha256": basis, "reason": reason}
             ),
             profile=profile,
         )
@@ -1075,8 +1082,10 @@ class V2TransferReview(QDialog):
         self._write(
             "Transfer was not replaced",
             "Whole event replaced atomically; original and inverse entries remain history.",
-            lambda store, _job: store.replace_reviewed_transfer(
-                event.event_id, *_pair_key(pair), expected_basis_sha256=basis, preferences=preferences, reason=reason
+            StoreCommand(
+                "replace_reviewed_transfer",
+                (event.event_id, *_pair_key(pair)),
+                {"expected_basis_sha256": basis, "preferences": preferences, "reason": reason},
             ),
             profile=profile,
         )
@@ -1197,12 +1206,15 @@ class V2TransferReview(QDialog):
         self._write(
             "Transfer was not posted",
             "Transfer pair posted; both source movements are allocated.",
-            lambda store, _job: store.post_reviewed_transfer(
-                *pair_key(chosen),
-                preferences=preferences,
-                reason=reason,
-                expected_basis_sha256=basis,
-                **({"require_pending_intents": True} if require_pending else {}),
+            StoreCommand(
+                "post_reviewed_transfer",
+                (*pair_key(chosen),),
+                {
+                    "preferences": preferences,
+                    "reason": reason,
+                    "expected_basis_sha256": basis,
+                    **({"require_pending_intents": True} if require_pending else {}),
+                },
             ),
             profile=profile,
         )
@@ -1230,7 +1242,8 @@ class V2TransferReview(QDialog):
         self.pending = True
         self._set_writing(True)
         self.plan_page.status.setText(f"Preparing review of {len(keys)} selected pairs…")
-        self._launch("prepare", lambda _store, _job: (select_transfer_plan(plan, keys), context), profile=profile)
+        self._pending_plan_context = context
+        self._launch("prepare", CompoundCommand("select_transfer_plan", (plan, keys)), profile=profile)
 
     def _capture_review_context(self, failure_title):
         preferences = self._snapshot.preferences if self._snapshot is not None else None
@@ -1292,8 +1305,8 @@ class V2TransferReview(QDialog):
             lambda result: (
                 f"{result.posted_pairs} selected transfer pairs posted; {result.already_posted_pairs} already posted. Both source dates and history retained."
             ),
-            lambda store, job: post_reviewed_transfer_selection(
-                store, selection, preferences=preferences, reason=reason, cancelled=job.isInterruptionRequested
+            StoreCommand(
+                "post_reviewed_transfer_selection", (selection,), {"preferences": preferences, "reason": reason}
             ),
             cancellable=True,
             profile=profile,
@@ -1365,22 +1378,20 @@ class V2TransferReview(QDialog):
         if not self._review_context_current(context):
             self._failed("Transfer pairs were not posted", "transfer_context_changed_since_selection")
             return
-        from parsetrail.core.v2_transfer_batch import post_reviewed_transfer_batch
 
         self._write(
             "Transfer pairs were not posted",
             lambda result: (
                 f"{result.posted_pairs} transfer pairs posted; {result.already_posted_pairs} already posted. Both source dates and history retained."
             ),
-            lambda store, job: post_reviewed_transfer_batch(
-                store, plan, preferences=preferences, reason=reason, cancelled=job.isInterruptionRequested
-            ),
+            StoreCommand("post_reviewed_transfer_batch", (plan,), {"preferences": preferences, "reason": reason}),
             cancellable=True,
             profile=profile,
         )
 
     def _stop(self):
         self._closed = True
+        self._profile_owner.close()
         self._generation += 1
         self._timer.stop()
         if self._worker is not None:

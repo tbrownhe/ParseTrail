@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_settlements import ExpectedOwnedDestination, SettlementFee
 from parsetrail.gui.v2_cash_activity_review import _category_labels, _money
@@ -404,13 +405,7 @@ class V2SettlementReview(QDialog):
         self.status.setText("Loading verified settlement sources and saved history...")
         preferences = self.review_preferences
 
-        def read(store, cancelled):
-            snapshot = store.settlement_review_snapshot(preferences=preferences)
-            event = next((item for item in snapshot.events if item.event_id == selected_id), None)
-            if event is not None and event.status == "active" and not cancelled():
-                snapshot = store.settlement_review_snapshot(preferences=preferences, replacing_event_id=event.event_id)
-                event = next(item for item in snapshot.events if item.event_id == selected_id)
-            return snapshot, event
+        read = CompoundCommand("settlement_workspace", (selected_id, preferences))
 
         self.jobs.submit(("snapshot", selected_id), read)
 
@@ -649,16 +644,17 @@ class V2SettlementReview(QDialog):
         fees, preferences, basis = self.fees, self.review_preferences, self.snapshot.basis_sha256
         replacing = self.selected_event.event_id if self.selected_event else None
 
-        def read(store, _cancelled):
-            return store.preview_reviewed_settlement(
-                outgoing,
-                incoming,
-                fees=fees,
-                preferences=preferences,
-                expected_basis_sha256=basis,
-                replacing_event_id=replacing,
-                expected_destination=expected,
-            )
+        read = StoreCommand(
+            "preview_reviewed_settlement",
+            (outgoing, incoming),
+            {
+                "fees": fees,
+                "preferences": preferences,
+                "expected_basis_sha256": basis,
+                "replacing_event_id": replacing,
+                "expected_destination": expected,
+            },
+        )
 
         self.jobs.submit(("preview", outgoing, incoming, fees, basis, replacing, expected), read, delay=100)
         self.summary.setText("Checking the exact selected settlement preview...")
@@ -889,35 +885,27 @@ class V2SettlementReview(QDialog):
             return
         preferences = self.review_preferences
 
-        def write(store, _cancelled):
-            kwargs = {
-                "fees": preview.settlement.fees,
-                "preferences": preferences,
-                "expected_basis_sha256": snapshot.basis_sha256,
-                "reason": reason,
-                "expected_destination": (
-                    ExpectedOwnedDestination(
-                        preview.settlement.expected_destination.account_id,
-                        preview.settlement.expected_destination.reference,
-                        True,
-                    )
-                    if preview.settlement.expected_destination is not None
-                    else None
-                ),
-            }
-            if event is not None:
-                return store.replace_reviewed_settlement(
-                    event.event_id,
-                    preview.settlement.outgoing.row_id,
-                    tuple(m.row_id for m in preview.settlement.incoming),
-                    **kwargs,
+        kwargs = {
+            "fees": preview.settlement.fees,
+            "preferences": preferences,
+            "expected_basis_sha256": snapshot.basis_sha256,
+            "reason": reason,
+            "expected_destination": (
+                ExpectedOwnedDestination(
+                    preview.settlement.expected_destination.account_id,
+                    preview.settlement.expected_destination.reference,
+                    True,
                 )
-            else:
-                return store.post_reviewed_settlement(
-                    preview.settlement.outgoing.row_id,
-                    tuple(m.row_id for m in preview.settlement.incoming),
-                    **kwargs,
-                )
+                if preview.settlement.expected_destination is not None
+                else None
+            ),
+        }
+        args = (preview.settlement.outgoing.row_id, tuple(m.row_id for m in preview.settlement.incoming))
+        write = (
+            StoreCommand("replace_reviewed_settlement", (event.event_id, *args), kwargs)
+            if event is not None
+            else StoreCommand("post_reviewed_settlement", args, kwargs)
+        )
 
         self.jobs.submit(("post",), write, write=True)
         self.status.setText("Recording the confirmed whole settlement. Wait for the saved result...")
@@ -936,8 +924,11 @@ class V2SettlementReview(QDialog):
         if QMessageBox.question(self, "Confirm whole settlement withdrawal", message) != QMessageBox.Yes:
             return
 
-        def write(store, _cancelled):
-            store.withdraw_reviewed_transfer(event.event_id, expected_basis_sha256=snapshot.basis_sha256, reason=reason)
+        write = StoreCommand(
+            "withdraw_reviewed_transfer",
+            (event.event_id,),
+            {"expected_basis_sha256": snapshot.basis_sha256, "reason": reason},
+        )
 
         self.jobs.submit(("withdraw",), write, write=True)
         self.status.setText("Recording the confirmed whole-event withdrawal...")

@@ -9,14 +9,16 @@ import pytest
 from parsetrail.core import v2_transaction_drafts
 from parsetrail.core.ledger import Allocation, JournalEntry, Posting
 from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_transaction_drafts import read_draft_candidates
 from parsetrail.core.v2_transaction_posting import (
     expected_journal_insert_changes,
     expected_source_allocation_insert_changes,
+    request_digest,
 )
-from parsetrail.core.v2_transactions import command_transaction
+from parsetrail.core.v2_transactions import authorization_generation, command_transaction, snapshot_generation
 
 from .v2_institution_helpers import add_test_financial_account
 
@@ -169,9 +171,11 @@ def test_supported_post_and_correction_materialize_exact_history(tmp_path):
                 reviewed=True,
                 reason="Reviewed coffee",
             )
-            expected_changes = expected_journal_insert_changes(entry) + expected_source_allocation_insert_changes(
-                store.connection, entry, row.row_id
-            )
+            expected_changes = (
+                expected_journal_insert_changes(entry)
+                + expected_source_allocation_insert_changes(store.connection, entry, row.row_id)
+                + 2
+            )  # The command's immutable receipt and its revision.
             original = store.post_reviewed_cash_category(row.row_id, "expense:food", reason="Reviewed coffee")
             assert store.connection.in_transaction
             assert store.connection.total_changes - before_changes == expected_changes
@@ -224,7 +228,8 @@ def test_revision_rolls_back_and_required_trigger_body_is_checked(tmp_path):
     with V2ProfileStore.create(path) as store:
         before = store.profile_revision()
         store.connection.execute("BEGIN IMMEDIATE")
-        store.add_category_account("expense:synthetic", "Synthetic", "expense")
+        with command_transaction(store.connection, write=True):
+            store.add_category_account("expense:synthetic", "Synthetic", "expense")
         assert store.profile_revision() > before
         store.connection.execute("ROLLBACK")
         assert store.profile_revision() == before
@@ -273,3 +278,268 @@ def test_audit_derives_authored_versions_claims_and_current_heads(tmp_path, dama
             connection.execute("INSERT INTO DraftVersionBlockers VALUES (?,'fabricated')", (posted,))
     with pytest.raises(ProfileFormatError, match="draft_(history|head)_integrity"):
         V2ProfileStore.open(path)
+
+
+def test_receipt_audit_checks_real_effects_even_when_hashes_are_recomputed(tmp_path):
+    path = tmp_path / "receipt.db"
+    with V2ProfileStore.create(path) as store:
+        evidence = _setup(store)
+        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+        store.audit_profile()
+    with sqlite3.connect(path) as connection:
+        row = connection.execute("SELECT * FROM PostingRequestReceipts").fetchone()
+        (
+            request_id,
+            kind,
+            digest,
+            request,
+            expected,
+            committed,
+            generation,
+            _result,
+            _result_digest,
+            _record_digest,
+            created,
+        ) = row
+        result = json.dumps({"entry_keys": []}, sort_keys=True, separators=(",", ":"))
+        result_digest = request_digest(json.loads(result))
+        record_digest = request_digest(
+            [request_id, kind, digest, request, expected, committed, generation, result, result_digest, created]
+        )
+        _tamper(
+            connection,
+            "PostingRequestReceipts",
+            "UPDATE PostingRequestReceipts SET result_payload=?,result_sha256=?,record_sha256=?",
+            (result, result_digest, record_digest),
+        )
+    with pytest.raises(ProfileFormatError, match="posting_receipt_effects_integrity"):
+        V2ProfileStore.open(path)
+
+
+def test_normal_reports_and_preflight_access_no_evidence_envelopes_or_archive_content(tmp_path, monkeypatch):
+    path = tmp_path / "normal.db"
+    with V2ProfileStore.create(path) as store:
+        evidence = _setup(store)
+        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+    with V2ProfileStore.open(path) as store:
+
+        def forbidden(*_args, **_kwargs):
+            raise AssertionError("ordinary operation accessed full evidence")
+
+        monkeypatch.setattr(store, "load_import", forbidden)
+        monkeypatch.setattr(SourceEvidence, "model_validate_json", forbidden)
+
+        def authorize(action, table, column, _database, _trigger):
+            if (
+                action == sqlite3.SQLITE_READ
+                and table in {"Sources", "Definitions", "EvidenceSnapshots"}
+                and column == "content"
+            ):
+                return sqlite3.SQLITE_DENY
+            if action == sqlite3.SQLITE_READ and table == "JournalEntries" and column == "payload":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        store.connection.set_authorizer(authorize)
+        assert len(store.document_summaries()) == 1
+        assert store.statement_coverage() == ()
+        assert store.statement_journal_comparisons() == ()
+        assert store.earliest_source_openings()[0].printed_opening_minor is None
+        assert store.account_positions(as_of=date(2026, 10, 31)).accounts[0].opening_status == "missing"
+        assert len(store.source_interpretation_snapshot(evidence.source_sha256, kind="cash").rows) == 3
+        assert (
+            store.reviewed_category_summary(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1)).total_minor
+            == 501
+        )
+        assert store.account_anchor_snapshot("cash").account.id == "cash"
+        assert store._transfer_movements(V2Preferences())
+        assert store.reviewed_journal_export(start=date(2026, 10, 1), end=date(2026, 11, 1)).entries
+        store.connection.set_authorizer(None)
+
+
+def test_selected_source_contexts_share_one_bulk_snapshot_without_more_queries(tmp_path):
+    with V2ProfileStore.create(tmp_path / "contexts.db") as store:
+        for number in range(12):
+            source = SOURCE.replace(b"Coffee", f"Synthetic cafe {number}".encode())
+            evidence = build_source_evidence(source, DEFINITION, suffix=".csv")
+            store.import_source(source, DEFINITION, evidence, suffix=".csv")
+        sources = store.source_ids()
+        store.connection.execute("BEGIN")
+        with command_transaction(store.connection, write=False), store._verified_source_operation():
+            first = store.source_fact_context(sources[0])
+            assert first[0].source_sha256 == sources[0]
+
+            def deny_queries(action, _table, _column, _database, _trigger):
+                return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_READ else sqlite3.SQLITE_OK
+
+            store.connection.set_authorizer(deny_queries)
+            try:
+                for source in sources[1:]:
+                    header, rows, _bindings, cash, _card, _register = store.source_fact_context(source)
+                    assert header.source_sha256 == source and len(rows) == 3 and len(cash) == 3
+            finally:
+                store.connection.set_authorizer(None)
+        store.connection.execute("ROLLBACK")
+
+
+@pytest.mark.parametrize("damage", ["truncate_full_set", "delete_full_set_receipt"])
+def test_global_receipt_audit_recomputes_domain_identity_and_requires_inventory(tmp_path, damage):
+    from .test_v2_profile_review import prepared, preview
+
+    path = tmp_path / "global-receipt.db"
+    card, cash = prepared(path)
+    with V2ProfileStore.open(path) as store:
+        store.post_profile_review_batch(preview(store, card, cash))
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (2,)
+        assert store.connection.execute("SELECT count(*) FROM ZeroAmountReviews").fetchone() == (1,)
+    with sqlite3.connect(path) as connection:
+        if damage == "delete_full_set_receipt":
+            _tamper(connection, "PostingRequestReceipts", "DELETE FROM PostingRequestReceipts")
+        else:
+            row = list(
+                connection.execute(
+                    "SELECT * FROM PostingRequestReceipts WHERE request_kind='profile_review'"
+                ).fetchone()
+            )
+            request = json.loads(row[3])
+            result = json.loads(row[7])
+            request["children"] = request["children"][1:]
+            result["entry_keys"] = [
+                entry["key"]
+                for child in request["children"]
+                for name in ("entries", "transfer_entries")
+                for entry in child[name]
+            ]
+            zero_rows = {item["row_id"] for child in request["children"] for item in child["zero_reviews"]}
+            result["zero_review_revision_ids"] = [
+                identity
+                for identity in result["zero_review_revision_ids"]
+                if connection.execute(
+                    "SELECT row_id FROM ZeroAmountReviews WHERE revision_id=?", (identity,)
+                ).fetchone()[0]
+                in zero_rows
+            ]
+            row[2], row[3] = request_digest(request), json.dumps(request, sort_keys=True, separators=(",", ":"))
+            row[7], row[8] = json.dumps(result, sort_keys=True, separators=(",", ":")), request_digest(result)
+            row[9] = request_digest(row[:9] + row[10:])
+            _tamper(
+                connection,
+                "PostingRequestReceipts",
+                "UPDATE PostingRequestReceipts SET request_sha256=?,request_payload=?,result_payload=?,result_sha256=?,record_sha256=? "
+                "WHERE request_id=?",
+                (row[2], row[3], row[7], row[8], row[9], row[0]),
+            )
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="posting_receipt_(integrity|inventory_mismatch)"):
+        V2ProfileStore.open(path, read_only=True)
+    assert path.read_bytes() == before
+
+
+def test_zero_only_ordinary_set_requires_its_complete_receipt(tmp_path):
+    from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection
+
+    path = tmp_path / "ordinary-zero.db"
+    with V2ProfileStore.create(path) as store:
+        evidence = _setup(store)
+        zero = evidence.payload.rows[2]
+        frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
+        preview = store.preview_reviewed_ordinary_batch(
+            evidence.source_sha256,
+            kind="cash",
+            selections=(OrdinaryCategorySelection(zero.row_id, "expense:food", "expense"),),
+            reason="Explicit zero review",
+            expected_basis_sha256=frame.basis_sha256,
+            preferences=V2Preferences(),
+        )
+        result = store.post_reviewed_ordinary_batch(preview)
+        assert len(result.zero_review_revision_ids) == 1 and result.entry_keys == ()
+        assert store.post_reviewed_ordinary_batch(preview).already_posted
+        store.audit_profile()
+    with sqlite3.connect(path) as connection:
+        _tamper(
+            connection,
+            "PostingRequestReceipts",
+            "DELETE FROM PostingRequestReceipts WHERE request_kind='ordinary_review'",
+        )
+    with pytest.raises(ProfileFormatError, match="posting_receipt_inventory_mismatch"):
+        V2ProfileStore.open(path, read_only=True)
+
+
+def test_explicit_audit_inside_existing_snapshot_revalidates_current_caches(tmp_path, monkeypatch):
+    with V2ProfileStore.create(tmp_path / "audit-snapshot.db") as store:
+        _setup(store)
+        store.connection.execute("BEGIN")
+        with command_transaction(store.connection, write=False), store._verified_source_operation():
+            store._read_dated_values()
+            assert store._source_read_dated_values is not None
+            original = store._read_dated_values_uncached
+            calls = 0
+
+            def verify_values():
+                nonlocal calls
+                calls += 1
+                return original()
+
+            monkeypatch.setattr(store, "_read_dated_values_uncached", verify_values)
+            store.audit_profile()
+            assert calls > 0 and store.connection.in_transaction
+            assert store._source_read_evidence is None
+        store.connection.execute("ROLLBACK")
+
+
+def test_savepoint_rollback_expires_caches_built_after_writes_inside_same_owner(tmp_path):
+    from parsetrail.core.v2_account_consolidation import identity_map
+    from parsetrail.core.v2_journal_reads import journal_index
+    from parsetrail.core.v2_ordinary_batch import OrdinarySourceContext
+
+    path = tmp_path / "rollback-cache.db"
+    with V2ProfileStore.create(path) as store:
+        evidence = _setup(store)
+        original_revision = store.profile_revision()
+        extra = SOURCE.replace(b"Coffee", b"A different synthetic cafe")
+        extra_evidence = build_source_evidence(extra, DEFINITION, suffix=".csv")
+        store.connection.execute("BEGIN IMMEDIATE")
+        context = None
+        with (
+            command_transaction(store.connection, write=True, authorization_generation="synthetic-authorization"),
+            store._verified_source_operation(),
+        ):
+            try:
+                with pytest.raises(RuntimeError, match="rollback after cache construction"):
+                    with store._atomic_write("postwrite_cache"):
+                        store.add_financial_account(
+                            FinancialAccount("transient", "Temporary account", "asset", "synthetic")
+                        )
+                        store.import_source(extra, DEFINITION, extra_evidence, suffix=".csv")
+                        key = store.post_reviewed_cash_category(
+                            evidence.payload.rows[0].row_id, "expense:food", reason="Temporary posting"
+                        )
+                        # Every cache is built AFTER the final DML, the hole that
+                        # total_changes alone cannot distinguish after rollback.
+                        assert extra_evidence.source_sha256 in store._financial_source_facts()[0]
+                        assert identity_map(store)["transient"] == "transient"
+                        assert journal_index(store).consumption == {evidence.payload.rows[0].row_id: -501}
+                        assert key in journal_index(store).entries
+                        context = OrdinarySourceContext(store)
+                        context.source(store, evidence.source_sha256)
+                        postwrite_generation = snapshot_generation(store.connection)
+                        postwrite_changes = store.connection.total_changes
+                        raise RuntimeError("rollback after cache construction")
+                assert store.connection.in_transaction
+                assert store.connection.total_changes == postwrite_changes
+                assert snapshot_generation(store.connection) is not postwrite_generation
+                assert authorization_generation(store.connection) == "synthetic-authorization"
+                assert store.profile_revision() == original_revision
+                assert set(store._financial_source_facts()[0]) == {evidence.source_sha256}
+                assert "transient" not in identity_map(store)
+                assert journal_index(store).entries == {} and journal_index(store).consumption == {}
+                assert store._active_consumed() == {}
+                with pytest.raises(ProfileFormatError, match="ordinary_source_context_changed"):
+                    context.check(store)
+            finally:
+                if context is not None:
+                    context.__exit__(RuntimeError, None, None)
+        store.connection.execute("COMMIT")
+    with V2ProfileStore.open(path, read_only=True) as reopened:
+        assert reopened.source_ids() == (evidence.source_sha256,)
+        assert reopened._active_consumed() == {}

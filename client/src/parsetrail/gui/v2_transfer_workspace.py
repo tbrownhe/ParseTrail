@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import install_form_styles, install_table_selection, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
@@ -59,6 +61,10 @@ class V2TransferWorkspace(QWidget):
         self._draft_identity = None
         self._manual_candidates = False
         self._account_names = {}
+        self._active = True
+        self._dirty = True
+        self._saved_notice = ""
+        self._refresh_error = ""
         self.jobs = ProfileJobs(self, workspace.profile_path)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
@@ -221,7 +227,12 @@ class V2TransferWorkspace(QWidget):
         self.filter.hide()
         self.refresh()
 
-    def refresh(self):
+    def refresh(self, *, force=True):
+        if not force and not self._dirty:
+            return
+        self._dirty = True
+        if not self._active:
+            return
         if self.jobs.writing:
             return
         current = self._current()
@@ -229,12 +240,19 @@ class V2TransferWorkspace(QWidget):
             self._focus_row = current.row_ids[0]
         preferences = self.workspace.preferences()
 
-        def read(store, _cancelled):
-            return store.prepare_transfer_resolutions(preferences=preferences, cancelled=_cancelled), {
-                account.id: store.effective_account_name(account.id) for account in store.financial_accounts()
-            }
+        self.jobs.submit("snapshot", CompoundCommand("transfer_workspace", kwargs={"preferences": preferences}))
 
-        self.jobs.submit("snapshot", read)
+    def set_active(self, active):
+        self._active = bool(active)
+        if active and self._dirty:
+            self.refresh(force=False)
+
+    def invalidate(self, *, read=False):
+        self._dirty = True
+        self._update_actions()
+        self._update_batch_actions()
+        if read and self._active:
+            self.refresh(force=False)
 
     def focus_row(self, row_id):
         self._focus_row = row_id
@@ -264,19 +282,37 @@ class V2TransferWorkspace(QWidget):
 
     def _completed(self, key, result):
         if key == "snapshot":
+            previous_ready = (
+                {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
+                if self.plan is not None
+                else set()
+            )
+            excluded = previous_ready - self._included_pairs
+            included, manual = set(self._included_pairs), set(self._manual_pairs)
             self.plan, self._account_names = result
             self.snapshot = self.plan.snapshot
             self._items = {item.id: item for item in self.snapshot.items}
-            self._included_pairs = {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
-            self._manual_pairs.clear()
+            available = {(pair.outgoing_id, pair.incoming_id) for pair in self.snapshot.candidates}
+            self._manual_pairs = manual & available
+            self._included_pairs = (
+                {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs} - excluded
+            ) | (included & self._manual_pairs)
+            self._dirty = False
+            self._refresh_error = ""
             self._render_prepared()
             if self._focus_row:
                 self.focus_row(self._focus_row)
             else:
                 self._render()
+            if included - available:
+                self.status.setText(
+                    f"{len(included - available)} previously selected matches are no longer available. Review the current prepared set."
+                )
         elif key == "batch_preview":
             self._confirm_batch(result)
         else:
+            self._saved_notice = "Saved. Existing source amounts and dates are retained."
+            self._dirty = True
             self.correction_reason.clear()
             self.reason.setText("Initial Review")
             self.status.setText("Saved. Existing source amounts and dates are retained.")
@@ -453,7 +489,7 @@ class V2TransferWorkspace(QWidget):
         )
         note = self.batch_reason.text().strip() if hasattr(self, "batch_reason") else "Initial Review"
         self.batch_button.setEnabled(
-            bool(self.plan is not None and 0 < count <= 2000 and note and not self.jobs.pending)
+            bool(self.plan is not None and not self._dirty and 0 < count <= 2000 and note and not self.jobs.pending)
         )
         set_field_state(self.batch_button, "ready" if self.batch_button.isEnabled() else "neutral")
         self.prepare_button.setEnabled(not self.jobs.pending)
@@ -477,9 +513,7 @@ class V2TransferWorkspace(QWidget):
         reason = self.batch_reason.text().strip()
         self.jobs.submit(
             "batch_preview",
-            lambda store, cancelled: store.preview_transfer_resolutions(
-                plan, pairs, reason=reason, manual_pairs=manual, cancelled=cancelled
-            ),
+            StoreCommand("preview_transfer_resolutions", (plan, pairs), {"reason": reason, "manual_pairs": manual}),
         )
 
     def _confirm_batch(self, preview):
@@ -516,7 +550,7 @@ class V2TransferWorkspace(QWidget):
             (
                 "",
                 "Preserve existing principal, interest, dates and source evidence. Transfers/card repayments create no second expense.",
-                "One confirmation saves the entire compatible set. Failure or cancellation saves none of it.",
+                "Canceling this confirmation saves nothing. The entire compatible set is saved together.",
             )
         )
         text.setPlainText("\n".join(lines))
@@ -537,7 +571,7 @@ class V2TransferWorkspace(QWidget):
             return
         self.jobs.submit(
             "batch_save",
-            lambda store, cancelled: store.post_transfer_resolutions(preview, cancelled=cancelled),
+            StoreCommand("post_transfer_resolutions", (preview,)),
             write=True,
         )
 
@@ -618,7 +652,7 @@ class V2TransferWorkspace(QWidget):
             return
         item = self._current()
         candidate = getattr(self, "_candidates", {}).get(self.counterpart.currentData())
-        usable = item is not None and not self.jobs.pending
+        usable = item is not None and not self.jobs.pending and not self._dirty
         self.source_button.setEnabled(usable)
         self.counterpart_source.setEnabled(bool(usable and self._other_item() is not None))
         self.match_button.setEnabled(
@@ -670,6 +704,10 @@ class V2TransferWorkspace(QWidget):
             )
         else:
             self.status.setText("Review the two sides before confirming their relationship.")
+        if self._refresh_error:
+            self.status.setText(self._refresh_error)
+        elif self._saved_notice:
+            self.status.setText(self._saved_notice + " " + self.status.text())
 
     def _match(self):
         if not self.match_button.isEnabled():
@@ -715,8 +753,14 @@ class V2TransferWorkspace(QWidget):
         outgoing, incoming = candidate.outgoing_id, candidate.incoming_id
         self.jobs.submit(
             "match",
-            lambda store, _cancelled: store.resolve_transfer(
-                outgoing, incoming, preferences=preferences, expected_basis_sha256=basis, reason=reason
+            StoreCommand(
+                "resolve_transfer",
+                (outgoing, incoming),
+                {
+                    "preferences": preferences,
+                    "expected_basis_sha256": basis,
+                    "reason": reason,
+                },
             ),
             write=True,
         )
@@ -792,9 +836,7 @@ class V2TransferWorkspace(QWidget):
         link_id, version = link.link_id, link.version
         self.jobs.submit(
             "withdraw_match",
-            lambda store, _cancelled: store.withdraw_transfer_resolution(
-                link_id, expected_version=version, reason=reason
-            ),
+            StoreCommand("withdraw_transfer_resolution", (link_id,), {"expected_version": version, "reason": reason}),
             write=True,
         )
 
@@ -818,9 +860,7 @@ class V2TransferWorkspace(QWidget):
             return
         self.jobs.submit(
             "withdraw_posting",
-            lambda store, _cancelled: store.withdraw_unresolved_transfer(
-                event_id, expected_version=version, reason=reason
-            ),
+            StoreCommand("withdraw_unresolved_transfer", (event_id,), {"expected_version": version, "reason": reason}),
             write=True,
         )
 
@@ -833,10 +873,17 @@ class V2TransferWorkspace(QWidget):
         self.match_button.setEnabled(False)
         self.withdraw_button.setEnabled(False)
         self.withdraw_posting_button.setEnabled(False)
-        self.plan = None
-        self._included_pairs.clear()
+        self._dirty = True
         self._update_batch_actions()
-        self.status.setText(
-            "The operation could not be confirmed. Saved work is retained; reload and inspect current relationships. "
-            + str(error)
-        )
+        if isinstance(error, ProfileCommitUncertain):
+            self._refresh_error = (
+                "Checking whether the transfer set was saved. Reload saved history before confirming again."
+            )
+            self.status.setText(self._refresh_error)
+            return
+        self._refresh_error = (
+            (self._saved_notice + " Updated relationships are unavailable; reload. ")
+            if self._saved_notice
+            else "Choices retained; reload and review current relationships again. "
+        ) + str(error)
+        self.status.setText(self._refresh_error)

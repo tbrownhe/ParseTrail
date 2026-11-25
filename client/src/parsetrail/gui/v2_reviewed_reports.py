@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import atexit
-import time
+import weakref
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QDate, QModelIndex, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QAbstractTableModel, QDate, QModelIndex, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QCheckBox,
     QDateEdit,
     QDialog,
@@ -31,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import category_labels
+from parsetrail.core.v2_profile_commands import ExternalCommand, StoreCommand
 from parsetrail.core.v2_profile_store import (
     AccountPosition,
     AccountPositionHistoryRow,
@@ -41,78 +40,21 @@ from parsetrail.core.v2_profile_store import (
     MonthlyBudgetSummary,
     ReviewedCategorySummary,
     ReviewedCategoryTotal,
-    V2ProfileStore,
 )
-from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
-from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks, exec_disposable
+from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_path_notice import show_path_notice
-from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
 
-# A closed dialog must not destroy a still-running QThread. Workers own no widgets
-# and remain alive until their read connection has closed, even after rejection.
-_REPORT_READERS: set[QThread] = set()
+# Retained for diagnostics: active GUI adapters, never independent DB readers.
+_REPORT_READERS: weakref.WeakSet[ProfileJobs] = weakref.WeakSet()
 
 
 def _finish_report_readers() -> None:
-    """Drain connections before application/interpreter teardown, never terminate threads."""
-    readers = tuple(_REPORT_READERS)
-    for reader in readers:
-        reader.requestInterruption()
-    for reader in readers:
-        while reader.isRunning():
-            reader.wait(10)
-            # Validation includes Python work outside SQLite's progress handler.
-            # Yield the GIL even on Qt builds whose timed wait retains it.
-            time.sleep(0.001)
-        reader.wait()
-        _REPORT_READERS.discard(reader)
-
-
-# Source/diagnostic callers can process events without ever entering app.exec(),
-# in which case aboutToQuit is not emitted. Join before Qt's interpreter cleanup.
-atexit.register(_finish_report_readers)
-
-
-class _ReportReader(QThread):
-    def __init__(self, profile: Path, tab: int, dates: tuple[date, ...], generation: int, key: tuple):
-        super().__init__()
-        self.profile, self.tab, self.dates = profile, tab, dates
-        self.generation, self.key = generation, key
-        self.result = None
-        self.error: Exception | None = None
-
-    def run(self) -> None:
-        try:
-            if self.isInterruptionRequested():
-                return
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                store.connection.set_progress_handler(lambda: int(self.isInterruptionRequested()), 1000)
-                # Positions owns its consistent read transaction. The other
-                # services share one worker-owned snapshot for their full read.
-                if self.tab == 4:
-                    self.result = store.account_positions(as_of=self.dates[0])
-                else:
-                    store.connection.execute("BEGIN")
-                    try:
-                        if self.tab == 0:
-                            self.result = store.reviewed_category_summary(
-                                kind="expense", start=self.dates[0], end=self.dates[1]
-                            )
-                        elif self.tab == 1:
-                            self.result = store.financial_journal_summary(start=self.dates[0], end=self.dates[1])
-                        elif self.tab == 2:
-                            self.result = store.monthly_budget_summary(self.dates[0])
-                        else:
-                            self.result = store.reviewed_category_summary(
-                                kind="income", start=self.dates[0], end=self.dates[1]
-                            )
-                    finally:
-                        store.connection.execute("ROLLBACK")
-        except Exception as exc:
-            self.error = exc
+    finish_profile_jobs()
+    _REPORT_READERS.clear()
 
 
 def _dated_value_note(row: AccountPosition, *, full_reference: bool = False) -> str:
@@ -428,23 +370,24 @@ class V2ReviewedReportsDialog(QDialog):
     source_review_requested = Signal(str, str)
     categories_changed = Signal()
 
-    def __init__(self, profile: Path, parent=None, *, embedded=False, initial_tab=0, positions_only=False):
+    def __init__(
+        self, profile: Path, parent=None, *, embedded=False, initial_tab=0, positions_only=False, preferences_path=None
+    ):
         super().__init__(parent)
         self.embedded = embedded
         if embedded:
             self.setWindowFlags(Qt.Widget)
-        app = QApplication.instance()
-        if app is not None and not app.property("parsetrailReportShutdownHook"):
-            app.aboutToQuit.connect(_finish_report_readers)
-            app.setProperty("parsetrailReportShutdownHook", True)
         self.profile = profile
-        self.export_jobs = ProfileJobs(self, profile)
+        self.read_jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.read_jobs.completed.connect(self._report_finished)
+        self.read_jobs.failed.connect(self._report_failed)
+        self.read_jobs.busy_changed.connect(self._read_busy_changed)
+        self.export_jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.export_jobs.completed.connect(self._export_finished)
         self.export_jobs.failed.connect(self._export_failed)
         self.export_jobs.busy_changed.connect(lambda _busy: self._show_selected_tab())
         self._closed = False
         self._generation = 0
-        self._reader: _ReportReader | None = None
         self._read_requested = False
         self._loaded: dict[int, tuple] = {}
         self._errors: dict[int, str] = {}
@@ -652,9 +595,7 @@ class V2ReviewedReportsDialog(QDialog):
     @property
     def reports_pending(self) -> bool:
         """Whether this view still has a requested read or confirmed export."""
-        return (
-            self._read_requested or self._read_timer.isActive() or self._reader is not None or self.export_jobs.pending
-        )
+        return self._read_requested or self._read_timer.isActive() or self.read_jobs.pending or self.export_jobs.pending
 
     def _dates(self, tab: int) -> tuple[date, ...]:
         if tab == 4:
@@ -700,14 +641,13 @@ class V2ReviewedReportsDialog(QDialog):
         if self._loaded.get(tab) != self._key(tab):
             self._invalidate((tab,))
         self._generation += 1
-        if self._reader is not None:
-            self._reader.requestInterruption()
+        self.read_jobs.cancel_reads()
         self._read_requested = True
         self._read_timer.start(delay)
         self._show_selected_tab()
 
     def _start_selected_read(self) -> None:
-        if self._closed or not self._read_requested or self._reader is not None:
+        if self._closed or not self._read_requested:
             return
         self._read_requested = False
         tab = self.tabs.currentIndex()
@@ -720,44 +660,43 @@ class V2ReviewedReportsDialog(QDialog):
             self.report_error = self._errors[tab] = "Choose an end date after the start date."
             self._show_selected_tab()
             return
-        reader = _ReportReader(Path(self.profile), tab, dates, self._generation, key)
-        self._reader = reader
-        _REPORT_READERS.add(reader)
-        reader.finished.connect(self._read_finished)
-        reader.finished.connect(lambda: _REPORT_READERS.discard(reader))
-        reader.finished.connect(reader.deleteLater)
-        reader.start()
+        if tab == 4:
+            command = StoreCommand("account_positions", kwargs={"as_of": dates[0]})
+        elif tab == 2:
+            command = StoreCommand("monthly_budget_summary", args=(dates[0],))
+        elif tab == 1:
+            command = StoreCommand("financial_journal_summary", kwargs={"start": dates[0], "end": dates[1]})
+        else:
+            command = StoreCommand(
+                "reviewed_category_summary",
+                kwargs={
+                    "kind": "expense" if tab == 0 else "income",
+                    "start": dates[0],
+                    "end": dates[1],
+                },
+            )
+        self.read_jobs.submit((tab, key), command)
         self._show_selected_tab()
 
-    def _read_finished(self) -> None:
-        reader = self._reader
-        self._reader = None
-        if reader is None:
-            return
-        clear_exception_tracebacks(reader.error)
-        try:
-            if self._closed:
-                return
-            if (
-                reader.generation == self._generation
-                and reader.tab == self.tabs.currentIndex()
-                and reader.key == self._key(reader.tab)
-            ):
-                if reader.error is not None:
-                    self._clear_unavailable_reports(reader.error)
-                elif reader.result is not None:
-                    self._apply_report(reader.tab, reader.result)
-                    self._loaded[reader.tab] = reader.key
-                    self._errors.pop(reader.tab, None)
-                self._show_selected_tab()
-            elif reader.tab == self.tabs.currentIndex() and reader.key != self._key(reader.tab):
-                self._read_requested = True
-            if self._read_requested:
-                self._read_timer.start(0)
-        finally:
-            # Release handoff references on the GUI thread, including obsolete
-            # and closed-view reads, after their outcome has been consumed.
-            reader.result = reader.error = None
+    def _read_busy_changed(self, busy):
+        if busy:
+            _REPORT_READERS.add(self.read_jobs)
+        else:
+            _REPORT_READERS.discard(self.read_jobs)
+
+    def _report_finished(self, request, report):
+        tab, key = request
+        if not self._closed and tab == self.tabs.currentIndex() and key == self._key(tab):
+            self._apply_report(tab, report)
+            self._loaded[tab] = key
+            self._errors.pop(tab, None)
+            self._show_selected_tab()
+
+    def _report_failed(self, request, error):
+        tab, key = request
+        if not self._closed and tab == self.tabs.currentIndex() and key == self._key(tab):
+            self._clear_unavailable_reports(error)
+            self._show_selected_tab()
 
     def _apply_report(self, tab: int, report) -> None:
         attributes = ("spending_report", "account_report", "budget_report", "income_report", "positions_report")
@@ -790,8 +729,7 @@ class V2ReviewedReportsDialog(QDialog):
             self._generation += 1
             self._read_requested = False
             self._read_timer.stop()
-            if self._reader is not None:
-                self._reader.requestInterruption()
+            self.read_jobs.cancel_reads()
             self._show_selected_tab()
 
     def _toggle_details(self, checked: bool) -> None:
@@ -808,8 +746,8 @@ class V2ReviewedReportsDialog(QDialog):
         self._closed = True
         self._read_requested = False
         self._read_timer.stop()
-        if self._reader is not None:
-            self._reader.requestInterruption()
+        self.read_jobs.close()
+        _REPORT_READERS.discard(self.read_jobs)
 
     def close(self) -> bool:
         if not self.export_jobs.close():
@@ -836,6 +774,9 @@ class V2ReviewedReportsDialog(QDialog):
 
     def invalidate(self, *, read=True) -> None:
         """Invalidate an embedded view after profile changes without losing dates."""
+        self.read_jobs.cancel_reads()
+        self._read_requested = False
+        self._read_timer.stop()
         self._invalidate(range(5))
         if read:
             self._queue_selected_read(0)
@@ -1137,21 +1078,23 @@ class V2ReviewedReportsDialog(QDialog):
         if not destination.suffix:
             destination = destination.with_suffix(".xlsx")
 
-        def export(store, _cancelled):
-            report = store.reviewed_journal_export(start=start, end=end)
-            saved = write_reviewed_journal_workbook(report, destination)
-            return saved, len(report.entries)
-
-        # Publication is a confirmed, noncancellable job: never hide a completed
-        # file behind a late cancellation or close the host before its outcome.
-        if self.export_jobs.submit("export", export, write=True):
-            self.total.setText("Preparing and saving reviewed export…")
+        if self.export_jobs.submit(
+            ("prepare_export", destination),
+            StoreCommand("reviewed_journal_export", kwargs={"start": start, "end": end}),
+        ):
+            self.total.setText("Preparing reviewed export?")
             self.export_button.setEnabled(False)
 
     def _export_failed(self, _key, exc):
         QMessageBox.warning(self, "Export was not saved", str(exc))
 
-    def _export_finished(self, _key, result):
+    def _export_finished(self, key, result):
+        if isinstance(key, tuple) and key[0] == "prepare_export":
+            # Only the frozen SQL snapshot crosses into the bounded formatting
+            # worker. It has no database connection or GUI callback.
+            self.export_jobs.submit("export", ExternalCommand("export_journal", (result, key[1])), write=True)
+            self.total.setText("Saving reviewed export?")
+            return
         saved, count = result
         show_path_notice(
             self,

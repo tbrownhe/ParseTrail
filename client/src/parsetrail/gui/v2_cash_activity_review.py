@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import category_labels
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import CashActivityReviewRow
 from parsetrail.gui.v2_ordinary_review import OrdinaryReviewMixin
 from parsetrail.gui.v2_review_navigation import (
@@ -159,7 +160,9 @@ class V2CashActivityReview(OrdinaryReviewMixin, QDialog):
     initial_posted = Signal(str)
     transfers_requested = Signal(str)
 
-    def __init__(self, profile: Path, source_sha256: str, parent=None, *, workspace=None, embedded=False):
+    def __init__(
+        self, profile: Path, source_sha256: str, parent=None, *, workspace=None, embedded=False, preferences_path=None
+    ):
         super().__init__(parent)
         self.profile = profile
         self.workspace = workspace
@@ -263,7 +266,7 @@ class V2CashActivityReview(OrdinaryReviewMixin, QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.categories = ()
-        self._setup_jobs(profile, embedded=embedded)
+        self._setup_jobs(profile, embedded=embedded, preferences_path=preferences_path)
         self.refresh()
 
     def _preview_source(self) -> None:
@@ -551,14 +554,19 @@ class V2CashActivityReview(OrdinaryReviewMixin, QDialog):
         if QMessageBox.question(self, f"Confirm reviewed {label}", message) != QMessageBox.StandardButton.Yes:
             return
 
-        def write(store, _cancelled):
-            if correcting:
-                return store.correct_reviewed_cash_category(
-                    row.entry_key, category_id, reason=reason, expected_basis_sha256=basis
-                )
-            return store.post_reviewed_cash_category(
-                row.row_id, category_id, purpose=purpose, reason=reason, expected_basis_sha256=basis
+        write = (
+            StoreCommand(
+                "correct_reviewed_cash_category",
+                (row.entry_key, category_id),
+                {"reason": reason, "expected_basis_sha256": basis},
             )
+            if correcting
+            else StoreCommand(
+                "post_reviewed_cash_category",
+                (row.row_id, category_id),
+                {"purpose": purpose, "reason": reason, "expected_basis_sha256": basis},
+            )
+        )
 
         self._submit_review_write(
             write,
@@ -592,8 +600,9 @@ class V2CashActivityReview(OrdinaryReviewMixin, QDialog):
         if QMessageBox.question(self, "Confirm interpretation withdrawal", message) != QMessageBox.Yes:
             return
 
-        def write(store, _cancelled):
-            return store.withdraw_reviewed_interpretation(entry.key, expected_basis_sha256=basis, reason=reason)
+        write = StoreCommand(
+            "withdraw_reviewed_interpretation", (entry.key,), {"expected_basis_sha256": basis, "reason": reason}
+        )
 
         self._submit_review_write(
             write,

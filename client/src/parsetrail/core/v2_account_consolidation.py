@@ -122,17 +122,24 @@ def _canonical(account_id, parents):
 
 
 def identity_map(store):
-    # total_changes does not decrease on rollback. Include the actual identity
-    # records so a rolled-back consolidation cannot leave a cached alias alive.
+    from parsetrail.core.v2_transactions import snapshot_generation
+
+    # A known owner pins the actual SQLite snapshot. Local changes remain
+    # observable after rollback; a new snapshot always receives a fresh token.
+    snapshot = snapshot_generation(store.connection)
     epoch = (
-        store.connection.total_changes,
-        store.connection.execute("PRAGMA data_version").fetchone()[0],
-        tuple(
-            store.connection.execute(
-                "SELECT kept_account_id,absorbed_account_id FROM AccountConsolidations ORDER BY consolidation_id"
-            )
-        ),
-        store.connection.execute("SELECT count(*),max(rowid) FROM Accounts").fetchone(),
+        (store.connection.total_changes, snapshot)
+        if snapshot is not None
+        else (
+            store.connection.total_changes,
+            store.connection.execute("PRAGMA data_version").fetchone()[0],
+            tuple(
+                store.connection.execute(
+                    "SELECT kept_account_id,absorbed_account_id FROM AccountConsolidations ORDER BY consolidation_id"
+                )
+            ),
+            store.connection.execute("SELECT count(*),max(rowid) FROM Accounts").fetchone(),
+        )
     )
     cached = getattr(store, "_consolidation_identity_cache", None)
     if cached is not None and cached[0] == epoch:
@@ -165,23 +172,14 @@ def _cancel(cancelled):
 
 def _basis(store):
     from parsetrail.core.v2_import_accounts import _profile_identity
-    from parsetrail.core.v2_profile_store import TABLE_COLUMNS
 
-    rows = []
-    for table in sorted(TABLE_COLUMNS):
-        # Source bytes are already verified by load_import, and must not be logged.
-        columns = (
-            "sha256,size"
-            if table in {"Sources", "Definitions"}
-            else ("source_sha256,definition_sha256,sha256,size" if table == "EvidenceSnapshots" else "*")
-        )
-        rows.append((table, sorted(store.connection.execute(f"SELECT {columns} FROM {table}").fetchall(), key=repr)))
     profile = _profile_identity(store)
-    return _digest(("continuing-account-1", profile, rows)), profile
+    return _digest(("continuing-account-1", profile, store.profile_identity(), store.profile_revision())), profile
 
 
 def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
-    from parsetrail.core.v2_profile_store import ProfileFormatError, _decode_journal
+    from parsetrail.core.v2_journal_reads import read_journal_entries
+    from parsetrail.core.v2_profile_store import ProfileFormatError
     from parsetrail.core.v2_source_overlap import NearbySourceIndex
 
     _cancel(cancelled)
@@ -222,9 +220,7 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
     store._validate_transfer_history()
     store._validate_source_interpretation_history()
     store._validate_journal_retirements()
-    entries = tuple(
-        _decode_journal(payload) for (payload,) in store.connection.execute("SELECT payload FROM JournalEntries")
-    )
+    entries = read_journal_entries(store.connection, active_only=False)
     related_entries = tuple(entry for entry in entries if any(p.account_id in member_set for p in entry.postings))
     event_accounts = {}
     inactive = store._inactive_journal_keys()
@@ -298,18 +294,19 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
         )
         if account in member_set
     )
-    for source_id, _saved, bound in store._iter_verified_bound_imports():
+    activity_roles = {
+        row_id: (source_id, role)
+        for row_id, source_id, role in store.connection.execute(
+            "SELECT row_id,source_sha256,row_role FROM SourceObservations"
+        )
+    }
+    for binding in store.current_account_bindings():
         _cancel(cancelled)
-        selected = {item.row_id for item in bound if item.ledger_account_id in member_set}
-        if selected:
+        if binding.ledger_account_id in member_set:
+            source_id, role = activity_roles[binding.row_id]
             sources.add(source_id)
-            activity.update(
-                row[0]
-                for row in store.connection.execute(
-                    "SELECT row_id FROM SourceObservations WHERE source_sha256=? AND row_role='activity'", (source_id,)
-                )
-                if row[0] in selected
-            )
+            if role == "activity":
+                activity.add(binding.row_id)
     bindings = sum(
         row[0] in member_set for row in store.connection.execute("SELECT ledger_account_id FROM SourceAccountBindings")
     )
@@ -382,66 +379,63 @@ def consolidate(
     from parsetrail.core.v2_profile_store import ProfileFormatError
 
     store._require_writable()
-    if store.connection.in_transaction:
-        raise ProfileFormatError("account_consolidation_requires_committed_snapshot")
     if any(type(value) is not str or not 0 < len(value.strip()) <= 500 for value in (reason, reference)):
         raise ProfileFormatError("account_consolidation_reason_and_reference_required")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        _cancel(cancelled)
-        from parsetrail.core.v2_import_accounts import _profile_identity
+    from parsetrail.core.v2_transactions import transaction_scope
 
-        if _profile_identity(store) != expected_profile_sha256:
-            raise ProfileFormatError("account_consolidation_profile_changed")
-        existing = next((item for item in history(store) if item.absorbed_account_id == absorbed_account_id), None)
-        if existing is not None:
-            if (existing.kept_account_id, existing.basis_sha256, existing.reason, existing.reference) != (
+    try:
+        with transaction_scope(store, write=True):
+            _cancel(cancelled)
+            from parsetrail.core.v2_import_accounts import _profile_identity
+
+            if _profile_identity(store) != expected_profile_sha256:
+                raise ProfileFormatError("account_consolidation_profile_changed")
+            existing = next((item for item in history(store) if item.absorbed_account_id == absorbed_account_id), None)
+            if existing is not None:
+                if (existing.kept_account_id, existing.basis_sha256, existing.reason, existing.reference) != (
+                    kept_account_id,
+                    expected_basis_sha256,
+                    reason.strip(),
+                    reference.strip(),
+                ):
+                    raise ProfileFormatError("account_consolidation_conflicts_with_prior_decision")
+                return existing
+            preview = snapshot(store, kept_account_id, absorbed_account_id, cancelled=cancelled)
+            if preview.profile_sha256 != expected_profile_sha256:
+                raise ProfileFormatError("account_consolidation_profile_changed")
+            if preview.basis_sha256 != expected_basis_sha256:
+                raise ProfileFormatError("account_consolidation_changed_since_selection")
+            if preview.blockers:
+                raise ProfileFormatError("account_consolidation_blocked: " + "; ".join(preview.blockers))
+            if before_write is not None:
+                before_write()
+            _cancel(cancelled)
+            identity = store.connection.execute(
+                "SELECT coalesce(max(consolidation_id),0)+1 FROM AccountConsolidations"
+            ).fetchone()[0]
+            created = datetime.now(timezone.utc).isoformat()
+            fields = (
+                identity,
                 kept_account_id,
+                absorbed_account_id,
+                json.dumps(preview.member_account_ids, separators=(",", ":")),
                 expected_basis_sha256,
+                preview.profile_sha256,
                 reason.strip(),
                 reference.strip(),
-            ):
-                raise ProfileFormatError("account_consolidation_conflicts_with_prior_decision")
-            store.connection.execute("COMMIT")
-            return existing
-        preview = snapshot(store, kept_account_id, absorbed_account_id, cancelled=cancelled)
-        if preview.profile_sha256 != expected_profile_sha256:
-            raise ProfileFormatError("account_consolidation_profile_changed")
-        if preview.basis_sha256 != expected_basis_sha256:
-            raise ProfileFormatError("account_consolidation_changed_since_selection")
-        if preview.blockers:
-            raise ProfileFormatError("account_consolidation_blocked: " + "; ".join(preview.blockers))
-        if before_write is not None:
-            before_write()
-        _cancel(cancelled)
-        identity = store.connection.execute(
-            "SELECT coalesce(max(consolidation_id),0)+1 FROM AccountConsolidations"
-        ).fetchone()[0]
-        created = datetime.now(timezone.utc).isoformat()
-        fields = (
-            identity,
-            kept_account_id,
-            absorbed_account_id,
-            json.dumps(preview.member_account_ids, separators=(",", ":")),
-            expected_basis_sha256,
-            preview.profile_sha256,
-            reason.strip(),
-            reference.strip(),
-        )
-        store.connection.execute(
-            "INSERT INTO AccountConsolidations VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (*fields, _digest(fields + (created,)), created),
-        )
-        _cancel(cancelled)
-        result = history(store)[-1]
-        store._validate_common_journal_read()
-        store._source_overlap_index()
-        if before_commit is not None:
-            before_commit()
-        _cancel(cancelled)
-        store.connection.execute("COMMIT")
-        return result
+            )
+            store.connection.execute(
+                "INSERT INTO AccountConsolidations VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (*fields, _digest(fields + (created,)), created),
+            )
+            _cancel(cancelled)
+            result = history(store)[-1]
+            store._validate_common_journal_read()
+            store._source_overlap_index()
+            if before_commit is not None:
+                before_commit()
+            _cancel(cancelled)
+            return result
     except BaseException:
-        store.connection.execute("ROLLBACK")
         store._consolidation_identity_cache = None
         raise

@@ -61,6 +61,8 @@ class ProfileOperation:
     handler: Callable
     write: bool = False
     evidence_access: bool = False
+    evidence_input: bool = False
+    receipt_id: Callable | None = None
 
 
 class CommandFuture(Future):
@@ -99,6 +101,18 @@ def _data(value, *, evidence_access=False):
         return value
     # These frozen scalar/location values are read from normalized SQL facts.
     # Full evidence is a result type only for explicit inspection operations.
+    if type(value).__module__ == "parsetrail.core.v2_data_catalog" and type(value).__name__ in {
+        "CatalogAccountContext",
+        "CatalogAccountProfile",
+    }:
+        return value
+    if type(value).__module__ == "parsetrail.core.v2_source_values" and type(value).__name__ in {
+        "SourceValueProof",
+        "SourceValueReviewAnnotation",
+    }:
+        for name in type(value).model_fields:
+            _data(getattr(value, name), evidence_access=evidence_access)
+        return value
     if type(value).__module__ == "parsetrail.core.source_evidence" and (
         evidence_access
         or type(value).__name__
@@ -122,7 +136,8 @@ def _data(value, *, evidence_access=False):
             _data(getattr(value, name), evidence_access=evidence_access)
         return value
     if isinstance(value, (tuple, list)):
-        return tuple(_data(item, evidence_access=evidence_access) for item in value)
+        copied = tuple(_data(item, evidence_access=evidence_access) for item in value)
+        return value if type(value) is tuple and all(a is b for a, b in zip(value, copied, strict=True)) else copied
     if isinstance(value, (set, frozenset)):
         return frozenset(_data(item, evidence_access=evidence_access) for item in value)
     if isinstance(value, Mapping):
@@ -134,11 +149,7 @@ def _data(value, *, evidence_access=False):
         for field in fields(value):
             child = getattr(value, field.name)
             copied = _data(child, evidence_access=evidence_access)
-            if copied is not child and copied != child:
-                if not field.init:
-                    raise TypeError("profile_command_mutable_dataclass")
-                changed[field.name] = copied
-            elif isinstance(child, (list, dict, set)):
+            if copied is not child:
                 if not field.init:
                     raise TypeError("profile_command_mutable_dataclass")
                 changed[field.name] = copied
@@ -149,6 +160,25 @@ def _data(value, *, evidence_access=False):
 def _file_instance(path):
     stat = path.stat()
     return stat.st_dev, stat.st_ino
+
+
+def _assert_authorization_preferences(value, fingerprint):
+    """A fresh service token cannot authorize a preview carrying older consent."""
+    from parsetrail.core.v2_preferences import V2Preferences
+
+    if isinstance(value, V2Preferences):
+        actual = hashlib.sha256(json.dumps(asdict(value), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if actual != fingerprint:
+            raise ProfileServiceError("profile_authorization_preferences_stale")
+    elif is_dataclass(value):
+        for field in fields(value):
+            _assert_authorization_preferences(getattr(value, field.name), fingerprint)
+    elif isinstance(value, Mapping):
+        for child in value.values():
+            _assert_authorization_preferences(child, fingerprint)
+    elif isinstance(value, (tuple, list, set, frozenset)):
+        for child in value:
+            _assert_authorization_preferences(child, fingerprint)
 
 
 def _preferences(path):
@@ -239,7 +269,7 @@ class ProfileService:
             raise ProfileServiceError("profile_operation_unavailable")
         operation = self._operations[name]
         future = CommandFuture(write=operation.write)
-        request = _Request(name, _data(arguments), expected, future)
+        request = _Request(name, _data(arguments, evidence_access=operation.evidence_input), expected, future)
         with self._lock:
             if self._closed:
                 raise ProfileServiceError("profile_service_closed")
@@ -262,6 +292,9 @@ class ProfileService:
             self._store.connection.set_authorizer(None)
             if self._store.connection.in_transaction:
                 self._store.connection.rollback()
+            from parsetrail.core.v2_profile_imports import close_imports
+
+            close_imports(self._store)
             self._store.__exit__(None, None, None)
             self._store = None
         self._admitted = False
@@ -325,6 +358,14 @@ class ProfileService:
                 and arg2 == "content"
             ):
                 return sqlite3.SQLITE_DENY
+            if (
+                not operation.evidence_access
+                and action == sqlite3.SQLITE_READ
+                and arg1 == "JournalEntries"
+                and arg2 == "payload"
+                and _trigger != "materialize_journal_entry"
+            ):
+                return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
 
         return authorize
@@ -337,6 +378,10 @@ class ProfileService:
         self._ensure_admitted(cancelled)
         connection = self._store.connection
         connection.execute("BEGIN IMMEDIATE" if operation.write else "BEGIN")
+        uncertain_error = None
+        reconciled_current = True
+        receipt_proof = None
+        authorization = self._preferences_sha256
         try:
             # Pin the snapshot before checking its identity/version. A normal
             # outside commit between admission and BEGIN cannot authorize work.
@@ -348,12 +393,16 @@ class ProfileService:
                 raise ProfileServiceError("profile_snapshot_not_admitted")
             if request.expected is not None and request.expected != token:
                 raise ProfileServiceError("profile_command_stale")
+            if operation.write:
+                _assert_authorization_preferences(request.arguments, self._preferences_sha256)
             connection.set_authorizer(self._authorizer(operation))
             connection.set_progress_handler(lambda: int(cancelled()), 1000)
             try:
                 from parsetrail.core.v2_transactions import command_transaction
 
-                with command_transaction(connection, write=operation.write):
+                with command_transaction(
+                    connection, write=operation.write, authorization_generation=self._preferences_sha256
+                ):
                     value = _data(
                         operation.handler(self._store, request.arguments, cancelled),
                         evidence_access=operation.evidence_access,
@@ -369,12 +418,27 @@ class ProfileService:
                 raise ProfileServiceError("profile_preferences_changed")
             token = self._token()
             if operation.write:
+                if (
+                    self._instance != _file_instance(self.profile)
+                    or connection.execute("PRAGMA data_version").fetchone()[0] != self._version
+                ):
+                    raise ProfileServiceError("profile_changed_before_commit")
+                receipt_id = operation.receipt_id(request.arguments, value) if operation.receipt_id else None
+                if receipt_id is not None:
+                    receipt_row = connection.execute(
+                        "SELECT request_sha256,result_sha256,authorization_generation,record_sha256 "
+                        "FROM PostingRequestReceipts WHERE request_id=?",
+                        (receipt_id,),
+                    ).fetchone()
+                    if receipt_row is not None:
+                        receipt_proof = (self._store.profile_identity(), receipt_id, receipt_row)
                 try:
                     connection.execute("COMMIT")
                 except BaseException as exc:
                     if not connection.in_transaction:
-                        raise ProfileCommitUncertain("profile_commit_uncertain") from exc
-                    raise
+                        uncertain_error = exc
+                    else:
+                        raise
             else:
                 connection.execute("ROLLBACK")
         except BaseException:
@@ -382,11 +446,64 @@ class ProfileService:
             connection.set_progress_handler(None, 0)
             if connection.in_transaction:
                 connection.execute("ROLLBACK")
-            self._admitted = False
+            # A refused read cannot mutate SQL. Keep its admitted generation
+            # when the exact file/connection/preferences still agree; expected
+            # domain refusals must not invalidate every sibling preparation.
+            try:
+                stable_read = (
+                    not operation.write
+                    and self._instance == _file_instance(self.profile)
+                    and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
+                    and _preferences(self.preferences_path) == self._preferences_sha256
+                )
+            except (OSError, sqlite3.Error):
+                stable_read = False
+            self._admitted = self._admitted and stable_read
             raise
+        if uncertain_error is not None:
+            # COMMIT may have succeeded before its acknowledgment was lost.
+            # Reopen and independently audit before trusting the durable receipt;
+            # never repeat a write to discover its outcome.
+            self._admitted = False
+            committed_token = token
+            try:
+                if receipt_proof is None:
+                    raise ProfileCommitUncertain("profile_commit_uncertain")
+                profile_id, receipt_id, original_receipt = receipt_proof
+                self._admit()
+                connection = self._store.connection
+                connection.execute("BEGIN")
+                try:
+                    token = self._token()
+                    receipt = connection.execute(
+                        "SELECT request_sha256,result_sha256,authorization_generation,record_sha256 "
+                        "FROM PostingRequestReceipts WHERE request_id=?",
+                        (receipt_id,),
+                    ).fetchone()
+                    if (
+                        receipt != original_receipt
+                        or receipt[2] != authorization
+                        or self._store.profile_identity() != profile_id
+                        or self._instance != _file_instance(self.profile)
+                        or connection.execute("PRAGMA data_version").fetchone()[0] != self._version
+                    ):
+                        raise ProfileCommitUncertain("profile_commit_uncertain")
+
+                    def freshness(item):
+                        return item.profile_id, item.file_instance, item.revision, item.preferences_sha256
+
+                    reconciled_current = freshness(token) == freshness(committed_token)
+                    if not reconciled_current:
+                        token = committed_token  # Historical saved acknowledgment, never a new view revision.
+                finally:
+                    connection.execute("ROLLBACK")
+            except Exception:
+                self._admitted = False
+                raise ProfileCommitUncertain("profile_commit_uncertain") from uncertain_error
         try:
             current = (
-                self._instance == _file_instance(self.profile)
+                reconciled_current
+                and self._instance == _file_instance(self.profile)
                 and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
             )
         except OSError:
@@ -396,7 +513,7 @@ class ProfileService:
             if not operation.write:
                 raise ProfileServiceError("profile_read_obsolete")
         publication_error = None
-        if operation.write and self._publish is not None:
+        if operation.write and current and self._publish is not None:
             try:
                 self._publish(token, value)
             except Exception:

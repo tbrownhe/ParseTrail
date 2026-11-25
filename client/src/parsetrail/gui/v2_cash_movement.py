@@ -31,12 +31,14 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import category_labels
-from parsetrail.core.v2_cash_movement import MOVEMENT_LABELS, cash_account_labels, read_cash_movement
-from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_cash_movement import MOVEMENT_LABELS
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_form_state import install_initial_focus
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
 
 
@@ -67,11 +69,11 @@ def _fill(table, rows, number_columns=()):
 
 
 class V2CashMovementDialog(QDialog):
-    def __init__(self, profile: Path, parent=None):
+    def __init__(self, profile: Path, parent=None, *, preferences_path=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
-        self.jobs = ProfileJobs(self, profile)
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.report = None
@@ -190,14 +192,7 @@ class V2CashMovementDialog(QDialog):
         self._clear("Loading cash account choices...")
         self.account_choices_label.setText("Loading available financial asset accounts...")
 
-        def read(store, _cancelled):
-            store.connection.execute("BEGIN")
-            try:
-                financial = store.active_financial_accounts()
-                accounts = tuple(account for account in financial if account.kind == "asset")
-                return accounts, cash_account_labels(financial)
-            finally:
-                store.connection.execute("ROLLBACK")
+        read = CompoundCommand("cash_accounts")
 
         self.jobs.submit(("accounts", tuple(sorted(selected))), read)
 
@@ -226,11 +221,10 @@ class V2CashMovementDialog(QDialog):
         if not selected:
             self._clear("Choose one or more cash asset accounts. No cash scope has been established.")
             return
-        start, end, profile = self.start.date().toPython(), self.end.date().toPython(), self.profile
+        start, end = self.start.date().toPython(), self.end.date().toPython()
         self._clear("Loading reviewed movement for the selected accounts and dates...")
 
-        def read(_store, cancelled):
-            return read_cash_movement(profile, selected, start=start, end=end, cancelled=cancelled)
+        read = CompoundCommand("cash_movement", (selected,), {"start": start, "end": end})
 
         self.jobs.submit(("movement", selected, start, end), read, delay=delay)
 
@@ -340,8 +334,7 @@ class V2CashMovementDialog(QDialog):
         if source is None:
             return
         try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                saved = store.load_import(source)
+            saved = run_profile_request(self, self.profile, StoreCommand("load_import", (source,), {}))
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Source preview unavailable", str(exc))
             return

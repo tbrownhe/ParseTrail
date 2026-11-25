@@ -18,6 +18,7 @@ from parsetrail.core.v2_profile_store import (
     ReviewedJournalExport,
     V2ProfileStore,
 )
+from parsetrail.core.v2_transactions import transaction_scope
 
 MOVEMENT_LABELS = {
     "income": "Reviewed cash income",
@@ -100,6 +101,12 @@ def read_cash_movement(
     profile: Path, selected_account_ids: tuple[str, ...], *, start: date, end: date, cancelled=None
 ) -> CashMovementReport:
     """No default cash scope, inferred purpose, or source-to-money reconstruction."""
+    with V2ProfileStore.open(profile, read_only=True) as store:
+        return cash_movement_from_store(store, selected_account_ids, start=start, end=end, cancelled=cancelled)
+
+
+def cash_movement_from_store(store, selected_account_ids, *, start, end, cancelled=None):
+    """Read one admitted profile snapshot on its owning service thread."""
     if (
         type(selected_account_ids) is not tuple
         or not selected_account_ids
@@ -114,11 +121,10 @@ def read_cash_movement(
 
     checkpoint()
     selected = frozenset(selected_account_ids)
-    with V2ProfileStore.open(profile, read_only=True) as store:
-        checkpoint()
-        if cancelled is not None:
-            store.connection.set_progress_handler(lambda: int(bool(cancelled())), 1000)
-        store.connection.execute("BEGIN")
+    checkpoint()
+    if cancelled is not None:
+        store.connection.set_progress_handler(lambda: int(bool(cancelled())), 1000)
+    with transaction_scope(store):
         try:
             selected = frozenset(store.canonical_account_id(identity) for identity in selected)
             financial = store.active_financial_accounts()
@@ -313,4 +319,3 @@ def read_cash_movement(
             raise
         finally:
             store.connection.set_progress_handler(None, 0)
-            store.connection.execute("ROLLBACK")

@@ -29,7 +29,9 @@ from PySide6.QtWidgets import (
 
 from parsetrail.core.v2_builtin_categories import category_labels
 from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection, OrdinaryTransferSelection
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_review import ProfileReviewGroup
+from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS, PURPOSE_LABELS
 from parsetrail.gui.v2_categories import V2CategoryDialog
 from parsetrail.gui.v2_document_browser import profile_revision
@@ -186,7 +188,7 @@ class ProfileReviewModel(QAbstractItemModel):
                 if saved
                 else "Review owning workflow"
                 if first.owner is not None
-                else "Not staged"
+                else "Unreviewed · not posted"
             )
             provenance = getattr(first.row, "date_provenance", None) or getattr(
                 first.row, "posting_date_provenance", None
@@ -197,7 +199,11 @@ class ProfileReviewModel(QAbstractItemModel):
                 _money(first.amount_minor),
                 first.financial_account or "Not assigned",
                 first.kind.title(),
-                "Reviewed" if saved else review_status_label(first.status),
+                "Posted"
+                if first.row.entry_key is not None
+                else "Reviewed zero · no financial entry"
+                if saved
+                else review_status_label(first.status),
                 choice,
             )
             if role == Qt.ToolTipRole:
@@ -233,6 +239,8 @@ class V2GlobalReview(QWidget):
         self._saved_rows = frozenset()
         self._saved_notice = ""
         self._initial_queue = True
+        self._active = True
+        self._dirty = True
         self.jobs = ProfileJobs(self, workspace.profile_path)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
@@ -407,6 +415,9 @@ class V2GlobalReview(QWidget):
         self.refresh()
 
     def refresh(self, *, force=True):
+        self._dirty = True
+        if not self._active:
+            return
         if self.jobs.writing:
             return
         preferences = self.workspace.preferences()
@@ -419,15 +430,21 @@ class V2GlobalReview(QWidget):
             self._loaded_revision = None
         self._active_read = key
 
-        def read(store, cancelled):
-            before = profile_revision(profile)
-            result = store.profile_review_snapshot(preferences=preferences, cancelled=cancelled)
-            return result, before, profile_revision(profile)
+        self.jobs.submit(key, StoreCommand("profile_review_snapshot", kwargs={"preferences": preferences}))
 
-        self.jobs.submit(
-            key,
-            read,
-        )
+    def set_active(self, active):
+        self._active = bool(active)
+        if active and self._dirty:
+            self.refresh(force=False)
+
+    def invalidate(self, *, read=False):
+        if self._loaded_revision == (profile_revision(self.jobs.profile), self.workspace.preferences()):
+            return
+        self._dirty = True
+        self._loaded_revision = None
+        self._update_actions()
+        if read and self._active:
+            self.refresh(force=False)
 
     def refresh_preserving_draft(self):
         self.refresh(force=False)
@@ -438,12 +455,13 @@ class V2GlobalReview(QWidget):
 
     def _completed(self, key, result):
         if isinstance(key, tuple) and key[0] == "snapshot":
-            snapshot, before, after = result
+            snapshot = result
+            after = profile_revision(self.jobs.profile)
             if self._active_read == key:
                 self._active_read = None
             if (
                 key[1] != self._read_epoch
-                or before != after
+                or key[2] != after
                 or after != profile_revision(self.jobs.profile)
                 or snapshot.preferences != self.workspace.preferences()
                 or self.workspace.profile_path.resolve() != self.jobs.profile
@@ -451,6 +469,7 @@ class V2GlobalReview(QWidget):
                 self.refresh(force=True)
                 return
             self._loaded_revision = (after, snapshot.preferences)
+            self._dirty = False
             result = snapshot
             self.snapshot = result
             self._saved_rows = frozenset()
@@ -835,13 +854,15 @@ class V2GlobalReview(QWidget):
         profile = self.snapshot.profile_sha256
         self.jobs.submit(
             "preview",
-            lambda store, cancelled: store.preview_profile_review_batch(
-                groups,
-                reason=reason,
-                expected_basis_sha256=basis,
-                expected_profile_sha256=profile,
-                preferences=preferences,
-                cancelled=cancelled,
+            StoreCommand(
+                "preview_profile_review_batch",
+                (groups,),
+                {
+                    "reason": reason,
+                    "expected_basis_sha256": basis,
+                    "expected_profile_sha256": profile,
+                    "preferences": preferences,
+                },
             ),
         )
 
@@ -885,7 +906,9 @@ class V2GlobalReview(QWidget):
                 )
         if preview.zero_reviews:
             lines.append(f"{len(preview.zero_reviews)} zero-amount classifications · no financial entries")
-        lines.append("\nSource evidence is unchanged. Failure or cancellation saves no part of this set.")
+        lines.append(
+            "\nSource evidence is unchanged. Canceling this confirmation saves nothing. The set is saved together."
+        )
         details.setPlainText("\n".join(lines))
         layout.addWidget(details, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
@@ -902,9 +925,7 @@ class V2GlobalReview(QWidget):
         ):
             self.status.setText("Profile or preferences changed. Reload and review the set again.")
             return
-        self.jobs.submit(
-            "save", lambda store, cancelled: store.post_profile_review_batch(preview, cancelled=cancelled), write=True
-        )
+        self.jobs.submit("save", StoreCommand("post_profile_review_batch", (preview,)), write=True)
         self._pending_save_rows = frozenset(
             selection.row_id for child in preview.children for selection in child.selections
         )
@@ -994,7 +1015,14 @@ class V2GlobalReview(QWidget):
 
     def _failed(self, _key, error):
         self._active_read = None
+        self._loaded_revision = None
         self._pending_save_rows = frozenset()
+        if isinstance(error, ProfileCommitUncertain):
+            self.status.setText(
+                "Checking whether this review set was saved. Reload saved history before confirming again."
+            )
+            self._update_actions()
+            return
         self.status.setText(
             (
                 self._saved_notice + " The updated queue is unavailable; reload to continue. "

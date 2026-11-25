@@ -18,21 +18,21 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from parsetrail.core.source_evidence import StatementPayload
-from parsetrail.core.v2_account_creation import suggest_account_creation
-from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_verified_source_account
+from parsetrail.core.v2_account_creation import suggest_account_from_facts
+from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_verified_account_facts
 from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import (
     BindingCorrectionTarget,
     ProfileFormatError,
     SourceAccountBinding,
-    V2ProfileStore,
 )
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_binding_correction import V2BindingCorrection, ordinary_binding_lock_notice
 from parsetrail.gui.v2_financial_account import create_financial_account
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
 class V2SourceAccountReview(QDialog):
@@ -44,6 +44,9 @@ class V2SourceAccountReview(QDialog):
         self.workspace = workspace
         self.profile = workspace.profile_path
         self.source_sha256 = source_sha256
+        self.jobs = ProfileJobs(self, self.profile)
+        self.jobs.completed.connect(self._loaded)
+        self.jobs.failed.connect(self._failed)
         self.bindings: tuple[SourceAccountBinding, ...] = ()
         self.setWindowTitle("2.0 source account review")
         self.resize(780, 520)
@@ -124,25 +127,27 @@ class V2SourceAccountReview(QDialog):
 
     def _reload_current(self) -> None:
         prior = self._selected_key()
-        with V2ProfileStore.open(self.profile, read_only=True) as store:
-            evidence = store.load_import(self.source_sha256).evidence
-            self.bindings = store.source_account_bindings(self.source_sha256)
-            accounts = store.active_financial_accounts()
-            self._canonical_accounts = {
-                account.id: store.canonical_account_id(account.id) for account in store.financial_accounts()
-            }
-            aliases = {account.id: store.account_numbers(account.id) for account in accounts}
-            posted_rows = store.journal_history_row_ids(self.source_sha256)
-            overlap_rows = store.source_overlap_history_row_ids(self.source_sha256)
-            self.ordinary_blockers = {
-                (binding.source_identity, binding.source_identity_form): store.binding_correction_snapshot(
-                    BindingCorrectionTarget(
-                        self.source_sha256, "source", binding.source_identity, binding.source_identity_form
-                    ),
-                    destination_account_id=None,
-                ).ordinary_blockers
-                for binding in self.bindings
-            }
+        self.jobs.submit(("snapshot", prior), CompoundCommand("source_binding_workspace", (self.source_sha256,)))
+
+    def _loaded(self, key, result):
+        if key == "write":
+            self._reload()
+            return
+        prior = key[1]
+        (
+            context,
+            self.bindings,
+            accounts,
+            self._canonical_accounts,
+            aliases,
+            posted_rows,
+            overlap_rows,
+            blockers,
+            institutions,
+        ) = result
+        self._source_fact_context = context
+        self.ordinary_blockers = dict(blockers)
+        facts, sections, rows, dispositions = context
         catalog = self.workspace.catalog_cache.load_current()
         preferences = self.workspace.preferences()
         self.abbreviated_matching_button.blockSignals(True)
@@ -159,8 +164,11 @@ class V2SourceAccountReview(QDialog):
             for number in aliases[account.id] or (None,)
         )
         self.matches = tuple(
-            match_verified_source_account(
-                evidence,
+            match_verified_account_facts(
+                facts,
+                sections,
+                rows,
+                dispositions,
                 binding.source_identity,
                 binding.source_identity_form,
                 catalog=catalog,
@@ -168,12 +176,6 @@ class V2SourceAccountReview(QDialog):
                 preferences=preferences,
             )
             for binding in self.bindings
-        )
-        payload = evidence.payload
-        rows = (
-            tuple(row for account in payload.accounts for row in account.rows)
-            if isinstance(payload, StatementPayload)
-            else payload.rows
         )
         counts = Counter((row.source_account, row.source_account_form) for row in rows)
         self.overlap_locked_keys = {
@@ -184,7 +186,7 @@ class V2SourceAccountReview(QDialog):
             | self.overlap_locked_keys
             | {key for key, blockers in self.ordinary_blockers.items() if blockers}
         )
-        names = cash_account_labels(accounts, self.workspace.institutions())
+        names = cash_account_labels(accounts, institutions)
         self.account_combo.clear()
         self.account_combo.addItem("Choose a ledger account…", None)
         for account in accounts:
@@ -321,30 +323,30 @@ class V2SourceAccountReview(QDialog):
             QMessageBox.warning(self, "Preference was not saved", str(exc))
 
     def _write(self, action) -> None:
-        try:
-            with V2ProfileStore.open(self.profile) as store:
-                action(store)
-            self._reload()
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            message = ordinary_binding_lock_notice((str(exc),)) if str(exc).startswith("account_binding_") else str(exc)
-            QMessageBox.warning(self, "Account assignment was not saved", message)
-            self._reload()
+        self.jobs.submit("write", action, write=True)
+
+    def _failed(self, key, error):
+        self.status.setText("Assignments unavailable. Choices retained; reload and review again. " + str(error))
+        for button in (self.assign_button, self.new_account_button, self.clear_button, self.correction_button):
+            button.setEnabled(False)
+
+    def done(self, result):
+        if self.jobs.close():
+            super().done(result)
 
     def _assign(self) -> None:
         key = self._selected_key()
         account_id = self.account_combo.currentData()
         if key is not None and account_id is not None:
-            self._write(lambda store: store.bind_source_account(self.source_sha256, *key, account_id))
+            self._write(StoreCommand("bind_source_account", (self.source_sha256, *key, account_id), {}))
 
     def _new_account(self) -> None:
         key = self._selected_key()
         if key is None or not self.new_account_button.isEnabled():
             return
         try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                evidence = store.load_import(self.source_sha256).evidence
-            draft = suggest_account_creation(
-                evidence,
+            draft = suggest_account_from_facts(
+                *self._source_fact_context,
                 catalog=self.workspace.catalog_cache.load_current(),
                 source_identity=key[0],
                 source_form=key[1],
@@ -363,7 +365,7 @@ class V2SourceAccountReview(QDialog):
     def _clear(self) -> None:
         key = self._selected_key()
         if key is not None:
-            self._write(lambda store: store.clear_source_account_binding(self.source_sha256, *key))
+            self._write(StoreCommand("clear_source_account_binding", (self.source_sha256, *key), {}))
 
     def _correct(self) -> None:
         key = self._selected_key()

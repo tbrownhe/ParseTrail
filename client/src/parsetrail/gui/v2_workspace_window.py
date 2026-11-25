@@ -36,14 +36,14 @@ from parsetrail.core.v2_account_products import account_product
 from parsetrail.core.v2_cash_movement import cash_account_labels
 from parsetrail.core.v2_liability_register import REGISTER_PARSER
 from parsetrail.core.v2_loan_payments import LOAN_PARSERS
+from parsetrail.core.v2_profile_commands import CompoundCommand, ExternalCommand, StoreCommand
 from parsetrail.core.v2_profile_store import (
     CARD_STATEMENT_PARSERS,
     ProfileFormatError,
-    V2ProfileStore,
 )
 from parsetrail.core.v2_source_import import ImportCancelled, SourceImportResult
 from parsetrail.core.v2_statement_summary_review import SUMMARY_VALUE_PARSERS
-from parsetrail.core.v2_workspace import ImportSkipped, V2Workspace, folder_source_files
+from parsetrail.core.v2_workspace import ImportSkipped, V2Workspace
 from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
 from parsetrail.gui.v2_account_consolidation import V2AccountConsolidation
 from parsetrail.gui.v2_account_documents import V2AccountDocuments
@@ -69,14 +69,15 @@ from parsetrail.gui.v2_document_browser import (
 )
 from parsetrail.gui.v2_documents_table import DocumentFilters, DocumentsFilterBar, DocumentsTable
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
-from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog
+from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog, account_institutions
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks, exec_disposable
 from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
 from parsetrail.gui.v2_opening_review import V2OpeningReview
 from parsetrail.gui.v2_original_document import open_original_document
 from parsetrail.gui.v2_path_notice import show_data_locations, show_path_notice
-from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending
+from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_profile_startup import choose_new_workspace
 from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 from parsetrail.gui.v2_source_account_review import V2SourceAccountReview
@@ -92,9 +93,16 @@ class V2ImportWorker(QThread):
 
     import_review_requested = Signal(object)
 
-    def __init__(self, workspace: V2Workspace, source_path: Path, parent=None):
+    def __init__(self, workspace: V2Workspace, source_path: Path, parent=None, *, service=None):
         super().__init__(parent)
         self.workspace = workspace
+        self._profile_owner = (
+            ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+            if service is None
+            else None
+        )
+        self.service = service if service is not None else self._profile_owner.service
+        self.finished.connect(self._release_profile_owner)
         self.source_path = source_path
         self.cancel_event = Event()
         self.result: SourceImportResult | None = None
@@ -103,10 +111,16 @@ class V2ImportWorker(QThread):
     def cancel(self) -> None:
         self.cancel_event.set()
 
+    def _release_profile_owner(self):
+        if self._profile_owner is not None:
+            self._profile_owner.close()
+            self._profile_owner = None
+
     def run(self) -> None:
         try:
             self.result = self.workspace.import_file(
                 self.source_path,
+                service=self.service,
                 cancelled=self.cancel_event.is_set,
                 review_import=lambda path, review: review_import_accounts(self, path, review),
             )
@@ -169,7 +183,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._returning_to_report = False
         self._close_after_job = False
         self._profile_job_handlers = {}
-        self.profile_jobs = ProfileJobs(self, workspace.profile_path)
+        self.profile_jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self.profile_jobs.completed.connect(self._profile_job_finished)
         self.profile_jobs.failed.connect(self._profile_job_failed)
         self.profile_jobs.busy_changed.connect(self._profile_job_busy)
@@ -727,6 +741,10 @@ class V2WorkspaceWindow(QMainWindow):
         if page not in self._page_widgets:
             return
         self.pages.setCurrentWidget(self._page_widgets[page])
+        if self._global_review is not None:
+            self._global_review.set_active(page == self.REVIEW and self.review_tabs.currentIndex() == 0)
+        if self._transfers_view is not None:
+            self._transfers_view.set_active(page == self.TRANSFERS)
         self.documents_browser.set_active(page == self.DOCUMENTS)
         self.account_documents_browser.set_active(page == self.ACCOUNTS and not self.account_details_toggle.isChecked())
         if page == self.REVIEW:
@@ -747,7 +765,7 @@ class V2WorkspaceWindow(QMainWindow):
         elif page == self.ACCOUNTS and self.account_details_toggle.isChecked():
             self._ensure_report_view(self.ACCOUNTS)
         elif page == self.TRANSFERS:
-            self._ensure_transfers_view().refresh()
+            self._ensure_transfers_view().set_active(True)
         if hasattr(self, "status"):
             self._refresh_changed_profile()
             self._update_controls()
@@ -762,10 +780,12 @@ class V2WorkspaceWindow(QMainWindow):
         )
 
     def _review_tab_changed(self, index):
+        if self._global_review is not None:
+            self._global_review.set_active(self.navigation.currentRow() == self.REVIEW and index == 0)
         if self.navigation.currentRow() != self.REVIEW:
             return
         if index == 0:
-            self._ensure_global_review()
+            self._ensure_global_review().set_active(True)
         else:
             self._ensure_review_view()
 
@@ -1333,7 +1353,8 @@ class V2WorkspaceWindow(QMainWindow):
 
     def _write_in_progress(self):
         return bool(
-            self.import_worker is not None
+            profile_write_pending(self.workspace.profile_path)
+            or self.import_worker is not None
             or self.profile_jobs.writing
             or self._reports_writing()
             or getattr(getattr(self._review_widget, "jobs", None), "writing", False)
@@ -1457,16 +1478,23 @@ class V2WorkspaceWindow(QMainWindow):
             if view is not None:
                 active = self.navigation.currentRow()
                 view.invalidate(read=active == page if page == self.ACCOUNTS else active in (self.BUDGET, self.REPORTS))
-        if revision_changed and self._transfers_view is not None and self.navigation.currentRow() == self.TRANSFERS:
-            self._transfers_view.refresh()
-        if revision_changed and self._review_widget is not None:
+        if revision_changed and self._transfers_view is not None:
+            self._transfers_view.invalidate(read=self.navigation.currentRow() == self.TRANSFERS)
+        if (
+            revision_changed
+            and self._review_widget is not None
+            and self.navigation.currentRow() == self.REVIEW
+            and self.review_tabs.currentIndex() == 1
+        ):
             refresh_preserving_draft = getattr(self._review_widget, "refresh_preserving_draft", None)
             if refresh_preserving_draft is not None:
                 refresh_preserving_draft()
             elif not self._review_has_draft():
                 self._review_widget.refresh()
         if revision_changed and self._global_review is not None:
-            self._global_review.refresh_preserving_draft()
+            self._global_review.invalidate(
+                read=self.navigation.currentRow() == self.REVIEW and self.review_tabs.currentIndex() == 0
+            )
         self.import_button.setEnabled(catalog is not None and self.import_worker is None)
         self.import_folder_button.setEnabled(catalog is not None and self.import_worker is None)
         for action in (
@@ -2028,7 +2056,7 @@ class V2WorkspaceWindow(QMainWindow):
         folder = Path(directory)
         self._run_profile_job(
             "scan_folder",
-            lambda _store, _cancelled: folder_source_files(folder),
+            ExternalCommand("scan_folder", (folder,)),
             self.start_batch_import,
             "Folder was not imported",
             "Finding supported documents in the selected folder…",
@@ -2055,7 +2083,16 @@ class V2WorkspaceWindow(QMainWindow):
 
         self._run_profile_job(
             "install_formats",
-            lambda _store, _cancelled: workspace.install_catalog_release(package),
+            ExternalCommand(
+                "install_catalog",
+                (package,),
+                {
+                    "profile_path": workspace.profile_path,
+                    "catalog_cache_path": workspace.catalog_cache.root,
+                    "trusted_keys": workspace.catalog_cache.trusted_keys,
+                    "preferences_path": workspace.preferences_path,
+                },
+            ),
             installed,
             "Statement formats were not installed",
             "Verifying the signed statement-format package…",
@@ -2093,7 +2130,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.profile_jobs.close()
             self._profile_job_handlers.clear()
             self.profile_jobs.deleteLater()
-            self.profile_jobs = ProfileJobs(self, selected.profile_path)
+            self.profile_jobs = ProfileJobs(self, selected.profile_path, preferences_path=selected.preferences_path)
             self.profile_jobs.completed.connect(self._profile_job_finished)
             self.profile_jobs.failed.connect(self._profile_job_failed)
             self.profile_jobs.busy_changed.connect(self._profile_job_busy)
@@ -2180,7 +2217,16 @@ class V2WorkspaceWindow(QMainWindow):
             destination = Path(selected)
             self._run_profile_job(
                 "recover_original",
-                lambda _store, _cancelled: workspace.recover_source_original(source_id, destination),
+                ExternalCommand(
+                    "recover_original",
+                    (source_id, destination),
+                    {
+                        "profile_path": workspace.profile_path,
+                        "catalog_cache_path": workspace.catalog_cache.root,
+                        "trusted_keys": workspace.catalog_cache.trusted_keys,
+                        "preferences_path": workspace.preferences_path,
+                    },
+                ),
                 lambda saved: show_path_notice(
                     self,
                     "Source original saved",
@@ -2195,7 +2241,7 @@ class V2WorkspaceWindow(QMainWindow):
 
         self._run_profile_job(
             "prepare_recovery",
-            lambda store, _cancelled: store.load_import(source_id).suffix,
+            CompoundCommand("source_suffix", (source_id,)),
             choose_destination,
             "Source original unavailable",
             "Loading the selected original…",
@@ -2217,7 +2263,7 @@ class V2WorkspaceWindow(QMainWindow):
         source = self.workspace.profile_path
         self._run_profile_job(
             "backup",
-            lambda _store, _cancelled: V2ProfileStore.snapshot_to(source, destination),
+            ExternalCommand("snapshot", (source, destination)),
             lambda saved: show_path_notice(
                 self,
                 "Backup verified",
@@ -2253,7 +2299,7 @@ class V2WorkspaceWindow(QMainWindow):
         backup_path = Path(backup)
         self._run_profile_job(
             "restore",
-            lambda _store, _cancelled: V2ProfileStore.snapshot_to(backup_path, destination),
+            ExternalCommand("snapshot", (backup_path, destination)),
             self._switch_profile,
             "Restore was not created",
             "Restoring and verifying a new profile…",
@@ -2324,7 +2370,7 @@ class V2WorkspaceWindow(QMainWindow):
             return
         if not self._confirm_import_options():
             return
-        self.import_worker = V2ImportWorker(self.workspace, source_path, self)
+        self.import_worker = V2ImportWorker(self.workspace, source_path, self, service=self.profile_jobs.service)
         self.import_worker.finished.connect(self._import_finished, Qt.QueuedConnection)
         self.import_worker.import_review_requested.connect(self._review_import_accounts)
         self._begin_import_progress((source_path,))
@@ -2346,7 +2392,7 @@ class V2WorkspaceWindow(QMainWindow):
             return
         if not self._confirm_import_options():
             return
-        self.import_worker = V2BatchImportWorker(self.workspace, paths, self)
+        self.import_worker = V2BatchImportWorker(self.workspace, paths, self, service=self.profile_jobs.service)
         self.import_worker.progressed.connect(self._batch_progress)
         self.import_worker.outcomes_changed.connect(self._batch_outcomes)
         self.import_worker.finished.connect(self._import_finished, Qt.QueuedConnection)
@@ -2400,7 +2446,7 @@ class V2WorkspaceWindow(QMainWindow):
             try:
                 if self.import_preview is None:
                     self.import_preview = V2ImportAccountReview(
-                        self.workspace.institutions(),
+                        account_institutions(self),
                         self,
                         presentation_path=self.workspace.preferences_path.with_name("v2-import-presentation.json"),
                     )
@@ -2610,7 +2656,7 @@ class V2WorkspaceWindow(QMainWindow):
 
             self._run_profile_job(
                 "preview",
-                lambda store, _cancelled: store.load_import(source_id),
+                StoreCommand("load_import", (source_id,), {}),
                 show,
                 "Evidence preview unavailable",
                 "Loading selected source evidence…",
@@ -2834,9 +2880,17 @@ class V2WorkspaceWindow(QMainWindow):
             return
         while dialog.exec() == QDialog.Accepted:
             try:
-                with V2ProfileStore.open(self.workspace.profile_path) as store:
-                    catalog = self.workspace.catalog_cache.load_current()
-                    store.add_financial_account(dialog.account(), catalog=catalog)
+                run_profile_request(
+                    self,
+                    self.workspace.profile_path,
+                    StoreCommand(
+                        "add_financial_account",
+                        (dialog.account(),),
+                        {"catalog": self.workspace.catalog_cache.load_current()},
+                    ),
+                    write=True,
+                    title="Saving financial account",
+                )
             except (ProfileFormatError, sqlite3.Error, OSError) as exc:
                 QMessageBox.warning(self, "Account was not saved", str(exc))
                 continue
@@ -2880,8 +2934,7 @@ class V2WorkspaceWindow(QMainWindow):
 
     def _edit_account(self, *_args) -> None:
         try:
-            with V2ProfileStore.open(self.workspace.profile_path, read_only=True) as store:
-                accounts = store.active_financial_accounts()
+            accounts = run_profile_request(self, self.workspace.profile_path, StoreCommand("active_financial_accounts"))
             identities = cash_account_labels(accounts)
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Account details are unavailable", str(exc))
@@ -2899,8 +2952,9 @@ class V2WorkspaceWindow(QMainWindow):
                 return
             account = accounts[labels.index(selected)]
         try:
-            with V2ProfileStore.open(self.workspace.profile_path, read_only=True) as store:
-                scope_locked = store.financial_account_scope_locked(account.id)
+            scope_locked = run_profile_request(
+                self, self.workspace.profile_path, StoreCommand("financial_account_scope_locked", (account.id,))
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Account details are unavailable", str(exc))
             return
@@ -2915,9 +2969,17 @@ class V2WorkspaceWindow(QMainWindow):
             return
         while dialog.exec() == QDialog.Accepted:
             try:
-                with V2ProfileStore.open(self.workspace.profile_path) as store:
-                    catalog = self.workspace.catalog_cache.load_current()
-                    store.update_financial_account(dialog.account(), catalog=catalog)
+                run_profile_request(
+                    self,
+                    self.workspace.profile_path,
+                    StoreCommand(
+                        "update_financial_account",
+                        (dialog.account(),),
+                        {"catalog": self.workspace.catalog_cache.load_current()},
+                    ),
+                    write=True,
+                    title="Saving financial account",
+                )
             except (ProfileFormatError, sqlite3.Error, OSError) as exc:
                 QMessageBox.warning(self, "Account was not saved", str(exc))
                 continue

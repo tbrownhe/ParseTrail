@@ -29,7 +29,10 @@ def _workspace(tmp_path: Path) -> V2Workspace:
     (definitions / "synthetic-posted-cash-definition.json").write_bytes(DEFINITION)
     snapshot, signature, _ = signed_catalog_bytes(definitions, private, release_sequence=1, source_revision="a" * 40)
     workspace = V2Workspace.create(
-        tmp_path / "fresh.db", tmp_path / "catalog", trusted_keys={key_id_for_public_key(public): public}
+        tmp_path / "fresh.db",
+        tmp_path / "catalog",
+        trusted_keys={key_id_for_public_key(public): public},
+        preferences_path=tmp_path / "preferences.json",
     )
     workspace.catalog_cache.activate(snapshot, signature)
     return workspace
@@ -47,7 +50,10 @@ def test_verified_file_import_reopens_without_modifying_source(tmp_path: Path) -
     assert workspace.saved_import(first.source_sha256).source == SOURCE
     assert hashlib.sha256(source_path.read_bytes()).hexdigest() == before
     reopened = V2Workspace.open(
-        workspace.profile_path, workspace.catalog_cache.root, trusted_keys=workspace.catalog_cache.trusted_keys
+        workspace.profile_path,
+        workspace.catalog_cache.root,
+        trusted_keys=workspace.catalog_cache.trusted_keys,
+        preferences_path=workspace.preferences_path,
     )
     assert reopened.source_ids() == (first.source_sha256,)
     assert reopened.saved_import(first.source_sha256).evidence == first.evidence

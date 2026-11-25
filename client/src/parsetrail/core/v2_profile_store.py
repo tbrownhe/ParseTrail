@@ -14,10 +14,10 @@ import sqlite3
 import tempfile
 import uuid
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import date
-from functools import cached_property
+from functools import cached_property, wraps
 from pathlib import Path
 from typing import Literal
 
@@ -38,10 +38,8 @@ from parsetrail.core.ledger import (
     validate_entry,
 )
 from parsetrail.core.source_evidence import (
-    ActivityExportPayload,
     DateValue,
     MoneyValue,
-    ObservationEvidence,
     SourceEvidence,
     StatementAccount,
     StatementPayload,
@@ -131,7 +129,16 @@ from parsetrail.core.v2_statement_summary_review import (
     StatementSummarySnapshot,
     summary_value_state,
 )
-from parsetrail.core.v2_transactions import require_transaction_start, transaction_scope
+from parsetrail.core.v2_transactions import (
+    authorization_generation as transaction_authorization_generation,
+)
+from parsetrail.core.v2_transactions import (
+    command_transaction,
+    invalidate_snapshot,
+    owns_transaction,
+    require_transaction_start,
+    transaction_scope,
+)
 
 APPLICATION_ID = 0x50543230  # PT20
 SCHEMA_VERSION = 32
@@ -636,6 +643,25 @@ class ProfileFormatError(ValueError):
     """A profile or saved snapshot is unsupported or damaged."""
 
 
+def _store_transaction(*, write=False, source_scope=True):
+    """Acquire current command ownership before any public preflight/read."""
+
+    def decorate(method):
+        @wraps(method)
+        def call(self, *args, **kwargs):
+            if write:
+                self._require_writable()
+            with transaction_scope(self, write=write):
+                if source_scope:
+                    with self._verified_source_operation():
+                        return method(self, *args, **kwargs)
+                return method(self, *args, **kwargs)
+
+        return call
+
+    return decorate
+
+
 def _ordinary_binding_blockers_from_rows(row_ids, blockers_by_row):
     ordered = sorted(row_ids)
     for offset in range(0, len(ordered), 500):
@@ -739,8 +765,8 @@ class AccountlessBindingReviewSnapshot:
     methods remain authoritative and recheck the current committed profile.
     """
 
-    evidence: SourceEvidence
-    rows: tuple[ObservationEvidence, ...]
+    facts: source_facts.SourceFacts
+    rows: tuple[source_facts.SourceObservationFacts, ...]
     bindings: tuple[AccountBinding, ...]
     accounts: tuple[FinancialAccount, ...]
     file_eligible: bool
@@ -808,7 +834,7 @@ class BindingAffectedReviewRow:
 class BindingCorrectionSnapshot:
     target: BindingCorrectionTarget
     destination_account_id: str | None
-    evidence: SourceEvidence
+    facts: source_facts.SourceFacts
     accounts: tuple[FinancialAccount, ...]
     current_account_ids: tuple[str | None, ...]
     current_bindings: tuple[AccountBinding, ...]
@@ -823,6 +849,8 @@ class BindingCorrectionSnapshot:
     affected_transfer_review_ids: tuple[int, ...] = ()
     affected_transfer_reviews: tuple[TransferPairReview, ...] = ()
     source_value_anchors: tuple[ReviewedDatedValue, ...] = ()
+
+    rows: tuple[source_facts.SourceObservationFacts, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1032,9 +1060,9 @@ class StatementCoverageRow:
 class StatementSourceReviewSnapshot:
     account: FinancialAccount
     section: StatementCoverageRow
-    saved: SavedImport
-    payload: StatementPayload
-    source_account: StatementAccount
+    facts: source_facts.SourceFacts
+    source_account: source_facts.SourceSectionFacts
+    rows: tuple[source_facts.SourceObservationFacts, ...]
     review: StatementSourceReview | None
     basis_sha256: str
 
@@ -1460,30 +1488,6 @@ CARD_STATEMENT_PARSERS = frozenset(
 )
 
 
-def _cash_review_scopes(evidence: SourceEvidence) -> dict[str, bool]:
-    if isinstance(evidence.payload, ActivityExportPayload):
-        return {row.row_id: True for row in evidence.payload.rows}
-    if isinstance(evidence.payload, StatementPayload) and evidence.parser_id in BANK_CASH_STATEMENT_PARSERS | {
-        HSA_CASH_PARSER
-    }:
-        return {
-            row.row_id: account.balance_scope == cash_tracking_scope(evidence.parser_id)
-            for account in evidence.payload.accounts
-            for row in account.rows
-        }
-    return {}
-
-
-def _card_review_scopes(evidence: SourceEvidence) -> dict[str, bool]:
-    if isinstance(evidence.payload, StatementPayload) and evidence.parser_id in CARD_STATEMENT_PARSERS:
-        return {
-            row.row_id: account.balance_scope == "account_total"
-            for account in evidence.payload.accounts
-            for row in account.rows
-        }
-    return {}
-
-
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -1804,7 +1808,6 @@ class V2ProfileStore:
         self._origination_mutating = False
         self._source_interpretation_mutating = False
         self._account_anchors_mutating = False
-        self._transfer_verified_sources = None
         self._transfer_history_cache = None
         self._transfer_history_epoch = None
         self._source_read_evidence = None
@@ -1819,24 +1822,44 @@ class V2ProfileStore:
         self._dated_inventory_pass_epoch = None
         self._deferred_dated_proofs = None
         self._source_scope_active = False
+        self._source_scope_token = None
         self._audit_in_progress = False
 
     @contextmanager
     def _atomic_write(self, savepoint: str):
-        """Own a transaction or isolate this operation inside its caller's write."""
+        """Own an explicit write scope and an isolated atomic suboperation."""
         self._require_writable()
-        owns_transaction = not self.connection.in_transaction
-        self.connection.execute("BEGIN IMMEDIATE" if owns_transaction else f"SAVEPOINT {savepoint}")
-        try:
-            yield
-            self.connection.execute("COMMIT" if owns_transaction else f"RELEASE {savepoint}")
-        except BaseException:
-            if owns_transaction:
-                self.connection.execute("ROLLBACK")
-            else:
-                self.connection.execute(f"ROLLBACK TO {savepoint}")
+        if type(savepoint) is not str or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", savepoint) is None:
+            raise ProfileFormatError("profile_savepoint_invalid")
+        with transaction_scope(self, write=True):
+            self.connection.execute(f"SAVEPOINT {savepoint}")
+            try:
+                yield
                 self.connection.execute(f"RELEASE {savepoint}")
-            raise
+            except BaseException:
+                self.connection.execute(f"ROLLBACK TO {savepoint}")
+                self._invalidate_rollback_caches()
+                self.connection.execute(f"RELEASE {savepoint}")
+                raise
+
+    def _invalidate_rollback_caches(self):
+        """Expire post-write derivations even when ROLLBACK TO changes no counters."""
+        invalidate_snapshot(self.connection)
+        self._source_scope_token = object() if self._source_scope_active else None
+        self._source_read_epoch = self.connection.total_changes if self._source_scope_active else None
+        self._source_read_evidence = {} if self._source_scope_active and self._audit_in_progress else None
+        self._source_read_periods = {} if self._source_scope_active else None
+        self._source_read_posting_overlap = None
+        self._source_read_dated_values = None
+        self._source_read_dated_inventory = None
+        self._source_read_loan_history = None
+        self._dated_inventory_pass_epoch = None
+        self._deferred_dated_proofs = None
+        self._transfer_history_cache = None
+        self._transfer_history_epoch = None
+        self._normal_fact_inventory = None
+        self._normal_journal_index = None
+        self._consolidation_identity_cache = None
 
     def profile_revision(self) -> int:
         row = self.connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()
@@ -1875,39 +1898,58 @@ class V2ProfileStore:
         if owns_snapshot:
             self.connection.execute("BEGIN")
         previous_audit = self._audit_in_progress
+        previous_evidence = self._source_read_evidence
+        previous_deferred = self._deferred_dated_proofs
         self._audit_in_progress = True
-        try:
-            _check_format(self.connection)
-            self.profile_identity()
-            self.profile_revision()
-            with self._verified_source_operation(cancelled):
-                for _source, _saved in self._iter_verified_imports():
-                    if cancelled is not None and cancelled():
-                        raise ProfileFormatError("profile_audit_cancelled")
-                for check in (
-                    self._validate_journal_retirements,
-                    self._validate_opening_decision_histories,
-                    self._validate_transfer_history,
-                    self._validate_source_interpretation_history,
-                    self._read_binding_corrections,
-                    lambda: read_history(self),
-                    self._validate_common_journal_read,
-                    self._source_overlap_index,
-                    lambda: self._reconciliation_history(None),
-                    lambda: audit_transaction_records(self.connection, _decode_journal),
-                ):
-                    if cancelled is not None and cancelled():
-                        raise ProfileFormatError("profile_audit_cancelled")
-                    check()
-            if owns_snapshot:
-                self.connection.execute("COMMIT")
-        except BaseException:
-            if owns_snapshot and self.connection.in_transaction:
-                self.connection.execute("ROLLBACK")
-            raise
+        self._source_read_evidence = {} if self._source_scope_active else None
+        self._deferred_dated_proofs = None
+        self._transfer_history_cache = None
+        self._source_read_loan_history = None
+        self._source_read_dated_values = None
+        self._source_read_dated_inventory = None
+        self._source_read_posting_overlap = None
+        self._dated_inventory_pass_epoch = None
+        self._consolidation_identity_cache = None
+        self._normal_fact_inventory = None
+        self._normal_journal_index = None
+        audit_scope = (
+            nullcontext() if owns_transaction(self.connection) else command_transaction(self.connection, write=False)
+        )
+        with audit_scope:
+            try:
+                _check_format(self.connection)
+                self.profile_identity()
+                self.profile_revision()
+                with self._verified_source_operation(cancelled):
+                    for _source, _saved in self._iter_verified_imports():
+                        if cancelled is not None and cancelled():
+                            raise ProfileFormatError("profile_audit_cancelled")
+                    for check in (
+                        self._validate_journal_retirements,
+                        self._validate_opening_decision_histories,
+                        self._validate_transfer_history,
+                        self._validate_source_interpretation_history,
+                        self._read_binding_corrections,
+                        lambda: read_history(self),
+                        self._validate_common_journal_read,
+                        self._source_overlap_index,
+                        lambda: self._reconciliation_history(None),
+                        lambda: audit_transaction_records(self.connection, _decode_journal),
+                    ):
+                        if cancelled is not None and cancelled():
+                            raise ProfileFormatError("profile_audit_cancelled")
+                        check()
+                if owns_snapshot:
+                    self.connection.execute("COMMIT")
+            except BaseException:
+                if owns_snapshot and self.connection.in_transaction:
+                    self.connection.execute("ROLLBACK")
+                raise
 
-        finally:
-            self._audit_in_progress = previous_audit
+            finally:
+                self._audit_in_progress = previous_audit
+                self._source_read_evidence = previous_evidence
+                self._deferred_dated_proofs = previous_deferred
 
     @contextmanager
     def _verified_source_operation(self, cancelled=None, *, retained_sources=None):
@@ -1918,6 +1960,7 @@ class V2ProfileStore:
         if not self.connection.in_transaction:
             raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
         self._source_scope_active = True
+        self._source_scope_token = object()
         self._source_read_evidence = {} if self._audit_in_progress else None
         self._source_read_periods = {}
         self._source_read_epoch = self.connection.total_changes
@@ -1931,6 +1974,7 @@ class V2ProfileStore:
             yield
         finally:
             self._source_scope_active = False
+            self._source_scope_token = None
             self._source_read_evidence = None
             self._source_read_periods = None
             self._source_read_epoch = None
@@ -1956,7 +2000,7 @@ class V2ProfileStore:
         self._deferred_dated_proofs = state
         try:
             yield
-            if self.connection.total_changes != state[0] or state[1]:
+            if self._deferred_dated_proofs is not state or self.connection.total_changes != state[0] or state[1]:
                 raise ProfileFormatError("account_dated_value_history_integrity")
         finally:
             self._deferred_dated_proofs = None
@@ -1974,6 +2018,8 @@ class V2ProfileStore:
 
     def _finish_deferred_dated_proofs(self):
         state = self._deferred_dated_proofs
+        if state is None:
+            raise ProfileFormatError("statement_summary_read_context_invalid")
         if state[1]:
             self._prime_dated_source_inventory()
         while state[1]:
@@ -2307,11 +2353,6 @@ class V2ProfileStore:
         that immediately performs ``audit_profile`` in its pinned snapshot.
         """
         path = path.resolve()
-        from parsetrail.core.v2_profile_session import leased_store
-
-        leased = leased_store(cls, path, read_only=read_only)
-        if leased is not None:
-            return leased
         if not path.is_file():
             raise ProfileFormatError("profile_missing")
         try:
@@ -2390,19 +2431,7 @@ class V2ProfileStore:
         return self
 
     def __exit__(self, *_args) -> None:
-        lease = getattr(self, "_import_batch_lease", None)
-        if lease is not None:
-            lease.release()
-        else:
-            self.connection.close()
-
-    @classmethod
-    @contextmanager
-    def import_batch_session(cls, path: Path):
-        from parsetrail.core.v2_profile_session import import_batch_session
-
-        with import_batch_session(cls, path):
-            yield
+        self.connection.close()
 
     def _require_writable(self) -> None:
         if self.read_only:
@@ -2412,6 +2441,7 @@ class V2ProfileStore:
         """Read managed identities independently of installed document formats."""
         return _validate_institution_records(self.connection)
 
+    @_store_transaction(write=True)
     def register_institution(self, institution: Institution) -> Institution:
         """Explicitly register one managed category; account writes never invent it.
 
@@ -2424,9 +2454,6 @@ class V2ProfileStore:
             validate_institution(institution)
         except ValueError as exc:
             raise ProfileFormatError(str(exc)) from None
-        owns_transaction = not self.connection.in_transaction
-        if owns_transaction:
-            self.connection.execute("BEGIN IMMEDIATE")
         try:
             try:
                 merge_institutions(self.institutions(), (institution,))
@@ -2440,14 +2467,11 @@ class V2ProfileStore:
                 institution.name,
             ):
                 raise ProfileFormatError("institution_identity_conflict")
-            if owns_transaction:
-                self.connection.execute("COMMIT")
         except BaseException:
-            if owns_transaction and self.connection.in_transaction:
-                self.connection.execute("ROLLBACK")
             raise
         return institution
 
+    @_store_transaction(write=True)
     def register_catalog_institutions(self, catalog) -> tuple[Institution, ...]:
         """Explicitly add authenticated catalog identities atomically, not on reads."""
         self._require_writable()
@@ -2455,9 +2479,6 @@ class V2ProfileStore:
             institutions = catalog_institutions(catalog)
         except ValueError as exc:
             raise ProfileFormatError(str(exc)) from None
-        owns_transaction = not self.connection.in_transaction
-        if owns_transaction:
-            self.connection.execute("BEGIN IMMEDIATE")
         self.connection.execute("SAVEPOINT register_catalog_institutions")
         savepoint_active = True
         try:
@@ -2465,14 +2486,11 @@ class V2ProfileStore:
                 self.register_institution(institution)
             self.connection.execute("RELEASE register_catalog_institutions")
             savepoint_active = False
-            if owns_transaction:
-                self.connection.execute("COMMIT")
         except BaseException:
             if savepoint_active:
                 self.connection.execute("ROLLBACK TO register_catalog_institutions")
+                self._invalidate_rollback_caches()
                 self.connection.execute("RELEASE register_catalog_institutions")
-            if owns_transaction and self.connection.in_transaction:
-                self.connection.execute("ROLLBACK")
             raise
         return institutions
 
@@ -2481,13 +2499,11 @@ class V2ProfileStore:
         if institution_key is not None and not any(item.id == institution_key for item in institutions):
             raise ProfileFormatError("institution_not_registered")
 
+    @_store_transaction(write=True)
     def add_financial_account(self, account: FinancialAccount, *, catalog=None) -> None:
         """Create one user-authored financial account before any source binding."""
         self._require_writable()
         if catalog is not None:
-            owns_transaction = not self.connection.in_transaction
-            if owns_transaction:
-                self.connection.execute("BEGIN IMMEDIATE")
             self.connection.execute("SAVEPOINT add_financial_account")
             savepoint_active = True
             try:
@@ -2495,14 +2511,11 @@ class V2ProfileStore:
                 self.add_financial_account(account)
                 self.connection.execute("RELEASE add_financial_account")
                 savepoint_active = False
-                if owns_transaction:
-                    self.connection.execute("COMMIT")
             except BaseException:
                 if savepoint_active:
                     self.connection.execute("ROLLBACK TO add_financial_account")
+                    self._invalidate_rollback_caches()
                     self.connection.execute("RELEASE add_financial_account")
-                if owns_transaction and self.connection.in_transaction:
-                    self.connection.execute("ROLLBACK")
                 raise
             return
         self._validate_builtin_categories()
@@ -2564,13 +2577,11 @@ class V2ProfileStore:
             account.full_account_number.strip() if account.full_account_number is not None else None,
         )
 
+    @_store_transaction(write=True)
     def update_financial_account(self, account: FinancialAccount, *, catalog=None) -> None:
         """Edit account identity labels while preserving its ledger class and ID."""
         self._require_writable()
         name, institution_key, full_number = self._financial_account_values(account)
-        if self.connection.in_transaction:
-            raise ProfileFormatError("account_anchor_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             self._require_active_account_identity(account.id)
             if len(self.account_members(account.id)) > 1:
@@ -2625,9 +2636,7 @@ class V2ProfileStore:
                 "UPDATE Accounts SET name=?,institution_key=?,full_account_number=?,tracking_scope=?,product_type=? WHERE id=? AND role='financial'",
                 (name, institution_key, full_number, account.tracking_scope, product_type, account.id),
             )
-            self.connection.execute("COMMIT")
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
     def financial_accounts(self) -> tuple[FinancialAccount, ...]:
@@ -2687,15 +2696,11 @@ class V2ProfileStore:
             self.canonical_account_id(account_id),
         )
 
+    @_store_transaction(write=False)
     def account_consolidation_snapshot(self, kept_account_id, absorbed_account_id):
-        if self.connection.in_transaction:
-            raise ProfileFormatError("account_consolidation_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return consolidation.snapshot(self, kept_account_id, absorbed_account_id)
-        finally:
-            self.connection.execute("ROLLBACK")
+        return consolidation.snapshot(self, kept_account_id, absorbed_account_id)
 
+    @_store_transaction(write=True)
     def consolidate_accounts(self, kept_account_id, absorbed_account_id, **kwargs):
         return consolidation.consolidate(self, kept_account_id, absorbed_account_id, **kwargs)
 
@@ -2708,6 +2713,7 @@ class V2ProfileStore:
 
         return next((lock for lock in identity_locks(self) if lock.account_id == account_id), None)
 
+    @_store_transaction(write=True)
     def create_tangible_asset(self, account, *, value_date, amount_minor, annual_rate_basis_points=None, reason):
         from parsetrail.core.v2_origination import create_asset
 
@@ -2720,28 +2726,19 @@ class V2ProfileStore:
             reason=reason,
         )
 
+    @_store_transaction(write=False)
     def origination_snapshot(self, source_sha256=None):
         from parsetrail.core.v2_origination import snapshot
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("origination_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return snapshot(self, source_sha256)
-        finally:
-            self.connection.execute("ROLLBACK")
+        return snapshot(self, source_sha256)
 
+    @_store_transaction(write=False)
     def loan_setup_snapshot(self, source_sha256=None):
         from parsetrail.core.v2_loan_setup import snapshot
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return snapshot(self, source_sha256)
-        finally:
-            self.connection.execute("ROLLBACK")
+        return snapshot(self, source_sha256)
 
+    @_store_transaction(write=False)
     def loan_setup_funding_snapshot(self):
         """Read funding candidates and complete saved history in one snapshot.
 
@@ -2751,48 +2748,33 @@ class V2ProfileStore:
         from parsetrail.core.v2_loan_setup import snapshot
         from parsetrail.core.v2_origination import history
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return snapshot(self), history(self)
-        finally:
-            self.connection.execute("ROLLBACK")
+        return snapshot(self), history(self)
 
+    @_store_transaction(write=False)
     def loan_setup_tasks(self, source_sha256s=None):
         from parsetrail.core.v2_loan_setup_tasks import tasks
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return tasks(self, source_sha256s)
-        finally:
-            self.connection.execute("ROLLBACK")
+        return tasks(self, source_sha256s)
 
+    @_store_transaction(write=False)
     def preview_loan_setup_funding(self, setup_id, bank_row_id, *, expected_basis_sha256, reason):
         from parsetrail.core.v2_loan_setup import build_preview
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("loan_setup_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return build_preview(
-                self, setup_id, bank_row_id, expected_basis_sha256=expected_basis_sha256, reason=reason
-            )
-        finally:
-            self.connection.execute("ROLLBACK")
+        return build_preview(self, setup_id, bank_row_id, expected_basis_sha256=expected_basis_sha256, reason=reason)
 
+    @_store_transaction(write=True)
     def post_loan_setup_funding(self, preview):
         from parsetrail.core.v2_loan_setup import post
 
         return post(self, preview)
 
+    @_store_transaction(write=True)
     def withdraw_loan_setup_funding(self, event_id, *, expected_version, reason):
         from parsetrail.core.v2_loan_setup import withdraw
 
         return withdraw(self, event_id, expected_version=expected_version, reason=reason)
 
+    @_store_transaction(write=False)
     def preview_loan_origination(
         self,
         row_id,
@@ -2807,29 +2789,25 @@ class V2ProfileStore:
     ):
         from parsetrail.core.v2_origination import build_preview
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("origination_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return build_preview(
-                self,
-                row_id,
-                destination_account_id=destination_account_id,
-                acquisition_value_minor=acquisition_value_minor,
-                acquisition_date=acquisition_date,
-                bank_downpayment_row_id=bank_downpayment_row_id,
-                preferences=preferences,
-                expected_basis_sha256=expected_basis_sha256,
-                reason=reason,
-            )
-        finally:
-            self.connection.execute("ROLLBACK")
+        return build_preview(
+            self,
+            row_id,
+            destination_account_id=destination_account_id,
+            acquisition_value_minor=acquisition_value_minor,
+            acquisition_date=acquisition_date,
+            bank_downpayment_row_id=bank_downpayment_row_id,
+            preferences=preferences,
+            expected_basis_sha256=expected_basis_sha256,
+            reason=reason,
+        )
 
+    @_store_transaction(write=True)
     def post_loan_origination(self, preview):
         from parsetrail.core.v2_origination import post
 
         return post(self, preview)
 
+    @_store_transaction(write=False)
     def preview_loan_funding(
         self,
         row_id,
@@ -2843,28 +2821,24 @@ class V2ProfileStore:
     ):
         from parsetrail.core.v2_origination import build_funding_preview
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("origination_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return build_funding_preview(
-                self,
-                row_id,
-                destination_account_id=destination_account_id,
-                tangible_allocation_date=tangible_allocation_date,
-                confirm_tangible_allocation=confirm_tangible_allocation,
-                preferences=preferences,
-                expected_basis_sha256=expected_basis_sha256,
-                reason=reason,
-            )
-        finally:
-            self.connection.execute("ROLLBACK")
+        return build_funding_preview(
+            self,
+            row_id,
+            destination_account_id=destination_account_id,
+            tangible_allocation_date=tangible_allocation_date,
+            confirm_tangible_allocation=confirm_tangible_allocation,
+            preferences=preferences,
+            expected_basis_sha256=expected_basis_sha256,
+            reason=reason,
+        )
 
+    @_store_transaction(write=True)
     def withdraw_loan_origination(self, event_id, *, expected_version, reason):
         from parsetrail.core.v2_origination import withdraw
 
         return withdraw(self, event_id, expected_version=expected_version, reason=reason)
 
+    @_store_transaction(write=True)
     def set_tangible_asset_value(
         self, account_id, *, value_date, amount_minor, annual_rate_basis_points=None, reason, expected_basis_sha256=None
     ):
@@ -2885,6 +2859,7 @@ class V2ProfileStore:
 
         return values(self, as_of=as_of)
 
+    @_store_transaction(write=True)
     def lock_pdf_import_account(self, account_id, source_sha256):
         from parsetrail.core.v2_review_decisions import lock_pdf_account
 
@@ -2895,6 +2870,7 @@ class V2ProfileStore:
 
         return zero_history(self, row_id)
 
+    @_store_transaction(write=True)
     def review_zero_amount(
         self, row_id, category_id, purpose, *, reason, expected_basis_sha256, expected_revision_id=None
     ):
@@ -2910,6 +2886,7 @@ class V2ProfileStore:
             expected_revision_id=expected_revision_id,
         )
 
+    @_store_transaction(write=True)
     def withdraw_zero_amount_review(self, row_id, *, reason, expected_basis_sha256, expected_revision_id):
         from parsetrail.core.v2_review_decisions import write_zero
 
@@ -2927,10 +2904,9 @@ class V2ProfileStore:
     def financial_account_scope_locked(self, account_id: str) -> bool:
         """One policy for metadata editing and interpretation-history scope locks."""
         self._require_financial_account(account_id)
-        if any(
-            any(p.account_id == account_id for p in _decode_journal(payload).postings)
-            for (payload,) in self.connection.execute("SELECT payload FROM JournalEntries")
-        ):
+        if self.connection.execute(
+            "SELECT 1 FROM JournalPostings WHERE account_id=? LIMIT 1", (account_id,)
+        ).fetchone():
             return True
         for table in (
             "OpeningDecisions",
@@ -2989,6 +2965,7 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("tangible_asset_cannot_bind_statement")
 
+    @_store_transaction(write=True)
     def add_category_account(self, account_id: str, name: str, kind: Literal["expense", "income"]) -> None:
         """Create a fresh authored ledger category without source interpretation."""
         self._require_writable()
@@ -3017,6 +2994,7 @@ class V2ProfileStore:
             )
         )
 
+    @_store_transaction(write=True)
     def ensure_builtin_category(self, account_id: str) -> CategoryAccount:
         """Explicitly materialize a known fixed category; discovery never writes."""
         self._require_writable()
@@ -3056,6 +3034,7 @@ class V2ProfileStore:
         if present != {category.account_id for category in BUILTIN_CATEGORIES}:
             raise ProfileFormatError("builtin_category_integrity")
 
+    @_store_transaction(write=True)
     def rename_category_account(self, account_id: str, name: str) -> None:
         """Change only a category's display name; journal references use its ID."""
         self._require_writable()
@@ -3076,6 +3055,7 @@ class V2ProfileStore:
             raise ProfileFormatError("budget_effective_month_invalid")
         return month.isoformat()[:7]
 
+    @_store_transaction(write=True)
     def set_category_budget_rate(self, category_id: str, effective_month: date, amount_minor: int | None) -> None:
         """Set a monthly target from one month until the next authored change."""
         self._require_writable()
@@ -3283,14 +3263,20 @@ class V2ProfileStore:
         if original_keys & inverse_keys or original_keys & correction_inactive or inverse_keys & correction_keys:
             raise ProfileFormatError("journal_retirement_integrity")
         for original_key, inverse_key, reason in rows:
-            saved = dict(
-                self.connection.execute(
-                    "SELECT key,payload FROM JournalEntries WHERE key IN (?,?)", (original_key, inverse_key)
-                )
-            )
             try:
-                original = _decode_journal(saved[original_key])
-                inverse = _decode_journal(saved[inverse_key])
+                if self._audit_in_progress:
+                    saved = dict(
+                        self.connection.execute(
+                            "SELECT key,payload FROM JournalEntries WHERE key IN (?,?)", (original_key, inverse_key)
+                        )
+                    )
+                    original = _decode_journal(saved[original_key])
+                    inverse = _decode_journal(saved[inverse_key])
+                else:
+                    original = self._journal_entry(original_key)
+                    inverse = self._journal_entry(inverse_key)
+                    if original is None or inverse is None:
+                        raise ValueError
                 if (
                     original.key != original_key
                     or inverse.key != inverse_key
@@ -3350,6 +3336,16 @@ class V2ProfileStore:
         from parsetrail.core.v2_journal_reads import journal_index
 
         return tuple(journal_index(self).active.values())
+
+    def _journal_entry(self, key):
+        from parsetrail.core.v2_journal_reads import journal_index
+
+        return journal_index(self).entries.get(key)
+
+    def _journal_versions(self):
+        from parsetrail.core.v2_journal_reads import journal_index
+
+        return {key: _digest(_journal_payload(entry).encode()) for key, entry in journal_index(self).entries.items()}
 
     def _require_unposted_rows(self, row_ids: tuple[str, ...]) -> None:
         from parsetrail.core.v2_pending_transfers import read_history
@@ -3444,7 +3440,7 @@ class V2ProfileStore:
 
     def source_overlap_history_row_ids(self, source_sha256: str) -> frozenset[str]:
         """Rows whose binding is fixed by durable occurrence-review history."""
-        self.load_import(source_sha256)
+        source_facts.read_source_facts(self.connection, source_sha256)
         return frozenset(
             row_id
             for (row_id,) in self.connection.execute(
@@ -3454,11 +3450,10 @@ class V2ProfileStore:
             )
         )
 
-    def _source_overlap_index(self, *, _source_consumer=None, _posting_only=False):
+    def _source_overlap_index(self, *, _posting_only=False):
         """Build the full finite date-window index, retaining supporting rows."""
         scoped = (
             _posting_only
-            and _source_consumer is None
             and self._source_scope_active
             and self.connection.in_transaction
             and self.connection.total_changes == self._source_read_epoch
@@ -3497,8 +3492,6 @@ class V2ProfileStore:
         bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
         canonical = consolidation.identity_map(self)
         rows = {}
-        if _source_consumer is not None:
-            raise ProfileFormatError("source_consumer_requires_relational_read_model")
         for row in all_facts.values():
             account = accounts.get(bindings.get(row.row_id))
             if account is None or row.row_role != "activity" or not row.amount.minor:
@@ -3569,40 +3562,6 @@ class V2ProfileStore:
             self._source_read_posting_overlap = result
         return result
 
-    def _iter_verified_bound_imports(self):
-        """Stream validated imports with prefetched explicit binding decisions."""
-        self._read_binding_corrections()
-        file_assignments = dict(
-            self.connection.execute("SELECT source_sha256,ledger_account_id FROM FileAccountAssertions")
-        )
-        source_assignments = {}
-        for source_id, identity, form, account_id in self.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
-        ):
-            source_assignments.setdefault(source_id, {})[identity, form] = account_id
-        row_assignments = {}
-        for source_id, row_id, account_id in self.connection.execute(
-            "SELECT o.source_sha256,a.row_id,a.ledger_account_id FROM RowAccountAssignments a "
-            "JOIN SourceObservations o ON o.row_id=a.row_id"
-        ):
-            row_assignments.setdefault(source_id, {})[row_id] = account_id
-        imports = (
-            self._iter_verified_imports()
-            if self._transfer_verified_sources is None
-            else ((source_id, self.load_import(source_id)) for source_id in self._transfer_verified_sources)
-        )
-        for source_id, saved in imports:
-            bindings = self._account_bindings_for_evidence(
-                source_id,
-                saved.evidence,
-                _decisions=(
-                    file_assignments.get(source_id),
-                    row_assignments.get(source_id, {}),
-                    source_assignments.get(source_id, {}),
-                ),
-            )
-            yield source_id, saved, bindings
-
     @staticmethod
     def _source_overlap_groups(rows, aliases):
         groups = {row: {row} for row in rows if row not in aliases}
@@ -3653,78 +3612,59 @@ class V2ProfileStore:
             nearby_source_reason(left, right),
         )
 
+    @_store_transaction(write=False)
     def source_overlap_pair(self, left_row_id: str, right_row_id: str) -> SourceOverlapCandidate:
         """Read an actual eligible pair, including saved root edges beyond list caps."""
         if type(left_row_id) is not str or type(right_row_id) is not str or left_row_id == right_row_id:
             raise ProfileFormatError("source_overlap_pair_unavailable")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("source_overlap_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
-                rows, _index, reviews, aliases = self._source_overlap_index()
-                left_id, right_id = sorted((left_row_id, right_row_id))
-                left, right = rows.get(left_id), rows.get(right_id)
-                if left is None or right is None or not nearby_source_pair(left, right):
-                    raise ProfileFormatError("source_overlap_pair_unavailable")
-                return self._source_overlap_candidate(left, right, reviews, aliases, self._source_overlap_basis())
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
+            rows, _index, reviews, aliases = self._source_overlap_index()
+            left_id, right_id = sorted((left_row_id, right_row_id))
+            left, right = rows.get(left_id), rows.get(right_id)
+            if left is None or right is None or not nearby_source_pair(left, right):
+                raise ProfileFormatError("source_overlap_pair_unavailable")
+            return self._source_overlap_candidate(left, right, reviews, aliases, self._source_overlap_basis())
 
+    @_store_transaction(write=False)
     def source_overlap_inventory(
         self, *, source_sha256: str | None = None, max_pairs: int = 2000
     ) -> SourceOverlapInventory:
         """Read a capped candidate inventory from one coherent committed snapshot."""
         if type(max_pairs) is not int or not 1 <= max_pairs <= 10_000:
             raise ProfileFormatError("source_overlap_limit_invalid")
-        owns_snapshot = not self.connection.in_transaction
-        if owns_snapshot:
-            self.connection.execute("BEGIN")
-        try:
-            with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
-                from parsetrail.core.v2_transfer_batch import profile_identity
+        with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
+            from parsetrail.core.v2_transfer_batch import profile_identity
 
-                if source_sha256 is not None:
-                    self.load_import(source_sha256)
-                rows, index, reviews, aliases = self._source_overlap_index()
-                basis = self._source_overlap_basis()
-                candidates = []
-                total = index.count_pairs(source_sha256=source_sha256)
-                # Unresolved discovery comes first. Display limits never bound
-                # the complete posting graph used by financial validation.
-                for resolved in (False, True):
-                    for left_id, right_id in index.pairs(source_sha256=source_sha256):
-                        same_group = (
-                            aliases.get(left_id, (left_id, None))[0] == aliases.get(right_id, (right_id, None))[0]
+            if source_sha256 is not None:
+                source_facts.read_source_facts(self.connection, source_sha256)
+            rows, index, reviews, aliases = self._source_overlap_index()
+            basis = self._source_overlap_basis()
+            candidates = []
+            total = index.count_pairs(source_sha256=source_sha256)
+            # Unresolved discovery comes first. Display limits never bound
+            # the complete posting graph used by financial validation.
+            for resolved in (False, True):
+                for left_id, right_id in index.pairs(source_sha256=source_sha256):
+                    same_group = aliases.get(left_id, (left_id, None))[0] == aliases.get(right_id, (right_id, None))[0]
+                    is_resolved = (
+                        same_group or reviews.get((left_id, right_id), (None, "pending", None))[1] == "distinct"
+                    )
+                    if is_resolved == resolved:
+                        candidates.append(
+                            self._source_overlap_candidate(rows[left_id], rows[right_id], reviews, aliases, basis)
                         )
-                        is_resolved = (
-                            same_group or reviews.get((left_id, right_id), (None, "pending", None))[1] == "distinct"
-                        )
-                        if is_resolved == resolved:
-                            candidates.append(
-                                self._source_overlap_candidate(rows[left_id], rows[right_id], reviews, aliases, basis)
-                            )
-                        if len(candidates) == max_pairs:
-                            break
                     if len(candidates) == max_pairs:
                         break
-                return SourceOverlapInventory(
-                    tuple(candidates), total > len(candidates), total, OVERLAP_RULE, basis, profile_identity(self)
-                )
-        finally:
-            if owns_snapshot:
-                self.connection.execute("ROLLBACK")
+                if len(candidates) == max_pairs:
+                    break
+            return SourceOverlapInventory(
+                tuple(candidates), total > len(candidates), total, OVERLAP_RULE, basis, profile_identity(self)
+            )
 
+    @_store_transaction(write=False)
     def source_overlap_posting_blocks(self, row_ids: tuple[str, ...]) -> dict[str, str]:
         """Guard every nearby edge from every member of a retained group."""
-        owns_snapshot = not self.connection.in_transaction
-        if owns_snapshot:
-            self.connection.execute("BEGIN")
-        try:
-            return self._source_overlap_posting_blocks(row_ids)
-        finally:
-            if owns_snapshot:
-                self.connection.execute("ROLLBACK")
+        return self._source_overlap_posting_blocks(row_ids)
 
     def _source_overlap_posting_blocks(self, row_ids: tuple[str, ...], *, _verified_index=None) -> dict[str, str]:
         rows, index, reviews, aliases = (
@@ -3753,6 +3693,7 @@ class V2ProfileStore:
         if self.source_overlap_posting_blocks(row_ids):
             raise ProfileFormatError("source_overlap_review_required")
 
+    @_store_transaction(write=True)
     def record_source_overlap_review(
         self,
         left_row_id: str,
@@ -3775,6 +3716,7 @@ class V2ProfileStore:
             expected_basis_sha256=expected_basis_sha256,
         )
 
+    @_store_transaction(write=False)
     def preview_source_overlap_batch(
         self, selections, *, reason, expected_basis_sha256, expected_profile_sha256, cancelled=None
     ):
@@ -3789,11 +3731,13 @@ class V2ProfileStore:
             cancelled=cancelled,
         )
 
+    @_store_transaction(write=True)
     def post_source_overlap_batch(self, preview, *, cancelled=None):
         from parsetrail.core.v2_source_overlap_batch import post
 
         return post(self, preview, cancelled=cancelled)
 
+    @_store_transaction(write=True)
     def _record_source_overlap_review(
         self,
         left_row_id: str,
@@ -3803,7 +3747,6 @@ class V2ProfileStore:
         retained_row_id: str | None = None,
         reason: str,
         expected_basis_sha256: str,
-        _owns_transaction: bool = True,
         _repair_proof: bool = False,
     ) -> SourceOverlapCandidate:
         """Append an explicit occurrence decision without changing evidence or money."""
@@ -3821,8 +3764,6 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("source_overlap_review_invalid")
         left_id, right_id = sorted((left_row_id, right_row_id))
-        if _owns_transaction:
-            self.connection.execute("BEGIN IMMEDIATE")
         try:
             if expected_basis_sha256 != self._source_overlap_basis():
                 raise ProfileFormatError("source_overlap_changed_since_selection")
@@ -3853,7 +3794,11 @@ class V2ProfileStore:
                     source_id = self.connection.execute(
                         "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (selected,)
                     ).fetchone()[0]
-                    row = next(r for r in _rows(self.load_import(source_id).evidence) if r.row_id == selected)
+                    row = next(
+                        r
+                        for r in source_facts.read_source_observations(self.connection, source_id)
+                        if r.row_id == selected
+                    )
                     raw_components.append(tuple((p.role, p.amount.minor) for p in row.components))
                 if raw_components[0] != raw_components[1]:
                     raise ProfileFormatError("source_overlap_component_conflict")
@@ -3911,11 +3856,7 @@ class V2ProfileStore:
                 )
             _rows_index, _buckets, reviews, aliases = self._source_overlap_index()
             result = self._source_overlap_candidate(left, right, reviews, aliases, self._source_overlap_basis())
-            if _owns_transaction:
-                self.connection.execute("COMMIT")
         except BaseException:
-            if _owns_transaction:
-                self.connection.execute("ROLLBACK")
             raise
         return result
 
@@ -3938,14 +3879,13 @@ class V2ProfileStore:
         cache = {} if _cache is None else _cache
         if type(entry_key) is not str or not entry_key.startswith(("review:cash:", "review:card:", "review:register:")):
             raise ProfileFormatError("source_interpretation_unsupported")
-        saved = (
-            (cache["journal_payloads"][entry_key],)
-            if "journal_payloads" in cache and entry_key in cache["journal_payloads"]
-            else self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (entry_key,)).fetchone()
+        entry = (
+            _decode_journal(cache["journal_payloads"][entry_key])
+            if self._audit_in_progress and entry_key in cache.get("journal_payloads", {})
+            else self._journal_entry(entry_key)
         )
-        if saved is None:
+        if entry is None:
             raise ProfileFormatError("source_interpretation_unsupported")
-        entry = _decode_journal(saved[0])
         indexed = (
             cache["allocations"].get(entry_key, [])
             if "allocations" in cache
@@ -4087,9 +4027,7 @@ class V2ProfileStore:
                 raise ProfileFormatError("source_interpretation_history_integrity")
             try:
                 entry, actual_row = self._ordinary_category_entry(key, active=False)
-                saved_inverse = self.connection.execute(
-                    "SELECT payload FROM JournalEntries WHERE key=?", (inverse,)
-                ).fetchone()
+                saved_inverse = self._journal_entry(inverse)
                 retired = self.connection.execute(
                     "SELECT reversal_key,reason FROM JournalRetirements WHERE original_key=?", (key,)
                 ).fetchone()
@@ -4098,7 +4036,7 @@ class V2ProfileStore:
                     or retired != (inverse, reason)
                     or saved_inverse is None
                     or original_sha != _digest(_journal_payload(entry).encode())
-                    or inverse_sha != _digest(saved_inverse[0].encode())
+                    or inverse_sha != _digest(_journal_payload(saved_inverse).encode())
                 ):
                     raise ValueError
             except (ProfileFormatError, TypeError, ValueError):
@@ -4229,6 +4167,9 @@ class V2ProfileStore:
         row indexes are cached for this pass, never shared across profile versions.
         Pending manual entries receive structural checks without being classified.
         """
+        if not self._audit_in_progress:
+            self._validate_current_financial_state()
+            return
         self._validate_account_metadata()
         self._read_binding_corrections()
         self._validate_loan_history()
@@ -4374,6 +4315,30 @@ class V2ProfileStore:
         except (ProfileFormatError, KeyError, TypeError, ValueError):
             raise ProfileFormatError("ordinary_journal_integrity") from None
 
+    def _validate_current_financial_state(self):
+        """Finite mutable authority checks over the admitted normalized records."""
+        for _key, count, total in self.connection.execute(
+            "SELECT c.entry_key,count(p.posting_ordinal),sum(p.amount_minor) "
+            "FROM CurrentJournalEntries c LEFT JOIN JournalPostings p ON p.entry_key=c.entry_key "
+            "WHERE c.active=1 GROUP BY c.entry_key"
+        ):
+            if count < 2 or type(total) is not int or total != 0:
+                raise ProfileFormatError("journal_current_integrity")
+        for used, observed in self.connection.execute(
+            "SELECT c.amount_minor,o.amount_minor FROM CurrentSourceConsumption c "
+            "LEFT JOIN SourceObservations o ON o.row_id=c.row_id"
+        ):
+            if (
+                type(used) is not int
+                or type(observed) is not int
+                or observed == 0
+                or used
+                and (used > 0) != (observed > 0)
+                or abs(used) > abs(observed)
+            ):
+                raise ProfileFormatError("financial_source_overallocated")
+        self._source_overlap_index(_posting_only=True)
+
     def _has_posted_repeat_proof(self, row_id: str) -> bool:
         if self._active_consumed().get(row_id, 0):
             return False
@@ -4385,6 +4350,7 @@ class V2ProfileStore:
             is not None
         )
 
+    @_store_transaction(write=False)
     def source_interpretation_snapshot(
         self,
         source_sha256: str,
@@ -4395,16 +4361,10 @@ class V2ProfileStore:
     ) -> SourceInterpretationSnapshot:
         if kind not in {"cash", "card", "register"} or (kind == "card" and type(preferences) is not V2Preferences):
             raise ProfileFormatError("source_interpretation_kind_invalid")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_source_operation(cancelled):
-                return self._source_interpretation_snapshot(
-                    source_sha256, kind=kind, preferences=preferences, cancelled=cancelled
-                )
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._verified_source_operation(cancelled):
+            return self._source_interpretation_snapshot(
+                source_sha256, kind=kind, preferences=preferences, cancelled=cancelled
+            )
 
     def _source_interpretation_snapshot(self, source_sha256, *, kind, preferences=None, cancelled=None):
         from parsetrail.core.v2_journal_reads import journal_index
@@ -4503,26 +4463,16 @@ class V2ProfileStore:
         return tuple(owners[key] for key in sorted(owners))
 
     def _active_reviewed_entries_for_rows(self, row_ids: set[str]) -> dict[str, list[JournalEntry]]:
-        active = {}
-        ordered = sorted(row_ids)
-        for offset in range(0, len(ordered), 500):
-            selected = ordered[offset : offset + 500]
-            placeholders = ",".join("?" for _ in selected)
-            for row_id, payload in self.connection.execute(
-                "SELECT a.row_id,e.payload FROM JournalAllocations a JOIN JournalEntries e ON e.key=a.entry_key "
-                f"WHERE a.row_id IN ({placeholders}) AND a.entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})",
-                selected,
-            ):
-                active.setdefault(row_id, []).append(_decode_journal(payload))
-        return active
+        from parsetrail.core.v2_journal_reads import journal_index
+
+        index = journal_index(self)
+        return {row_id: list(index.by_row[row_id]) for row_id in row_ids if row_id in index.by_row}
 
     def _append_source_interpretation_action(
         self, entry: JournalEntry, row_id: str, kind: str, basis: str, reason: str
     ) -> int:
         inverse = self._retire_journal_entry(entry, reason=reason)
-        inverse_payload = self.connection.execute(
-            "SELECT payload FROM JournalEntries WHERE key=?", (inverse,)
-        ).fetchone()[0]
+        inverse_payload = _journal_payload(self._journal_entry(inverse))
         action_id = self.connection.execute(
             "SELECT COALESCE(MAX(action_id),0)+1 FROM SourceInterpretationActions"
         ).fetchone()[0]
@@ -4543,6 +4493,7 @@ class V2ProfileStore:
         )
         return action_id
 
+    @_store_transaction(write=True)
     def withdraw_reviewed_interpretation(
         self, entry_key: str, *, expected_basis_sha256: str, reason: str
     ) -> SourceInterpretationAction:
@@ -4555,7 +4506,6 @@ class V2ProfileStore:
                     "SELECT request_basis FROM SourceInterpretationActions WHERE action_id=?", (prior.action_id,)
                 ).fetchone()[0]
                 if request == expected_basis_sha256 and prior.reason == reason:
-                    self.connection.execute("COMMIT")
                     return prior
                 raise ProfileFormatError("source_interpretation_not_active")
             self._require_source_interpretation_basis(expected_basis_sha256, required=True)
@@ -4566,10 +4516,8 @@ class V2ProfileStore:
             )
             self._source_interpretation_mutating = False
             result = next(a for a in self._read_source_interpretation_history()[0] if a.action_id == action_id)
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._source_interpretation_mutating = False
@@ -4580,6 +4528,7 @@ class V2ProfileStore:
         if expected is not None and expected != self._source_overlap_basis():
             raise ProfileFormatError("source_interpretation_changed_since_selection")
 
+    @_store_transaction(write=True)
     def repair_posted_repeat(
         self, retained_row_id: str, redundant_row_id: str, *, expected_basis_sha256: str, reason: str
     ) -> PostedRepeatRepair:
@@ -4604,7 +4553,6 @@ class V2ProfileStore:
                     and latest == (previous.review_revision_id, "repeat", retained_row_id)
                     and not self._active_consumed().get(redundant_row_id, 0)
                 ):
-                    self.connection.execute("COMMIT")
                     return previous
             self._require_source_interpretation_basis(expected_basis_sha256, required=True)
             rows, _buckets, _reviews, _aliases = self._source_overlap_index()
@@ -4639,7 +4587,6 @@ class V2ProfileStore:
                 retained_row_id=retained_row_id,
                 expected_basis_sha256=self._source_overlap_basis(),
                 reason=reason,
-                _owns_transaction=False,
                 _repair_proof=True,
             )
             review = self.connection.execute(
@@ -4667,14 +4614,13 @@ class V2ProfileStore:
             )
             self._source_interpretation_mutating = False
             saved = self._read_source_interpretation_history()[1][0]
-            self.connection.execute("COMMIT")
             return saved
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._source_interpretation_mutating = False
 
+    @_store_transaction(write=False)
     def cash_activity_review_rows(
         self, source_sha256: str, *, _bindings=None, _overlap_blocks=None
     ) -> tuple[CashActivityReviewRow, ...]:
@@ -4686,6 +4632,7 @@ class V2ProfileStore:
         )
         return tuple(item[2] for item in rows)
 
+    @_store_transaction(write=False)
     def card_purchase_review_rows(
         self, source_sha256: str, *, preferences: V2Preferences, _bindings=None, _overlap_blocks=None
     ) -> tuple[CardPurchaseReviewRow, ...]:
@@ -4693,6 +4640,7 @@ class V2ProfileStore:
             source_sha256, preferences=preferences, _bindings=_bindings, _overlap_blocks=_overlap_blocks
         )
 
+    @_store_transaction(write=False)
     def register_activity_review_rows(
         self, source_sha256: str, *, _bindings=None, _overlap_blocks=None
     ) -> tuple[RegisterActivityReviewRow, ...]:
@@ -4726,22 +4674,18 @@ class V2ProfileStore:
         )
         return tuple(item[2] for item in rows)
 
+    @_store_transaction(write=False)
     def pending_transfer_snapshot(self, source_sha256: str | None = None):
         from parsetrail.core.v2_pending_transfers import PendingTransferSnapshot, read_history, states
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("pending_transfer_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_source_operation():
-                return PendingTransferSnapshot(
-                    states(self, source_sha256=source_sha256),
-                    tuple(r for r in read_history(self) if source_sha256 is None or r.source_sha256 == source_sha256),
-                    self._source_overlap_basis(),
-                )
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._verified_source_operation():
+            return PendingTransferSnapshot(
+                states(self, source_sha256=source_sha256),
+                tuple(r for r in read_history(self) if source_sha256 is None or r.source_sha256 == source_sha256),
+                self._source_overlap_basis(),
+            )
 
+    @_store_transaction(write=True)
     def set_pending_transfer(
         self, row_id: str, *, expected_basis_sha256: str, expected_revision_id: int | None = None, reason: str
     ):
@@ -4753,6 +4697,7 @@ class V2ProfileStore:
             action="pending",
         )
 
+    @_store_transaction(write=True)
     def withdraw_pending_transfer(
         self, row_id: str, *, expected_basis_sha256: str, expected_revision_id: int, reason: str
     ):
@@ -4770,9 +4715,6 @@ class V2ProfileStore:
         self._require_writable()
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
             raise ProfileFormatError("pending_transfer_reason_required")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("pending_transfer_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             with self._verified_source_operation():
                 history = read_history(self)
@@ -4784,30 +4726,23 @@ class V2ProfileStore:
                     and latest.prior_revision_id == expected_revision_id
                     and latest.reason == reason.strip()
                 ):
-                    self.connection.execute("COMMIT")
                     return latest
                 self._require_source_interpretation_basis(expected_basis_sha256, required=True)
                 selected = draft(self, row_id, expected_revision_id=expected_revision_id, reason=reason, action=action)
                 insert_draft(self, selected, basis=expected_basis_sha256, reason=reason)
                 result = read_history(self)[-1]
-                self.connection.execute("COMMIT")
                 return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=False)
     def resolution_snapshot(self, *, preferences: V2Preferences, max_day_gap: int = 7):
         from parsetrail.core.v2_resolution import snapshot
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("resolution_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_transfer_operation(), self._verified_source_operation():
-                return snapshot(self, preferences=preferences, max_day_gap=max_day_gap)
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._verified_transfer_operation(), self._verified_source_operation():
+            return snapshot(self, preferences=preferences, max_day_gap=max_day_gap)
 
+    @_store_transaction(write=True)
     def post_unresolved_transfer(self, row_id, *, preferences, expected_basis_sha256, reason):
         from parsetrail.core.v2_resolution import post_leg
 
@@ -4815,6 +4750,7 @@ class V2ProfileStore:
             self, row_id, preferences=preferences, expected_basis_sha256=expected_basis_sha256, reason=reason
         )
 
+    @_store_transaction(write=True)
     def resolve_transfer(self, outgoing_id, incoming_id, *, preferences, expected_basis_sha256, reason, max_day_gap=7):
         from parsetrail.core.v2_resolution import resolve
 
@@ -4828,11 +4764,13 @@ class V2ProfileStore:
             max_day_gap=max_day_gap,
         )
 
+    @_store_transaction(write=True)
     def withdraw_transfer_resolution(self, link_id, *, expected_version, reason):
         from parsetrail.core.v2_resolution import withdraw_link
 
         return withdraw_link(self, link_id, expected_version=expected_version, reason=reason)
 
+    @_store_transaction(write=True)
     def withdraw_unresolved_transfer(self, event_id, *, expected_version, reason):
         from parsetrail.core.v2_resolution import withdraw_leg
 
@@ -4933,17 +4871,11 @@ class V2ProfileStore:
             _overlap_blocks_out.update(overlap_blocks)
         return tuple(movement for movement in movements if movement.row_id not in overlap_blocks)
 
+    @_store_transaction(write=False)
     def transfer_candidates(self, *, preferences: V2Preferences, max_day_gap: int = 7) -> tuple[TransferCandidate, ...]:
-        owns_snapshot = not self.connection.in_transaction
-        if owns_snapshot:
-            self.connection.execute("BEGIN")
-        try:
-            with self._verified_transfer_operation():
-                self._validate_transfer_history()
-                return self._transfer_candidates(preferences=preferences, max_day_gap=max_day_gap)
-        finally:
-            if owns_snapshot:
-                self.connection.execute("ROLLBACK")
+        with self._verified_transfer_operation():
+            self._validate_transfer_history()
+            return self._transfer_candidates(preferences=preferences, max_day_gap=max_day_gap)
 
     def _transfer_candidates(
         self,
@@ -5019,11 +4951,9 @@ class V2ProfileStore:
             raise ProfileFormatError("transfer_preferences_invalid")
         try:
             existing = tuple(
-                _decode_journal(payload)
-                for (payload,) in self.connection.execute(
-                    "SELECT payload FROM JournalEntries WHERE key IN (?,?,?) ORDER BY key",
-                    (event_id + ":same", event_id + ":out", event_id + ":in"),
-                )
+                entry
+                for key in sorted((event_id + ":same", event_id + ":out", event_id + ":in"))
+                if (entry := self._journal_entry(key)) is not None
             )
             if existing:
                 allocated = {
@@ -5207,15 +5137,14 @@ class V2ProfileStore:
         }
 
     def source_fact_context(self, source_sha256):
-        """Distilled facts/current bindings and finite existing posting-scope rules."""
-        header = source_facts.read_source_facts(self.connection, source_sha256)
-        rows = {row.row_id: row for row in source_facts.read_source_observations(self.connection, source_sha256)}
-        sections = {
-            section.section_id: section for section in source_facts.read_source_sections(self.connection, source_sha256)
-        }
-        bindings = {
-            binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings(source_sha256)
-        }
+        """Selected scopes from the one admitted bulk fact snapshot; no source queries."""
+        headers, all_sections, all_rows, all_bindings = self._financial_source_facts()
+        header = headers.get(source_sha256)
+        if header is None:
+            raise ProfileFormatError("source_missing")
+        rows = {row.row_id: row for row in all_rows.get(source_sha256, ())}
+        sections = {section.section_id: section for section in all_sections.get(source_sha256, ())}
+        bindings = {binding.row_id: binding.ledger_account_id for binding in all_bindings.get(source_sha256, ())}
         cash, card, register = {}, {}, {}
         if header.kind == "activity_export":
             cash = dict.fromkeys(rows, True)
@@ -5232,9 +5161,9 @@ class V2ProfileStore:
 
     def _financial_source_facts(self):
         """One bulk distilled inventory per unchanged transaction epoch."""
-        key = (self.connection.total_changes, self.profile_revision())
+        key = (self.connection.total_changes, self._source_scope_token)
         cached = getattr(self, "_normal_fact_inventory", None)
-        if self.connection.in_transaction and cached is not None and cached[0] == key:
+        if self.connection.in_transaction and self._source_scope_active and cached is not None and cached[0] == key:
             return cached[1]
         headers = {header.source_sha256: header for header in source_facts.read_source_headers(self.connection)}
         sections, rows, bindings = {}, {}, {}
@@ -5246,7 +5175,7 @@ class V2ProfileStore:
         for binding in self.current_account_bindings():
             bindings.setdefault(row_sources[binding.row_id], []).append(binding)
         result = headers, sections, rows, bindings
-        if self.connection.in_transaction:
+        if self.connection.in_transaction and self._source_scope_active:
             self._normal_fact_inventory = key, result
         return result
 
@@ -5378,17 +5307,19 @@ class V2ProfileStore:
             or (self._source_scope_active and epoch == self._source_read_epoch)
         )
         if scoped and self._transfer_history_cache is not None:
-            cached_epoch, result = self._transfer_history_cache
-            if cached_epoch == epoch:
+            cached_epoch, audited, result = self._transfer_history_cache
+            if cached_epoch == epoch and audited == self._audit_in_progress:
                 return result
         result = self._read_transfer_history_uncached()
         if scoped and self.connection.total_changes == epoch:
-            self._transfer_history_cache = (epoch, result)
+            self._transfer_history_cache = (epoch, self._audit_in_progress, result)
         return result
 
     def _read_transfer_history_uncached(
         self,
     ) -> tuple[tuple[ReviewedTransferEvent, ...], tuple[TransferPairReview, ...]]:
+        if not self._audit_in_progress:
+            return self._current_transfer_history()
         self._validate_journal_retirements()
         invalidated_pair_reviews = {
             revision
@@ -5616,6 +5547,61 @@ class V2ProfileStore:
             )
         return tuple(reversed(events)), tuple(reviews)
 
+    def _current_transfer_history(self):
+        """Read admitted financial manifests and current actions, without replaying journals."""
+        from parsetrail.core.v2_journal_reads import journal_index
+
+        by_event = {}
+        for entry in journal_index(self).entries.values():
+            if entry.origin != "reversal":
+                by_event.setdefault(entry.event_id, []).append(entry.key)
+        actions = {
+            event: (action, replacement, reason)
+            for event, action, replacement, reason in self.connection.execute(
+                "SELECT event_id,action,replacement_event_id,reason FROM TransferEventActions"
+            )
+        }
+        events = []
+        for event, payload, reason, created, version in self.connection.execute(
+            "SELECT event_id,pair_payload,reason,created_at,record_sha256 FROM TransferEvents ORDER BY sequence DESC"
+        ):
+            generic = json.loads(payload).get("format") == "settlement-2"
+            pair = None if generic else _decode_transfer_pair(payload)
+            settlement = decode_settlement(payload) if generic else TransferSettlement(pair.outgoing, (pair.incoming,))
+            action, replacement, action_reason = actions.get(event, (None, None, None))
+            events.append(
+                ReviewedTransferEvent(
+                    event,
+                    pair,
+                    tuple(by_event.get(event, ())),
+                    reason,
+                    created,
+                    version,
+                    "active" if action is None else "cancelled" if action == "cancel" else "replaced",
+                    replacement,
+                    action_reason,
+                    settlement,
+                )
+            )
+        invalidated = {
+            revision
+            for (revision,) in self.connection.execute(
+                "SELECT CAST(json_extract(item.value,'$[0]') AS INTEGER) FROM BindingCorrections b,"
+                "json_each(b.invalidations_payload,'$.transfer_reviews') item"
+            )
+        }
+        bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
+        reviews = []
+        for revision, payload, decision, reason, created, version in self.connection.execute(
+            "SELECT revision_id,pair_payload,decision,reason,created_at,record_sha256 FROM TransferPairReviews ORDER BY revision_id DESC"
+        ):
+            pair = _decode_transfer_pair(payload)
+            current = revision not in invalidated and all(
+                bindings.get(m.row_id) == m.account_id for m in (pair.outgoing, pair.incoming)
+            )
+            reviews.append(TransferPairReview(revision, pair, decision, reason, created, version, current))
+        return tuple(events), tuple(reviews)
+
     def _validate_transfer_history(self) -> None:
         if not self._transfer_mutating:
             self._read_transfer_history()
@@ -5623,6 +5609,7 @@ class V2ProfileStore:
     def _transfer_review_basis(self) -> str:
         return _transfer_record_digest("v2-transfer-review-1", self._source_overlap_basis())
 
+    @_store_transaction(write=False)
     def transfer_review_snapshot(
         self,
         *,
@@ -5636,61 +5623,48 @@ class V2ProfileStore:
         if type(require_pending_intents) is not bool or (require_pending_intents and replacing_event_id is not None):
             raise ProfileFormatError("pending_transfer_match_scope_invalid")
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("transfer_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_transfer_operation():
-                events, reviews = self._read_transfer_history()
-                releasing = ()
-                if replacing_event_id is not None:
-                    selected = next(
-                        (e for e in events if e.event_id == replacing_event_id and e.status == "active"), None
-                    )
-                    if selected is None:
-                        raise ProfileFormatError("transfer_event_not_active")
-                    releasing = selected.entry_keys
-                return TransferReviewSnapshot(
-                    self._transfer_candidates(
-                        preferences=preferences,
-                        max_day_gap=max_day_gap,
-                        releasing_entry_keys=releasing,
-                        require_pending_intents=require_pending_intents,
-                    ),
-                    events,
-                    reviews,
-                    self._transfer_review_basis(),
-                    preferences,
-                    max_day_gap,
-                    profile_identity(self),
-                    replacing_event_id,
-                    require_pending_intents,
-                )
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._verified_transfer_operation():
+            events, reviews = self._read_transfer_history()
+            releasing = ()
+            if replacing_event_id is not None:
+                selected = next((e for e in events if e.event_id == replacing_event_id and e.status == "active"), None)
+                if selected is None:
+                    raise ProfileFormatError("transfer_event_not_active")
+                releasing = selected.entry_keys
+            return TransferReviewSnapshot(
+                self._transfer_candidates(
+                    preferences=preferences,
+                    max_day_gap=max_day_gap,
+                    releasing_entry_keys=releasing,
+                    require_pending_intents=require_pending_intents,
+                ),
+                events,
+                reviews,
+                self._transfer_review_basis(),
+                preferences,
+                max_day_gap,
+                profile_identity(self),
+                replacing_event_id,
+                require_pending_intents,
+            )
 
     def transfer_history(self) -> tuple[ReviewedTransferEvent, ...]:
         return self.transfer_review_snapshot(preferences=V2Preferences(), max_day_gap=31).events
 
+    @_store_transaction(write=False)
     def settlement_review_snapshot(
         self, *, preferences: V2Preferences, replacing_event_id: str | None = None
     ) -> SettlementReviewSnapshot:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("transfer_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_transfer_operation():
-                events, _reviews = self._read_transfer_history()
-                releasing = self._settlement_releasing_keys(events, replacing_event_id)
-                return SettlementReviewSnapshot(
-                    self._transfer_movements(preferences, releasing),
-                    events,
-                    tuple(c for c in self.category_accounts() if c.kind == "expense"),
-                    self._transfer_review_basis(),
-                    self.active_financial_accounts(),
-                )
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._verified_transfer_operation():
+            events, _reviews = self._read_transfer_history()
+            releasing = self._settlement_releasing_keys(events, replacing_event_id)
+            return SettlementReviewSnapshot(
+                self._transfer_movements(preferences, releasing),
+                events,
+                tuple(c for c in self.category_accounts() if c.kind == "expense"),
+                self._transfer_review_basis(),
+                self.active_financial_accounts(),
+            )
 
     @staticmethod
     def _settlement_releasing_keys(events, event_id: str | None) -> tuple[str, ...]:
@@ -5821,6 +5795,7 @@ class V2ProfileStore:
         self._require_source_overlap_postable(settlement.row_ids)
         return settlement
 
+    @_store_transaction(write=False)
     def preview_reviewed_settlement(
         self,
         outgoing_row_id: str,
@@ -5836,26 +5811,20 @@ class V2ProfileStore:
         request = self._settlement_request(outgoing_row_id, incoming_row_ids, fees, expected_destination)
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
             raise ProfileFormatError("transfer_reason_required")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("transfer_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            events, _reviews = self._read_transfer_history()
-            self._require_transfer_basis(expected_basis_sha256, required=True)
-            releasing = self._settlement_releasing_keys(events, replacing_event_id)
-            settlement = self._build_settlement(request, preferences, releasing)
-            accounts = self._settlement_accounts(settlement, materialize=False)
-            accounts.setdefault(
-                "internal:transfer-clearing:USD",
-                LedgerAccount(
-                    "internal:transfer-clearing:USD", "Transfer clearing", AccountKind.ASSET, "USD", purpose="clearing"
-                ),
-            )
-            entries = settlement_entries(settlement, "preview:settlement", reason.strip())
-            self._validate_settlement_entries_for_posting(settlement, entries, accounts, releasing)
-            return SettlementPreview(settlement, entries)
-        finally:
-            self.connection.execute("ROLLBACK")
+        events, _reviews = self._read_transfer_history()
+        self._require_transfer_basis(expected_basis_sha256, required=True)
+        releasing = self._settlement_releasing_keys(events, replacing_event_id)
+        settlement = self._build_settlement(request, preferences, releasing)
+        accounts = self._settlement_accounts(settlement, materialize=False)
+        accounts.setdefault(
+            "internal:transfer-clearing:USD",
+            LedgerAccount(
+                "internal:transfer-clearing:USD", "Transfer clearing", AccountKind.ASSET, "USD", purpose="clearing"
+            ),
+        )
+        entries = settlement_entries(settlement, "preview:settlement", reason.strip())
+        self._validate_settlement_entries_for_posting(settlement, entries, accounts, releasing)
+        return SettlementPreview(settlement, entries)
 
     def _validate_settlement_entries_for_posting(self, settlement, entries, accounts, releasing=()) -> None:
         consumed = self._active_consumed()
@@ -5903,6 +5872,7 @@ class V2ProfileStore:
         )
         return event_id
 
+    @_store_transaction(write=True)
     def post_reviewed_settlement(
         self,
         outgoing_row_id: str,
@@ -5931,7 +5901,6 @@ class V2ProfileStore:
                         raise ProfileFormatError("transfer_conflicts_with_prior_decision")
                     if expected_basis_sha256 != original_basis:
                         self._require_transfer_basis(expected_basis_sha256, required=True)
-                    self.connection.execute("COMMIT")
                     return active.event_id
                 basis = self._require_transfer_basis(expected_basis_sha256, required=True)
                 settlement = self._build_settlement(request, preferences, ())
@@ -5939,14 +5908,13 @@ class V2ProfileStore:
                 event_id = self._record_settlement_event(settlement, reason, basis)
                 self._transfer_mutating = False
                 self._read_transfer_history()
-                self.connection.execute("COMMIT")
                 return event_id
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._transfer_mutating = False
 
+    @_store_transaction(write=True)
     def replace_reviewed_settlement(
         self,
         event_id: str,
@@ -5977,7 +5945,6 @@ class V2ProfileStore:
                         and replacement.status == "active"
                         and self._settlement_matches(replacement.settlement, request)
                     ):
-                        self.connection.execute("COMMIT")
                         return replacement.event_id
                 if event.status != "active":
                     raise ProfileFormatError("transfer_event_not_active")
@@ -5987,18 +5954,13 @@ class V2ProfileStore:
                 settlement = self._build_settlement(request, preferences, event.entry_keys)
                 self._transfer_mutating = True
                 for key in event.entry_keys:
-                    payload = self.connection.execute(
-                        "SELECT payload FROM JournalEntries WHERE key=?", (key,)
-                    ).fetchone()[0]
-                    self._retire_journal_entry(_decode_journal(payload), reason=reason)
+                    self._retire_journal_entry(self._journal_entry(key), reason=reason)
                 replacement_id = self._record_settlement_event(settlement, reason, basis)
                 self._record_transfer_action(event, "replace", replacement_id, basis, reason)
                 self._transfer_mutating = False
                 self._read_transfer_history()
-                self.connection.execute("COMMIT")
                 return replacement_id
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._transfer_mutating = False
@@ -6007,9 +5969,6 @@ class V2ProfileStore:
         self._require_writable()
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
             raise ProfileFormatError("transfer_reason_required")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("transfer_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
         return reason.strip()
 
     def _require_transfer_basis(self, expected: str | None, *, required: bool = False) -> str:
@@ -6095,6 +6054,7 @@ class V2ProfileStore:
         )
         return event_id
 
+    @_store_transaction(write=True)
     def post_reviewed_transfer_batch(self, plan, *, preferences: V2Preferences, reason: str, cancelled=None):
         """Atomically confirm all current graph-isolated pairs from one plan."""
         from parsetrail.core.v2_transfer_batch import (
@@ -6134,7 +6094,6 @@ class V2ProfileStore:
                         if event.pair != pair or event.reason != reason or request != plan.basis_sha256:
                             raise ProfileFormatError("transfer_conflicts_with_prior_decision")
                     check_cancelled()
-                    self.connection.execute("COMMIT")
                     return TransferBatchResult(tuple(event.event_id for event in existing), 0, len(existing))
                 basis = self._require_transfer_basis(plan.basis_sha256, required=True)
                 current = TransferReviewSnapshot(
@@ -6173,14 +6132,13 @@ class V2ProfileStore:
                 self._transfer_mutating = False
                 self._read_transfer_history()
                 check_cancelled()
-                self.connection.execute("COMMIT")
                 return TransferBatchResult(tuple(event_ids), len(event_ids))
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._transfer_mutating = False
 
+    @_store_transaction(write=True)
     def post_reviewed_transfer_selection(self, selection, *, preferences: V2Preferences, reason: str, cancelled=None):
         """Post one explicitly reviewed full-window selection atomically."""
         from parsetrail.core.v2_transfer_batch import TransferBatchCancelled, TransferBatchResult, profile_identity
@@ -6250,7 +6208,6 @@ class V2ProfileStore:
                     raise ProfileFormatError("transfer_planning_graph_changed")
                 check_cancelled()
                 if retry:
-                    self.connection.execute("COMMIT")
                     return TransferBatchResult(tuple(event.event_id for event in existing), 0, len(existing))
                 self._transfer_mutating = True
                 consumed = self._active_consumed()
@@ -6271,14 +6228,13 @@ class V2ProfileStore:
                 self._transfer_mutating = False
                 self._read_transfer_history()
                 check_cancelled()
-                self.connection.execute("COMMIT")
                 return TransferBatchResult(tuple(event_ids), len(event_ids))
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._transfer_mutating = False
 
+    @_store_transaction(write=True)
     def post_reviewed_transfer(
         self,
         outgoing_row_id: str,
@@ -6314,7 +6270,6 @@ class V2ProfileStore:
                         raise ProfileFormatError("transfer_conflicts_with_prior_decision")
                     if expected_basis_sha256 is not None and expected_basis_sha256 != original_basis:
                         self._require_transfer_basis(expected_basis_sha256)
-                    self.connection.execute("COMMIT")
                     return active.event_id
                 basis = self._require_transfer_basis(expected_basis_sha256)
                 if require_pending_intents:
@@ -6334,14 +6289,13 @@ class V2ProfileStore:
                 event_id = self._record_transfer_event(outgoing_row_id, incoming_row_id, preferences, reason, basis)
                 self._transfer_mutating = False
                 self._read_transfer_history()
-                self.connection.execute("COMMIT")
                 return event_id
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._transfer_mutating = False
 
+    @_store_transaction(write=True)
     def record_transfer_pair_review(
         self,
         outgoing_row_id: str,
@@ -6379,7 +6333,6 @@ class V2ProfileStore:
                         "SELECT request_basis FROM TransferPairReviews WHERE revision_id=?", (latest.revision_id,)
                     ).fetchone()[0]
                     if request == expected_basis_sha256:
-                        self.connection.execute("COMMIT")
                         return latest
                 basis = self._require_transfer_basis(expected_basis_sha256, required=True)
                 if decision == "reopen" and (latest is None or latest.decision != "dismiss"):
@@ -6398,10 +6351,8 @@ class V2ProfileStore:
                     (revision, outgoing_row_id, incoming_row_id, payload, context, decision, basis, reason, checksum),
                 )
                 saved = self._read_transfer_history()[1][0]
-                self.connection.execute("COMMIT")
                 return saved
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
     def _record_transfer_action(
@@ -6413,6 +6364,7 @@ class V2ProfileStore:
             (event.event_id, action, replacement, basis, reason, checksum),
         )
 
+    @_store_transaction(write=True)
     def withdraw_reviewed_transfer(
         self, event_id: str, *, expected_basis_sha256: str, reason: str
     ) -> ReviewedTransferEvent:
@@ -6428,28 +6380,23 @@ class V2ProfileStore:
                         "SELECT request_basis,reason FROM TransferEventActions WHERE event_id=?", (event_id,)
                     ).fetchone()
                     if action == (expected_basis_sha256, reason):
-                        self.connection.execute("COMMIT")
                         return event
                 if event.status != "active":
                     raise ProfileFormatError("transfer_event_not_active")
                 basis = self._require_transfer_basis(expected_basis_sha256, required=True)
                 self._transfer_mutating = True
                 for key in event.entry_keys:
-                    payload = self.connection.execute(
-                        "SELECT payload FROM JournalEntries WHERE key=?", (key,)
-                    ).fetchone()[0]
-                    self._retire_journal_entry(_decode_journal(payload), reason=reason)
+                    self._retire_journal_entry(self._journal_entry(key), reason=reason)
                 self._record_transfer_action(event, "cancel", None, basis, reason)
                 self._transfer_mutating = False
                 saved = next(e for e in self._read_transfer_history()[0] if e.event_id == event_id)
-                self.connection.execute("COMMIT")
                 return saved
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._transfer_mutating = False
 
+    @_store_transaction(write=True)
     def replace_reviewed_transfer(
         self,
         event_id: str,
@@ -6479,7 +6426,6 @@ class V2ProfileStore:
                         and replacement.pair.outgoing.row_id == outgoing_row_id
                         and replacement.pair.incoming.row_id == incoming_row_id
                     ):
-                        self.connection.execute("COMMIT")
                         return replacement.event_id
                 if event.status != "active":
                     raise ProfileFormatError("transfer_event_not_active")
@@ -6491,20 +6437,15 @@ class V2ProfileStore:
                     raise ProfileFormatError("transfer_replacement_requires_different_pair")
                 self._transfer_mutating = True
                 for key in event.entry_keys:
-                    payload = self.connection.execute(
-                        "SELECT payload FROM JournalEntries WHERE key=?", (key,)
-                    ).fetchone()[0]
-                    self._retire_journal_entry(_decode_journal(payload), reason=reason)
+                    self._retire_journal_entry(self._journal_entry(key), reason=reason)
                 replacement_id = self._record_transfer_event(
                     outgoing_row_id, incoming_row_id, preferences, reason, basis
                 )
                 self._record_transfer_action(event, "replace", replacement_id, basis, reason)
                 self._transfer_mutating = False
                 self._read_transfer_history()
-                self.connection.execute("COMMIT")
                 return replacement_id
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._transfer_mutating = False
@@ -6570,6 +6511,8 @@ class V2ProfileStore:
         """Pure persisted-shape validation; never require current reconciliation readiness."""
         if self._loan_mutating:
             return (), ()
+        if not self._audit_in_progress:
+            return self._current_loan_history()
         self._validate_journal_retirements()
         events, actions = [], []
         expected_uses, expected_derived, expected_allocations = set(), set(), set()
@@ -6746,25 +6689,49 @@ class V2ProfileStore:
             raise ProfileFormatError("loan_history_integrity") from None
         return tuple(reversed(events)), tuple(reversed(actions))
 
-    def loan_history(self) -> tuple[LoanEvent, ...]:
-        if self.connection.in_transaction:
-            return self._read_loan_history()[0]
-        self.connection.execute("BEGIN")
-        try:
-            self._validate_journal_retirements()
-            return self._read_loan_history()[0]
-        finally:
-            self.connection.execute("ROLLBACK")
+    def _current_loan_history(self):
+        """Read admitted loan decisions/actions with normalized posted entry keys."""
+        from parsetrail.core.v2_journal_reads import journal_index
 
+        by_event = {}
+        for entry in journal_index(self).entries.values():
+            if entry.origin != "reversal":
+                by_event.setdefault(entry.event_id, []).append(entry.key)
+        actions = tuple(
+            LoanEventAction(number, event, version, reason, replacement, created)
+            for number, event, version, replacement, reason, created in self.connection.execute(
+                "SELECT action_id,event_id,expected_version,replacement_event_id,reason,created_at "
+                "FROM LoanEventActions ORDER BY action_id DESC"
+            )
+        )
+        by_id = {action.event_id: action for action in actions}
+        events = []
+        for event, payload, reference, reason, created, version in self.connection.execute(
+            "SELECT event_id,manifest,reference,reason,created_at,record_sha256 FROM LoanEvents ORDER BY sequence DESC"
+        ):
+            action = by_id.get(event)
+            events.append(
+                LoanEvent(
+                    event,
+                    decode_manifest(payload),
+                    tuple(by_event.get(event, ())),
+                    reference,
+                    reason,
+                    created,
+                    version,
+                    "active" if action is None else "replaced" if action.replacement_event_id else "cancelled",
+                    action.replacement_event_id if action else None,
+                )
+            )
+        return tuple(events), actions
+
+    @_store_transaction(write=False)
+    def loan_history(self) -> tuple[LoanEvent, ...]:
+        return self._read_loan_history()[0]
+
+    @_store_transaction(write=False)
     def loan_actions(self) -> tuple[LoanEventAction, ...]:
-        if self.connection.in_transaction:
-            return self._read_loan_history()[1]
-        self.connection.execute("BEGIN")
-        try:
-            self._validate_journal_retirements()
-            return self._read_loan_history()[1]
-        finally:
-            self.connection.execute("ROLLBACK")
+        return self._read_loan_history()[1]
 
     def loan_source_links(self) -> tuple[LoanSourceLink, ...]:
         return tuple(
@@ -6880,44 +6847,40 @@ class V2ProfileStore:
             for row in result
         )
 
+    @_store_transaction(write=False)
     def loan_document_snapshot(self, preferences, *, source_sha256, cancelled=None):
         from parsetrail.core.v2_loan_document import snapshot
 
         return snapshot(self, preferences, source_sha256=source_sha256, cancelled=cancelled)
 
+    @_store_transaction(write=False)
     def loan_review_snapshot(
         self, preferences: V2Preferences, *, source_sha256: str | None = None, replacing_event_id: str | None = None
     ) -> LoanReviewSnapshot:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("loan_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
-                history, actions = self._read_loan_history()
-                event = next((e for e in history if e.event_id == replacing_event_id and e.status == "active"), None)
-                if replacing_event_id is not None and event is None:
-                    raise ProfileFormatError("loan_event_not_active")
-                releasing = event.entry_keys if event else ()
-                rows = (
-                    self._loan_component_rows(preferences, releasing)
-                    if source_sha256 is None
-                    else self._loan_component_rows(preferences, releasing, source_sha256=source_sha256)
-                )
-                bank = tuple(
-                    m
-                    for m in self._transfer_movements(preferences, releasing)
-                    if m.account_kind == "asset" and m.amount_minor < 0
-                )
-                return LoanReviewSnapshot(
-                    bank,
-                    tuple(r for r in rows if source_sha256 is None or r.source_sha256 == source_sha256),
-                    history,
-                    self._source_overlap_basis(),
-                    actions,
-                    self.financial_accounts(),
-                )
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
+            history, actions = self._read_loan_history()
+            event = next((e for e in history if e.event_id == replacing_event_id and e.status == "active"), None)
+            if replacing_event_id is not None and event is None:
+                raise ProfileFormatError("loan_event_not_active")
+            releasing = event.entry_keys if event else ()
+            rows = (
+                self._loan_component_rows(preferences, releasing)
+                if source_sha256 is None
+                else self._loan_component_rows(preferences, releasing, source_sha256=source_sha256)
+            )
+            bank = tuple(
+                m
+                for m in self._transfer_movements(preferences, releasing)
+                if m.account_kind == "asset" and m.amount_minor < 0
+            )
+            return LoanReviewSnapshot(
+                bank,
+                tuple(r for r in rows if source_sha256 is None or r.source_sha256 == source_sha256),
+                history,
+                self._source_overlap_basis(),
+                actions,
+                self.financial_accounts(),
+            )
 
     @staticmethod
     def _loan_request(bank_row_id: str | None, loan_row_ids: tuple[str, ...]) -> tuple[str | None, tuple[str, ...]]:
@@ -7004,6 +6967,7 @@ class V2ProfileStore:
                 else (manifest.components[index - (1 if manifest.bank else 0)],),
             )
 
+    @_store_transaction(write=False)
     def loan_payment_preview(
         self,
         bank_row_id: str | None,
@@ -7014,27 +6978,21 @@ class V2ProfileStore:
         expected_basis_sha256: str | None = None,
     ) -> LoanPaymentPreview:
         request = self._loan_request(bank_row_id, loan_row_ids)
-        if self.connection.in_transaction:
-            raise ProfileFormatError("loan_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            basis = self._source_overlap_basis()
-            if expected_basis_sha256 is not None and expected_basis_sha256 != basis:
-                raise ProfileFormatError("loan_changed_since_selection")
-            event = next(
-                (e for e in self._read_loan_history()[0] if e.event_id == replacing_event_id and e.status == "active"),
-                None,
-            )
-            if replacing_event_id is not None and event is None:
-                raise ProfileFormatError("loan_event_not_active")
-            manifest = self._loan_build(request, preferences, event.entry_keys if event else ())
-            entries = payment_entries(manifest, "preview:loan", "Preview only")
-            self._loan_validate_entries(
-                manifest, entries, self._loan_accounts(interest=bool(manifest.interest_minor), materialize=False)
-            )
-            return LoanPaymentPreview(manifest, entries, basis)
-        finally:
-            self.connection.execute("ROLLBACK")
+        basis = self._source_overlap_basis()
+        if expected_basis_sha256 is not None and expected_basis_sha256 != basis:
+            raise ProfileFormatError("loan_changed_since_selection")
+        event = next(
+            (e for e in self._read_loan_history()[0] if e.event_id == replacing_event_id and e.status == "active"),
+            None,
+        )
+        if replacing_event_id is not None and event is None:
+            raise ProfileFormatError("loan_event_not_active")
+        manifest = self._loan_build(request, preferences, event.entry_keys if event else ())
+        entries = payment_entries(manifest, "preview:loan", "Preview only")
+        self._loan_validate_entries(
+            manifest, entries, self._loan_accounts(interest=bool(manifest.interest_minor), materialize=False)
+        )
+        return LoanPaymentPreview(manifest, entries, basis)
 
     def _loan_write_start(self, reason: str, reference: str | None = None) -> str:
         self._require_writable()
@@ -7044,9 +7002,6 @@ class V2ProfileStore:
             or (reference is not None and (type(reference) is not str or not 0 < len(reference.strip()) <= 500))
         ):
             raise ProfileFormatError("loan_reason_reference_required")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("loan_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
         return reason.strip()
 
     def _loan_require_basis(self, basis: str) -> None:
@@ -7095,6 +7050,7 @@ class V2ProfileStore:
                 )
         return event_id
 
+    @_store_transaction(write=True)
     def post_reviewed_loan_payment(
         self,
         bank_row_id: str | None,
@@ -7122,7 +7078,6 @@ class V2ProfileStore:
                     and event.reason == reason
                     and event.reference == reference.strip()
                 ):
-                    self.connection.execute("COMMIT")
                     return event
             self._loan_require_basis(expected_basis_sha256)
             manifest = self._loan_build(request, preferences)
@@ -7132,10 +7087,8 @@ class V2ProfileStore:
             )
             self._loan_mutating = False
             saved = next(e for e in self._read_loan_history()[0] if e.event_id == event_id)
-            self.connection.execute("COMMIT")
             return saved
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._loan_mutating = False
@@ -7149,6 +7102,7 @@ class V2ProfileStore:
             values + (loan_digest(values + (created,)), created),
         )
 
+    @_store_transaction(write=True)
     def withdraw_reviewed_loan(self, event_id: str, *, expected_event_version: str, reason: str) -> LoanEventAction:
         reason = self._loan_write_start(reason)
         try:
@@ -7165,7 +7119,6 @@ class V2ProfileStore:
                 None,
             )
             if receipt:
-                self.connection.execute("COMMIT")
                 return receipt
             event = next((e for e in events if e.event_id == event_id), None)
             if event is None or event.status != "active" or event.version != expected_event_version:
@@ -7177,22 +7130,19 @@ class V2ProfileStore:
             self._loan_mutating = True
             for key in event.entry_keys:
                 self._retire_journal_entry(
-                    _decode_journal(
-                        self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-                    ),
+                    self._journal_entry(key),
                     reason=reason,
                 )
             self._loan_record_action(event, replacement=None, reason=reason, basis=basis)
             self._loan_mutating = False
             receipt = self._read_loan_history()[1][0]
-            self.connection.execute("COMMIT")
             return receipt
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._loan_mutating = False
 
+    @_store_transaction(write=True)
     def replace_reviewed_loan(
         self,
         event_id: str,
@@ -7234,7 +7184,6 @@ class V2ProfileStore:
                     and result.reference == reference.strip()
                     and expected_basis_sha256 == basis
                 ):
-                    self.connection.execute("COMMIT")
                     return result
             event = next((e for e in events if e.event_id == event_id), None)
             if event is None or event.status != "active" or event.version != expected_event_version:
@@ -7247,9 +7196,7 @@ class V2ProfileStore:
             self._loan_mutating = True
             for key in event.entry_keys:
                 self._retire_journal_entry(
-                    _decode_journal(
-                        self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-                    ),
+                    self._journal_entry(key),
                     reason=reason,
                 )
             replacement = self._loan_record(
@@ -7258,10 +7205,8 @@ class V2ProfileStore:
             self._loan_record_action(event, replacement=replacement, reason=reason, basis=expected_basis_sha256)
             self._loan_mutating = False
             result = next(e for e in self._read_loan_history()[0] if e.event_id == replacement)
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
         finally:
             self._loan_mutating = False
@@ -7284,6 +7229,7 @@ class V2ProfileStore:
         )
         return len(rows), len({source for _rid, source in rows})
 
+    @_store_transaction(write=False)
     def reviewed_category_summary(
         self, *, kind: Literal["expense", "income"], start: date, end: date
     ) -> ReviewedCategorySummary:
@@ -7322,6 +7268,7 @@ class V2ProfileStore:
             len(unmatched_items(self, start=start, end=end)),
         )
 
+    @_store_transaction(write=False)
     def monthly_budget_summary(self, month: date) -> MonthlyBudgetSummary:
         """Compare effective expense targets with reviewed spending in a whole month."""
         self._budget_month(month)
@@ -7358,6 +7305,7 @@ class V2ProfileStore:
             spending.unresolved_transfer_count,
         )
 
+    @_store_transaction(write=False)
     def financial_journal_summary(self, *, start: date, end: date) -> FinancialJournalSummary:
         """Show reviewed account postings, keeping openings apart from period activity."""
         accounts = {account.id: account for account in self.active_financial_accounts()}
@@ -7400,6 +7348,7 @@ class V2ProfileStore:
             len(unmatched_items(self, start=start, end=end)),
         )
 
+    @_store_transaction(write=False)
     def account_positions(self, *, as_of: date) -> AccountPositionsSummary:
         """Read current reviewed books through an inclusive accounting-date cutoff.
 
@@ -7411,13 +7360,7 @@ class V2ProfileStore:
         """
         if type(as_of) is not date:
             raise ProfileFormatError("report_as_of_invalid")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("positions_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            return self._account_positions(as_of)
-        finally:
-            self.connection.execute("ROLLBACK")
+        return self._account_positions(as_of)
 
     def _account_positions(self, as_of: date) -> AccountPositionsSummary:
         from parsetrail.core.v2_journal_reads import journal_index
@@ -7637,6 +7580,7 @@ class V2ProfileStore:
             unmatched,
         )
 
+    @_store_transaction(write=False)
     def reviewed_journal_export(self, *, start: date, end: date) -> ReviewedJournalExport:
         """Read active reviewed entries with posting and source provenance for export."""
         period_entries = tuple(self._journal_entries_in_period(start, end))
@@ -7661,21 +7605,21 @@ class V2ProfileStore:
         )
         corrections = tuple(
             JournalExportCorrection(original_key, reversal_key, replacement_key, reason, created_at)
-            for original_key, reversal_key, replacement_key, reason, created_at, payload in self.connection.execute(
-                "SELECT c.original_key,c.reversal_key,c.replacement_key,c.reason,c.created_at,e.payload "
-                "FROM JournalCorrections c JOIN JournalEntries e ON e.key=c.original_key "
+            for original_key, reversal_key, replacement_key, reason, created_at, posting_day in self.connection.execute(
+                "SELECT c.original_key,c.reversal_key,c.replacement_key,c.reason,c.created_at,e.posting_date "
+                "FROM JournalCorrections c JOIN JournalEntryFacts e ON e.entry_key=c.original_key "
                 "ORDER BY c.created_at,c.original_key"
             )
-            if start <= _decode_journal(payload).posting_date < end
+            if start.isoformat() <= posting_day < end.isoformat()
         )
         retirements = tuple(
             JournalExportRetirement(original, reversal, reason, created)
-            for original, reversal, reason, created, payload in self.connection.execute(
-                "SELECT r.original_key,r.reversal_key,r.reason,r.created_at,e.payload "
-                "FROM JournalRetirements r JOIN JournalEntries e ON e.key=r.original_key "
+            for original, reversal, reason, created, posting_day in self.connection.execute(
+                "SELECT r.original_key,r.reversal_key,r.reason,r.created_at,e.posting_date "
+                "FROM JournalRetirements r JOIN JournalEntryFacts e ON e.entry_key=r.original_key "
                 "ORDER BY r.created_at,r.original_key"
             )
-            if start <= _decode_journal(payload).posting_date < end
+            if start.isoformat() <= posting_day < end.isoformat()
         )
         inactive = self._inactive_journal_keys()
         opening_keys = self._opening_journal_keys()
@@ -7766,21 +7710,20 @@ class V2ProfileStore:
         refusal_prefix: str,
         expected_basis_sha256: str | None = None,
     ) -> str:
+        expected_revision = self.profile_revision()
         payload = _journal_payload(entry)
-        prior = self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
+        prior = self._journal_entry(entry.key)
         if prior is not None:
             if entry.key in self._inactive_journal_keys():
-                active = self.connection.execute(
-                    f"SELECT e.payload FROM JournalAllocations a JOIN JournalEntries e ON e.key=a.entry_key WHERE a.row_id=? AND a.entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})",
-                    (row_id,),
-                ).fetchall()
+                active = self._active_reviewed_entries_for_rows({row_id}).get(row_id, [])
                 if active:
-                    current = _decode_journal(active[0][0])
+                    current = active[0]
                     if (
                         len(active) == 1
                         and current.key.startswith(entry.key + ":repost:")
-                        and _journal_payload(replace(entry, key=current.key)) == active[0][0]
+                        and replace(entry, key=current.key) == current
                     ):
+                        self._category_post_receipt(current, expected_revision=expected_revision, retry=True)
                         return current.key
                     raise ProfileFormatError(f"{refusal_prefix}_already_corrected")
                 generation = self.connection.execute(
@@ -7791,8 +7734,9 @@ class V2ProfileStore:
                 entry = replace(entry, key=entry.key + f":repost:{generation}")
                 payload = _journal_payload(entry)
             else:
-                if prior[0] != payload:
+                if prior != entry:
                     raise ProfileFormatError(f"{refusal_prefix}_conflicts_with_prior_entry")
+                self._category_post_receipt(entry, expected_revision=expected_revision, retry=True)
                 return entry.key
         self._require_source_interpretation_basis(expected_basis_sha256)
         self._require_no_pending_transfer(row_id)
@@ -7805,7 +7749,32 @@ class V2ProfileStore:
         )
         self.connection.execute("INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, payload))
         self.connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (entry.key, row_id, amount))
+        self._category_post_receipt(entry, expected_revision=expected_revision)
         return entry.key
+
+    def _category_post_receipt(self, entry, *, expected_revision, retry=False):
+        from parsetrail.core.v2_transaction_posting import read_request_receipt, record_request_receipt
+
+        payload = json.loads(json.dumps({"entries": [entry.payload()]}))
+        request_id = "category-post:" + entry.key
+        generation = transaction_authorization_generation(self.connection) or "explicit-category-review"
+        result = {"entry_keys": [entry.key]}
+        if retry:
+            if (
+                read_request_receipt(self.connection, request_id, payload, authorization_generation=generation)
+                != result
+            ):
+                raise ProfileFormatError("category_post_receipt_missing")
+        else:
+            record_request_receipt(
+                self.connection,
+                request_id=request_id,
+                request_kind="category_post",
+                payload=payload,
+                expected_revision=expected_revision,
+                authorization_generation=generation,
+                result=result,
+            )
 
     @staticmethod
     def _ordinary_batch_request(source_sha256, kind, selections, reason, preferences):
@@ -7947,8 +7916,8 @@ class V2ProfileStore:
                 reason=reason,
             )
             if retry:
-                prior = self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()
-                if key in inactive or prior != (_journal_payload(entry),) or consumed.get(item.row_id) != amount:
+                prior = self._journal_entry(key)
+                if key in inactive or prior != entry or consumed.get(item.row_id) != amount:
                     raise ProfileFormatError("ordinary_batch_retry_changed")
                 # The complete journal validation above has already established
                 # unique active use, binding and the original source amount.
@@ -8079,6 +8048,7 @@ class V2ProfileStore:
             entries.append(leg_entry(movement, identity, reason))
         return tuple(entries)
 
+    @_store_transaction(write=False)
     def preview_reviewed_ordinary_batch(
         self,
         source_sha256: str,
@@ -8092,6 +8062,7 @@ class V2ProfileStore:
     ):
         """Preview only explicitly selected eligible rows; author no account or money."""
         from parsetrail.core.v2_ordinary_batch import OrdinaryBatchPreview, preview_digest
+        from parsetrail.core.v2_transaction_posting import ordinary_request_digest
         from parsetrail.core.v2_transfer_batch import profile_identity
 
         self._ordinary_batch_request(source_sha256, kind, selections, reason, preferences)
@@ -8100,14 +8071,30 @@ class V2ProfileStore:
             try:
                 with self._verified_source_operation(cancelled):
                     self._require_source_interpretation_basis(expected_basis_sha256, required=True)
+                    if len(reason.strip()) > 410:
+                        raise ProfileFormatError("ordinary_batch_reason_required")
+                    profile = profile_identity(self)
+                    request_fields = json.loads(
+                        json.dumps(
+                            {
+                                "source_sha256": source_sha256,
+                                "kind": kind,
+                                "selections": [asdict(item) for item in selections],
+                                "basis_sha256": expected_basis_sha256,
+                                "profile_sha256": profile,
+                                "preferences": asdict(preferences) if preferences else None,
+                            },
+                            default=str,
+                        )
+                    )
+                    request = ordinary_request_digest(request_fields, user_reason=reason.strip())
+                    saved_reason = f"{reason.strip()}\n[Ordinary review set {request}]"
                     entries = self._ordinary_batch_entries(
-                        source_sha256, kind, selections, reason.strip(), preferences, cancelled
+                        source_sha256, kind, selections, saved_reason, preferences, cancelled
                     )
-                    pending, withdrawals = self._ordinary_pending_effects(
-                        source_sha256, kind, selections, reason.strip()
-                    )
+                    pending, withdrawals = self._ordinary_pending_effects(source_sha256, kind, selections, saved_reason)
                     transfers = self._ordinary_transfer_entries(
-                        pending, preferences=preferences, reason=reason.strip(), basis=expected_basis_sha256
+                        pending, preferences=preferences, reason=saved_reason, basis=expected_basis_sha256
                     )
                     zeros = self._ordinary_zero_effects(source_sha256, selections)
                     preview = OrdinaryBatchPreview(
@@ -8116,9 +8103,9 @@ class V2ProfileStore:
                         selections,
                         entries,
                         expected_basis_sha256,
-                        profile_identity(self),
+                        profile,
                         preferences,
-                        reason.strip(),
+                        saved_reason,
                         "",
                         pending,
                         withdrawals,
@@ -8129,11 +8116,13 @@ class V2ProfileStore:
             except LedgerError:
                 raise ProfileFormatError("ordinary_batch_refused") from None
 
+    @_store_transaction(write=False)
     def profile_review_snapshot(self, *, preferences, cancelled=None):
         from parsetrail.core.v2_profile_review import snapshot
 
         return snapshot(self, preferences=preferences, cancelled=cancelled)
 
+    @_store_transaction(write=False)
     def preview_profile_review_batch(
         self, groups, *, reason, expected_basis_sha256, preferences, expected_profile_sha256, cancelled=None
     ):
@@ -8154,11 +8143,13 @@ class V2ProfileStore:
 
         return post(self, preview, cancelled=cancelled)
 
+    @_store_transaction(write=False)
     def prepare_transfer_resolutions(self, *, preferences, max_day_gap=7, cancelled=None):
         from parsetrail.core.v2_resolution_batch import prepare
 
         return prepare(self, preferences=preferences, max_day_gap=max_day_gap, cancelled=cancelled)
 
+    @_store_transaction(write=False)
     def preview_transfer_resolutions(self, plan, pairs, *, reason, manual_pairs=(), cancelled=None):
         from parsetrail.core.v2_resolution_batch import preview
 
@@ -8201,10 +8192,7 @@ class V2ProfileStore:
         check_cancelled(cancelled)
         if preview.profile_sha256 != profile_identity(self):
             raise ProfileFormatError("ordinary_batch_profile_changed")
-        prior = tuple(
-            self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
-            for entry in preview.entries
-        )
+        prior = tuple(self._journal_entry(entry.key) for entry in preview.entries)
         pending_effects = preview.pending_transfers + preview.pending_transfer_withdrawals
         latest = (
             {r.row_id: r for r in read_history(self)}
@@ -8340,6 +8328,7 @@ class V2ProfileStore:
             tuple(zero_ids),
         )
 
+    @_store_transaction(write=True)
     def post_reviewed_ordinary_batch(self, preview, *, cancelled=None):
         """Revalidate the exact preview and commit every selected entry atomically."""
         self._require_writable()
@@ -8347,14 +8336,48 @@ class V2ProfileStore:
         with transaction_scope(self, write=True):
             try:
                 with self._verified_source_operation(cancelled):
+                    from parsetrail.core.v2_transaction_posting import (
+                        ordinary_request_digest,
+                        read_request_receipt,
+                        record_request_receipt,
+                        request_digest,
+                    )
+
+                    request_payload = json.loads(json.dumps(asdict(preview), sort_keys=True, default=str))
+                    generation = transaction_authorization_generation(self.connection) or request_digest(
+                        asdict(preview.preferences) if preview.preferences else {}
+                    )
+                    request_id = "ordinary-review:" + ordinary_request_digest(request_payload)
+                    expected_revision = self.profile_revision()
+                    saved = read_request_receipt(
+                        self.connection, request_id, request_payload, authorization_generation=generation
+                    )
                     prepared = self._prepare_ordinary_batch(preview, cancelled=cancelled)
                     result = self._apply_ordinary_batch(preview, prepared, cancelled=cancelled)
+                    effects = asdict(result)
+                    effects.pop("already_posted")
+                    effects = json.loads(json.dumps(effects))
+                    if saved is None:
+                        if result.already_posted:
+                            raise ProfileFormatError("ordinary_review_receipt_missing")
+                        record_request_receipt(
+                            self.connection,
+                            request_id=request_id,
+                            request_kind="ordinary_review",
+                            payload=request_payload,
+                            expected_revision=expected_revision,
+                            authorization_generation=generation,
+                            result=effects,
+                        )
+                    elif not result.already_posted or saved != effects:
+                        raise ProfileFormatError("ordinary_review_receipt_effects_changed")
                     return result
             except BaseException as exc:
                 if isinstance(exc, LedgerError):
                     raise ProfileFormatError("ordinary_batch_refused") from None
                 raise
 
+    @_store_transaction(write=True)
     def post_reviewed_cash_category(
         self,
         row_id: str,
@@ -8410,6 +8433,7 @@ class V2ProfileStore:
                     raise ProfileFormatError("cash_review_refused") from None
                 raise
 
+    @_store_transaction(write=True)
     def post_reviewed_card_purchase(
         self,
         row_id: str,
@@ -8431,6 +8455,7 @@ class V2ProfileStore:
             purpose=purpose,
         )
 
+    @_store_transaction(write=True)
     def post_reviewed_register_category(
         self,
         row_id: str,
@@ -8550,6 +8575,7 @@ class V2ProfileStore:
         reason: str,
         refusal_prefix: str,
     ) -> str:
+        expected_revision = self.profile_revision()
         if original.key in self._inactive_journal_keys():
             raise ProfileFormatError(f"{refusal_prefix}_original_inactive")
         reversal = JournalEntry(
@@ -8583,8 +8609,29 @@ class V2ProfileStore:
             "INSERT INTO JournalCorrections(original_key,reversal_key,replacement_key,reason) VALUES (?,?,?,?)",
             (original.key, reversal.key, replacement.key, reason),
         )
+        from parsetrail.core.v2_transaction_posting import record_request_receipt
+
+        record_request_receipt(
+            self.connection,
+            request_id="category-correction:" + replacement.key,
+            request_kind="category_correction",
+            payload=json.loads(
+                json.dumps(
+                    {
+                        "original_key": original.key,
+                        "reason": reason,
+                        "entries": [reversal.payload(), replacement.payload()],
+                    }
+                )
+            ),
+            expected_revision=expected_revision,
+            authorization_generation=transaction_authorization_generation(self.connection)
+            or "explicit-category-correction",
+            result={"entry_keys": [reversal.key, replacement.key]},
+        )
         return replacement.key
 
+    @_store_transaction(write=True)
     def correct_reviewed_cash_category(
         self, original_key: str, category_id: str, *, reason: str, expected_basis_sha256: str | None = None
     ) -> str:
@@ -8610,12 +8657,10 @@ class V2ProfileStore:
                 self._require_source_interpretation_basis(expected_basis_sha256)
                 if original_key in self._inactive_journal_keys():
                     raise ProfileFormatError("cash_correction_original_inactive")
-                original_row = self.connection.execute(
-                    "SELECT payload FROM JournalEntries WHERE key=?", (original_key,)
-                ).fetchone()
+                original_row = self._journal_entry(original_key)
                 if original_row is None:
                     raise ProfileFormatError("cash_correction_original_missing")
-                original = _decode_journal(original_row[0])
+                original = original_row
                 allocations = self.connection.execute(
                     "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (original_key,)
                 ).fetchall()
@@ -8677,6 +8722,7 @@ class V2ProfileStore:
                     raise ProfileFormatError("cash_correction_refused") from None
                 raise
 
+    @_store_transaction(write=True)
     def correct_reviewed_card_purchase(
         self,
         original_key: str,
@@ -8694,6 +8740,7 @@ class V2ProfileStore:
             expected_basis_sha256=expected_basis_sha256,
         )
 
+    @_store_transaction(write=True)
     def correct_reviewed_register_category(
         self, original_key: str, category_id: str, *, reason: str, expected_basis_sha256: str | None = None
     ) -> str:
@@ -8726,12 +8773,10 @@ class V2ProfileStore:
         reason = reason.strip()
         with transaction_scope(self, write=True):
             try:
-                original_row = self.connection.execute(
-                    "SELECT payload FROM JournalEntries WHERE key=?", (original_key,)
-                ).fetchone()
+                original_row = self._journal_entry(original_key)
                 if original_row is None:
                     raise ProfileFormatError("card_correction_original_missing")
-                original = _decode_journal(original_row[0])
+                original = original_row
                 chosen_date = accounting_date or original.posting_date
                 replacement_key = (
                     "review:register:correction:" if _register else "review:card:correction:"
@@ -8807,7 +8852,7 @@ class V2ProfileStore:
                     raise ProfileFormatError("card_correction_refused") from None
                 raise
 
-    def _binding_target_rows(self, target: BindingCorrectionTarget) -> tuple[SourceEvidence, tuple[str, ...]]:
+    def _binding_target_rows(self, target: BindingCorrectionTarget):
         if (
             not isinstance(target, BindingCorrectionTarget)
             or type(target.source_sha256) is not str
@@ -8820,11 +8865,14 @@ class V2ProfileStore:
             or tuple(sorted(set(target.row_ids))) != target.row_ids
         ):
             raise ProfileFormatError("binding_correction_target_invalid")
-        evidence = self.load_import(target.source_sha256).evidence
-        rows = _rows(evidence)
+        evidence = source_facts.read_source_facts(self.connection, target.source_sha256)
+        rows = source_facts.read_source_observations(self.connection, target.source_sha256)
         if target.mode == "source":
-            if isinstance(evidence.payload, StatementPayload):
-                identities = {(a.source_identity, a.source_identity_form) for a in evidence.payload.accounts}
+            if evidence.kind == "statement":
+                identities = {
+                    (a.source_identity, a.source_identity_form)
+                    for a in source_facts.read_source_sections(self.connection, target.source_sha256)
+                }
             else:
                 identities = {(r.source_account, r.source_account_form) for r in rows if r.source_account is not None}
             if target.row_ids or (target.source_identity, target.source_identity_form) not in identities:
@@ -8837,7 +8885,7 @@ class V2ProfileStore:
         else:
             if target.source_identity is not None or target.source_identity_form is not None:
                 raise ProfileFormatError("binding_correction_target_invalid")
-            if not isinstance(evidence.payload, ActivityExportPayload):
+            if evidence.kind != "activity_export":
                 raise ProfileFormatError("binding_correction_target_invalid")
             if target.mode == "file":
                 if target.row_ids or not rows or any(r.source_account is not None for r in rows):
@@ -9034,20 +9082,15 @@ class V2ProfileStore:
                     checked_scopes.add(scope)
         return tuple(result)
 
+    @_store_transaction(write=False)
     def binding_correction_history(self, source_sha256: str | None = None) -> tuple[BindingCorrection, ...]:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("binding_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            if source_sha256 is not None:
-                self.load_import(source_sha256)
-            return tuple(
-                r
-                for r in self._read_binding_corrections()
-                if source_sha256 is None or r.target.source_sha256 == source_sha256
-            )
-        finally:
-            self.connection.execute("ROLLBACK")
+        if source_sha256 is not None:
+            source_facts.read_source_facts(self.connection, source_sha256)
+        return tuple(
+            record
+            for record in self._read_binding_corrections()
+            if source_sha256 is None or record.target.source_sha256 == source_sha256
+        )
 
     def _binding_correction_snapshot(
         self, target: BindingCorrectionTarget, destination_account_id: str | None
@@ -9133,22 +9176,19 @@ class V2ProfileStore:
         affected_ids.update(row_id for review in transfer_reviews for row_id in review[1:3])
         affected_rows = []
         account_names = {account.id: account.name for account in self.financial_accounts()}
-        for (source_id,) in self.connection.execute("SELECT DISTINCT source_sha256 FROM SourceObservations"):
-            source_rows = [row for row in _rows(self.load_import(source_id).evidence) if row.row_id in affected_ids]
-            if not source_rows:
-                continue
-            source_bindings = {b.row_id: b.ledger_account_id for b in self.account_bindings(source_id)}
-            affected_rows.extend(
-                BindingAffectedReviewRow(
-                    row.row_id,
-                    source_id,
-                    row.date.iso,
-                    row.description.text,
-                    source_bindings[row.row_id],
-                    account_names.get(source_bindings[row.row_id]),
+        source_bindings = {b.row_id: b.ledger_account_id for b in self.current_account_bindings()}
+        for row in source_facts.read_source_observations(self.connection):
+            if row.row_id in affected_ids:
+                affected_rows.append(
+                    BindingAffectedReviewRow(
+                        row.row_id,
+                        row.source_sha256,
+                        row.date.iso,
+                        row.description.text,
+                        source_bindings[row.row_id],
+                        account_names.get(source_bindings[row.row_id]),
+                    )
                 )
-                for row in source_rows
-            )
         basis = _transfer_record_digest(
             "v2-binding-correction-1",
             self._source_overlap_basis(),
@@ -9175,25 +9215,22 @@ class V2ProfileStore:
             transfer_ids,
             tuple(review for review in self._read_transfer_history()[1] if review.revision_id in set(transfer_ids)),
             value_anchors,
+            source_facts.read_source_observations(self.connection, target.source_sha256),
         )
 
+    @_store_transaction(write=False)
     def binding_correction_snapshot(
         self, target: BindingCorrectionTarget, *, destination_account_id: str | None
     ) -> BindingCorrectionSnapshot:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("binding_requires_committed_snapshot")
         if (
             isinstance(target, BindingCorrectionTarget)
             and type(target.row_ids) is tuple
             and all(type(row) is str for row in target.row_ids)
         ):
             target = replace(target, row_ids=tuple(sorted(target.row_ids)))
-        self.connection.execute("BEGIN")
-        try:
-            return self._binding_correction_snapshot(target, destination_account_id)
-        finally:
-            self.connection.execute("ROLLBACK")
+        return self._binding_correction_snapshot(target, destination_account_id)
 
+    @_store_transaction(write=True)
     def correct_reviewed_binding(
         self,
         target: BindingCorrectionTarget,
@@ -9204,8 +9241,6 @@ class V2ProfileStore:
     ) -> BindingCorrection:
         """Change only reviewed assignment state; journal/source identities remain immutable."""
         self._require_writable()
-        if self.connection.in_transaction:
-            raise ProfileFormatError("binding_requires_committed_snapshot")
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500 or type(expected_basis_sha256) is not str:
             raise ProfileFormatError("binding_correction_invalid")
         reason = reason.strip()
@@ -9215,7 +9250,6 @@ class V2ProfileStore:
             and all(type(row) is str for row in target.row_ids)
         ):
             target = replace(target, row_ids=tuple(sorted(target.row_ids)))
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             history = self._read_binding_corrections()
             for record in history:
@@ -9228,7 +9262,6 @@ class V2ProfileStore:
                     and saved_basis == expected_basis_sha256
                     and record.reason == reason
                 ):
-                    self.connection.execute("COMMIT")
                     return record
             selected = self._binding_correction_snapshot(target, destination_account_id)
             if expected_basis_sha256 != selected.basis_sha256:
@@ -9325,10 +9358,8 @@ class V2ProfileStore:
             )
             result = next(row for row in self._read_binding_corrections() if row.correction_id == number)
             self._validate_common_journal_read()
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
     def source_account_bindings(self, source_sha256: str) -> tuple[SourceAccountBinding, ...]:
@@ -9355,35 +9386,7 @@ class V2ProfileStore:
         }
         return tuple(SourceAccountBinding(identity, form, saved.get((identity, form))) for identity, form in identities)
 
-    def _source_account_bindings_for_evidence(
-        self, source_sha256: str, evidence: SourceEvidence, *, _assignments=None
-    ) -> tuple[SourceAccountBinding, ...]:
-        """Resolve a source already verified in the caller's current read."""
-        payload = evidence.payload
-        if isinstance(payload, StatementPayload):
-            identities = tuple((account.source_identity, account.source_identity_form) for account in payload.accounts)
-        else:
-            identities = tuple(
-                dict.fromkeys(
-                    (row.source_account, row.source_account_form)
-                    for row in payload.rows
-                    if row.source_account is not None
-                )
-            )
-        saved = (
-            {
-                (identity, form): account_id
-                for identity, form, account_id in self.connection.execute(
-                    "SELECT source_identity,source_identity_form,ledger_account_id "
-                    "FROM SourceAccountBindings WHERE source_sha256=?",
-                    (source_sha256,),
-                )
-            }
-            if _assignments is None
-            else _assignments
-        )
-        return tuple(SourceAccountBinding(identity, form, saved.get((identity, form))) for identity, form in identities)
-
+    @_store_transaction(write=True)
     def bind_source_account(
         self, source_sha256: str, source_identity: str, source_identity_form: str, account_id: str
     ) -> None:
@@ -9414,6 +9417,7 @@ class V2ProfileStore:
                     (source_sha256, source_identity, source_identity_form, account_id),
                 )
 
+    @_store_transaction(write=True)
     def clear_source_account_binding(self, source_sha256: str, source_identity: str, source_identity_form: str) -> None:
         self._require_writable()
         if (source_identity, source_identity_form) not in {
@@ -9421,7 +9425,6 @@ class V2ProfileStore:
             for binding in self.source_account_bindings(source_sha256)
         }:
             raise ProfileFormatError("source_account_missing")
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             if self.connection.execute(
                 "SELECT 1 FROM SourceAccountBindings WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
@@ -9434,23 +9437,18 @@ class V2ProfileStore:
                 "DELETE FROM SourceAccountBindings WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
                 (source_sha256, source_identity, source_identity_form),
             )
-            self.connection.execute("COMMIT")
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=True)
     def assert_file_account(self, source_sha256: str, account_id: str) -> None:
         """Assert that every accountless row belongs to one financial account."""
         self._require_writable()
         self._require_active_account_identity(account_id)
         self._require_statement_account(account_id)
-        evidence = self.load_import(source_sha256).evidence
-        payload = evidence.payload
-        if (
-            not isinstance(payload, ActivityExportPayload)
-            or not payload.rows
-            or any(row.source_account is not None for row in payload.rows)
-        ):
+        header = source_facts.read_source_facts(self.connection, source_sha256)
+        rows = source_facts.read_source_observations(self.connection, source_sha256)
+        if header.kind != "activity_export" or not rows or any(row.source_account is not None for row in rows):
             raise ProfileFormatError("file_account_assertion_requires_accountless_export")
         with self._atomic_write("assert_file_account"):
             self._require_active_account_identity(account_id)
@@ -9471,20 +9469,19 @@ class V2ProfileStore:
                 (source_sha256, account_id),
             )
 
+    @_store_transaction(write=True)
     def clear_file_account_assertion(self, source_sha256: str) -> None:
         self._require_writable()
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             if self.connection.execute(
                 "SELECT 1 FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
             ).fetchone():
                 self._require_ordinary_binding_change(BindingCorrectionTarget(source_sha256, "file"))
             self.connection.execute("DELETE FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,))
-            self.connection.execute("COMMIT")
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=True)
     def assign_row_account(self, row_id: str, account_id: str) -> None:
         """Assign one accountless row in an export reviewed row by row."""
         self._require_writable()
@@ -9496,18 +9493,19 @@ class V2ProfileStore:
             raise ProfileFormatError("observation_missing")
         self.assign_rows_account(row[0], (row_id,), account_id)
 
+    @_store_transaction(write=True)
     def assign_rows_account(self, source_sha256: str, row_ids: tuple[str, ...], account_id: str) -> None:
         """Atomically assign selected rows in a mixed, accountless export."""
         self._require_writable()
         self._require_active_account_identity(account_id)
         self._require_statement_account(account_id)
-        evidence = self.load_import(source_sha256).evidence
-        payload = evidence.payload
+        header = source_facts.read_source_facts(self.connection, source_sha256)
+        rows = source_facts.read_source_observations(self.connection, source_sha256)
         if (
-            not isinstance(payload, ActivityExportPayload)
+            header.kind != "activity_export"
             or not row_ids
             or len(set(row_ids)) != len(row_ids)
-            or not set(row_ids) <= {row.row_id for row in payload.rows if row.source_account is None}
+            or not set(row_ids) <= {row.row_id for row in rows if row.source_account is None}
         ):
             raise ProfileFormatError("row_account_assignment_requires_accountless_export")
         with self._atomic_write("assign_rows_account"):
@@ -9526,6 +9524,7 @@ class V2ProfileStore:
                 ((row_id, account_id) for row_id in row_ids),
             )
 
+    @_store_transaction(write=True)
     def clear_row_account_assignment(self, row_id: str) -> None:
         row = self.connection.execute(
             "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
@@ -9534,14 +9533,14 @@ class V2ProfileStore:
             raise ProfileFormatError("observation_missing")
         self.clear_row_account_assignments(row[0], (row_id,))
 
+    @_store_transaction(write=True)
     def clear_row_account_assignments(self, source_sha256: str, row_ids: tuple[str, ...]) -> None:
         self._require_writable()
-        evidence = self.load_import(source_sha256).evidence
-        if len(set(row_ids)) != len(row_ids) or not set(row_ids) <= {row.row_id for row in _rows(evidence)}:
+        rows = source_facts.read_source_observations(self.connection, source_sha256)
+        if len(set(row_ids)) != len(row_ids) or not set(row_ids) <= {row.row_id for row in rows}:
             raise ProfileFormatError("invalid_row_assignment_selection")
         if not row_ids:
             return
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             assigned = tuple(self._row_assignments(row_ids))
             if assigned:
@@ -9551,9 +9550,7 @@ class V2ProfileStore:
             self.connection.executemany(
                 "DELETE FROM RowAccountAssignments WHERE row_id=?", ((row_id,) for row_id in row_ids)
             )
-            self.connection.execute("COMMIT")
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
     def account_bindings(self, source_sha256: str) -> tuple[AccountBinding, ...]:
@@ -9586,6 +9583,7 @@ class V2ProfileStore:
             )
         )
 
+    @_store_transaction(write=False)
     def accountless_binding_review_snapshot(self, source_sha256: str) -> AccountlessBindingReviewSnapshot:
         """Read accountless evidence, assignments and selection guards together.
 
@@ -9593,172 +9591,119 @@ class V2ProfileStore:
         is then derived from that validated state, without rebuilding the full
         archive/correction preview for each row or selection change.
         """
-        if self.connection.in_transaction:
-            raise ProfileFormatError("binding_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            evidence = self.load_import(source_sha256).evidence
-            payload = evidence.payload
-            if not isinstance(payload, ActivityExportPayload) or not any(
-                row.source_account is None for row in payload.rows
-            ):
-                raise ProfileFormatError("account_review_requires_accountless_export")
-            self._validate_account_metadata()
-            self._active_consumed()
-            self._validate_loan_history()
-            corrections = self._read_binding_corrections()
-            accounts = self.active_financial_accounts()
-            rows = tuple(row for row in payload.rows if row.source_account is None)
-            bindings = tuple(
-                binding
-                for row, binding in zip(
-                    payload.rows, self._account_bindings_for_evidence(source_sha256, evidence), strict=True
-                )
-                if row.source_account is None
+        evidence = source_facts.read_source_facts(self.connection, source_sha256)
+        source_rows_in_order = source_facts.read_source_observations(self.connection, source_sha256)
+        if evidence.kind != "activity_export" or not any(row.source_account is None for row in source_rows_in_order):
+            raise ProfileFormatError("account_review_requires_accountless_export")
+        self._validate_account_metadata()
+        self._active_consumed()
+        self._validate_loan_history()
+        corrections = self._read_binding_corrections()
+        accounts = self.active_financial_accounts()
+        rows = tuple(row for row in source_rows_in_order if row.source_account is None)
+        bindings = tuple(
+            binding
+            for row, binding in zip(source_rows_in_order, self.current_account_bindings(source_sha256), strict=True)
+            if row.source_account is None
+        )
+        source_rows = {row.row_id for row in source_rows_in_order}
+        posted = frozenset(
+            row_id
+            for (row_id,) in self.connection.execute(
+                "SELECT row_id FROM JournalAllocations UNION SELECT row_id FROM LoanSourceUses"
             )
-            source_rows = {row.row_id for row in payload.rows}
-            posted = frozenset(
-                row_id
-                for (row_id,) in self.connection.execute(
-                    "SELECT row_id FROM JournalAllocations UNION SELECT row_id FROM LoanSourceUses"
+            if row_id in source_rows
+        )
+        overlap = frozenset(
+            row_id
+            for pair in self.connection.execute("SELECT left_row_id,right_row_id FROM SourceOverlapReviews")
+            for row_id in pair
+            if row_id in source_rows
+        )
+        transfer = frozenset(
+            row_id
+            for pair in self.connection.execute("SELECT outgoing_row_id,incoming_row_id FROM TransferPairReviews")
+            for row_id in pair
+            if row_id in source_rows
+        )
+        correction_rows = set()
+        for correction in corrections:
+            target = correction.target
+            if target.source_sha256 != source_sha256:
+                continue
+            if target.mode == "file":
+                correction_rows.update(source_rows)
+            elif target.mode == "rows":
+                correction_rows.update(target.row_ids)
+            else:
+                correction_rows.update(
+                    row.row_id
+                    for row in source_rows_in_order
+                    if (row.source_account, row.source_account_form)
+                    == (target.source_identity, target.source_identity_form)
                 )
-                if row_id in source_rows
-            )
-            overlap = frozenset(
-                row_id
-                for pair in self.connection.execute("SELECT left_row_id,right_row_id FROM SourceOverlapReviews")
-                for row_id in pair
-                if row_id in source_rows
-            )
-            transfer = frozenset(
-                row_id
-                for pair in self.connection.execute("SELECT outgoing_row_id,incoming_row_id FROM TransferPairReviews")
-                for row_id in pair
-                if row_id in source_rows
-            )
-            correction_rows = set()
-            for correction in corrections:
-                target = correction.target
-                if target.source_sha256 != source_sha256:
-                    continue
-                if target.mode == "file":
-                    correction_rows.update(source_rows)
-                elif target.mode == "rows":
-                    correction_rows.update(target.row_ids)
-                else:
-                    correction_rows.update(
-                        row.row_id
-                        for row in payload.rows
-                        if (row.source_account, row.source_account_form)
-                        == (target.source_identity, target.source_identity_form)
-                    )
-            source_openings = {
-                account.id
-                for account in accounts
-                if (history := self.opening_decision_history(account.id))
-                and history[0].origin == "source"
-                and history[0].state == "active"
-            }
-            source_review_accounts = {
-                account_id
-                for (account_id,) in self.connection.execute(
-                    "SELECT DISTINCT account_id FROM StatementSourceReviews WHERE source_sha256=?", (source_sha256,)
-                )
-            }
-            source_opening_locked = bool(source_review_accounts.intersection(source_openings))
-            row_assignments = self._row_assignments(tuple(row.row_id for row in rows))
-            row_blockers = {}
-            for binding in bindings:
-                row_id = binding.row_id
-                row_blockers[row_id] = tuple(
-                    code
-                    for code, blocked in (
-                        ("account_binding_has_journal_history", row_id in posted),
-                        ("account_binding_has_overlap_review_history", row_id in overlap),
-                        ("account_binding_has_transfer_review_history", row_id in transfer),
-                        ("account_binding_has_correction_history", row_id in correction_rows),
-                        (
-                            "account_binding_source_backed_opening_anchor",
-                            source_opening_locked or row_assignments.get(row_id) in source_openings,
-                        ),
-                    )
-                    if blocked
-                )
-            file_eligible = len(rows) == len(payload.rows)
-            file_blockers = ()
-            if file_eligible:
-                file_assignment = self.connection.execute(
-                    "SELECT ledger_account_id FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
-                ).fetchone()
-                file_opening_locked = source_opening_locked or (
-                    file_assignment is not None and file_assignment[0] in source_openings
-                )
-                file_row_blockers = {
-                    row_id: tuple(code for code in codes if code != "account_binding_source_backed_opening_anchor")
-                    + (("account_binding_source_backed_opening_anchor",) if file_opening_locked else ())
-                    for row_id, codes in row_blockers.items()
-                }
-                file_blockers = _ordinary_binding_blockers_from_rows(tuple(file_row_blockers), file_row_blockers)
-            return AccountlessBindingReviewSnapshot(
-                evidence,
-                rows,
-                bindings,
-                accounts,
-                file_eligible,
-                posted,
-                overlap,
-                file_blockers,
-                tuple(row_blockers.items()),
-            )
-        finally:
-            self.connection.execute("ROLLBACK")
-
-    def _account_bindings_for_evidence(
-        self, source_sha256: str, evidence: SourceEvidence, *, _decisions=None
-    ) -> tuple[AccountBinding, ...]:
-        """Reuse verified evidence after validating binding-correction history."""
-        if _decisions is None:
-            file_row = self.connection.execute(
-                "SELECT ledger_account_id FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
-            ).fetchone()
-            file_account_id = file_row[0] if file_row else None
-            row_assignments = dict(
-                self.connection.execute(
-                    "SELECT a.row_id,a.ledger_account_id FROM RowAccountAssignments a "
-                    "JOIN SourceObservations o ON o.row_id=a.row_id WHERE o.source_sha256=?",
-                    (source_sha256,),
-                )
-            )
-            saved_source_assignments = None
-        else:
-            file_account_id, row_assignments, saved_source_assignments = _decisions
-        source_assignments = {
-            (binding.source_identity, binding.source_identity_form): binding.ledger_account_id
-            for binding in self._source_account_bindings_for_evidence(
-                source_sha256, evidence, _assignments=saved_source_assignments
+        source_openings = {
+            account.id
+            for account in accounts
+            if (history := self.opening_decision_history(account.id))
+            and history[0].origin == "source"
+            and history[0].state == "active"
+        }
+        source_review_accounts = {
+            account_id
+            for (account_id,) in self.connection.execute(
+                "SELECT DISTINCT account_id FROM StatementSourceReviews WHERE source_sha256=?", (source_sha256,)
             )
         }
-        result = []
-        for row in _rows(evidence):
-            if row.row_id in row_assignments:
-                result.append(AccountBinding(row.row_id, row_assignments[row.row_id], "row"))
-            elif row.source_account is not None and source_assignments.get(
-                (row.source_account, row.source_account_form)
-            ):
-                result.append(
-                    AccountBinding(
-                        row.row_id, source_assignments[(row.source_account, row.source_account_form)], "source"
-                    )
+        source_opening_locked = bool(source_review_accounts.intersection(source_openings))
+        row_assignments = self._row_assignments(tuple(row.row_id for row in rows))
+        row_blockers = {}
+        for binding in bindings:
+            row_id = binding.row_id
+            row_blockers[row_id] = tuple(
+                code
+                for code, blocked in (
+                    ("account_binding_has_journal_history", row_id in posted),
+                    ("account_binding_has_overlap_review_history", row_id in overlap),
+                    ("account_binding_has_transfer_review_history", row_id in transfer),
+                    ("account_binding_has_correction_history", row_id in correction_rows),
+                    (
+                        "account_binding_source_backed_opening_anchor",
+                        source_opening_locked or row_assignments.get(row_id) in source_openings,
+                    ),
                 )
-            elif row.source_account is None and file_account_id is not None:
-                result.append(AccountBinding(row.row_id, file_account_id, "file"))
-            else:
-                result.append(AccountBinding(row.row_id, None, None))
-        return tuple(result)
+                if blocked
+            )
+        file_eligible = len(rows) == len(source_rows_in_order)
+        file_blockers = ()
+        if file_eligible:
+            file_assignment = self.connection.execute(
+                "SELECT ledger_account_id FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
+            ).fetchone()
+            file_opening_locked = source_opening_locked or (
+                file_assignment is not None and file_assignment[0] in source_openings
+            )
+            file_row_blockers = {
+                row_id: tuple(code for code in codes if code != "account_binding_source_backed_opening_anchor")
+                + (("account_binding_source_backed_opening_anchor",) if file_opening_locked else ())
+                for row_id, codes in row_blockers.items()
+            }
+            file_blockers = _ordinary_binding_blockers_from_rows(tuple(file_row_blockers), file_row_blockers)
+        return AccountlessBindingReviewSnapshot(
+            evidence,
+            rows,
+            bindings,
+            accounts,
+            file_eligible,
+            posted,
+            overlap,
+            file_blockers,
+            tuple(row_blockers.items()),
+        )
 
     def journal_history_row_ids(self, source_sha256: str) -> frozenset[str]:
         """Rows whose account assignment is locked by any posted journal history."""
-        self.load_import(source_sha256)
+        source_facts.read_source_facts(self.connection, source_sha256)
         return frozenset(
             row_id
             for (row_id,) in self.connection.execute(
@@ -9841,103 +9786,96 @@ class V2ProfileStore:
             history,
         )
 
+    @_store_transaction(write=False)
     def statement_summary_snapshot(self, source_sha256: str) -> StatementSummarySnapshot:
         """Review one finite statement summary without inventing financial activity."""
         from parsetrail.core.v2_import_accounts import _profile_identity
 
-        if self.connection.in_transaction:
-            raise ProfileFormatError("statement_summary_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with (
-                self._verified_source_operation(retained_sources=frozenset({source_sha256})),
-                self._deferred_dated_proof_validation(),
-            ):
-                profile_identity = _profile_identity(self)
-                evidence = source_facts.read_source_facts(self.connection, source_sha256)
-                if evidence.parser_id not in SUMMARY_VALUE_PARSERS:
-                    raise ProfileFormatError("statement_summary_family_unsupported")
-                payload = evidence
-                if payload.kind != "statement":
-                    raise ProfileFormatError("statement_summary_shape_unsupported")
-                accounts = {account.id: account for account in self.financial_accounts()}
-                assignments = {
-                    (identity, form): account_id
-                    for identity, form, account_id in self.connection.execute(
-                        "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings WHERE source_sha256=?",
-                        (source_sha256,),
-                    )
-                }
-                assigned = {
-                    binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)
-                }
-                digest = self.connection.execute(
-                    "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (source_sha256,)
-                ).fetchone()[0]
-                indexes = self._summary_value_indexes()
-                basis = self._account_anchor_basis()
-                reviews, sections = {}, []
-                section_rows = {}
-                for row in source_facts.read_source_observations(self.connection, source_sha256):
-                    section_rows.setdefault(row.section_id, []).append(row)
-                for section in source_facts.read_source_sections(self.connection, source_sha256):
-                    account_id = assignments.get((section.source_identity, section.source_identity_form))
-                    account = accounts.get(account_id)
-                    proof, blockers = self._statement_summary_proof(
-                        evidence, section, account_id, accounts, assigned, digest
-                    )
-                    status, active, conflicts, blockers, history = self._statement_summary_value_state(
-                        evidence, section, account_id, proof, blockers, indexes
-                    )
-                    candidate = None
-                    if account is not None and not blockers:
-                        if account_id not in reviews:
-                            reviews[account_id] = {
-                                review.revision_id: review
-                                for review in self.statement_source_review_history(account_id)
-                            }
-                        candidate = self._source_value_candidate(
-                            account, source_sha256, section, evidence, digest, reviews[account_id]
-                        )
-                    sections.append(
-                        StatementSummarySection(
-                            section.source_identity,
-                            section.source_identity_form,
-                            account_id,
-                            account.name if account is not None else None,
-                            section.opening,
-                            section.closing,
-                            tuple(section_rows.get(section.section_id, ())),
-                            candidate,
-                            basis if candidate is not None else None,
-                            active,
-                            history,
-                            conflicts,
-                            blockers,
-                            status,
-                        )
-                    )
-                self._finish_deferred_dated_proofs()
-                if _profile_identity(self) != profile_identity:
-                    raise ProfileFormatError("statement_summary_profile_changed")
-                return StatementSummarySnapshot(
-                    source_sha256,
-                    evidence.parser_id,
-                    payload.start,
-                    payload.end,
-                    payload.capture_verified,
-                    payload.independent_balance_verified,
-                    tuple(sections),
-                    tuple(
-                        item.code
-                        for item in source_facts.read_source_qualifications(self.connection, source_sha256)
-                        if item.kind == "summary_shape"
-                    ),
-                    profile_identity,
+        with (
+            self._verified_source_operation(retained_sources=frozenset({source_sha256})),
+            self._deferred_dated_proof_validation(),
+        ):
+            profile_identity = _profile_identity(self)
+            evidence = source_facts.read_source_facts(self.connection, source_sha256)
+            if evidence.parser_id not in SUMMARY_VALUE_PARSERS:
+                raise ProfileFormatError("statement_summary_family_unsupported")
+            payload = evidence
+            if payload.kind != "statement":
+                raise ProfileFormatError("statement_summary_shape_unsupported")
+            accounts = {account.id: account for account in self.financial_accounts()}
+            assignments = {
+                (identity, form): account_id
+                for identity, form, account_id in self.connection.execute(
+                    "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings WHERE source_sha256=?",
+                    (source_sha256,),
                 )
-        finally:
-            self.connection.execute("ROLLBACK")
+            }
+            assigned = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
+            digest = self.connection.execute(
+                "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (source_sha256,)
+            ).fetchone()[0]
+            indexes = self._summary_value_indexes()
+            basis = self._account_anchor_basis()
+            reviews, sections = {}, []
+            section_rows = {}
+            for row in source_facts.read_source_observations(self.connection, source_sha256):
+                section_rows.setdefault(row.section_id, []).append(row)
+            for section in source_facts.read_source_sections(self.connection, source_sha256):
+                account_id = assignments.get((section.source_identity, section.source_identity_form))
+                account = accounts.get(account_id)
+                proof, blockers = self._statement_summary_proof(
+                    evidence, section, account_id, accounts, assigned, digest
+                )
+                status, active, conflicts, blockers, history = self._statement_summary_value_state(
+                    evidence, section, account_id, proof, blockers, indexes
+                )
+                candidate = None
+                if account is not None and not blockers:
+                    if account_id not in reviews:
+                        reviews[account_id] = {
+                            review.revision_id: review for review in self.statement_source_review_history(account_id)
+                        }
+                    candidate = self._source_value_candidate(
+                        account, source_sha256, section, evidence, digest, reviews[account_id]
+                    )
+                sections.append(
+                    StatementSummarySection(
+                        section.source_identity,
+                        section.source_identity_form,
+                        account_id,
+                        account.name if account is not None else None,
+                        section.opening,
+                        section.closing,
+                        tuple(section_rows.get(section.section_id, ())),
+                        candidate,
+                        basis if candidate is not None else None,
+                        active,
+                        history,
+                        conflicts,
+                        blockers,
+                        status,
+                    )
+                )
+            self._finish_deferred_dated_proofs()
+            if _profile_identity(self) != profile_identity:
+                raise ProfileFormatError("statement_summary_profile_changed")
+            return StatementSummarySnapshot(
+                source_sha256,
+                evidence.parser_id,
+                payload.start,
+                payload.end,
+                payload.capture_verified,
+                payload.independent_balance_verified,
+                tuple(sections),
+                tuple(
+                    item.code
+                    for item in source_facts.read_source_qualifications(self.connection, source_sha256)
+                    if item.kind == "summary_shape"
+                ),
+                profile_identity,
+            )
 
+    @_store_transaction(write=False)
     def document_summaries(self) -> tuple[DocumentSummary, ...]:
         """Read document labels and conservative review counts in one snapshot.
 
@@ -9945,14 +9883,8 @@ class V2ProfileStore:
         Labels use saved account decisions or source identities, never inferred
         ownership, missing filenames or an assertion of completed source review.
         """
-        if self.connection.in_transaction:
-            raise ProfileFormatError("document_summaries_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._deferred_dated_proof_validation():
-                return self._document_summaries()
-        finally:
-            self.connection.execute("ROLLBACK")
+        with self._deferred_dated_proof_validation():
+            return self._document_summaries()
 
     def _document_summaries(self) -> tuple[DocumentSummary, ...]:
         accounts = {account.id: account for account in self.financial_accounts()}
@@ -10106,6 +10038,7 @@ class V2ProfileStore:
             summaries[source_id] = replace(summaries[source_id], overlapping_source_ids=tuple(sorted(others)))
         return tuple(summaries[source_id] for source_id in self.source_ids())
 
+    @_store_transaction(write=False)
     def statement_coverage(self) -> tuple[StatementCoverageRow, ...]:
         """Compare printed periods on explicitly bound statements, without certifying coverage."""
         sections: dict[str, list[tuple[str, SourceEvidence, StatementPayload, StatementAccount]]] = {}
@@ -10211,6 +10144,7 @@ class V2ProfileStore:
                     latest_closers.append((source_id, payload, account))
         return tuple(rows)
 
+    @_store_transaction(write=False)
     def statement_journal_comparisons(self) -> tuple[StatementJournalComparison, ...]:
         """Compare printed period movement with journal movement without certifying reconciliation."""
         coverage = self.statement_coverage()
@@ -10382,23 +10316,19 @@ class V2ProfileStore:
             )
         return tuple(result)
 
+    @_store_transaction(write=False)
     def statement_reconciliation_checks(self) -> tuple[StatementReconciliationCheck, ...]:
         """Check bound statements in one read snapshot; never change accounting state."""
-        if self.connection.in_transaction:
-            raise ProfileFormatError("reconciliation_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            result = self._statement_reconciliation_checks()
-        finally:
-            self.connection.execute("ROLLBACK")
+        result = self._statement_reconciliation_checks()
         return result
 
     def _reconciliation_rule_and_version(self) -> tuple[str, str]:
         """Hash inputs without requiring any source to be ready for reconciliation."""
-        self._validate_journal_retirements()
-        self._validate_transfer_history()
-        self._validate_source_interpretation_history()
-        self._validate_common_journal_read()
+        if self._audit_in_progress:
+            self._validate_journal_retirements()
+            self._validate_transfer_history()
+            self._validate_source_interpretation_history()
+            self._validate_common_journal_read()
         rule = STATEMENT_RECONCILIATION_RULE
         version_tables = (
             ("LoanEvents", "*"),
@@ -10415,7 +10345,10 @@ class V2ProfileStore:
             ("FileAccountAssertions", "*"),
             ("RowAccountAssignments", "*"),
             ("BindingCorrections", "*"),
-            ("JournalEntries", "*"),
+            ("JournalEntryFacts", "*"),
+            ("JournalPostings", "*"),
+            ("JournalPostingAllocations", "*"),
+            ("CurrentJournalEntries", "*"),
             ("JournalAllocations", "*"),
             ("JournalCorrections", "*"),
             ("JournalRetirements", "*"),
@@ -10443,7 +10376,7 @@ class V2ProfileStore:
                 digest.update(json.dumps(row, separators=(",", ":")).encode())
         return rule, digest.hexdigest()
 
-    def _statement_reconciliation_checks(self, *, _source_consumer=None) -> tuple[StatementReconciliationCheck, ...]:
+    def _statement_reconciliation_checks(self) -> tuple[StatementReconciliationCheck, ...]:
         rule, version = self._reconciliation_rule_and_version()
         coverage = self.statement_coverage()
         comparisons = {(row.account_id, row.source_sha256): row for row in self.statement_journal_comparisons()}
@@ -10629,6 +10562,7 @@ class V2ProfileStore:
             )
         return tuple(result)
 
+    @_store_transaction(write=True)
     def save_reconciliation_decision(
         self,
         account_id: str,
@@ -10645,9 +10579,6 @@ class V2ProfileStore:
             raise ProfileFormatError("reconciliation_reason_required")
         if type(expected_input_version) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_input_version) is None:
             raise ProfileFormatError("reconciliation_input_version_required")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("reconciliation_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             self._require_financial_account(account_id)
             checks = self._statement_reconciliation_checks()
@@ -10667,10 +10598,7 @@ class V2ProfileStore:
                 (account_id, source_sha256, check.rule, check.input_version),
             ).fetchone()
             if prior is None:
-                journal_versions = tuple(
-                    (key, _digest(payload.encode()))
-                    for key, payload in self.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key")
-                )
+                journal_versions = tuple(sorted(self._journal_versions().items()))
                 check_payload = _reconciliation_payload(check)
                 _decode_reconciliation_check(check_payload)
                 versions_payload = json.dumps(journal_versions, separators=(",", ":"))
@@ -10696,67 +10624,46 @@ class V2ProfileStore:
             saved = next(
                 item for item in self._reconciliation_history(checks, account_id) if item.decision_id == decision_id
             )
-            self.connection.execute("COMMIT")
             return saved
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=False)
     def reconciliation_history(self, account_id: str | None = None) -> tuple[ReconciliationDecision, ...]:
         """Read immutable saved checks and their conservative current/stale status."""
-        if self.connection.in_transaction:
-            raise ProfileFormatError("reconciliation_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            if account_id is not None:
-                self._require_financial_account(account_id)
-            query = "SELECT 1 FROM ReconciliationDecisions"
-            parameters = ()
-            if account_id is not None:
-                query += " WHERE account_id=?"
-                parameters = (account_id,)
-            if self.connection.execute(query + " LIMIT 1", parameters).fetchone() is None:
-                return ()
-            checks, _unavailable = self._available_reconciliation_checks()
-            return self._reconciliation_history(checks, account_id)
-        finally:
-            self.connection.execute("ROLLBACK")
+        if account_id is not None:
+            self._require_financial_account(account_id)
+        query = "SELECT 1 FROM ReconciliationDecisions"
+        parameters = ()
+        if account_id is not None:
+            query += " WHERE account_id=?"
+            parameters = (account_id,)
+        if self.connection.execute(query + " LIMIT 1", parameters).fetchone() is None:
+            return ()
+        checks, _unavailable = self._available_reconciliation_checks()
+        return self._reconciliation_history(checks, account_id)
 
-    def _available_reconciliation_checks(
-        self, *, _source_consumer=None
-    ) -> tuple[tuple[StatementReconciliationCheck, ...], str | None]:
+    def _available_reconciliation_checks(self) -> tuple[tuple[StatementReconciliationCheck, ...], str | None]:
         try:
-            checks = (
-                self._statement_reconciliation_checks()
-                if _source_consumer is None
-                else self._statement_reconciliation_checks(_source_consumer=_source_consumer)
-            )
+            checks = self.statement_reconciliation_checks()
             return checks, None
         except ProfileFormatError as exc:
             if str(exc) != "statement_review_requires_one_bound_section":
                 raise
             return (), str(exc)
 
+    @_store_transaction(write=False)
     def reconciliation_snapshot(self) -> ReconciliationSnapshot:
         """Read live checks and saved status from the same committed profile view."""
-        if self.connection.in_transaction:
-            raise ProfileFormatError("reconciliation_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            checks, unavailable = self._available_reconciliation_checks()
-            return ReconciliationSnapshot(checks, self._reconciliation_history(checks), unavailable)
-        finally:
-            self.connection.execute("ROLLBACK")
+        checks, unavailable = self._available_reconciliation_checks()
+        return ReconciliationSnapshot(checks, self._reconciliation_history(checks), unavailable)
 
     def _reconciliation_history(
         self, checks: tuple[StatementReconciliationCheck, ...] | None, account_id: str | None = None
     ) -> tuple[ReconciliationDecision, ...]:
         live = {(check.account_id, check.source_sha256): check for check in checks or ()}
         current_rule, current_version = self._reconciliation_rule_and_version()
-        journal_versions = {
-            key: _digest(payload.encode())
-            for key, payload in self.connection.execute("SELECT key,payload FROM JournalEntries")
-        }
+        journal_versions = self._journal_versions()
         query = (
             "SELECT decision_id,account_id,source_sha256,cutoff_date,rule,input_version,"
             "check_payload,journal_versions,snapshot_sha256,reason,created_at FROM ReconciliationDecisions"
@@ -10813,7 +10720,7 @@ class V2ProfileStore:
                     or not check.posted_interpretations_reviewed
                     or not reason.strip()
                     or not admitted_statement_scope(
-                        self.load_import(source).evidence.parser_id,
+                        source_facts.read_source_facts(self.connection, source).parser_id,
                         check.balance_scope,
                         check.account_kind,
                         check.tracking_scope,
@@ -10897,11 +10804,13 @@ class V2ProfileStore:
                 )
                 if not reference.strip() or reference != reference.strip() or note != note.strip():
                     raise ValueError
-                payload = self.load_import(source).evidence.payload
-                if not isinstance(payload, StatementPayload):
+                payload = self._financial_source_facts()[0][source]
+                if payload.kind != "statement":
                     raise ValueError
                 sections = [
-                    s for s in payload.accounts if (s.source_identity, s.source_identity_form) == (identity, form)
+                    s
+                    for s in self._financial_source_facts()[1].get(source, ())
+                    if (s.source_identity, s.source_identity_form) == (identity, form)
                 ]
                 if len(sections) != 1:
                     raise ValueError
@@ -10922,7 +10831,8 @@ class V2ProfileStore:
                 if dates == "reported" and any(
                     (candidate := posting_date_candidate(r)) is None
                     or candidate.provenance not in {"observed", "derived"}
-                    for r in section.rows
+                    for r in self._financial_source_facts()[2].get(source, ())
+                    if r.section_id == section.section_id
                     if r.row_role == "activity"
                 ):
                     raise ValueError
@@ -10948,7 +10858,7 @@ class V2ProfileStore:
 
     def _bound_statement_section(self, account_id: str, source_sha256: str):
         self._require_financial_account(account_id)
-        payload = source_facts.read_source_facts(self.connection, source_sha256)
+        payload = self._financial_source_facts()[0][source_sha256]
         if payload.kind != "statement":
             raise ProfileFormatError("statement_review_requires_bound_statement")
         identities = {
@@ -10961,7 +10871,7 @@ class V2ProfileStore:
         }
         sections = [
             section
-            for section in source_facts.read_source_sections(self.connection, source_sha256)
+            for section in self._financial_source_facts()[1].get(source_sha256, ())
             if (section.source_identity, section.source_identity_form) in identities
         ]
         if len(sections) != 1:
@@ -10975,11 +10885,11 @@ class V2ProfileStore:
         if (
             financial == ("liability", "principal_component")
             and section.balance_scope == "principal_component"
-            and source_facts.read_source_facts(self.connection, source_id).parser_id == "pdf_wfloanper_202306"
+            and self._financial_source_facts()[0][source_id].parser_id == "pdf_wfloanper_202306"
         ):
             return True
         return financial is not None and admitted_statement_scope(
-            source_facts.read_source_facts(self.connection, source_id).parser_id,
+            self._financial_source_facts()[0][source_id].parser_id,
             section.balance_scope,
             financial[0],
             financial[1],
@@ -10993,20 +10903,16 @@ class V2ProfileStore:
         for review in self.statement_source_review_history(account.id):
             if review.opening_origin != "reported" or not review.timing_confirmed:
                 continue
-            evidence = self.load_import(review.source_sha256).evidence
-            if (
-                evidence.parser_id != HSA_CASH_PARSER
-                or not isinstance(evidence.payload, StatementPayload)
-                or evidence.payload.start.iso is None
-            ):
+            evidence = self._financial_source_facts()[0][review.source_sha256]
+            if evidence.parser_id != HSA_CASH_PARSER or evidence.kind != "statement" or evidence.start.iso is None:
                 continue
-            for section in evidence.payload.accounts:
+            for section in self._financial_source_facts()[1].get(review.source_sha256, ()):
                 if (section.source_identity, section.source_identity_form) != (
                     review.source_identity,
                     review.source_identity_form,
                 ):
                     continue
-                start = date.fromisoformat(evidence.payload.start.iso)
+                start = date.fromisoformat(evidence.start.iso)
                 if (
                     admitted_statement_scope(
                         evidence.parser_id, section.balance_scope, account.kind, account.tracking_scope
@@ -11020,31 +10926,34 @@ class V2ProfileStore:
                     return True
         return False
 
+    @_store_transaction(write=False)
     def statement_source_review_snapshot(self, account_id: str, source_sha256: str) -> StatementSourceReviewSnapshot:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("statement_source_review_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            payload, source_account = self._bound_statement_section(account_id, source_sha256)
-            account = next(a for a in self.financial_accounts() if a.id == account_id)
-            saved = self.load_import(source_sha256)
-            section = next(
-                s
-                for s in self.statement_coverage()
-                if s.account_id == account_id
-                and s.source_sha256 == source_sha256
-                and (s.source_identity, s.source_identity_form)
-                == (source_account.source_identity, source_account.source_identity_form)
-            )
-            review = next(
-                (r for r in self.statement_source_reviews(account_id) if r.source_sha256 == source_sha256), None
-            )
-            return StatementSourceReviewSnapshot(
-                account, section, saved, payload, source_account, review, self._account_anchor_basis()
-            )
-        finally:
-            self.connection.execute("ROLLBACK")
+        payload, source_account = self._bound_statement_section(account_id, source_sha256)
+        account = next(a for a in self.financial_accounts() if a.id == account_id)
+        section = next(
+            s
+            for s in self.statement_coverage()
+            if s.account_id == account_id
+            and s.source_sha256 == source_sha256
+            and (s.source_identity, s.source_identity_form)
+            == (source_account.source_identity, source_account.source_identity_form)
+        )
+        review = next((r for r in self.statement_source_reviews(account_id) if r.source_sha256 == source_sha256), None)
+        return StatementSourceReviewSnapshot(
+            account,
+            section,
+            payload,
+            source_account,
+            tuple(
+                row
+                for row in source_facts.read_source_observations(self.connection, source_sha256)
+                if row.section_id == source_account.section_id
+            ),
+            review,
+            self._account_anchor_basis(),
+        )
 
+    @_store_transaction(write=True)
     def record_statement_source_review(
         self,
         account_id: str,
@@ -11105,7 +11014,8 @@ class V2ProfileStore:
             raise ProfileFormatError("closing_reported_balance_unavailable")
         if posting_dates == "reported" and any(
             (candidate := posting_date_candidate(row)) is None or candidate.provenance not in {"observed", "derived"}
-            for row in section.rows
+            for row in source_facts.read_source_observations(self.connection, source_sha256)
+            if row.section_id == section.section_id
             if row.row_role == "activity"
         ):
             raise ProfileFormatError("reported_posting_dates_unavailable")
@@ -11119,7 +11029,6 @@ class V2ProfileStore:
             source_reference.strip(),
             note.strip(),
         )
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             _locked_payload, locked_section = self._bound_statement_section(account_id, source_sha256)
             if expected_basis_sha256 is not None and expected_basis_sha256 != self._account_anchor_basis():
@@ -11151,7 +11060,6 @@ class V2ProfileStore:
                 )
                 == values
             ):
-                self.connection.execute("COMMIT")
                 return latest.revision_id
             cursor = self.connection.execute(
                 "INSERT INTO StatementSourceReviews "
@@ -11170,12 +11078,11 @@ class V2ProfileStore:
                     section.source_identity_form,
                 ),
             )
-            self.connection.execute("COMMIT")
             return cursor.lastrowid
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=True)
     def record_opening_source_review(
         self,
         account_id: str,
@@ -11381,10 +11288,7 @@ class V2ProfileStore:
                     ):
                         raise ValueError
                 if key is not None:
-                    payload = self.connection.execute(
-                        "SELECT payload FROM JournalEntries WHERE key=?", (key,)
-                    ).fetchone()
-                    entry = _decode_journal(payload[0]) if payload else None
+                    entry = self._journal_entry(key)
                     entry_reasons.setdefault(key, reason)
                     if (
                         type(key) is not str
@@ -11472,9 +11376,6 @@ class V2ProfileStore:
         self._require_writable()
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
             raise ProfileFormatError("account_anchor_reason_required")
-        if self.connection.in_transaction:
-            raise ProfileFormatError("account_anchor_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
 
     def _anchor_account(self, account_id: str, scope: str) -> FinancialAccount:
         self._require_financial_account(account_id)
@@ -11540,17 +11441,17 @@ class V2ProfileStore:
         )
 
     def _validate_dated_source_proof(self, account: FinancialAccount, proof: SourceValueProof) -> None:
-        header = source_facts.read_source_facts(self.connection, proof.source_sha256)
+        header = self._financial_source_facts()[0][proof.source_sha256]
         self._validate_dated_source_proof_evidence(account, proof, header, header.evidence_sha256)
 
     def _validate_dated_source_proof_evidence(self, account, proof, evidence, digest):
         # The audit independently binds these complete facts to retained evidence.
-        evidence = source_facts.read_source_facts(self.connection, proof.source_sha256)
+        evidence = self._financial_source_facts()[0][proof.source_sha256]
         if evidence.kind != "statement" or digest != evidence.evidence_sha256:
             raise ProfileFormatError("account_dated_value_source_proof_invalid")
         sections = [
             section
-            for section in source_facts.read_source_sections(self.connection, proof.source_sha256)
+            for section in self._financial_source_facts()[1].get(proof.source_sha256, ())
             if section.section_id == proof.section_id
             and (section.source_identity, section.source_identity_form)
             == (proof.source_identity, proof.source_identity_form)
@@ -11910,12 +11811,12 @@ class V2ProfileStore:
             (account_id,),
         ).fetchall()
         for source_id, identity, form in bindings:
-            evidence = source_facts.read_source_facts(self.connection, source_id)
+            evidence = self._financial_source_facts()[0][source_id]
             if evidence.kind != "statement":
                 continue
             sections = [
                 s
-                for s in source_facts.read_source_sections(self.connection, source_id)
+                for s in self._financial_source_facts()[1].get(source_id, ())
                 if (s.source_identity, s.source_identity_form) == (identity, form)
             ]
             if len(sections) != 1:
@@ -11985,6 +11886,7 @@ class V2ProfileStore:
             False,
         )
 
+    @_store_transaction(write=False)
     def source_dated_value_snapshot(self, account_id: str, *, as_of: date | None = None) -> AccountAnchorSnapshot:
         return self.account_anchor_snapshot(account_id, as_of=as_of)
 
@@ -11992,77 +11894,72 @@ class V2ProfileStore:
         rule, version = self._reconciliation_rule_and_version()
         return _transfer_record_digest("account-anchor-1", rule, version)
 
+    @_store_transaction(write=False)
     def account_anchor_snapshot(self, account_id: str, *, as_of: date | None = None) -> AccountAnchorSnapshot:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("account_anchor_requires_committed_snapshot")
         if as_of is None:
             as_of = date.today()
         if type(as_of) is not date:
             raise ProfileFormatError("account_anchor_date_invalid")
-        self.connection.execute("BEGIN")
-        try:
-            account_id = self.canonical_account_id(account_id)
-            self._require_financial_account(account_id)
-            members = self.account_members(account_id)
-            account = next(a for a in self.financial_accounts() if a.id == account_id)
-            opening_owner = self.effective_opening_account_id(account_id)
-            history = self.opening_decision_history(opening_owner)
-            opening = self.opening_decision(opening_owner)
-            lifecycle = self._read_account_lifecycle(account_id)
-            recorded = sum(
-                p.amount_minor
-                for (payload,) in self.connection.execute("SELECT payload FROM JournalEntries")
-                for entry in (_decode_journal(payload),)
-                if entry.reviewed and entry.posting_date <= as_of
-                for p in entry.postings
-                if p.account_id in members
-            )
-            earliest = min(
-                (item for member in members if (item := self._earliest_known_account_activity(member)) is not None),
-                default=None,
-            )
-            boundaries = tuple(item for member in members for item in self._account_opening_boundaries(member))
-            value_status, latest_value, current_values = self._dated_value_point(account_id, as_of)
-            value_history = tuple(value for value in self._read_dated_values() if value.account_id in members)
-            valid = (
-                opening is not None and opening.state == "active" and not opening.stale and opening.cutoff_date <= as_of
-            )
-            if valid and any(
-                self._manual_opening_history_conflict(member, opening.cutoff_date)
-                for member in members
-                if member != opening.account_id
-            ):
-                valid = False
-            if valid and any(
-                entry.key != opening.entry_key
-                and entry.posting_date <= opening.cutoff_date
-                and any(p.account_id == account_id for p in entry.postings)
-                for entry in self._active_journal_entries()
-            ):
-                valid = False
-            return AccountAnchorSnapshot(
-                account,
-                opening,
-                history,
-                value_history,
-                latest_value,
-                lifecycle[0] if lifecycle else None,
-                lifecycle,
-                earliest,
-                self._account_anchor_basis(),
-                recorded,
-                recorded if valid else None,
-                min((item.boundary_date for item in boundaries), default=None),
-                boundaries,
-                tuple(value for member in members for value in self._source_value_candidates(member)),
-                tuple(v.withdrawal for v in value_history if v.withdrawal is not None),
-                value_status,
-                current_values if value_status == "conflict" else (),
-                current_values,
-            )
-        finally:
-            self.connection.execute("ROLLBACK")
+        account_id = self.canonical_account_id(account_id)
+        self._require_financial_account(account_id)
+        members = self.account_members(account_id)
+        account = next(a for a in self.financial_accounts() if a.id == account_id)
+        opening_owner = self.effective_opening_account_id(account_id)
+        history = self.opening_decision_history(opening_owner)
+        opening = self.opening_decision(opening_owner)
+        lifecycle = self._read_account_lifecycle(account_id)
+        from parsetrail.core.v2_journal_reads import journal_index
 
+        recorded = sum(
+            posting.amount_minor
+            for entry in journal_index(self).entries.values()
+            if entry.reviewed and entry.posting_date <= as_of
+            for posting in entry.postings
+            if posting.account_id in members
+        )
+        earliest = min(
+            (item for member in members if (item := self._earliest_known_account_activity(member)) is not None),
+            default=None,
+        )
+        boundaries = tuple(item for member in members for item in self._account_opening_boundaries(member))
+        value_status, latest_value, current_values = self._dated_value_point(account_id, as_of)
+        value_history = tuple(value for value in self._read_dated_values() if value.account_id in members)
+        valid = opening is not None and opening.state == "active" and not opening.stale and opening.cutoff_date <= as_of
+        if valid and any(
+            self._manual_opening_history_conflict(member, opening.cutoff_date)
+            for member in members
+            if member != opening.account_id
+        ):
+            valid = False
+        if valid and any(
+            entry.key != opening.entry_key
+            and entry.posting_date <= opening.cutoff_date
+            and any(p.account_id == account_id for p in entry.postings)
+            for entry in self._active_journal_entries()
+        ):
+            valid = False
+        return AccountAnchorSnapshot(
+            account,
+            opening,
+            history,
+            value_history,
+            latest_value,
+            lifecycle[0] if lifecycle else None,
+            lifecycle,
+            earliest,
+            self._account_anchor_basis(),
+            recorded,
+            recorded if valid else None,
+            min((item.boundary_date for item in boundaries), default=None),
+            boundaries,
+            tuple(value for member in members for value in self._source_value_candidates(member)),
+            tuple(v.withdrawal for v in value_history if v.withdrawal is not None),
+            value_status,
+            current_values if value_status == "conflict" else (),
+            current_values,
+        )
+
+    @_store_transaction(write=True)
     def record_reviewed_dated_value(
         self,
         account_id: str,
@@ -12089,10 +11986,8 @@ class V2ProfileStore:
                 corrects_value_id=corrects_value_id,
                 allow_conflict=allow_conflict,
             )
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
     def _append_dated_value(
@@ -12179,6 +12074,7 @@ class V2ProfileStore:
         )
         return next(v for v in self._read_dated_values(account_id) if v.value_id == number)
 
+    @_store_transaction(write=True)
     def record_reviewed_source_value(
         self,
         account_id: str,
@@ -12270,7 +12166,6 @@ class V2ProfileStore:
                         if before_commit is not None:
                             before_commit()
                         check_profile()
-                        self.connection.execute("COMMIT")
                         return value
                 candidate = next(
                     (
@@ -12299,12 +12194,11 @@ class V2ProfileStore:
                 if before_commit is not None:
                     before_commit()
                 check_profile()
-                self.connection.execute("COMMIT")
                 return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=True)
     def withdraw_reviewed_dated_value(
         self,
         account_id: str,
@@ -12331,7 +12225,6 @@ class V2ProfileStore:
                     (selected.withdrawal.withdrawal_id,),
                 ).fetchone()[0]
                 if selected.withdrawal.reason == reason.strip() and basis == expected_basis_sha256:
-                    self.connection.execute("COMMIT")
                     return selected.withdrawal
                 raise ProfileFormatError("account_dated_value_withdrawal_unavailable")
             if selected.state != "active":
@@ -12348,12 +12241,11 @@ class V2ProfileStore:
                 (*fields, _transfer_record_digest(*fields, created), created),
             )
             result = next(v.withdrawal for v in self._read_dated_values(account_id) if v.value_id == value_id)
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=True)
     def record_account_lifecycle(
         self,
         account_id: str,
@@ -12393,7 +12285,6 @@ class V2ProfileStore:
                         (receipt.revision_id,),
                     ).fetchone()[0]
                     if request == expected_basis_sha256:
-                        self.connection.execute("COMMIT")
                         return receipt
             if expected_version != (current.version if current else None):
                 raise ProfileFormatError("account_lifecycle_changed_since_selection")
@@ -12422,52 +12313,45 @@ class V2ProfileStore:
                 (*fields, _transfer_record_digest(*fields, created), created),
             )
             result = self._read_account_lifecycle(account_id)[0]
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=False)
     def opening_review_snapshot(self, account_id: str) -> OpeningReviewSnapshot:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("opening_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            account_id = self.effective_opening_account_id(account_id)
-            self._require_financial_account(account_id)
-            candidate = next(item for item in self.earliest_source_openings() if item.account_id == account_id)
-            if self.opening_decision(account_id) is None and len(self.account_members(account_id)) > 1:
-                member_sources = tuple(
-                    item
-                    for item in self.earliest_source_openings()
-                    if item.account_id in self.account_members(account_id)
-                    and item.account_id != account_id
-                    and item.bound_statement_sections
-                )
-                if member_sources:
-                    candidate = replace(
-                        candidate,
-                        blockers=candidate.blockers
-                        + (
-                            "Use a reviewed manual opening for consolidated history; a source-backed opening from an absorbed member is unavailable",
-                        ),
-                    )
-            reviews = self.statement_source_reviews(account_id)
-            return OpeningReviewSnapshot(
-                candidate,
-                reviews,
-                self.opening_decision(account_id),
-                self._opening_basis(candidate, reviews),
-                self.opening_decision_history(account_id),
-                tuple(
-                    section
-                    for section in self.statement_coverage()
-                    if section.account_id == account_id and section.source_sha256 in candidate.earliest_source_ids
-                ),
-                self._account_anchor_basis(),
+        account_id = self.effective_opening_account_id(account_id)
+        self._require_financial_account(account_id)
+        candidate = next(item for item in self.earliest_source_openings() if item.account_id == account_id)
+        if self.opening_decision(account_id) is None and len(self.account_members(account_id)) > 1:
+            member_sources = tuple(
+                item
+                for item in self.earliest_source_openings()
+                if item.account_id in self.account_members(account_id)
+                and item.account_id != account_id
+                and item.bound_statement_sections
             )
-        finally:
-            self.connection.execute("ROLLBACK")
+            if member_sources:
+                candidate = replace(
+                    candidate,
+                    blockers=candidate.blockers
+                    + (
+                        "Use a reviewed manual opening for consolidated history; a source-backed opening from an absorbed member is unavailable",
+                    ),
+                )
+        reviews = self.statement_source_reviews(account_id)
+        return OpeningReviewSnapshot(
+            candidate,
+            reviews,
+            self.opening_decision(account_id),
+            self._opening_basis(candidate, reviews),
+            self.opening_decision_history(account_id),
+            tuple(
+                section
+                for section in self.statement_coverage()
+                if section.account_id == account_id and section.source_sha256 in candidate.earliest_source_ids
+            ),
+            self._account_anchor_basis(),
+        )
 
     def opening_review_basis(self, account_id: str) -> str:
         candidate = next((item for item in self.earliest_source_openings() if item.account_id == account_id), None)
@@ -12478,22 +12362,19 @@ class V2ProfileStore:
     def earliest_source_openings(self) -> tuple[EarliestSourceOpening, ...]:
         """Inventory earliest explicitly bound statement openings without posting them."""
         sections: dict[str, list[tuple[str, date | None, StatementAccount]]] = {}
-        saved: dict[str, SourceEvidence] = {}
+        saved, fact_sections, _fact_rows, _bindings = self._financial_source_facts()
         for source_id, identity, form, account_id in self.connection.execute(
             "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id "
             "FROM SourceAccountBindings ORDER BY source_sha256,source_identity"
         ):
-            evidence = saved.get(source_id)
-            if evidence is None:
-                evidence = self.load_import(source_id).evidence
-                saved[source_id] = evidence
-            payload = evidence.payload
-            if not isinstance(payload, StatementPayload):
+            evidence = saved[source_id]
+            payload = evidence
+            if payload.kind != "statement":
                 continue
             source_account = next(
                 (
                     account
-                    for account in payload.accounts
+                    for account in fact_sections.get(source_id, ())
                     if (account.source_identity, account.source_identity_form) == (identity, form)
                 ),
                 None,
@@ -12719,10 +12600,7 @@ class V2ProfileStore:
             )
             if not keep:
                 if key is not None:
-                    payload = self.connection.execute(
-                        "SELECT payload FROM JournalEntries WHERE key=?", (key,)
-                    ).fetchone()[0]
-                    self._retire_journal_entry(_decode_journal(payload), reason=reason)
+                    self._retire_journal_entry(self._journal_entry(key), reason=reason)
                 key = None
                 if state == "active" and amount != 0:
                     equity = "internal:opening-equity:USD"
@@ -12820,12 +12698,10 @@ class V2ProfileStore:
             self._account_anchors_mutating = False
         return self.opening_decision(account_id)
 
+    @_store_transaction(write=True)
     def post_reviewed_opening(self, account_id: str, *, expected_basis_sha256: str | None = None) -> OpeningDecision:
         self._require_writable()
         self._require_active_account_identity(account_id)
-        if self.connection.in_transaction:
-            raise ProfileFormatError("opening_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
         try:
             self._require_active_account_identity(account_id)
             candidate = next((c for c in self.earliest_source_openings() if c.account_id == account_id), None)
@@ -12851,7 +12727,6 @@ class V2ProfileStore:
                     and (current.basis_sha256, current.amount_minor, current.cutoff_date)
                     == (basis, candidate.printed_opening_minor, cutoff)
                 ):
-                    self.connection.execute("COMMIT")
                     return current
                 raise ProfileFormatError("opening_already_decided")
             result = self._append_opening_decision(
@@ -12866,10 +12741,8 @@ class V2ProfileStore:
                 reason="Initial reviewed opening",
                 request_basis=basis,
             )
-            self.connection.execute("COMMIT")
             return result
         except BaseException as exc:
-            self.connection.execute("ROLLBACK")
             if isinstance(exc, LedgerError):
                 raise ProfileFormatError("opening_posting_refused") from None
             raise
@@ -12880,8 +12753,8 @@ class V2ProfileStore:
             raise ProfileFormatError("journal_retirement_requires_transaction")
         if original.key in self._inactive_journal_keys():
             raise ProfileFormatError("journal_retirement_original_inactive")
-        saved = self.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (original.key,)).fetchone()
-        if saved is None or saved[0] != _journal_payload(original):
+        saved = self._journal_entry(original.key)
+        if saved != original:
             raise ProfileFormatError("journal_retirement_original_changed")
         inverse = JournalEntry(
             key="retirement:" + _digest(original.key.encode()),
@@ -12904,11 +12777,10 @@ class V2ProfileStore:
         )
         return inverse.key
 
+    @_store_transaction(write=True)
     def correct_reviewed_opening(
         self, account_id: str, *, expected_decision_version: str, expected_basis_sha256: str, reason: str
     ) -> OpeningDecision:
-        if self.connection.in_transaction:
-            raise ProfileFormatError("opening_requires_committed_snapshot")
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
             raise ProfileFormatError("opening_correction_reason_required")
         if any(
@@ -12940,7 +12812,6 @@ class V2ProfileStore:
                     and latest.reason == reason.strip()
                     and not current.stale
                 ):
-                    self.connection.execute("COMMIT")
                     return current
                 raise ProfileFormatError("opening_decision_changed_since_selection")
             if (
@@ -12962,12 +12833,11 @@ class V2ProfileStore:
                 reason=reason.strip(),
                 request_basis=basis,
             )
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=True)
     def withdraw_reviewed_opening(
         self, account_id: str, *, expected_decision_version: str, reason: str
     ) -> OpeningDecision:
@@ -13002,7 +12872,6 @@ class V2ProfileStore:
                         old.tracking_scope,
                         old.reference,
                     )
-                    self.connection.execute("COMMIT")
                     return receipt
             latest = history[0]
             if (
@@ -13010,7 +12879,6 @@ class V2ProfileStore:
                 and latest.prior_version == expected_decision_version
                 and latest.reason == reason.strip()
             ):
-                self.connection.execute("COMMIT")
                 return current
             if current.version != expected_decision_version:
                 raise ProfileFormatError("opening_decision_changed_since_selection")
@@ -13028,12 +12896,11 @@ class V2ProfileStore:
                 reason=reason.strip(),
                 request_basis=current.version,
             )
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
+    @_store_transaction(write=True)
     def post_reviewed_manual_opening(
         self,
         account_id: str,
@@ -13080,7 +12947,6 @@ class V2ProfileStore:
                     and latest.basis_sha256 == basis
                     and latest.reason == reason.strip()
                 ):
-                    self.connection.execute("COMMIT")
                     return current
                 raise ProfileFormatError("opening_decision_changed_since_selection")
             if current is None and expected_decision_version is not None:
@@ -13106,10 +12972,8 @@ class V2ProfileStore:
                 reason=reason.strip(),
                 request_basis=expected_basis_sha256,
             )
-            self.connection.execute("COMMIT")
             return result
         except BaseException:
-            self.connection.execute("ROLLBACK")
             raise
 
     def overlapping_statement_sources(self, source_sha256: str) -> tuple[str, ...]:
@@ -13126,6 +12990,7 @@ class V2ProfileStore:
             )
         )
 
+    @_store_transaction(write=True, source_scope=False)
     def import_source(
         self,
         source: bytes,
@@ -13198,20 +13063,6 @@ class V2ProfileStore:
     def load_import(self, source_sha256: str, *, _retain_in_operation: bool = True) -> SavedImport:
         if self._source_scope_active and not self._audit_in_progress:
             raise ProfileFormatError("normal_operation_requires_relational_facts")
-        if self._transfer_verified_sources is not None:
-            verified = self._transfer_verified_sources.get(source_sha256)
-            if verified is None:
-                raise ProfileFormatError("source_missing")
-            evidence, suffix = verified
-            # These immutable bytes and their observation inventory were checked
-            # in this operation's owning snapshot before any journal writes.
-            row = self.connection.execute(
-                "SELECT s.content,d.content FROM Sources s JOIN Definitions d ON d.sha256=? WHERE s.sha256=?",
-                (evidence.definition_sha256, source_sha256),
-            ).fetchone()
-            if row is None:
-                raise ProfileFormatError("source_missing")
-            return SavedImport(row[0], row[1], evidence, suffix)
         scoped = self._source_read_evidence is not None and self.connection.total_changes == self._source_read_epoch
         if scoped and source_sha256 in self._source_read_evidence:
             return self._source_read_evidence[source_sha256]

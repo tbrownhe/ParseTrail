@@ -12,6 +12,12 @@ from .test_v2_opening_corrections_dialog import _dialog as source_dialog
 from .test_v2_opening_corrections_dialog import _initial, _review
 from .test_v2_source_openings import _variant
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
+
+
+def _settle(view):
+    if hasattr(view, "jobs"):
+        wait_for_jobs(view)
 
 
 @pytest.fixture
@@ -24,7 +30,11 @@ def app(monkeypatch):
 
     monkeypatch.setattr(QMessageBox, "warning", unexpected)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    yield app
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    finish_profile_jobs()
 
 
 def _profile(profile, *, kind="liability", scope="principal_component"):
@@ -37,7 +47,10 @@ def _profile(profile, *, kind="liability", scope="principal_component"):
 def _dialog(profile):
     from parsetrail.gui.v2_account_anchors import V2AccountAnchors
 
-    return V2AccountAnchors(profile, "loan")
+    view = V2AccountAnchors(profile, "loan", preferences_path=profile.with_name("synthetic-preferences.json"))
+    _settle(view)
+    assert view.snapshot is not None, (view.status.text(), view.status.toolTip())
+    return view
 
 
 def _opening_form(dialog, *, amount="1000.00", day="2025-12-31", reason="Reviewed missing opening information"):
@@ -63,7 +76,8 @@ def test_empty_accounts_show_no_action_and_preserve_profile(tmp_path, app):
     with V2ProfileStore.create(profile):
         pass
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = V2AccountAnchors(profile)
+    dialog = V2AccountAnchors(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    _settle(dialog)
     try:
         dialog.show()
         app.processEvents()
@@ -111,6 +125,7 @@ def test_exact_manual_opening_direction_scope_confirmation_and_reopen(
         dialog.opening_ack.setChecked(True)
         assert dialog.opening_save.isEnabled()
         dialog.opening_save.click()
+        _settle(dialog)
         assert "opening equity" in questions[0] and "2025-12-31" in questions[0]
         assert scope.replace("_", " ") in questions[0]
         assert dialog.snapshot.opening.amount_minor == expected
@@ -165,21 +180,25 @@ def test_cancel_invalid_inputs_stale_form_and_failed_read_clear_actions(tmp_path
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
         first.opening_save.click()
+        _settle(first)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
         _opening_form(stale, amount="2000.00")
         first.opening_save.click()
+        _settle(first)
         stale.opening_save.click()
-        assert warnings and "not recorded" in stale.status.text()
+        _settle(stale)
+        assert warnings and "not confirmed" in stale.status.text()
         assert stale.snapshot.opening.amount_minor == -100000
         assert not stale.opening_save.isEnabled()
-        assert stale.opening_amount.text() == ""
+        assert stale.opening_amount.text() == "2000.00"  # Retained proposal requires fresh review.
 
         def unavailable(*_args, **_kwargs):
             raise ProfileFormatError("synthetic_snapshot_refusal")
 
         monkeypatch.setattr(V2ProfileStore, "account_anchor_snapshot", unavailable)
         stale.refresh()
+        _settle(stale)
         assert stale.snapshot is None
         assert stale.opening_history.rowCount() == 0
         assert stale.value_history.rowCount() == 0
@@ -205,18 +224,22 @@ def test_final_manual_zero_and_tracking_closure_leave_residual_books_and_history
     try:
         _opening_form(dialog)
         dialog.opening_save.click()
+        _settle(dialog)
         original = dialog.snapshot
         with V2ProfileStore.open(profile, read_only=True) as store:
             journal_count = store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0]
         _value_form(dialog, amount="50.00", day="2026-09-01")
         dialog.value_save.click()
+        _settle(dialog)
         _value_form(dialog)
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
         dialog.value_save.click()
+        _settle(dialog)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
         dialog.value_save.click()
+        _settle(dialog)
         assert dialog.snapshot.latest_dated_value.amount_minor == 0
         assert dialog.snapshot.position_debit_minor == original.position_debit_minor
         assert "$1,000.00" in dialog.books.text()
@@ -228,6 +251,7 @@ def test_final_manual_zero_and_tracking_closure_leave_residual_books_and_history
         assert dialog.value_amount.text() == "0.00"
         _value_form(dialog, amount="25.00")
         dialog.value_save.click()
+        _settle(dialog)
         assert dialog.snapshot.latest_dated_value.amount_minor == -2500
         old = next(row for row in dialog.snapshot.dated_values if row.value_id == zero.value_id)
         assert old.superseded_by_value_id == dialog.snapshot.latest_dated_value.value_id
@@ -238,9 +262,11 @@ def test_final_manual_zero_and_tracking_closure_leave_residual_books_and_history
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
         dialog.lifecycle_save.click()
+        _settle(dialog)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
         dialog.lifecycle_save.click()
+        _settle(dialog)
         assert dialog.snapshot.lifecycle.state == "closed"
         assert dialog.snapshot.position_debit_minor == original.position_debit_minor
         assert "$1,000.00" in dialog.books.text()
@@ -248,6 +274,7 @@ def test_final_manual_zero_and_tracking_closure_leave_residual_books_and_history
         dialog.lifecycle_date.setText("2026-10-02")
         dialog.lifecycle_reason.setText("Resume tracking to investigate residual")
         dialog.lifecycle_save.click()
+        _settle(dialog)
         assert dialog.snapshot.lifecycle.state == "open" and dialog.lifecycle_history.rowCount() == 2
         with V2ProfileStore.open(profile, read_only=True) as store:
             assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0] == journal_count
@@ -278,6 +305,7 @@ def test_dated_zero_does_not_supply_unknown_opening_and_duplicate_names_are_dist
         assert dialog.account.itemText(0) != dialog.account.itemText(1)
         _value_form(dialog)
         dialog.value_save.click()
+        _settle(dialog)
         assert dialog.snapshot.opening is None and dialog.snapshot.position_debit_minor is None
         assert dialog.snapshot.latest_dated_value.amount_minor == 0
         assert "unknown" in dialog.books.text()
@@ -300,9 +328,11 @@ def test_source_opening_withdrawal_unknown_history_and_fresh_reestablishment(tmp
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
         dialog.withdraw.click()
+        _settle(dialog)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
         dialog.withdraw.click()
+        _settle(dialog)
         assert dialog.decision.state == "withdrawn" and dialog.decision.amount_minor is None
         assert "unknown, not zero" in dialog.saved_label.text()
         assert dialog.history_model.rowCount() == 2
@@ -311,6 +341,7 @@ def test_source_opening_withdrawal_unknown_history_and_fresh_reestablishment(tmp
         dialog.correction_reason.setText("Fresh source review after explicit withdrawal")
         assert dialog.correct.isEnabled()
         dialog.correct.click()
+        _settle(dialog)
         assert dialog.decision.state == "active" and dialog.decision.amount_minor == amount
         assert dialog.history_model.rowCount() == 3
     finally:
@@ -340,9 +371,11 @@ def test_unavailable_source_basis_still_allows_withdrawal_and_stale_retry_refres
             assert dialog.withdraw.isEnabled()
             assert not dialog.correct.isEnabled()
         first.withdraw.click()
+        _settle(first)
         assert first.decision.state == "withdrawn"
         stale.correction_reason.setText("Different stale withdrawal reason")
         stale.withdraw.click()
+        _settle(stale)
         assert warnings and "not recorded" in stale.status.text()
         assert stale.decision.state == "withdrawn" and not stale.withdraw.isEnabled()
     finally:
@@ -357,11 +390,13 @@ def test_manual_source_switching_requires_confirmation_and_retains_origin_histor
 
     profile = tmp_path / "switch.db"
     evidence = _initial(profile)
-    manual = V2AccountAnchors(profile, "cash")
+    manual = V2AccountAnchors(profile, "cash", preferences_path=profile.with_name("synthetic-preferences.json"))
+    _settle(manual)
     try:
         _opening_form(manual, amount="90.00")
         assert "Replace source" in manual.opening_save.text()
         manual.opening_save.click()
+        _settle(manual)
         assert manual.snapshot.opening.origin == "manual"
     finally:
         manual.close()
@@ -385,7 +420,11 @@ def test_manual_source_switching_requires_confirmation_and_retains_origin_histor
         app.processEvents()
 
 
-def test_manual_opening_correction_withdrawal_retry_does_not_hide_fresh_reestablishment(tmp_path, app):
+def test_manual_opening_correction_withdrawal_retry_does_not_hide_fresh_reestablishment(tmp_path, app, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, message: warnings.append(message))
     profile = tmp_path / "manual-history.db"
     _profile(profile)
     first = _dialog(profile)
@@ -393,26 +432,31 @@ def test_manual_opening_correction_withdrawal_retry_does_not_hide_fresh_reestabl
     try:
         _opening_form(first)
         first.opening_save.click()
+        _settle(first)
         _opening_form(
             first, amount="500.00", day="2025-12-30", reason="Correct independently reviewed opening information"
         )
         first.opening_save.click()
+        _settle(first)
         assert first.snapshot.opening.amount_minor == -50000
         assert len(first.snapshot.opening_history) == 2
         first.opening_reason.setText("Explicit withdrawal before fresh review")
         stale = _dialog(profile)
         stale.opening_reason.setText("Explicit withdrawal before fresh review")
         first.opening_withdraw.click()
+        _settle(first)
         assert first.snapshot.opening.state == "withdrawn"
         assert first.snapshot.position_debit_minor is None
         _opening_form(first, amount="250.00", reason="Fresh independent review after withdrawal")
         first.opening_save.click()
+        _settle(first)
         assert first.snapshot.opening.amount_minor == -25000
         stale.opening_withdraw.click()
+        _settle(stale)
         assert stale.snapshot.opening.state == "active"
         assert stale.snapshot.opening.amount_minor == -25000
         assert "Manual opening" in stale.opening_state.text()
-        assert "current state" in stale.status.text()
+        assert warnings and "current state" in stale.status.text()
         assert len(stale.snapshot.opening_history) == 4
     finally:
         first.close()
@@ -429,15 +473,18 @@ def test_manual_opening_cannot_bypass_earlier_known_activity(tmp_path, app, monk
     _initial(profile)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
-    dialog = V2AccountAnchors(profile, "cash")
+    dialog = V2AccountAnchors(profile, "cash", preferences_path=profile.with_name("synthetic-preferences.json"))
+    _settle(dialog)
     try:
         original = dialog.snapshot.opening
         _opening_form(dialog, amount="200.00", day="2026-06-01")
         dialog.opening_save.click()
-        assert warnings and "not recorded" in dialog.status.text()
+        _settle(dialog)
+        assert warnings and "not confirmed" in dialog.status.text()
         assert dialog.snapshot.opening.version == original.version
         assert len(dialog.snapshot.opening_history) == 1
-        assert dialog.opening_amount.text() == ""
+        assert dialog.opening_amount.text() == "200.00"
+        assert not dialog.opening_save.isEnabled() and not dialog.opening_ack.isChecked()
         assert not dialog.opening_save.isEnabled()
     finally:
         dialog.close()
@@ -456,18 +503,23 @@ def test_stale_value_and_tracking_decisions_reload_actual_history(tmp_path, app,
         _value_form(first, amount="20.00")
         _value_form(stale, amount="30.00")
         first.value_save.click()
+        _settle(first)
         stale.value_save.click()
+        _settle(stale)
         assert warnings and stale.value_history.rowCount() == 1
         assert stale.snapshot.latest_dated_value.amount_minor == -2000
         assert not stale.value_save.isEnabled()
         first.refresh()
+        _settle(first)
         for dialog in (first, stale):
             dialog.lifecycle_choice.setCurrentIndex(dialog.lifecycle_choice.findData("closed"))
             dialog.lifecycle_date.setText("2026-10-01")
             dialog.lifecycle_reason.setText("Stop tracking synthetic account")
         first.lifecycle_save.click()
+        _settle(first)
         stale.lifecycle_reason.setText("Different stale reason")
         stale.lifecycle_save.click()
+        _settle(stale)
         assert len(warnings) == 2
         assert stale.snapshot.lifecycle.state == "closed"
         assert stale.lifecycle_history.rowCount() == 1
@@ -491,6 +543,7 @@ def test_source_opening_failed_refresh_clears_withdrawal_context(tmp_path, app, 
 
         monkeypatch.setattr(V2ProfileStore, "opening_review_snapshot", unavailable)
         dialog.refresh()
+        _settle(dialog)
         assert dialog.decision is None and dialog.candidate is None
         assert dialog.history_model.rowCount() == 0
         assert "unavailable" in dialog.saved_label.text()
@@ -538,9 +591,10 @@ def test_invalid_reopen_date_explains_order_and_preserves_history(tmp_path, app,
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         assert dialog.lifecycle_save.isEnabled()
         dialog.lifecycle_save.click()
+        _settle(dialog)
         assert warnings and "The effective date cannot precede the previous tracking phase" in warnings[0]
         assert "correct order" in warnings[0] and "could not be verified" not in warnings[0]
-        assert "not recorded" in dialog.status.text()
+        assert "not confirmed" in dialog.status.text()
         assert dialog.snapshot.lifecycle_history == original
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         assert not dialog.lifecycle_save.isEnabled()
@@ -567,7 +621,8 @@ def test_empty_statement_history_boundary_is_not_activity_and_explains_cutoff(tm
             store.withdraw_reviewed_opening(
                 "cash", expected_decision_version=opening.version, reason="Withdraw source opening"
             )
-    dialog = V2AccountAnchors(profile, "cash")
+    dialog = V2AccountAnchors(profile, "cash", preferences_path=profile.with_name("synthetic-preferences.json"))
+    _settle(dialog)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
     try:
@@ -582,10 +637,12 @@ def test_empty_statement_history_boundary_is_not_activity_and_explains_cutoff(tm
         assert evidence.source_sha256 in dialog.opening_details.toPlainText()
         _opening_form(dialog, amount="100.00", day="2026-01-31" if known_start else "2026-02-01")
         dialog.opening_save.click()
+        _settle(dialog)
         assert warnings and "known account history" in warnings[0]
         assert dialog.snapshot.opening is None or dialog.snapshot.opening.state == "withdrawn"
         _opening_form(dialog, amount="100.00", day="2025-12-31" if known_start else "2026-01-31")
         dialog.opening_save.click()
+        _settle(dialog)
         assert dialog.snapshot.opening.state == "active"
         assert not dialog.snapshot.opening.stale
     finally:

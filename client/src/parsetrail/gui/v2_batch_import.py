@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from parsetrail.core.v2_format_recognition import ImportCancelled
 from parsetrail.core.v2_import_accounts import ImportAccountPlan, ImportAccountReview
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_workspace import BatchImportResult, V2Workspace, WorkspaceError
 from parsetrail.gui.v2_csv_import_preview import _ExplicitDecisionButton
 from parsetrail.gui.v2_evidence_preview import _money
@@ -295,9 +296,18 @@ class V2BatchImportWorker(QThread):
     outcomes_changed = Signal(object)
     import_review_requested = Signal(object)
 
-    def __init__(self, workspace: V2Workspace, paths: tuple[Path, ...], parent=None):
+    def __init__(self, workspace: V2Workspace, paths: tuple[Path, ...], parent=None, *, service=None):
         super().__init__(parent)
         self.workspace = workspace
+        from parsetrail.gui.v2_profile_jobs import ProfileJobs
+
+        self._profile_owner = (
+            ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+            if service is None
+            else None
+        )
+        self.service = service if service is not None else self._profile_owner.service
+        self.finished.connect(self._release_profile_owner)
         self.paths = paths
         self.cancel_event = Event()
         self.result: BatchImportResult | None = None
@@ -308,10 +318,16 @@ class V2BatchImportWorker(QThread):
     def cancel(self) -> None:
         self.cancel_event.set()
 
+    def _release_profile_owner(self):
+        if self._profile_owner is not None:
+            self._profile_owner.close()
+            self._profile_owner = None
+
     def run(self) -> None:
         try:
             self.result = self.workspace.import_files(
                 self.paths,
+                service=self.service,
                 cancelled=self.cancel_event.is_set,
                 progress=self._progress,
                 review_import=lambda path, review: review_import_accounts(
@@ -411,7 +427,7 @@ class V2BatchImportReport(QDialog):
             self.jobs.completed.connect(self._loan_tasks_loaded)
             self.jobs.failed.connect(self._loan_tasks_failed)
             sources = self.loan_sources
-            self.jobs.submit("loan_tasks", lambda store, _cancelled: store.loan_setup_tasks(sources))
+            self.jobs.submit("loan_tasks", StoreCommand("loan_setup_tasks", (sources,), {}))
 
     def _loan_tasks_loaded(self, _key, groups):
         count = len(groups)

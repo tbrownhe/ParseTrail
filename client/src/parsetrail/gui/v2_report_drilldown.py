@@ -25,12 +25,14 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import category_labels
-from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
-from parsetrail.core.v2_report_drilldown import ReviewedEntryDrilldown, read_reviewed_entry_drilldown
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.v2_profile_store import ProfileFormatError
+from parsetrail.core.v2_report_drilldown import ReviewedEntryDrilldown
 from parsetrail.gui.v2_document_browser import document_period, document_title
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview, _money
 from parsetrail.gui.v2_form_state import install_initial_focus
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_profile_request import run_profile_request
 
 
 class _EntryModel(QAbstractTableModel):
@@ -84,6 +86,7 @@ class V2ReviewedEntryDrilldown(QDialog):
         *,
         start: date,
         end: date,
+        preferences_path=None,
         expected_total_minor=None,
         parent=None,
         review_available=False,
@@ -91,6 +94,7 @@ class V2ReviewedEntryDrilldown(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile, self.account_id = profile, account_id
+        self.preferences_path = preferences_path
         self.start, self.end = start, end
         self.expected_total_minor = expected_total_minor
         self._source_labels = {}
@@ -179,7 +183,12 @@ class V2ReviewedEntryDrilldown(QDialog):
 
     def refresh(self):
         try:
-            result = read_reviewed_entry_drilldown(self.profile, self.account_id, start=self.start, end=self.end)
+            result, summaries = run_profile_request(
+                self,
+                self.profile,
+                CompoundCommand("reviewed_entry_drilldown", (self.account_id,), {"start": self.start, "end": self.end}),
+                preferences_path=self.preferences_path,
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             self.drilldown = None
             self.model.replace(None)
@@ -192,14 +201,9 @@ class V2ReviewedEntryDrilldown(QDialog):
             self._selected()
             return
         self.drilldown = result
-        try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                self._source_labels = {
-                    summary.source_sha256: f"{document_title(summary)} · {document_period(summary)}"
-                    for summary in store.document_summaries()
-                }
-        except (ProfileFormatError, sqlite3.Error, OSError):
-            self._source_labels = {}
+        self._source_labels = {
+            summary.source_sha256: f"{document_title(summary)} ? {document_period(summary)}" for summary in summaries
+        }
         self.model.replace(result)
         report = result.report
         labels = category_labels((account.id, account.name, account.kind) for account in report.accounts)
@@ -378,8 +382,9 @@ class V2ReviewedEntryDrilldown(QDialog):
         if source_id is None:
             return
         try:
-            with V2ProfileStore.open(self.profile, read_only=True) as store:
-                saved = store.load_import(source_id)
+            saved = run_profile_request(
+                self, self.profile, StoreCommand("load_import", (source_id,)), preferences_path=self.preferences_path
+            )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Source preview unavailable", str(exc))
             return

@@ -13,6 +13,12 @@ from PySide6.QtCore import QDate, Qt
 from .qt_journey_helpers import JourneyArtifacts, enter_text
 from .qt_journey_scenarios import SOURCE
 from .test_v2_cash_activity_review import DEFINITION
+from .v2_job_wait import wait_for_jobs
+
+
+def _settle(view):
+    if hasattr(view, "jobs"):
+        wait_for_jobs(view)
 
 
 def test_saved_category_budget_is_edit_task_not_missing_new_category(qtbot, qapp, tmp_path, journey_artifacts):
@@ -21,7 +27,13 @@ def test_saved_category_budget_is_edit_task_not_missing_new_category(qtbot, qapp
         store.add_category_account("food", "Groceries", "expense")
         store.add_category_account("travel", "Travel", "expense")
         store.set_category_budget_rate("food", date(2026, 10, 1), 10000)
-    dialog = V2CategoryDialog(profile, initial_month=date(2026, 10, 22), selected_category_id="food")
+    dialog = V2CategoryDialog(
+        profile,
+        initial_month=date(2026, 10, 22),
+        selected_category_id="food",
+        preferences_path=profile.with_name("synthetic-preferences.json"),
+    )
+    _settle(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (600, 570))
@@ -35,6 +47,7 @@ def test_saved_category_budget_is_edit_task_not_missing_new_category(qtbot, qapp
     assert "$100.00" in dialog.budget_current.text()
     enter_text(qtbot, dialog.budget_amount, "120.00")
     qtbot.mouseClick(dialog.budget_save, Qt.LeftButton)
+    _settle(dialog)
     assert dialog.budget_amount.property("formState") == "saved"
     assert dialog.add_name.property("formState") == "neutral"
     assert not dialog.add_choice_status.isVisible()
@@ -50,6 +63,7 @@ def test_saved_category_budget_is_edit_task_not_missing_new_category(qtbot, qapp
     qtbot.mouseClick(dialog.new_category_button, Qt.LeftButton)
     enter_text(qtbot, dialog.add_name, "Books")
     qtbot.mouseClick(dialog.add_button, Qt.LeftButton)
+    _settle(dialog)
     assert "Books" in dialog.category_identity.text()
     assert not dialog.add_panel.isVisible()
     assert dialog.add_name.property("formState") == "neutral"
@@ -66,7 +80,8 @@ def test_category_creation_is_first_task_only_for_empty_profile(qtbot, qapp, tmp
     profile = tmp_path / "empty.db"
     with V2ProfileStore.create(profile):
         pass
-    dialog = V2CategoryDialog(profile)
+    dialog = V2CategoryDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    _settle(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     assert dialog.add_panel.isVisible()
@@ -115,7 +130,10 @@ def test_income_category_has_no_expense_budget_task(qtbot, tmp_path):
     profile = tmp_path / "income.db"
     with V2ProfileStore.create(profile) as store:
         store.add_category_account("wages", "Wages", "income")
-    dialog = V2CategoryDialog(profile, selected_category_id="wages")
+    dialog = V2CategoryDialog(
+        profile, selected_category_id="wages", preferences_path=profile.with_name("synthetic-preferences.json")
+    )
+    _settle(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     assert dialog.category_note.isVisible()

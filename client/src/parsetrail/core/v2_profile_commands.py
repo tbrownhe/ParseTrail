@@ -1,0 +1,460 @@
+"""Data-only desktop requests and explicit profile operation registry.
+
+The service owns the transaction and connection. These adapters contain no GUI
+callbacks and never open another profile connection or reconstruct evidence.
+"""
+
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
+from inspect import signature
+
+from parsetrail.core.v2_profile_service import ProfileOperation, ProfileServiceError
+
+
+@dataclass(frozen=True)
+class StoreCommand:
+    method: str
+    args: tuple = ()
+    kwargs: Mapping = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CompoundCommand:
+    """A named SQL-only read assembled within one admitted snapshot."""
+
+    name: str
+    args: tuple = ()
+    kwargs: Mapping = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ExternalCommand:
+    """Explicit file publication/recovery; never a normal financial query."""
+
+    name: str
+    args: tuple = ()
+    kwargs: Mapping = field(default_factory=dict)
+
+
+READ_METHODS = frozenset(
+    """
+    profile_review_snapshot preview_profile_review_batch
+    prepare_transfer_resolutions preview_transfer_resolutions
+    financial_accounts active_financial_accounts effective_account_name
+    category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
+    loan_payment_preview loan_history loan_actions loan_source_links
+    origination_snapshot loan_setup_snapshot loan_setup_funding_snapshot
+    preview_loan_setup_funding preview_loan_origination preview_loan_funding
+    source_interpretation_snapshot cash_activity_review_rows card_purchase_review_rows
+    register_activity_review_rows preview_reviewed_ordinary_batch
+    resolution_snapshot pending_transfer_snapshot pending_transfer_match_snapshot
+    settlement_review_snapshot preview_reviewed_settlement transfer_review_snapshot
+    source_overlap_inventory source_overlap_pair preview_source_overlap_batch
+    source_overlap_history_row_ids journal_history_row_ids
+    account_consolidation_snapshot account_consolidation_history account_members
+    canonical_account_id account_numbers account_source_identities
+    statement_summary_snapshot statement_coverage statement_journal_comparisons
+    statement_reconciliation_checks reconciliation_snapshot reconciliation_history
+    statement_source_reviews statement_source_review_history statement_source_review_snapshot
+    opening_review_snapshot opening_review_basis earliest_source_openings
+    opening_decision opening_decision_history account_anchor_snapshot source_dated_value_snapshot
+    account_positions financial_journal_summary reviewed_category_summary monthly_budget_summary
+    reviewed_journal_export tangible_asset_values category_budget_history category_budget_targets
+    document_summaries source_ids source_account_bindings account_bindings current_account_bindings
+    accountless_binding_review_snapshot binding_correction_snapshot binding_correction_history
+    financial_account_scope_locked account_identity_lock institutions
+""".split()
+)
+
+WRITE_METHODS = frozenset(
+    """
+    post_profile_review_batch post_transfer_resolutions resolve_transfer
+    withdraw_transfer_resolution withdraw_unresolved_transfer
+    post_reviewed_ordinary_batch post_reviewed_cash_category post_reviewed_card_purchase
+    post_reviewed_register_category correct_reviewed_cash_category correct_reviewed_card_purchase
+    correct_reviewed_register_category withdraw_reviewed_interpretation repair_posted_repeat
+    review_zero_amount withdraw_zero_amount_review set_pending_transfer withdraw_pending_transfer
+    post_reviewed_loan_payment replace_reviewed_loan withdraw_reviewed_loan
+    post_loan_origination withdraw_loan_origination post_loan_setup_funding withdraw_loan_setup_funding
+    post_reviewed_settlement replace_reviewed_settlement post_reviewed_transfer_batch
+    post_reviewed_transfer_selection post_reviewed_transfer record_transfer_pair_review
+    withdraw_reviewed_transfer replace_reviewed_transfer post_unresolved_transfer
+    record_source_overlap_review post_source_overlap_batch consolidate_accounts
+    create_tangible_asset set_tangible_asset_value save_reconciliation_decision
+    record_statement_source_review record_opening_source_review record_reviewed_dated_value
+    record_reviewed_source_value withdraw_reviewed_dated_value record_account_lifecycle
+    post_reviewed_opening correct_reviewed_opening withdraw_reviewed_opening post_reviewed_manual_opening
+    add_financial_account update_financial_account add_category_account ensure_builtin_category
+    rename_category_account set_category_budget_rate bind_source_account clear_source_account_binding
+    assert_file_account clear_file_account_assertion assign_row_account assign_rows_account
+    clear_row_account_assignment clear_row_account_assignments correct_reviewed_binding
+    register_institution lock_pdf_import_account
+""".split()
+)
+
+
+def _invoke(store, command, cancelled, allowed):
+    if type(command) is not StoreCommand or command.method not in allowed:
+        raise ProfileServiceError("profile_store_command_unavailable")
+    method = getattr(store, command.method)
+    kwargs = dict(command.kwargs)
+    if "cancelled" in signature(method).parameters:
+        kwargs["cancelled"] = cancelled
+    return method(*command.args, **kwargs)
+
+
+def read_store(store, command, cancelled):
+    return _invoke(store, command, cancelled, READ_METHODS)
+
+
+def write_store(store, command, cancelled):
+    return _invoke(store, command, cancelled, WRITE_METHODS)
+
+
+def write_compound(store, command, cancelled):
+    if type(command) is CompoundCommand and command.name == "account_assignment_save":
+        from parsetrail.core.v2_batch_account_assignment import apply_account_assignments
+        from parsetrail.core.v2_workspace import V2Workspace
+
+        plan, choices, new_accounts = command.args
+        workspace = V2Workspace(**command.kwargs)
+        result = apply_account_assignments(
+            store,
+            plan,
+            choices,
+            new_accounts=new_accounts,
+            catalog_loader=workspace.catalog_cache.load_current,
+            preferences_loader=workspace.preferences,
+            cancelled=cancelled,
+        )
+        return result, store.institutions()
+    if type(command) is CompoundCommand and command.name == "category_change" and len(command.args) == 1:
+        child = command.args[0]
+        if type(child) is not StoreCommand or child.method not in {
+            "add_category_account",
+            "ensure_builtin_category",
+            "rename_category_account",
+            "set_category_budget_rate",
+        }:
+            raise ProfileServiceError("profile_category_command_unavailable")
+        write_store(store, child, cancelled)
+        return store.category_accounts()
+    raise ProfileServiceError("profile_compound_command_unavailable")
+
+
+def read_compound(store, command, cancelled):
+    if type(command) is not CompoundCommand:
+        raise ProfileServiceError("profile_compound_command_unavailable")
+    if command.name == "source_facts":
+        from parsetrail.core.v2_source_facts import (
+            read_source_dispositions,
+            read_source_facts,
+            read_source_observations,
+            read_source_sections,
+        )
+
+        source = command.args[0]
+        return (
+            read_source_facts(store.connection, source),
+            read_source_sections(store.connection, source),
+            read_source_observations(store.connection, source),
+            read_source_dispositions(store.connection, source),
+        )
+    if command.name == "source_binding_workspace":
+        from parsetrail.core.v2_profile_store import BindingCorrectionTarget
+
+        source = command.args[0]
+        context = read_compound(store, CompoundCommand("source_facts", (source,)), cancelled)
+        bindings = store.source_account_bindings(source)
+        accounts = store.active_financial_accounts()
+        canonical = {a.id: store.canonical_account_id(a.id) for a in store.financial_accounts()}
+        aliases = {a.id: store.account_numbers(a.id) for a in accounts}
+        posted = store.journal_history_row_ids(source)
+        overlap = store.source_overlap_history_row_ids(source)
+        blockers = tuple(
+            (
+                (b.source_identity, b.source_identity_form),
+                store.binding_correction_snapshot(
+                    BindingCorrectionTarget(source, "source", b.source_identity, b.source_identity_form),
+                    destination_account_id=None,
+                ).ordinary_blockers,
+            )
+            for b in bindings
+        )
+        return context, bindings, accounts, canonical, aliases, posted, overlap, blockers, store.institutions()
+    if command.name == "accountless_binding_workspace":
+        source = command.args[0]
+        return (
+            store.accountless_binding_review_snapshot(source),
+            read_compound(store, CompoundCommand("source_facts", (source,)), cancelled),
+            store.institutions(),
+        )
+    if command.name == "account_assignment_prepare":
+        from parsetrail.core.v2_batch_account_assignment import plan_account_assignments
+        from parsetrail.core.v2_institutions import catalog_institutions, merge_institutions
+        from parsetrail.core.v2_workspace import V2Workspace
+
+        workspace = V2Workspace(**command.kwargs)
+        catalog = workspace.catalog_cache.load_current()
+        institutions = merge_institutions(store.institutions(), catalog_institutions(catalog) if catalog else ())
+        plan = plan_account_assignments(
+            store, catalog=catalog, preferences=workspace.preferences(), cancelled=cancelled
+        )
+        return plan, institutions
+    if command.name == "transfer_workspace":
+        plan = store.prepare_transfer_resolutions(**command.kwargs, cancelled=cancelled)
+        names = {account.id: store.effective_account_name(account.id) for account in store.financial_accounts()}
+        return plan, names
+    if command.name == "account_names":
+        return tuple((account, store.effective_account_name(account.id)) for account in store.financial_accounts())
+    if command.name == "cash_accounts":
+        from parsetrail.core.v2_cash_movement import cash_account_labels
+
+        financial = store.active_financial_accounts()
+        return tuple(account for account in financial if account.kind == "asset"), cash_account_labels(financial)
+    if command.name == "cash_movement":
+        from parsetrail.core.v2_cash_movement import cash_movement_from_store
+
+        return cash_movement_from_store(store, *command.args, **command.kwargs, cancelled=cancelled)
+    if command.name == "reviewed_entry_drilldown":
+        from parsetrail.core.v2_report_drilldown import reviewed_entry_drilldown_from_store
+
+        return reviewed_entry_drilldown_from_store(store, *command.args, **command.kwargs), store.document_summaries()
+    if command.name == "source_suffix":
+        row = store.connection.execute("SELECT suffix FROM Sources WHERE sha256=?", command.args).fetchone()
+        if row is None:
+            raise ProfileServiceError("source_not_found")
+        return row[0]
+    if command.name == "transfer_review":
+        from parsetrail.core.v2_transfer_planning import (
+            max_user_reason_length,
+            pair_key,
+            plan_transfers,
+            select_transfer_plan,
+        )
+
+        preferences, gap, require_pending, prefix_length = command.args
+        snapshot = store.transfer_review_snapshot(
+            preferences=preferences, max_day_gap=gap, **({"require_pending_intents": True} if require_pending else {})
+        )
+        plan = plan_transfers(snapshot, cancelled=cancelled)
+        note_limit = 200
+        if plan.selectable_pairs:
+            sample = select_transfer_plan(plan, (pair_key(plan.selectable_pairs[0]),))
+            note_limit = max_user_reason_length(sample) - prefix_length - 2
+        return snapshot, plan, note_limit
+    if command.name == "transfer_replacements":
+        event, preferences, gap = command.args
+        return event, store.transfer_review_snapshot(preferences=preferences, max_day_gap=gap, replacing_event_id=event)
+    if command.name == "select_transfer_plan":
+        from parsetrail.core.v2_transfer_planning import select_transfer_plan
+
+        return select_transfer_plan(*command.args)
+    if command.name == "read_set":
+        return tuple(read_store(store, item, cancelled) for item in command.args)
+    if command.name == "consolidation_accounts":
+        selected = command.args[0]
+        return store.active_financial_accounts(), store.canonical_account_id(selected) if selected is not None else None
+    if command.name == "origination_workspace":
+        source, preferences = command.args
+        accounts = tuple(
+            a
+            for a in store.active_financial_accounts()
+            if a.kind in {"asset", "liability"}
+            and (
+                a.tracking_scope in {"account_total", "cash_component"}
+                or a.kind == "liability"
+                and a.tracking_scope == "principal_component"
+            )
+        )
+        return (
+            store.origination_snapshot(source_sha256=source),
+            accounts,
+            {item.id: item.status for item in store.resolution_snapshot(preferences=preferences).items},
+        )
+    if command.name == "settlement_workspace":
+        selected, preferences = command.args
+        snapshot = store.settlement_review_snapshot(preferences=preferences)
+        event = next((item for item in snapshot.events if item.event_id == selected), None)
+        if event is not None and event.status == "active" and not cancelled():
+            snapshot = store.settlement_review_snapshot(preferences=preferences, replacing_event_id=event.event_id)
+            event = next(item for item in snapshot.events if item.event_id == selected)
+        return snapshot, event
+    if command.name == "loan_workspace":
+        from parsetrail.core.v2_source_facts import read_source_facts
+
+        selected, source, preferences = command.args
+        snapshot = store.loan_review_snapshot(preferences, source_sha256=source)
+        event = next(
+            (
+                item
+                for item in snapshot.history
+                if item.event_id == selected
+                and (source is None or any(proof.source_sha256 == source for proof in item.manifest.components))
+            ),
+            None,
+        )
+        if event is not None and event.status == "active" and not cancelled():
+            snapshot = store.loan_review_snapshot(preferences, source_sha256=source, replacing_event_id=event.event_id)
+            event = next(item for item in snapshot.history if item.event_id == selected)
+        resolution = store.resolution_snapshot(preferences=preferences)
+        context = "All loan statements · principal-component scope"
+        if source is not None:
+            facts = read_source_facts(store.connection, source)
+            start, end = facts.start, facts.end
+            names = tuple(dict.fromkeys(row.account_name or "Account not assigned" for row in snapshot.components))
+            context = " / ".join(names) + " · principal component · "
+            context += f"{start.iso if start and start.iso else 'Unknown start'} to {end.iso if end and end.iso else 'unknown end'}"
+        return snapshot, event, {item.id: item.status for item in resolution.items}, context
+    if command.name == "loan_preview":
+        preview = store.loan_payment_preview(*command.args, **command.kwargs)
+        if preview.basis_sha256 != command.kwargs["expected_basis_sha256"]:
+            raise ProfileServiceError("loan_changed_since_selection")
+        return preview
+    if command.name == "overlap_inventory":
+        selected = command.args[0]
+        inventory = store.source_overlap_inventory()
+        direct = (
+            store.source_overlap_pair(*selected)
+            if selected is not None
+            and not any((item.left.row_id, item.right.row_id) == selected for item in inventory.candidates)
+            else None
+        )
+        if direct is not None and direct.basis_sha256 != inventory.basis_sha256:
+            raise ProfileServiceError("source_overlap_inventory_changed")
+        return inventory, direct, selected
+    if command.name == "statement_coverage":
+        from parsetrail.core.v2_cash_movement import cash_account_labels
+
+        reconciliation = store.reconciliation_snapshot()
+        rows = store.statement_coverage()
+        openings = store.earliest_source_openings()
+        comparisons = store.statement_journal_comparisons()
+        accounts = store.financial_accounts()
+        active = store.active_financial_accounts()
+        reviewed = frozenset(
+            (account.id, review.source_sha256)
+            for account in accounts
+            for review in store.statement_source_reviews(account.id)
+        )
+        active_labels = cash_account_labels(active)
+        labels = {account.id: active_labels[store.canonical_account_id(account.id)] for account in accounts}
+        return rows, openings, comparisons, reconciliation, reviewed, len(active), labels
+    if command.name == "overlap_repair_details":
+        from parsetrail.core.v2_preferences import V2Preferences
+
+        pair = command.args[0]
+        account = next(account for account in store.financial_accounts() if account.id == pair.left.account_id)
+        kind = "cash" if account.kind == "asset" else "card"
+        previews = []
+        for source_row in (pair.left, pair.right):
+            snapshot = store.source_interpretation_snapshot(
+                source_row.source_sha256, kind=kind, preferences=V2Preferences() if kind == "card" else None
+            )
+            if snapshot.basis_sha256 != pair.basis_sha256:
+                return None
+            row = next(row for row in snapshot.rows if row.row_id == source_row.row_id)
+            entry = next(entry for entry in snapshot.entries if entry.key == row.entry_key)
+            previews.append((row, entry, snapshot.categories, account.kind))
+        return tuple(previews)
+    raise ProfileServiceError("profile_compound_command_unavailable")
+
+
+def read_evidence(store, command, _cancelled):
+    if type(command) is not StoreCommand or command.method != "load_import":
+        raise ProfileServiceError("profile_evidence_command_unavailable")
+    return store.load_import(*command.args, **command.kwargs)
+
+
+def command_operation(command, *, write=False):
+    if type(command) is StoreCommand:
+        if command.method == "load_import" and not write:
+            return "evidence.detail"
+        allowed = WRITE_METHODS if write else READ_METHODS
+        if command.method not in allowed:
+            raise ProfileServiceError("profile_store_command_unavailable")
+        return "store.write" if write else "store.read"
+    if type(command) is CompoundCommand and not write:
+        return "compound.read"
+    if type(command) is CompoundCommand and write and command.name in {"category_change", "account_assignment_save"}:
+        return "compound.write"
+    if type(command) is ExternalCommand and command.name in EXTERNAL_METHODS:
+        return "external"
+    raise TypeError("profile_jobs_requires_structured_command")
+
+
+def confirmed_receipt_id(command, value):
+    """Identify only writes whose exact effects have an audited durable receipt."""
+    if type(command) is not StoreCommand:
+        return None
+    if command.method == "post_profile_review_batch":
+        return "profile-review:" + command.args[0].request_sha256
+    if command.method == "post_transfer_resolutions":
+        return "resolution-review:" + command.args[0].preview_sha256
+    if command.method == "post_reviewed_ordinary_batch":
+        import json
+
+        from parsetrail.core.v2_transaction_posting import ordinary_request_digest
+
+        payload = json.loads(json.dumps(asdict(command.args[0]), sort_keys=True, default=str))
+        return "ordinary-review:" + ordinary_request_digest(payload)
+    if command.method in {
+        "post_reviewed_cash_category",
+        "post_reviewed_card_purchase",
+        "post_reviewed_register_category",
+    }:
+        return "category-post:" + value
+    if command.method in {
+        "correct_reviewed_cash_category",
+        "correct_reviewed_card_purchase",
+        "correct_reviewed_register_category",
+    }:
+        return "category-correction:" + value
+    return None
+
+
+def profile_operations():
+    from parsetrail.core.v2_profile_imports import profile_import_operations
+
+    return {
+        "store.read": ProfileOperation(read_store),
+        "store.write": ProfileOperation(write_store, write=True, receipt_id=confirmed_receipt_id),
+        "compound.read": ProfileOperation(read_compound),
+        "compound.write": ProfileOperation(write_compound, write=True),
+        "evidence.detail": ProfileOperation(read_evidence, evidence_access=True),
+        **profile_import_operations(),
+    }
+
+
+EXTERNAL_METHODS = frozenset({"export_journal", "scan_folder", "snapshot", "recover_original", "install_catalog"})
+
+
+def execute_external(command, cancelled):
+    if type(command) is not ExternalCommand or command.name not in EXTERNAL_METHODS:
+        raise ProfileServiceError("profile_external_command_unavailable")
+    if cancelled():
+        raise ProfileServiceError("profile_external_command_cancelled")
+    if command.name == "export_journal":
+        from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
+
+        report, destination = command.args
+        return write_reviewed_journal_workbook(report, destination), len(report.entries)
+    if command.name == "scan_folder":
+        from parsetrail.core.v2_workspace import folder_source_files
+
+        return folder_source_files(*command.args)
+    if command.name == "snapshot":
+        from parsetrail.core.v2_profile_store import V2ProfileStore
+
+        return V2ProfileStore.snapshot_to(*command.args)
+    if command.name in {"recover_original", "install_catalog"}:
+        from parsetrail.core.v2_workspace import V2Workspace
+
+        workspace = V2Workspace(**command.kwargs)
+        method = (
+            workspace.recover_source_original
+            if command.name == "recover_original"
+            else workspace.install_catalog_release
+        )
+        return method(*command.args)
+    raise ProfileServiceError("profile_external_command_unavailable")

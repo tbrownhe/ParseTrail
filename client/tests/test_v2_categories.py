@@ -7,6 +7,13 @@ from pathlib import Path
 
 from parsetrail.core.v2_profile_store import V2ProfileStore
 
+from .v2_job_wait import wait_for_jobs
+
+
+def _settle(view):
+    if hasattr(view, "jobs"):
+        wait_for_jobs(view)
+
 
 def test_category_dialog_adds_and_renames_without_posting(tmp_path: Path) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -17,7 +24,8 @@ def test_category_dialog_adds_and_renames_without_posting(tmp_path: Path) -> Non
     profile = tmp_path / "fresh.db"
     with V2ProfileStore.create(profile):
         pass
-    dialog = V2CategoryDialog(profile)
+    dialog = V2CategoryDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    _settle(dialog)
     try:
         assert dialog.categories.count() == 1
         assert "Loan interest" in dialog.categories.item(0).text()
@@ -25,15 +33,18 @@ def test_category_dialog_adds_and_renames_without_posting(tmp_path: Path) -> Non
         dialog.begin_add()
         dialog.add_name.setText("Groceries")
         dialog.add_button.click()
+        _settle(dialog)
         assert dialog.categories.count() == 2
         assert not dialog.rename_button.isEnabled()  # Unchanged saved name has no pending rename.
         dialog.rename_name.setText("Food")
         dialog.rename_button.click()
+        _settle(dialog)
         assert dialog.categories.currentItem().text() == "Food (Expense)"
         dialog.begin_add()
         dialog.add_name.setText("Wages")
         dialog.add_kind.setCurrentIndex(1)
         dialog.add_button.click()
+        _settle(dialog)
         assert dialog.categories.count() == 3
     finally:
         dialog.close()

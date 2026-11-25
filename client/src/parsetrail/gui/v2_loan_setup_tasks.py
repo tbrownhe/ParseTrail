@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
@@ -84,7 +85,7 @@ class V2LoanSetupTasks(QDialog):
     def refresh(self):
         sources = self.source_sha256s
         self.status.setText("Checking saved loan statements and possible funding deposits…")
-        self.jobs.submit("tasks", lambda store, _cancelled: store.loan_setup_tasks(sources))
+        self.jobs.submit("tasks", StoreCommand("loan_setup_tasks", (sources,), {}))
 
     def _show_all(self):
         self.source_sha256s = None

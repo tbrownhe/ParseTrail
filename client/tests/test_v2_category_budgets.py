@@ -10,6 +10,12 @@ import pytest
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
+
+
+def _settle(view):
+    if hasattr(view, "jobs"):
+        wait_for_jobs(view)
 
 
 def test_budget_rates_take_effect_by_month_and_survive_reopen(tmp_path: Path) -> None:
@@ -26,6 +32,7 @@ def test_budget_rates_take_effect_by_month_and_survive_reopen(tmp_path: Path) ->
             for target in store.category_budget_targets(january)
         ] == [
             ("Food", None, None),
+            ("Loan interest", None, None),
             ("Wages", None, None),
         ]
         store.set_category_budget_rate("category:food", march, 25_000)
@@ -51,7 +58,12 @@ def test_budget_rates_take_effect_by_month_and_survive_reopen(tmp_path: Path) ->
         assert store.category_budget_targets(date(2026, 5, 1))[0].amount_minor == 31_000
         cleared = store.category_budget_targets(date(2026, 7, 1))[0]
         assert (cleared.effective_month, cleared.amount_minor) == (date(2026, 6, 1), None)
-        assert store.category_budget_targets(march)[1].amount_minor == 0
+        assert (
+            next(
+                target for target in store.category_budget_targets(march) if target.category_id == "category:wages"
+            ).amount_minor
+            == 0
+        )
         with pytest.raises(ProfileFormatError, match="profile_read_only"):
             store.set_category_budget_rate("category:food", april, 1)
 
@@ -81,22 +93,31 @@ def test_category_dialog_saves_and_displays_effective_target(tmp_path: Path) -> 
     path = tmp_path / "fresh.db"
     with V2ProfileStore.create(path) as store:
         store.add_category_account("category:food", "Food", "expense")
-    dialog = V2CategoryDialog(path)
+    dialog = V2CategoryDialog(path, preferences_path=path.with_name("synthetic-preferences.json"))
+    _settle(dialog)
     try:
         dialog.categories.setCurrentRow(0)
+        _settle(dialog)
         dialog.budget_month.setDate(QDate(2026, 3, 1))
+        _settle(dialog)
         dialog.budget_amount.setText("$250.00")
         dialog.budget_save.click()
+        _settle(dialog)
         assert "250.00" in dialog.budget_current.text()
         dialog.budget_month.setDate(QDate(2026, 4, 1))
+        _settle(dialog)
         assert "250.00" in dialog.budget_current.text()
         dialog.budget_amount.setText("300.00")
         dialog.budget_save.click()
+        _settle(dialog)
         dialog.budget_month.setDate(QDate(2026, 3, 1))
+        _settle(dialog)
         assert "250.00" in dialog.budget_current.text()
         dialog.budget_month.setDate(QDate(2026, 5, 1))
+        _settle(dialog)
         assert "300.00" in dialog.budget_current.text()
         dialog.budget_clear.click()
+        _settle(dialog)
         assert "No budget" in dialog.budget_current.text()
         assert dialog.budget_history.count() == 3
     finally:

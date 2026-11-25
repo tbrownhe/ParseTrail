@@ -136,7 +136,7 @@ def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     view.state.setCurrentIndex(view.state.findData("reviewed"))
     assert view.model.rowCount() == 2
     for position in range(view.model.rowCount()):
-        assert view.model.data(view.model.index(position, 5)) == "Reviewed"
+        assert view.model.data(view.model.index(position, 5)) == "Posted"
         assert "Expense" in view.model.data(view.model.index(position, 6))
         assert "Food" in view.model.data(view.model.index(position, 6))
     artifacts.capture("05-saved-categories-in-reviewed-queue", window)

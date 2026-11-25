@@ -20,9 +20,11 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from parsetrail.core.source_evidence import ObservationEvidence, SourceDisposition, StatementPayload
-from parsetrail.core.v2_profile_store import SavedImport, V2ProfileStore
+from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.core.v2_profile_store import SavedImport
 from parsetrail.core.v2_review_dates import posting_date_candidate
 from parsetrail.gui.v2_original_document import open_saved_original
+from parsetrail.gui.v2_profile_request import run_profile_request
 
 
 def _money(minor: int | None) -> str:
@@ -338,6 +340,5 @@ class V2EvidencePreview(QDialog):
 
 def preview_saved_source(profile: Path, source_sha256: str, *, parent=None) -> V2EvidencePreview:
     """Load a saved snapshot through SQLite's read-only mode."""
-    with V2ProfileStore.open(profile, read_only=True) as store:
-        saved = store.load_import(source_sha256)
+    saved = run_profile_request(parent, profile, StoreCommand("load_import", (source_sha256,), {}))
     return V2EvidencePreview(saved, parent)

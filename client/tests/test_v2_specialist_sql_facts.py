@@ -102,7 +102,7 @@ def test_unknown_manual_transaction_cannot_post_origination(tmp_path):
         request = preview(store, row)
         store.connection.execute("BEGIN IMMEDIATE")
         try:
-            with pytest.raises(TransactionOwnershipError, match="origination_requires_committed_snapshot"):
+            with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
                 store.post_loan_origination(request)
             assert store.connection.execute("SELECT count(*) FROM LoanOriginationEvents").fetchone() == (0,)
         finally:

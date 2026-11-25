@@ -1,7 +1,6 @@
 """Source points and scoped review forms exercise actual disposable services."""
 
 from datetime import date
-from types import SimpleNamespace
 
 import pytest
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -10,6 +9,12 @@ from parsetrail.core.v2_workspace import V2Workspace
 from . import test_v2_source_values as source_fixtures
 from .test_v2_source_values import FAMILY_FACTS, manual, record_source, setup, withdraw
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
+
+
+def _settle(view):
+    if hasattr(view, "jobs"):
+        wait_for_jobs(view)
 
 
 @pytest.fixture(scope="module")
@@ -24,13 +29,22 @@ def app(monkeypatch):
 
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, message: pytest.fail(f"{title}: {message}"))
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    yield app
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    finish_profile_jobs()
 
 
 def dialog(path):
     from parsetrail.gui.v2_account_anchors import V2AccountAnchors
 
-    return V2AccountAnchors(path, "target", initial_tab="source_values")
+    view = V2AccountAnchors(
+        path, "target", initial_tab="source_values", preferences_path=path.with_name("synthetic-preferences.json")
+    )
+    _settle(view)
+    assert view.snapshot is not None, (view.status.text(), view.status.toolTip())
+    return view
 
 
 def source_form(view):
@@ -78,18 +92,22 @@ def test_source_sign_scope_immutable_preview_cancel_record_reopen(tmp_path, samp
     previews = []
     monkeypatch.setattr(
         module,
-        "preview_saved_source",
-        lambda *args, **kwargs: previews.append(args) or SimpleNamespace(exec=lambda: None),
+        "V2EvidencePreview",
+        lambda saved, _parent: saved,
     )
+    monkeypatch.setattr(module, "exec_disposable", lambda saved: previews.append(saved))
     view.source_preview.click()
-    assert evidence.source_sha256 in previews[0]
+    _settle(view)
+    assert evidence.source_sha256 == previews[0].evidence.source_sha256
     original = path.read_bytes()
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
     view.source_save.click()
+    _settle(view)
     assert path.read_bytes() == original
     prompts = []
     monkeypatch.setattr(QMessageBox, "question", lambda _p, _t, message: prompts.append(message) or QMessageBox.Yes)
     view.source_save.click()
+    _settle(view)
     assert "no posting" in prompts[0].lower() or "no journal" in prompts[0].lower()
     assert view.snapshot.dated_values[0].origin == "source"
     boundary = view._boundary_details()
@@ -120,6 +138,7 @@ def test_conflict_ack_and_cross_origin_corrections_preserve_old_proof(tmp_path, 
     view.value_allow_conflict.setChecked(True)
     assert view.value_save.isEnabled()
     view.value_save.click()
+    _settle(view)
     assert view.snapshot.value_status == "conflict" and view.snapshot.latest_dated_value is None
     assert "Conflict" in view.value_state.text()
     opposing = next(v for v in view.snapshot.dated_values if v.origin == "manual")
@@ -127,6 +146,7 @@ def test_conflict_ack_and_cross_origin_corrections_preserve_old_proof(tmp_path, 
     view.source_target.setCurrentIndex(view.source_target.findData(opposing.value_id))
     assert not view.source_allow_conflict.isEnabled() and view.source_save.isEnabled()
     view.source_save.click()
+    _settle(view)
     assert view.snapshot.value_status == "known"
     current = view.snapshot.dated_values[0]
     view.value_target.setCurrentIndex(view.value_target.findData(current.value_id))
@@ -135,6 +155,7 @@ def test_conflict_ack_and_cross_origin_corrections_preserve_old_proof(tmp_path, 
     prompts = []
     monkeypatch.setattr(QMessageBox, "question", lambda _p, _t, message: prompts.append(message) or QMessageBox.Yes)
     view.value_save.click()
+    _settle(view)
     assert "manual" in prompts[0].lower()
     assert view.snapshot.dated_values[0].source_proof is None
     assert any(v.source_proof is not None and v.state == "superseded" for v in view.snapshot.dated_values)
@@ -145,6 +166,8 @@ def test_conflict_ack_and_cross_origin_corrections_preserve_old_proof(tmp_path, 
 def test_withdraw_unknown_cancel_and_historical_retry_preserves_fresh_point(tmp_path, samples, monkeypatch, origin):
     from PySide6.QtWidgets import QMessageBox
 
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, message: warnings.append(message))
     path = tmp_path / "withdraw.db"
     setup(path, samples)
     with V2ProfileStore.open(path) as store:
@@ -155,20 +178,25 @@ def test_withdraw_unknown_cancel_and_historical_retry_preserves_fresh_point(tmp_
     original = path.read_bytes()
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
     stale.value_withdraw.click()
+    _settle(stale)
     assert path.read_bytes() == original
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     # A separate view records the exact request while the original form remains loaded.
     current = dialog(path)
     current.value_withdraw_reason.setText("Withdraw unsupported observation")
     current.value_withdraw.click()
+    _settle(current)
     assert current.snapshot.value_status == "missing" and current.snapshot.latest_dated_value is None
     assert current.snapshot.dated_values[0].state == "withdrawn"
     with V2ProfileStore.open(path) as store:
         fresh = record_source(store)
     stale.value_withdraw.click()
+    _settle(stale)
     assert stale.snapshot.latest_dated_value.value_id == fresh.value_id
     assert stale.snapshot.latest_dated_value.state == "active" and value.value_id != fresh.value_id
-    assert "Refreshed" in stale.status.text() and "remains unknown" not in stale.status.text()
+    assert (
+        warnings and "refreshed current state" in stale.status.text() and "remains unknown" not in stale.status.text()
+    )
     current.close()
     stale.close()
 
@@ -194,6 +222,7 @@ def test_source_stale_and_failed_read_clear_actions(tmp_path, samples, monkeypat
 
     monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, message: warnings.append(message))
     view.source_save.click()
+    _settle(view)
     assert warnings and not view.source_save.isEnabled() and view.snapshot.dated_values == ()
     assert not view.source_ack.isChecked()
     monkeypatch.setattr(
@@ -202,6 +231,7 @@ def test_source_stale_and_failed_read_clear_actions(tmp_path, samples, monkeypat
         lambda *_args, **_kwargs: (_ for _ in ()).throw(ProfileFormatError("malformed")),
     )
     view.refresh()
+    _settle(view)
     assert view.snapshot is None and view.source_table.rowCount() == 0
     assert not view.source_save.isEnabled() and not view.source_preview.isEnabled()
     view.close()
@@ -220,7 +250,12 @@ def test_loaded_unreviewed_section_a_cannot_authorize_section_b_opening(tmp_path
 
         with V2ProfileStore.open(path, read_only=True) as store:
             section = store.statement_source_review_snapshot("target", evidence.source_sha256).section
-        view = V2StatementSourceReview(path, section)
+        from PySide6.QtWidgets import QWidget
+
+        owner = QWidget()
+        owner.workspace = workspace
+        view = V2StatementSourceReview(path, section, owner)
+        _settle(view)
         view.opening.setCurrentIndex(view.opening.findData("reported"))
         view.closing.setCurrentIndex(view.closing.findData("reported"))
         view.posting_dates.setCurrentIndex(view.posting_dates.findData("unverified"))
@@ -240,8 +275,12 @@ def test_loaded_unreviewed_section_a_cannot_authorize_section_b_opening(tmp_path
 
     monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, message: warnings.append(message))
     view.save.click()
-    assert warnings and not view.save.isEnabled()
-    assert "statement_source_review_" not in warnings[0]
+    _settle(view)
+    assert not view.save.isEnabled()
+    if adapter == "statement":
+        assert "Reopen and inspect current facts" in view.status.text()
+    else:
+        assert warnings and "statement_source_review_" not in warnings[0]
     with V2ProfileStore.open(path) as store:
         assert store.statement_source_review_history("target") == ()
         assert store.statement_source_review_snapshot("target", evidence.source_sha256).review is None
@@ -269,7 +308,14 @@ def test_empty_source_value_binding_protection_plain_reason_and_retired_proof(tm
     target = BindingCorrectionTarget(
         evidence.source_sha256, "source", section.source_identity, section.source_identity_form
     )
-    view = V2BindingCorrection(path, target)
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QWidget
+
+    owner = QWidget()
+    owner.workspace = SimpleNamespace(preferences_path=path.with_name("synthetic-preferences.json"))
+    view = V2BindingCorrection(path, target, owner)
+    _settle(view)
     view.destination.setCurrentIndex(view.destination.findData("other"))
     view.reason.setText("Explicit account assignment review")
     assert not view.save_button.isEnabled() and "Withdraw that value" in view.blockers.text()
@@ -279,10 +325,12 @@ def test_empty_source_value_binding_protection_plain_reason_and_retired_proof(tm
     with V2ProfileStore.open(path) as store:
         withdraw(store, value)
     view.refresh()
+    _settle(view)
     view.destination.setCurrentIndex(view.destination.findData("other"))
     view.reason.setText("Explicit account assignment after value withdrawal")
     assert view.save_button.isEnabled()
     view.save_button.click()
+    _settle(view)
     with V2ProfileStore.open(path, read_only=True) as store:
         old = store.account_anchor_snapshot("target").dated_values[0]
         assert old.state == "withdrawn" and old.source_proof.source_sha256 == evidence.source_sha256
@@ -329,6 +377,7 @@ def test_finite_candidate_qualifications_remain_visible_and_refused_when_unavail
         assert "derived" in view.source_details.toPlainText() and "not printed" in view.source_details.toPlainText()
         assert view.source_save.isEnabled()
         view.source_save.click()
+        _settle(view)
         assert view.snapshot.dated_values[0].source_proof.closing.provenance == "derived"
     else:
         assert view.snapshot.source_value_candidates[0].proof is None

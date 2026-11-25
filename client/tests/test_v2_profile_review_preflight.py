@@ -13,6 +13,7 @@ from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_review import ProfileReviewGroup
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import transaction_scope
 
 from .test_v2_ordinary_batch import DEFINITION
 from .v2_institution_helpers import add_test_financial_account
@@ -53,14 +54,14 @@ def request(store, evidence, *, transfer=False):
     return frame, groups
 
 
-def test_many_rows_bind_once_per_selected_source_and_hash_basis_once_per_phase(tmp_path, monkeypatch):
+def test_many_sources_share_bulk_binding_contexts_and_one_basis_per_phase(tmp_path, monkeypatch):
     path = tmp_path / "scale.db"
     evidence = prepared(path)
     with V2ProfileStore.open(path) as store:
         frame, groups = request(store, evidence)
         counts = {"bindings": 0, "basis": 0, "consumed": 0}
         for name, method in (
-            ("bindings", "account_bindings"),
+            ("bindings", "current_account_bindings"),
             ("basis", "_source_overlap_basis"),
             ("consumed", "_active_consumed"),
         ):
@@ -79,10 +80,10 @@ def test_many_rows_bind_once_per_selected_source_and_hash_basis_once_per_phase(t
             preferences=V2Preferences(),
         )
         assert len(preview.entries) == 120
-        assert counts == {"bindings": 6, "basis": 1, "consumed": 2}
+        assert counts == {"bindings": 2, "basis": 1, "consumed": 2}
         counts.update(bindings=0, basis=0, consumed=0)
         store.post_profile_review_batch(preview)
-        assert counts == {"bindings": 6, "basis": 1, "consumed": 2}
+        assert counts == {"bindings": 2, "basis": 1, "consumed": 2}
 
 
 def test_bulk_transfer_preparation_shares_graph_per_date_policy_not_per_row(tmp_path, monkeypatch):
@@ -117,8 +118,7 @@ def test_context_refuses_after_any_dml_even_rolled_back_savepoint_and_releases(t
     path = tmp_path / "epoch.db"
     evidence = prepared(path, sources=1, per_source=1)
     with V2ProfileStore.open(path) as store:
-        store.connection.execute("BEGIN")
-        try:
+        with transaction_scope(store):
             with store._verified_transfer_operation(), store._verified_source_operation(retained_sources=frozenset()):
                 context = OrdinarySourceContext(store)
                 with pytest.raises(ProfileFormatError, match="context_changed"):
@@ -135,32 +135,27 @@ def test_context_refuses_after_any_dml_even_rolled_back_savepoint_and_releases(t
                             store.connection.execute("RELEASE edited")
                         context.source(store, evidence[0].source_sha256)
                 assert not context.active and context.sources == {} and context.connection is None
-        finally:
-            store.connection.execute("ROLLBACK")
-        assert store._source_read_evidence is None and store._transfer_verified_sources is None
+        assert not getattr(store, "_source_read_evidence", None) and not hasattr(store, "_transfer_verified_sources")
 
 
 def test_failed_source_preflight_releases_and_next_operation_validates_again(tmp_path, monkeypatch):
     path = tmp_path / "failure.db"
     evidence = prepared(path, sources=1, per_source=1)
     with V2ProfileStore.open(path) as store:
-        original = V2ProfileStore.account_bindings
+        original = V2ProfileStore._financial_source_facts
 
         def fail(*_args, **_kwargs):
             raise ProfileFormatError("injected")
 
-        store.connection.execute("BEGIN")
-        try:
+        with transaction_scope(store):
             with store._verified_transfer_operation(), store._verified_source_operation(retained_sources=frozenset()):
                 context = OrdinarySourceContext(store)
-                monkeypatch.setattr(V2ProfileStore, "account_bindings", fail)
+                monkeypatch.setattr(V2ProfileStore, "_financial_source_facts", fail)
                 with pytest.raises(ProfileFormatError, match="injected"):
                     with context:
                         context.source(store, evidence[0].source_sha256)
                 assert context.sources == {} and not context.active
-        finally:
-            store.connection.execute("ROLLBACK")
-        monkeypatch.setattr(V2ProfileStore, "account_bindings", original)
+        monkeypatch.setattr(V2ProfileStore, "_financial_source_facts", original)
         assert len(store.profile_review_snapshot(preferences=V2Preferences()).rows) == 1
 
 
@@ -203,8 +198,7 @@ def test_mutation_flag_refuses_cached_source_before_any_write(tmp_path):
     path = tmp_path / "flagged.db"
     evidence = prepared(path, sources=1, per_source=1)
     with V2ProfileStore.open(path) as store:
-        store.connection.execute("BEGIN")
-        try:
+        with transaction_scope(store):
             with (
                 store._verified_transfer_operation(),
                 store._verified_source_operation(retained_sources=frozenset()),
@@ -217,8 +211,6 @@ def test_mutation_flag_refuses_cached_source_before_any_write(tmp_path):
                         context.source(store, evidence[0].source_sha256)
                 finally:
                     store._source_interpretation_mutating = False
-        finally:
-            store.connection.execute("ROLLBACK")
 
 
 @pytest.mark.parametrize("failure", ["insert", "cancel", "unexpected_dml"])

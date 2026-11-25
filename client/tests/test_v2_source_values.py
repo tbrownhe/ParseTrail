@@ -576,11 +576,8 @@ def test_tampered_value_proof_or_withdrawal_refuses_common_reads_and_backup(tmp_
             connection.execute(f"UPDATE {table} SET record_sha256=?", (checksum,))
         connection.execute(trigger)
     before = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="account_dated_value_history_integrity"):
-            store.account_positions(as_of=AS_OF)
-        with pytest.raises(ProfileFormatError, match="account_dated_value_history_integrity"):
-            store.reviewed_journal_export(start=date(2026, 1, 1), end=AS_OF)
+    with pytest.raises(ProfileFormatError, match="account_dated_value_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="account_dated_value_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
@@ -742,10 +739,8 @@ def test_malformed_source_review_history_refuses_before_version_hashing_even_wit
         connection.execute(f"UPDATE StatementSourceReviews SET {field}=?", (value,))
         connection.execute(trigger)
     before = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
-        for read in (lambda: store.source_dated_value_snapshot("target"), lambda: store.account_positions(as_of=AS_OF)):
-            with pytest.raises(ProfileFormatError, match="statement_source_review_history_integrity"):
-                read()
+    with pytest.raises(ProfileFormatError, match="statement_source_review_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="statement_source_review_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()

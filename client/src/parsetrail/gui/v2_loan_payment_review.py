@@ -33,8 +33,8 @@ from parsetrail.core.source_evidence import SourceLocation
 from parsetrail.core.v2_cash_movement import cash_account_labels
 from parsetrail.core.v2_loan_automation import AUTOMATIC_REASON
 from parsetrail.core.v2_loan_payments import CLEARING, INTEREST
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
-from parsetrail.core.v2_source_facts import read_source_facts
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _location, preview_saved_source
@@ -403,31 +403,7 @@ class V2LoanPaymentReview(QDialog):
         preferences = self.review_preferences
         source = self._source_sha256
 
-        def read(store, cancelled):
-            snapshot = store.loan_review_snapshot(preferences, source_sha256=source)
-            event = next(
-                (
-                    item
-                    for item in snapshot.history
-                    if item.event_id == selected_id
-                    and (source is None or any(proof.source_sha256 == source for proof in item.manifest.components))
-                ),
-                None,
-            )
-            if event is not None and event.status == "active" and not cancelled():
-                snapshot = store.loan_review_snapshot(
-                    preferences, source_sha256=source, replacing_event_id=event.event_id
-                )
-                event = next(item for item in snapshot.history if item.event_id == selected_id)
-            resolution = store.resolution_snapshot(preferences=preferences)
-            context = "All loan statements · principal-component scope"
-            if source is not None:
-                facts = read_source_facts(store.connection, source)
-                start, end = facts.start, facts.end
-                names = tuple(dict.fromkeys(row.account_name or "Account not assigned" for row in snapshot.components))
-                context = " / ".join(names) + " · principal component · "
-                context += f"{start.iso if start and start.iso else 'Unknown start'} to {end.iso if end and end.iso else 'unknown end'}"
-            return snapshot, event, {item.id: item.status for item in resolution.items}, context
+        read = CompoundCommand("loan_workspace", (selected_id, source, preferences))
 
         self.jobs.submit(("snapshot", selected_id), read)
 
@@ -683,17 +659,11 @@ class V2LoanPaymentReview(QDialog):
         preferences, basis = self.review_preferences, self.snapshot.basis_sha256
         replacing = self.selected_event.event_id if self.selected_event else None
 
-        def read(store, _cancelled):
-            preview = store.loan_payment_preview(
-                bank_id,
-                component_ids,
-                preferences=preferences,
-                expected_basis_sha256=basis,
-                replacing_event_id=replacing,
-            )
-            if preview.basis_sha256 != basis:
-                raise ProfileFormatError("loan_changed_since_selection")
-            return preview
+        read = CompoundCommand(
+            "loan_preview",
+            (bank_id, component_ids),
+            {"preferences": preferences, "expected_basis_sha256": basis, "replacing_event_id": replacing},
+        )
 
         self.jobs.submit(("preview", bank_id, component_ids, basis, replacing), read, delay=100)
         self.summary.setText("Checking the exact selected payment preview...")
@@ -944,26 +914,22 @@ class V2LoanPaymentReview(QDialog):
             return
         preferences = self.review_preferences
 
-        def write(store, _cancelled):
-            kwargs = {
-                "expected_basis_sha256": snapshot.basis_sha256,
-                "preferences": preferences,
-                "reference": reference,
-                "reason": reason,
-            }
-            if event:
-                return store.replace_reviewed_loan(
-                    event.event_id,
-                    preview.manifest.bank.row_id if preview.manifest.bank is not None else None,
-                    tuple(proof.row_id for proof in preview.manifest.components),
-                    expected_event_version=event.version,
-                    **kwargs,
-                )
-            return store.post_reviewed_loan_payment(
-                preview.manifest.bank.row_id if preview.manifest.bank is not None else None,
-                tuple(proof.row_id for proof in preview.manifest.components),
-                **kwargs,
+        kwargs = {
+            "expected_basis_sha256": snapshot.basis_sha256,
+            "preferences": preferences,
+            "reference": reference,
+            "reason": reason,
+        }
+        args = (
+            preview.manifest.bank.row_id if preview.manifest.bank is not None else None,
+            tuple(proof.row_id for proof in preview.manifest.components),
+        )
+        if event:
+            write = StoreCommand(
+                "replace_reviewed_loan", (event.event_id, *args), {"expected_event_version": event.version, **kwargs}
             )
+        else:
+            write = StoreCommand("post_reviewed_loan_payment", args, kwargs)
 
         self.jobs.submit(("post", event is None), write, write=True)
         self.status.setText("Recording the confirmed whole payment. Wait for the saved result...")
@@ -981,8 +947,9 @@ class V2LoanPaymentReview(QDialog):
         if QMessageBox.question(self, "Confirm whole loan payment withdrawal", message) != QMessageBox.Yes:
             return
 
-        def write(store, _cancelled):
-            store.withdraw_reviewed_loan(event.event_id, expected_event_version=event.version, reason=reason)
+        write = StoreCommand(
+            "withdraw_reviewed_loan", (event.event_id,), {"expected_event_version": event.version, "reason": reason}
+        )
 
         self.jobs.submit(("withdraw",), write, write=True)
         self.status.setText("Recording the confirmed whole-payment withdrawal...")
