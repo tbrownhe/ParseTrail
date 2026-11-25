@@ -961,3 +961,25 @@ engineering harness; desktop inventory could not see that isolated test surface.
 It does not establish physical mouse input, uncoached human acceptance, screen
 reader/high-contrast/scaling behavior or another platform. The synthetic app's
 completed close/restart sequences exited normally with raw app/process exit 0.
+
+Final fresh-reviewer recheck passed: the permanent global action is visible with
+Needs attention zero, ordinary selection opens without a false blocker, and
+Reviewed reveals all three saved decisions/evidence/correction fields. No
+significant usability or color finding remains unresolved. The global-only
+transfer task was clarified as a goal after the reviewer first used the valid
+statement route; no control guidance was supplied. Final synthetic shutdowns
+also returned raw process exit 0.
+
+The FINAL owner-test bundle is NEW
+`scratch/review-refinements-20261125-b31/Open-review-refinements.cmd`, and the
+existing new-refinements pointer now targets that directory. It contains a
+verified current-format snapshot of the fresh reimport and 345 public runtime
+files pinned to `f23a35a`, including the final history-access fix. No earlier
+runtime was overwritten. Populated-profile `snapshot_to` validated all imports,
+financial/history boundaries and current occurrence/reconciliation state before
+publishing this new copy; its source stayed unchanged. The exact final pinned
+helper again passed Review/Transfers startup on native Windows, display
+suppressed, database hash unchanged and raw app/process exit 0. Final reference
+digest/size/read-only checks pass. Owner review, real archive accounting
+acceptance, other platforms/accessibility/scaling and release gates remain
+separate; this phase authorizes no daily-profile activation or release.
