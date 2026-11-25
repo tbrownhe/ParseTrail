@@ -1302,3 +1302,20 @@ Guards also cover full-evidence loader/cache access, so zero decoding alone
 cannot conceal reuse of a cached full evidence object. Documentation links and
 fragments (131 local targets) and whitespace checks pass. No application tests
 were run for this documentation-only clarification.
+
+## Structural implementation authorization and complete reset
+
+The owner authorized proceeding with the roadmap using parsetrail-workflow and
+explicitly requires a complete database reset. This supersedes earlier reference
+copy/reimport-account-setup handoffs: no old/reference database data, accounts,
+preferences or reviews may populate a new workspace, and no adapter or launcher
+may keep the new runtime attached to an old workspace. Old profiles remain
+untouched. Implementation uses newly created synthetic profiles; selected original
+files may only enter through normal fresh import, without mining old databases.
+
+Primary owns integration, contracts, session/read-model coordination and commits;
+specialist write sets will be disjoint and shared store/schema changes serialized.
+Focused checks gate logical commits, independent financial/evidence review gates
+material changes, and native/fresh screenshot review gates integrated journeys.
+The nine roadmap chunks remain the scope; recording an intermediate passing
+chunk does not claim final cutover or owner acceptance.

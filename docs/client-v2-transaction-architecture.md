@@ -1,7 +1,7 @@
 # Transaction architecture and implementation roadmap
 
-Status: **owner-agreed target architecture; implementation has not started**.
-The current runtime remains format 31. This document owns the target model,
+Status: **owner-authorized implementation in progress**.
+The starting runtime is format 31. This document owns the target model,
 implementation sequence and completion criteria. The
 [work record](work/2026-11-24-transaction-review-transfers.md) owns measurements,
 dated decisions and subsequent verification. [ROADMAP](../ROADMAP.md) owns product
@@ -97,6 +97,12 @@ recreate disposable profiles rather than creating migrations. There is one
 current implementation, with no format-31 adapter, aliases, dual writes to an old
 store or legacy-runtime fallback. Preserve the independent released 1.x fallback.
 The final owner-test profile is prepared only after integrated cutover gates pass.
+The owner's implementation instruction requires a complete database reset:
+do not copy any data, account setup, preferences or review history from a
+reference/old database into the new workspace. Do not make a new launcher or
+compatibility layer that continues the old workspace. Develop with fresh
+synthetic profiles; any real statement import is a normal fresh import from
+the independently selected originals, never extraction/replay from an old DB.
 
 ## Data and authority model
 
@@ -418,11 +424,14 @@ no new feature or old-format migration has slipped into scope.
 
 ### C9 — Populated verification and disposable handoff
 
-Reimport the frozen originals and replay captured account setup through current
-APIs into a NEW final-format profile. Never copy old evidence projections,
-financial histories or authored decisions into the new schema. Record regenerated
-standing-automation results and differences; do not reconstruct undocumented
-owner choices. Existing frozen/owner-edited profiles and launchers stay unchanged.
+Start an empty final-format profile with fresh settings and no transferred
+accounts, decisions or history. Never read/copy an old/reference database to
+populate it, replay captured setup, or attach the new runtime to an old workspace.
+Use fresh synthetic fixtures for automated and screenshot journeys. If normal
+fresh import of selected original statements is exercised, configure accounts
+through current import APIs/UI without mining the old database. Record actual
+new automation outcomes; do not reconstruct earlier owner choices. Existing old
+profiles/launchers are not modified or supported by the new runtime.
 
 Compare current-format outputs and effects with isolated full-validation oracles,
 including correction, overlap and incomplete-history scenarios. Use synthetic
