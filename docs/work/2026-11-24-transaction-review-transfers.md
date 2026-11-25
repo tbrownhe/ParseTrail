@@ -1025,3 +1025,234 @@ snapshot worker: the new category is already selected, prior stages/row
 selection survive, and the same category remains selected after refresh and a
 later dialog cancellation. Native screenshots at both sizes were inspected;
 Ruff check/format passed for both changed Python files.
+
+UI fixes are committed as `cbb2dd6`. A NEW public-only runtime at
+`scratch/review-category-fixes-runtime-20261125-c31/Open-review-category-fixes.cmd`
+opens the existing disposable b31 workspace, preserving the owner's accounts,
+categories and recent reviews in place. Runtime preparation reads its format
+only and does not modify that database. The helper was smoke-tested with a
+separate frozen-input disposable profile: Review/Transfers startup passed,
+profile unchanged, native Windows/display suppressed, raw app/process exit 0.
+The bundle pins 345 public files; no previous runtime/launcher was overwritten.
+It includes the two UI fixes only, not the proposed performance changes.
+
+### Latency investigation: measured causes
+
+No performance redesign has been implemented. Ledger profiling uses NEW copies
+of the format-31 fresh import of the frozen inputs, never the owner-edited b31
+workspace. Controlled cafe/overdraft postings are test interpretations only.
+All original/baseline hashes remain unchanged. Separate wall and cProfile runs
+avoid attributing instrumentation overhead to user-visible time.
+
+| Disposable state | Journals | Global Review snapshot, wall seconds | Transfer plan, wall seconds |
+| --- | ---: | ---: | ---: |
+| Fresh frozen-input import | 25 | 2.890 | 2.885 |
+| Cafe cohort posted | 1,587 | 7.039 | — |
+| Cafe and overdraft cohorts posted | 1,755 | 8.699 | 5.542 |
+
+The cafe set contains 1,562 rows across 140 sources: preview 4.478 seconds,
+write 4.187 seconds. Overdraft contains 168 sides across 63 sources: preview
+7.192 seconds, write 8.742 seconds. These are sequential headless wall results,
+not claims about the owner's exact machine state or Qt end-to-end timing.
+
+There are two distinct costs:
+
+1. Every operation streams retained source/declaration/evidence bytes and
+   reconstructs all saved `SourceEvidence` JSON models. It does not rerun PDF
+   extraction/parsing. In the populated Review cProfile, 946 source verifications
+   consume 3.003 seconds; 2,838 digest calls consume only 0.108 seconds. Strict
+   JSON model reconstruction consumes 2.877 seconds, including 1.826 seconds in
+   the envelope-v2 graphic-provenance tree walk. That walk is still exercised by
+   current producers, not merely by old retained databases. The eight-column
+   `SourceObservations` projection lacks descriptions, secondary dates,
+   provenance, section scope and components needed by the current journeys.
+2. Posted-history growth exposes repeated unindexed relational lookups. There
+   are no explicit secondary query indexes. On the same profiled Review path,
+   `_active_reviewed_entries` grows from 0.003 to 3.584 seconds over 668 calls;
+   its SQLite execution component grows to 2.948 seconds. Binding lookup SQL
+   grows from 0.098 to 2.143 seconds. Two common journal validation passes grow
+   from 0.196 to 2.631 seconds. These are overlapping inclusive profiler totals,
+   not additive costs. `_source_overlap_basis` grows only 0.112 to 0.195 seconds
+   and is not the principal bottleneck. Query plans expose scans for source
+   observations, allocation-by-row, pending-by-row and transfer-leg-by-row reads.
+
+A separate actual native Qt trace on a public three-source profile confirms the
+post-save orchestration: one transfer write, then one Documents inventory read,
+one transfer preparation and one hidden global Review snapshot. Those three
+reads run on distinct threads and overlap. Constructor/parent duplicate submits
+coalesce to ONE actual transfer preparation; this is not evidence of two full
+preparations of the same transfer view. CPU-heavy Python verification across
+three independently opened stores explains additional contention. The trace
+returned raw app/process exit 0 and used no private screenshots/content.
+
+Current contracts require full source/evidence/inventory verification each
+operation. A session-based replacement would change that contract. Independent
+integrity review confirms that `data_version`/file identity alone cannot provide
+equivalent detection timing for direct file corruption. Its disposable WAL
+experiment also confirms that a reader's data version remains pinned during its
+old transaction, changes after leaving that snapshot, and does not advance for
+its own commit. Cross-connection version integers are not interchangeable.
+
+### Controlled index experiment
+
+On NEW experimental populated copies (1,755 journals, 1,730 allocations,
+168 unresolved legs and 76 resolution links), the ordinary format checker and
+every production validator remained enabled. Two additional indexes changed
+allocation/source joins from full scans to indexed searches:
+
+```sql
+CREATE INDEX observations_by_source ON SourceObservations(source_sha256, row_id);
+CREATE INDEX allocations_by_row ON JournalAllocations(row_id, entry_key);
+```
+
+| Same workload, wall seconds | Existing schema, repeats | Two experimental indexes, repeats |
+| --- | --- | --- |
+| Global Review snapshot | 8.638 / 9.412 | 3.691 / 3.471 |
+| Preview another 1,562-row set across 69 sources | 5.400 / 5.480 | 3.472 / 3.607 |
+| Prepare transfers | 5.338 / 5.473 | 3.168 / 3.472 |
+
+Extra pending-review/transfer-leg indexes provided no demonstrated additional
+benefit on this workload and are not justified merely by speculation. Aggregate
+results matched across experiments. No index was added to production code,
+the frozen reference, the fresh baseline or the owner's workspace.
+
+A final bounded research prototype on another NEW indexed populated copy tests
+whether a persisted fact-schema rewrite is necessary merely to avoid JSON
+reconstruction. It admits 946 frozen evidence models once, retains no original
+bytes, then rechecks all raw/declaration/evidence digests, exact observations and
+complete source membership every operation before reusing admitted models.
+Ordinary store admission and financial validators remain unchanged:
+
+| Same-copy operation, wall seconds | Two-index control | Warm admitted reuse, two repeats |
+| --- | ---: | --- |
+| Review snapshot | 3.400 | 2.067 / 2.084 |
+| Ordinary preview | 3.448 | 2.206 / 1.997 |
+| Transfer plan | 3.130 | 1.841 / 1.837 |
+
+Review/preview/plan dataclasses compared exactly equal, not merely their counts.
+Ten pure-data refusal counterexamples passed, including changed blob digests,
+sizes/suffix, missing/extra observations and missing/extra source membership.
+No production monkeypatch, trigger bypass, profile mutation or raw-byte cache was
+introduced. This proves a useful reuse opportunity; it does not prove a complete
+session/invalidation implementation, acceptable cache memory, or subsecond reads.
+The remaining per-source and mutable-context work still costs roughly two seconds.
+
+A separate strict-model microbenchmark validates all 946 documents (893 v2 and
+53 v3, 19,169 rows): the current mixture takes 0.851/0.897/0.851 seconds; identical
+in-memory payloads using envelope 3 take 0.462/0.439/0.450 seconds. There are zero
+database writes. This supports a current-only producer/reimport option; it is
+neither an end-to-end app speedup nor proof of import/output parity. Saved
+evidence must never be silently relabeled in place.
+
+### Recommended performance implementation (proposal only)
+
+Implement the proven index/refresh corrections first, then measure the actual
+integrated pipeline against the targets below. For any selected format change,
+use a fresh format-32 profile and reimport originals/account setup through current
+APIs, with no format-31 migration or compatibility layer. That format number is
+proposed, not implemented. Keep existing append-only financial meaning and exact
+provenance. The evidence supports indexed, bulk read models and verified reuse;
+it does not justify replacing the accounting engine or require persisted source
+fact tables merely to correct journal-growth latency.
+
+1. **Index the demonstrated joins and remove competing refreshes.** Add the two
+   measured indexes to creation/admission tests. A saved operation has one owner
+   for its current visible-page refresh. Hidden Review/Documents/Transfers views
+   become dirty at a revision and reload on activation, preserving drafts and
+   exact saved acknowledgments. Coalesce the same revision, fence obsolete
+   completions and never enable posting from stale displayed inputs. Preview
+   cancellation changes no revision and causes no full reload. This directly
+   removes the verified three-reader competition after a transfer save.
+2. **Build one compact source read model and one bulk financial context.** Load
+   canonical accounts/bindings, active allocations, decoded journals, correction/
+   retirement state, pending decisions and transfer links once per unchanged
+   transaction, instead of performing 668 source-scoped journal joins. Reuse
+   admitted immutable evidence or compact row facts, not raw PDF bytes, across
+   actions under the checkpoint protocol below. Cache memory and cold admission
+   must be measured; the bounded prototype demonstrates latency benefit but not
+   a suitable production cache. If cold-start/archive size/query measurements
+   justify persistence, extend `SourceObservations` into complete indexed facts
+   rather than copying full evidence into a second store. Derive envelope/parser/
+   rule versions, sections, typed rows and components atomically at import. Include literal
+   description/provenance, exact signed minor amounts, row roles/occurrences,
+   source account and section scope, all needed dates with separate provenance,
+   explicit absent/unknown values and component roles/amounts. Keep original
+   locations/raw detail in full evidence, loaded for the selected source only.
+   These facts are reproducible derived data, not a second evidence authority.
+   Keep effective account assignment, current permission and review status
+   dynamic. Existing source/account/date/overlap/consumption rules still decide
+   eligibility. Prefer current evidence-envelope version 3 consistently for the
+   new import, removing the v2-only traversal rather than retaining another
+   earlier-development format branch. Do not make a persisted fact rewrite a
+   prerequisite for shipping the demonstrated index/refresh improvements.
+3. **Use a profile-owned verified checkpoint, retaining complete byte checks.**
+   Fully audit evidence models and complete observation/fact equivalence at profile
+   admission. Hold compact source/definition/evidence/fact digests and inventory
+   membership in memory, bound to that profile's file identity, schema/projection
+   recipe, actual SQLite snapshot and admitted commits. Each operation still
+   streams and hashes all retained bytes AND complete SQL projected inventories
+   against this admitted manifest. It does not rebuild unchanged Pydantic trees.
+   A stored `verified=1` or database digest alone never grants trust. Missing,
+   changed or extra rows/sources, including unbound sources, refuse or require
+   fresh full admission. New imports earn trust only after strict validation and
+   successful atomic commit. Keep full independent audit/backup/restore paths.
+   This is preferable to moving all archive integrity checks to startup: measured
+   digest CPU is cheap, and removing per-operation byte checks would change
+   corruption-detection timing. Blob I/O and fact hashing must still be measured.
+4. **Give the session one headless owner; retain fresh financial preflight.**
+   A dedicated per-profile service thread owns its connection and checkpoint;
+   views submit immutable commands and receive immutable results. No SQLite
+   connection or widget crosses thread ownership. Recheck outside commits on
+   that same connection, and bind authority to the operation's actual read
+   snapshot or `BEGIN IMMEDIATE` write lock. Unknown commits, replacement,
+   restore and uncertain completion invalidate the checkpoint. Own commits use
+   explicit revisions, not `data_version`. Reuse validated mutable reads only
+   inside the exact transaction/unchanged local write epoch. Index/batch history
+   lookups and validate the selected set plus its entire competing graph. Begin
+   with a conservative global financial/matching revision; selected-row versions
+   alone miss a newly introduced competing transfer. Preserve exact durable
+   full-set retry receipts, current retirement/correction checks and atomic
+   history/allocations/revisions. Publish new authority and saved acknowledgments
+   only after commit; failed refresh cannot erase a confirmed write.
+
+Independent integrity critique supports this stricter checkpoint design after
+the hash/index measurements. It preserves unchanged-byte/strict-evidence
+equivalence through complete same-snapshot digest comparison with an audited
+in-memory manifest; it does not rely on audit-only session continuity or claim
+authentication against arbitrary coherent database rewriting. This requires an
+explicit future update to current runtime contracts, not a silent cache addition.
+
+Implementation acceptance targets (not demonstrated speed claims): on this
+946-source/1,755-journal workload, warm Review/transfer loads and previews should
+be under one second at p95; confirmed 1,562-row writes plus visible refresh under
+two seconds at p95; no hidden heavy read after a save. Measure cold admission,
+byte/fact sweeps, SQL, financial validation, plan/preview creation, writes and GUI
+rendering separately, with raw native process exits. Use several repeats and a
+larger history to expose scaling. Full-audit results must match optimized reads
+and exact postings. If targets fail, use the new profile to identify the remaining
+query rather than adding speculative indexes or weakening validation.
+
+Required regressions include missing/extra/changed facts and unbound sources,
+changed bytes with unchanged stored metadata, external commits at every session/
+snapshot/write boundary, file replacement/restore, rolled-back savepoints,
+canceled admission and uncertain commit, hidden transfer competitors, binding/
+consolidation and preference changes, component date spans, full/partial/retired
+retries, category/refund signs, exact inverse corrections, and failure between
+each durable append. Normal GC, repeated native workflows and fresh screenshot
+discovery remain part of implementation verification. No performance code/schema
+change or owner/release acceptance is claimed by this proposal.
+
+Investigation closeout: the optimum supported implementation order is the two
+demonstrated indexes plus visible-page refresh ownership, then a bulk mutable
+read context and admitted immutable reuse with retained integrity sweeps. The
+bounded cache experiment shows why reuse helps and why it alone is insufficient
+for a subsecond goal. Persisted complete facts are an explicitly conditional
+schema design, not a foregone rewrite. The unchanged accounting engine remains
+the reference for exact comparison. Core profiling, source-projection analysis
+and independent integrity critique were separate responsibilities; all research
+writes stayed in ignored disposable artifacts. Reproduction scripts/findings
+are under `scratch/review-latency-ledger-*`; the public actual-Qt orchestration
+trace is `scratch/review-latency-ui-trace.py`. No private content entered Git or
+routine logs. Final affected documentation link and whitespace checks pass.
+Only the two requested easy UI fixes are implemented in this followup; further
+performance implementation remains the proposed next task.

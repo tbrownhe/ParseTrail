@@ -192,6 +192,14 @@ selected greenfield format 31: older development databases are refused, with no
 migration or compatibility validators. All 946 frozen originals reimported
 successfully into a fresh disposable baseline; the frozen capture stays unchanged.
 Owner workflow testing and platform/release acceptance remain separate.
+The owner confirms false repeat detections are eliminated and accepts the new
+tab behavior. Immediate category return and filter/tab order are now fixed.
+Further latency research isolates missing join indexes, repeated evidence-model
+construction and hidden-page refresh competition. The same record proposes
+measured index/refresh corrections followed by bulk read contexts and verified
+profile-owned reuse with retained byte/inventory checks. A larger persisted-fact
+schema is conditional on further measured need; no performance redesign is yet
+implemented or implied accepted.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,

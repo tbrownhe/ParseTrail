@@ -16,6 +16,14 @@ successfully. Owner workflow testing uses a new pinned disposable baseline;
 the frozen reference and prior owner workspace remain unchanged. Broader
 financial/platform/release acceptance stays separate.
 
+The [second followup](docs/work/2026-11-24-transaction-review-transfers.md#november-25-second-followup-category-return-and-measured-latency-plan)
+fixes immediate category return and filter/tab ordering (native verified).
+Latency investigation and independent integrity critique are complete: two
+measured indexes, lazy visible-page refresh, bulk snapshot reads and verified
+profile-owned evidence reuse are proposed. Performance implementation remains
+separate; no schema/cache redesign has been applied. Persisted fact expansion is
+conditional on measured need, with fresh reimport for any format change.
+
 [Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
 is implemented and agent-verified: primary folder import, every extracted row in
 interactive review, lazy/read-only rendering and scoped summary/loan validation
