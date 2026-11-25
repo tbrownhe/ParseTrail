@@ -77,6 +77,10 @@ fee and evidence-check workflows. Ordinary review supports search/status filters
 exact sorting, next-pending navigation and explicitly staged atomic category
 batches; correction/withdrawal remains separate. Reviewed-elsewhere activity
 routes to its owning event instead of appearing pending for another posting.
+Profile review set and Statement review set explicitly identify their separate
+unsaved proposals. Grouped amounts are qualified exact source totals. Transfer
+source inspection returns to the same prepared view and pair selection; matched
+report labels reflect current relationships beside immutable original details.
 Signed statement-format setup is explained before import; trust checks are
 unchanged. Background reads, backup/restore/export and source recovery retain
 their scoped progress/outcome ownership. These presentation changes do not

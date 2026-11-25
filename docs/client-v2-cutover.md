@@ -46,6 +46,15 @@ entry does not initialize legacy settings, auth or the 1.x window. The separatel
 retained published application remains the independent 1.x runtime; this cutover
 does not authorize daily-profile activation or release.
 
+Current development uses fresh format 32 with complete typed source facts,
+durable unposted candidates and separate normalized posted journals. Earlier
+development profiles are refused. The structural reset transfers no database
+content, accounts, preferences or reviews from a retained/reference workspace.
+The new runtime has no launcher/adapter for continuing those older workspaces.
+One cancellable service admission is handed from the chooser to the window;
+ordinary views and financial preflight then read admitted SQL data. Independent
+audit/detail/recovery retain their thorough verification boundaries.
+
 Worker, fixture-verification, offline and native dependency diagnostics dispatch
 before ordinary GUI startup. Unsupported options fail before V2 configuration/UI
 imports. The splash closes before the modal chooser, and icon/signal setup avoids

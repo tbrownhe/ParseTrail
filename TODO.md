@@ -7,13 +7,17 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Transaction architecture roadmap](docs/client-v2-transaction-architecture.md)
-is the selected implementation plan: durable complete transaction candidates,
+is implemented and agent-verified: durable complete transaction candidates,
 separate posted journals, set-based SQL and profile-owned revision-bound reads.
 The owner agreed the changed verification boundaries. Nine cohesive chunks have
-dependencies and explicit exit gates. Fresh format 32 facts/candidates are
-implemented; shared service, normalized consumers, receipts and desktop integration
-are undergoing verification. Performance, independent integrity and fresh UI
-discovery gates remain open; this is not an owner-ready cutover.
+dependencies and explicit exit gates. Fresh format 32 facts/candidates, shared
+service, normalized consumers, exact receipts and desktop journeys are implemented.
+Independent integrity, preference ownership, consumer regressions and fresh
+screenshot rechecks pass. Native repeats and the empty pinned handoff are
+verified. Native save/refresh/paint p95 is 2.028 seconds against the two-second
+target; retain that measured qualification. This task has no remaining selected
+implementation work; owner acceptance, platform/release checks and daily-profile
+activation remain separate.
 Use a complete fresh database/settings reset, without copying old/reference data,
 accounts or history and without old-development adapters.
 Each phase materializes efficient records with stable audit links. Common source
@@ -36,7 +40,8 @@ Latency investigation and independent integrity critique are complete: two
 measured indexes and hidden-page refresh work informed the agreed structural
 roadmap above. Its durable SQL model and admission/audit verification boundaries
 supersede the earlier conditional-fact/per-operation-hash proposal. Research and
-UI-fix verification remain in the same record; no performance redesign is shipped.
+UI-fix verification remain in the same record; the implemented structural model
+is described above, without a release claim.
 
 [Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
 is implemented and agent-verified: primary folder import, every extracted row in

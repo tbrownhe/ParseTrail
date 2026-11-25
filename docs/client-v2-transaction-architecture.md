@@ -1,8 +1,11 @@
 # Transaction architecture and implementation roadmap
 
-Status: **owner-authorized implementation in progress**.
-The starting runtime was format 31; the current development foundation is fresh
-format 32 and integrated cutover is in progress, not owner-ready. This document owns the target model,
+Status: **implemented and agent-verified, with a native-latency qualification**.
+The starting runtime was format 31; the current development runtime is fresh
+format 32. Structural cutover, populated verification and an empty pinned
+development handoff are implemented. Native five-sample save/refresh/paint p95
+is 2.028 seconds against the two-second target; that narrow miss remains explicit.
+This document owns the target model,
 implementation sequence and completion criteria. The
 [work record](work/2026-11-24-transaction-review-transfers.md) owns measurements,
 dated decisions and subsequent verification. [ROADMAP](../ROADMAP.md) owns product
@@ -13,7 +16,8 @@ conditional-fact/cache-first proposal and its per-operation archive hashing
 requirement. The [single-store](client-v2-unified-store.md) and
 [accounting](client-ledger-contract.md) contracts still describe current behavior;
 their affected sections must be updated as the corresponding chunks land. This
-plan does not claim that the new schema, performance or verification is shipped.
+plan does not claim a shipped release or owner acceptance. Actual measurements
+and platform limits belong in the linked work record.
 
 ## Agreed outcome
 
@@ -92,8 +96,8 @@ models and proof references, not the retained evidence envelope/object graph.
 Full evidence access is an explicit inspection/verification operation, not a
 hidden prerequisite for rendering a row or confirming its financial effects.
 
-Use a fresh database and reimport for breaking format changes. Start with the
-next development format, expected to be 32; further necessary development breaks
+Use a fresh database and reimport for breaking format changes. The current
+development format is 32; further necessary development breaks
 recreate disposable profiles rather than creating migrations. There is one
 current implementation, with no format-31 adapter, aliases, dual writes to an old
 store or legacy-runtime fallback. Preserve the independent released 1.x fallback.
@@ -238,6 +242,12 @@ Each chunk can contain multiple logical commits, gated by focused checks.
 Dependency changes to required tables/writers/audits must land together; do not
 leave an authoritative projection unmaintained or add a runtime compatibility
 bridge between chunks. Intermediate development is not owner/release readiness.
+
+C1–C8 are implemented in the current runtime. C9 financial/query growth,
+independent integrity, native functional, fresh screenshot and empty handoff
+checks are verified. Native repeats are complete with the timing qualification
+above; the two-second target is not claimed as passed.
+The linked work record distinguishes measured results from platform limits.
 
 | Chunk | Depends on | Primary ownership | Deliverable |
 | --- | --- | --- | --- |

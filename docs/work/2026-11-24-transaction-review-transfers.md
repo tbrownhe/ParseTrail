@@ -1725,3 +1725,64 @@ one repetition does not establish a leak trend. All assertions and independent
 recovery finish and the complete report is written. PowerShell reports exit 1
 because normal stderr progress becomes `NativeCommandError`; no Python traceback
 occurs, but raw child exit was not captured separately and is not claimed as 0.
+
+### November 25 — structural roadmap closeout and clean handoff
+
+Final implementation hunk `297faf3` commits the bounded actor cache, complete-
+selection pending-history scope, native selection cache and doubled-fixture
+benchmark. Focused gates and independent review above pass; all commit hooks
+pass. The integrated consumer result remains 1,127 passing / three optional
+platform/tool skips, with its one seeded-category assertion corrected and its
+focused 39-case gate passing. Counts from overlapping focused runs are not added.
+The combined native Review/resolution/transfer-planning gate passes 39 tests,
+normal GC and raw exit 0. Fresh screenshot discovery and the targeted rechecks
+recorded earlier remain valid; these performance changes do not change navigation.
+
+Five quiet actual native confirmations select and stage all 1,562 rows before
+saving, with 400 unmatched posted transfer legs still present. Elapsed SQL save
+through refreshed native paint is **1.9861, 1.9253, 1.9826, 2.0279 and 1.9093
+seconds**. Nearest-rank p95 is **2.0278535 seconds**, 27.8535 ms above the two-
+second target. The quantitative target is narrowly missed, not passed or rounded
+down; this remains an explicit development qualification. All five native
+processes exit 0 with normal GC. Four final repeats also independently query exact
+post-timing SQL totals: 946 sources, 3,317 journals/unique allocated rows, expense
+6,881,203 minor units and 400 clearing postings with net zero / absolute gross
+40,039,800. No transfer relationships are created by ordinary expense posting.
+Native render-only p95 across 25 paints per size is 0.282 seconds at 900×672
+and 0.162 at 1280×800. OS compositor/scaling is outside this measurement.
+Aggregate evidence is `scratch/c9-final-native-five.json`, with per-process
+reports for 47956, 75396, 76912, 72144 and 76440.
+
+Two earlier repeat-harness attempts finish their financial checks but leave the
+harness's read-only SQLite oracle connection open, preventing temporary-folder
+cleanup on Windows. Their raw exits are 1 and no valid elapsed report is emitted;
+their logs/exit records remain under `c9-native-repeat-*-harness-open-handle`.
+The harness now explicitly closes that connection. These are excluded harness
+failures, not discarded slow samples; the 2.0279-second valid sample is retained.
+
+The clean development handoff is
+`scratch/transaction-reset-20261125-297faf37/Open-ParseTrail.cmd`, pinned to
+source revision `297faf3726f2d4713048ac2ee5f14689a5cfc8a1`. It archives only 338
+public tracked runtime/assets/tooling files and uses the existing locked client
+interpreter. It is a pinned source development runtime, not an installed/frozen
+release or daily-profile activation. Its launcher verifies public file hashes
+and opens only its explicit new profile/catalog/preferences paths.
+
+The actual pinned Windows window opens, completes inventory and closes normally
+(raw exit 0); `empty-workspace.png` was inspected. A post-launch independent full
+read-only admission and all 338 file hashes pass. Sources, definitions, evidence,
+financial accounts, candidates, journals, bindings, receipts, overlap decisions
+and transfer links are all zero. Fresh preferences remain exactly unchanged.
+The public catalog starts empty; install a signed statement-format package before
+normal fresh import. No reference/old database, account setup, preferences or
+review history is read or copied into this workspace. Original documents are not
+used during this structural implementation. Existing profiles/launchers and the
+independent 1.x fallback remain untouched.
+
+C1–C8 implementation and C9 functional, financial, growth, recovery, independent
+and screenshot verification are complete for this development task, with the
+native timing qualification above. Owner acceptance and real fresh-import timing
+remain unperformed. Intel macOS, installed/frozen binaries, OS accessibility and
+display scaling are unverified; no release, signing, publication or daily-profile
+authorization is asserted. Current contracts/roadmap/selected TODO status are
+updated without clearing unrelated work.

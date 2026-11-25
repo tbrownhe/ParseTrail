@@ -5,14 +5,14 @@ This is the current single-store contract approved by the owner on October 24,
 [TODO](../TODO.md) identifies selected work. Implementation and verification
 evidence belong in [packet records](work/README.md).
 
-**Next architecture:** the owner-agreed
+**Current architecture:** the owner-agreed
 [transaction roadmap](client-v2-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
-changed verification boundaries. Format 32 implements the initial source/draft
-foundation; complete consumer/session/desktop cutover is still pending. Migrated
-normal paths use admitted SQL facts; unported paths must fail closed rather than
-restore the earlier per-click archive replay. Update affected sections with each
-corresponding roadmap chunk; this development foundation is not owner-ready.
+changed verification boundaries. Format 32 implements this model and the shared
+service/consumer/desktop cutover. Normal paths use admitted SQL facts. There is
+no fallback to per-click archive replay. Populated/native verification and the
+empty disposable handoff are recorded with their latency/platform qualifications
+in the linked work record; this is not owner acceptance or a shipped release.
 
 ## Target boundary
 
@@ -57,8 +57,7 @@ candidates, normalized journal postings/current consumption and transactional
 revisions. Required triggers maintain authored draft versions/current heads with
 all source-consumption paths. Independent admission audits compare evidence,
 fact/candidate inventories, journal projections and exact authored histories.
-The structural cutover is in progress and is not owner-ready. Unported operations
-must fail closed; no compatibility path opens an earlier database. The owner's
+No compatibility path opens an earlier database. The owner's
 latest reset instruction supersedes earlier captured-account replay: no data,
 account setup, preferences or history from an old/reference DB populates the new
 workspace. Development uses fresh synthetic profiles and fresh settings.
@@ -72,7 +71,7 @@ completed imports and leave no partial new source.
 `EvidenceSnapshots.content` preserves the complete typed parser result as JSON.
 Complete relational source facts retain sections, observations, components,
 descriptions, dates/provenance, endpoints, qualifications and locations; authored
-accounts/journals remain separate. Ordinary migrated readers and preflight use
+accounts/journals remain separate. Ordinary relational readers and preflight use
 these SQL facts, with no full-evidence loader/cache or archive-blob access.
 Full verification belongs to import, admission/open, explicit audit/recovery and
 selected evidence inspection. It is not repeated on ordinary clicks. A candidate
@@ -262,6 +261,9 @@ preparations to the service and retains only the active review between commands.
 Current file/catalog/account inputs are checked before apply. Shutdown joins
 producers, disposes preparations and closes the connection on its owning thread.
 There is no separate connection-lease runtime or store-shaped GUI proxy.
+The actor's SQLite page cache has a 32 MiB on-demand budget. This is local to
+that connection and reapplied after reopening; it changes neither durability,
+journal mode, foreign-key enforcement nor enabled cache spilling.
 
 Full independent audit occurs at open/admission, explicit audit, backup/recovery
 and relevant evidence access. Normal commands pin a read snapshot or immediate
@@ -458,6 +460,11 @@ its owning unchanged verification transaction. Its certificate checks the exact
 store/connection, active transaction, initial write epoch and mutation flags on
 every use. Even rolled-back DML invalidates it. References are cleared on exit;
 the writer releases this preflight context before applying the first child.
+Pending-intent checks load every revision for the union of all confirmed row
+selections, including hidden groups, once. This selected history is separate
+from full-scope overlap, consumption and transfer-graph validation; it cannot
+hide a competing occurrence or counterpart. Admission/audit and the default
+history reader still validate the complete pending history.
 The complete basis is verified once under the write lock for that unchanged
 preflight, rather than hashed independently for every source group.
 For new transfer sides, the global writer validates the complete prepared
@@ -657,11 +664,11 @@ releasing only the selected active entries for comparison. Changed competitors,
 withdrawal or replacement cannot recreate the old selection. Non-graph metadata
 may permit an otherwise identical verified no-write retry.
 
-The transfer GUI loads/updates through retained worker-owned connections, clears
+The transfer GUI submits loads and updates to the shared profile service, clears
 stale actions while requests run and captures confirmation context before modal
-questions. Ordinary confirmed writes finish to a known saved outcome on Close;
-batch Close requests cancellation before commit and reports a committed result
-truthfully. Forced teardown drains workers. No assumed-date setting is silently
+questions. Confirmed individual and batch writes finish to a known saved outcome
+on Close; canceling preparation or a preview saves nothing. Forced teardown
+drains the owned commands. No assumed-date setting is silently
 enabled by individual or batch review.
 
 Unresolved Plan candidates also have direct manual group review. Its alternatives

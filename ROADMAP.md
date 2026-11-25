@@ -208,8 +208,13 @@ ordinary clicks no longer replay or hash the archive. Nine dependent chunks
 cover fresh schema/import, owned sessions, SQL reads, posting, specialist/transfer
 workflows, remaining consumers/recovery, desktop integration, old-path removal
 and populated independent verification. This supersedes the cache-first research
-proposal. Runtime format 31 remains unchanged; implementation and new-profile
-handoff are pending, with no old-development migration or compatibility layer.
+proposal. Fresh runtime format 32 now implements the relational source/candidate/
+journal model and shared service cutover. Independent financial, populated growth,
+consumer regressions and native/fresh UI checks pass. An empty pinned disposable
+handoff is verified. Five native 1,562-row save/refresh/paint samples give p95
+2.028 seconds against the two-second target; that narrow miss remains a measured
+qualification. No reference data/account setup is copied
+and no old-development migration or compatibility layer is provided.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,
