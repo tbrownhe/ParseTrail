@@ -11,6 +11,7 @@ import json
 from collections import Counter
 from dataclasses import asdict, dataclass, replace
 
+from parsetrail.core.v2_command_serialization import command_fields, command_json_default, command_payload
 from parsetrail.core.v2_loan_payments import digest as record_digest
 from parsetrail.core.v2_ordinary_batch import check_cancelled
 from parsetrail.core.v2_preferences import V2Preferences
@@ -32,7 +33,9 @@ from parsetrail.core.v2_transfer_batch import profile_identity
 
 
 def _digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), default=command_json_default).encode()
+    ).hexdigest()
 
 
 def pair_key(pair):
@@ -78,14 +81,12 @@ class ResolutionBatchResult:
 
 
 def _plan_digest(plan):
-    values = asdict(plan)
-    values.pop("plan_sha256")
+    values = command_fields(plan, exclude=("plan_sha256",))
     return _digest(["resolution-plan-1", values])
 
 
 def preview_digest(preview):
-    values = asdict(preview)
-    values.pop("preview_sha256")
+    values = command_fields(preview, exclude=("preview_sha256",))
     return _digest(["resolution-set-1", values])
 
 
@@ -245,7 +246,7 @@ def post(store, preview, *, cancelled=None):
                 from parsetrail.core.v2_transaction_posting import read_request_receipt, record_request_receipt
                 from parsetrail.core.v2_transactions import authorization_generation
 
-                receipt_payload = json.loads(json.dumps(asdict(preview), sort_keys=True, default=str))
+                receipt_payload = command_payload(preview)
                 authorization = authorization_generation(store.connection) or _digest(asdict(preview.plan.preferences))
                 request_id = "resolution-review:" + preview.preview_sha256
                 expected_revision = store.profile_revision()

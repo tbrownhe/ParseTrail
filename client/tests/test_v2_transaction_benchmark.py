@@ -1,0 +1,46 @@
+"""The performance fixture exercises admitted writers, not fabricated SQL rows."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+_SPEC = importlib.util.spec_from_file_location(
+    "parsetrail_synthetic_transaction_benchmark",
+    Path(__file__).parents[2] / "scripts/benchmark_v2_transactions.py",
+)
+_BENCHMARK = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = _BENCHMARK
+_SPEC.loader.exec_module(_BENCHMARK)
+Shape, run = _BENCHMARK.Shape, _BENCHMARK.run
+
+
+def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits():
+    report = run(Shape(4, 80, 12, 10, 2), repeats=1, read_repeats=2)
+    assert report["shape"]["baseline_entries"] == 12
+    assert report["shape"]["new_entries"] == 10
+    assert report["exact_money"] == {
+        "baseline_expense_minor": sum(501 + number for number in range(4, 12)),
+        "added_expense_minor": sum(501 + number for number in range(12, 22)),
+        "transfer_net_minor": 0,
+        "transfer_sides": 4,
+        "transfer_clearing_abs_minor": 400002,
+        "posting_date": "2026-10-01",
+    }
+    assert len(report["admissions"]) == 1
+    assert report["admissions"][0]["evidence_decodes"] >= 4
+    assert report["admissions"][0]["journal_payload_read_authorizations"] > 0
+    assert all(report["guards"].values())
+    assert report["summary"]["normal.review"]["samples"] == 2
+    assert report["summary"]["normal.transfer_preview"]["samples"] == 2
+    assert report["summary"]["normal.transfer_post"]["samples"] == 1
+    assert report["summary"]["normal.transfer_refresh"]["samples"] == 1
+    assert report["summary"]["normal.transfer_retry"]["samples"] == 1
+    assert report["summary"]["normal.post"]["samples"] == 1
+    assert report["summary"]["normal.refresh"]["samples"] == 1
+    assert report["summary"]["normal.retry"]["samples"] == 1
+    for sample in report["samples"]:
+        assert sample["sql_count"] > 0
+        assert sample["wall_seconds"] >= sample["sql_seconds"]
+        assert sample["evidence_decodes"] == 0
+        assert sample["archive_read_authorizations"] == 0
+        assert sample["journal_payload_read_authorizations"] == 0

@@ -106,7 +106,7 @@ def zero_source(store, row_id, *, active=True):
     ).fetchone()
     if source is None:
         raise error("zero_review_source_unavailable")
-    header, rows, bindings, cash, card, register = store.source_fact_context(source[0])
+    header, rows, bindings, cash, card, register = store.transaction_source_context(source[0])
     row = rows.get(row_id)
     card = {**card, **register}
     if (

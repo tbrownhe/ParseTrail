@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
 from parsetrail.core.ledger import JournalEntry
+from parsetrail.core.v2_command_serialization import command_fields, command_json_default
 from parsetrail.core.v2_pending_transfers import PendingTransferDraft
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import CategoryPurpose, ProfileFormatError
@@ -67,7 +68,7 @@ class OrdinarySourceContext:
     """Selected-source indexes owned by one unchanged verification transaction.
 
     These indexes never cross a write, even a rolled-back savepoint. They hold
-    evidence references and current bindings, not retained original bytes. The
+    finite transaction claims and current bindings, not printed proof graphs. The
     writer releases the context after preflight and before applying any child.
     """
 
@@ -110,7 +111,7 @@ class OrdinarySourceContext:
     def source(self, store, source_id):
         self.check(store)
         if source_id not in self.sources:
-            self.sources[source_id] = store.source_fact_context(source_id)
+            self.sources[source_id] = store.transaction_source_context(source_id)
         return self.sources[source_id]
 
     def ledger_accounts(self, store):
@@ -190,10 +191,11 @@ class OrdinarySourceContext:
 
 def preview_digest(preview: OrdinaryBatchPreview) -> str:
     """Bind the confirmation to every exact effect and explicit review choice."""
-    fields = asdict(preview)
-    fields.pop("preview_sha256")
+    fields = command_fields(preview, exclude=("preview_sha256",))
     return hashlib.sha256(
-        json.dumps(["ordinary-category-batch-1", fields], sort_keys=True, separators=(",", ":"), default=str).encode()
+        json.dumps(
+            ["ordinary-category-batch-1", fields], sort_keys=True, separators=(",", ":"), default=command_json_default
+        ).encode()
     ).hexdigest()
 
 

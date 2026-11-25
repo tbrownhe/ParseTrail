@@ -217,3 +217,69 @@ def test_stale_designation_context_requires_new_explicit_review(tmp_path):
         assert not next(pair for pair in plan.conflicts if pair.incoming_id == "row:" + row_id).automatic
         designate(store, row_id, reason="Confirm renamed account intent")
         assert len(store.prepare_transfer_resolutions(preferences=PREFS).ready_pairs) == 2
+
+
+def test_frozen_plan_and_preview_hashes_preserve_the_complete_canonical_graph(tmp_path):
+    import hashlib
+    import json
+    from dataclasses import asdict
+
+    from parsetrail.core.v2_resolution_batch import _plan_digest
+
+    path = tmp_path / "canonical-scope.db"
+    prepared(path, competing=True)
+    with V2ProfileStore.open(path) as store:
+        plan = store.prepare_transfer_resolutions(preferences=PREFS)
+        # Keep manual competitors and every raw alternative in the same hashed
+        # scope; direct encoding must produce exactly the former canonical bytes.
+        pair = next(pair for pair in plan.snapshot.candidates if pair.posting_allowed)
+        requested = store.preview_transfer_resolutions(
+            plan, (pair_key(pair),), manual_pairs=(pair_key(pair),), reason="Exact complete scope"
+        )
+    for model, field, tag, digest in (
+        (plan, "plan_sha256", "resolution-plan-1", _plan_digest),
+        (requested, "preview_sha256", "resolution-set-1", preview_digest),
+    ):
+        copied = asdict(model)
+        copied.pop(field)
+        original = hashlib.sha256(
+            json.dumps([tag, copied], sort_keys=True, separators=(",", ":"), default=str).encode()
+        ).hexdigest()
+        assert digest(model) == original == getattr(model, field)
+
+
+def test_isolated_source_is_omitted_but_still_invalidates_the_complete_plan(tmp_path):
+    from parsetrail.core.v2_source_pipeline import build_source_evidence
+
+    from .test_v2_transfers import BANK_DEFINITION
+
+    path = tmp_path / "isolated-scope.db"
+    prepared(path)
+    with V2ProfileStore.open(path) as store:
+        old = proposal(store)
+        source = (
+            b"Date,Account,Description,Amount,ReportedBalance\n"
+            b"01/06/2026,Checking A,Independent outlay,-$37.00,$933.00\n"
+        )
+        evidence = build_source_evidence(source, BANK_DEFINITION, suffix=".csv")
+        store.import_source(source, BANK_DEFINITION, evidence, suffix=".csv")
+        store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "a")
+        current = store.prepare_transfer_resolutions(preferences=PREFS)
+        assert current.snapshot.items == old.plan.snapshot.items
+        assert current.snapshot.candidates == old.plan.snapshot.candidates
+        assert current.snapshot.basis_sha256 != old.plan.snapshot.basis_sha256
+        before = counts(store)
+        with pytest.raises(ProfileFormatError, match="plan_changed"):
+            store.post_transfer_resolutions(old)
+        assert counts(store) == before
+        result = store.post_transfer_resolutions(proposal(store))
+        assert len(result.links) == 2
+        row = evidence.payload.rows[0].row_id
+        frame = store.resolution_snapshot(preferences=PREFS)
+        posted = store.post_unresolved_transfer(
+            row, preferences=PREFS, expected_basis_sha256=frame.basis_sha256, reason="Reviewed isolated owned outflow"
+        )
+        plan = store.prepare_transfer_resolutions(preferences=PREFS)
+        assert posted.id in plan.missing_item_ids
+    with V2ProfileStore.open(path, read_only=True) as store:
+        assert len(store.resolution_snapshot(preferences=PREFS).links) == 2

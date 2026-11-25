@@ -96,7 +96,7 @@ def leg_entry(movement, event_id, reason):
         event_id + ":leg",
         event_id,
         date.fromisoformat(movement.posting_date),
-        "Reviewed transfer â€” counterpart unresolved",
+        "Reviewed transfer side",
         (
             Posting(movement.account_id, movement.amount_minor, (Allocation(movement.row_id, movement.amount_minor),)),
             Posting(CLEARING, -movement.amount_minor),
@@ -133,7 +133,19 @@ def transfer_legs(store):
         actions[event] = saved
     seen, expected_keys = set(), set()
     context = None
-    for saved in store.connection.execute("SELECT * FROM UnresolvedTransferLegs ORDER BY created_at,event_id"):
+    saved_legs = store.connection.execute(
+        "SELECT * FROM UnresolvedTransferLegs ORDER BY created_at,event_id"
+    ).fetchall()
+    allocations = {}
+    if saved_legs:
+        accounts = store._ledger_accounts()
+        bindings = {binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings()}
+        retirements = dict(store.connection.execute("SELECT original_key,reason FROM JournalRetirements"))
+        for entry_key, row_id, amount in store.connection.execute(
+            "SELECT entry_key,row_id,amount_minor FROM JournalAllocations ORDER BY entry_key,row_id"
+        ):
+            allocations.setdefault(entry_key, []).append((row_id, amount))
+    for saved in saved_legs:
         event, row_id, source, account, payload, key, reason, basis, version, created = saved
         try:
             movement = TransferMovement(**json.loads(payload))
@@ -152,25 +164,18 @@ def transfer_legs(store):
                 or (row_id, source, account, key)
                 != (movement.row_id, movement.source_sha256, movement.account_id, entry.key)
                 or entries.get(key) != entry
-                or store.connection.execute(
-                    "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (key,)
-                ).fetchall()
-                != [(row_id, movement.amount_minor)]
+                or allocations.get(key, []) != [(row_id, movement.amount_minor)]
                 or (key in inactive) == active
             ):
                 raise ValueError
-            accounts = store._ledger_accounts()
             validate_entry(
                 entry, accounts, {row_id: Observation(row_id, account, movement.amount_minor, entry.posting_date)}, {}
             )
             if active:
-                bindings = {b.row_id: b.ledger_account_id for b in store.account_bindings(source)}
                 if bindings.get(row_id) != account or row_id in seen:
                     raise ValueError
                 seen.add(row_id)
-            elif actions[event][2] != version or store.connection.execute(
-                "SELECT reason FROM JournalRetirements WHERE original_key=?", (key,)
-            ).fetchone() != (actions[event][3],):
+            elif actions[event][2] != version or retirements.get(key) != actions[event][3]:
                 raise ValueError
             expected_keys.add(key)
             records.append(
@@ -459,7 +464,14 @@ def snapshot(store, *, preferences, max_day_gap=7):
                     outgoing.id, incoming.id, gap, outgoing.posting_allowed and incoming.posting_allowed, automatic
                 )
             )
-    return ResolutionSnapshot(all_items, tuple(candidates), history, store._source_overlap_basis(), max_day_gap)
+    # Match against the complete scope above, then distill the transport plan.
+    # An unposted row without any edge cannot be selected in this workflow.
+    # Retain every posted/history side and every raw endpoint, including manual
+    # and date-disabled competitors. The basis still covers all source facts:
+    # a later import or decision must invalidate this plan even if isolated.
+    endpoints = {identity for pair in candidates for identity in (pair.outgoing_id, pair.incoming_id)}
+    relevant_items = items + tuple(item for item in raw if item.id in endpoints)
+    return ResolutionSnapshot(relevant_items, tuple(candidates), history, store._source_overlap_basis(), max_day_gap)
 
 
 def insert_leg(store, movement, *, reason, basis):

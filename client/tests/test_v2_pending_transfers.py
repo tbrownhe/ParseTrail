@@ -312,11 +312,8 @@ def test_recomputed_intent_checksum_cannot_change_source_facts_or_admission(tmp_
         )
         connection.execute(trigger)
     before = path.read_bytes()
-    with V2ProfileStore.open(path) as store:
-        with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
-            store.pending_transfer_snapshot()
-        with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
-            store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
+    with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
+        V2ProfileStore.open(path)
     destination = tmp_path / "invalid-copy.db"
     with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, destination)
@@ -370,7 +367,11 @@ def test_posted_batch_retry_requires_exact_transfer_selection_effect_corresponde
             )
         forged = replace(forged, preview_sha256=preview_digest(forged))
         before = counts(store)
-        with pytest.raises(ProfileFormatError, match="effect_selection_mismatch"):
+        # Exact durable receipts can reject the forged retry before the later
+        # selected-effect comparison; either boundary must leave no new effect.
+        with pytest.raises(
+            ProfileFormatError, match="posting_receipt_integrity|posting_request_conflict|effect_selection_mismatch"
+        ):
             store.post_reviewed_ordinary_batch(forged)
         assert counts(store) == before and not store.connection.in_transaction
         assert store.post_reviewed_ordinary_batch(preview).already_posted
@@ -390,6 +391,6 @@ def test_posted_reclassification_retry_cannot_omit_its_selected_intent_withdrawa
         forged = replace(preview, pending_transfer_withdrawals=())
         forged = replace(forged, preview_sha256=preview_digest(forged))
         before = counts(store)
-        with pytest.raises(ProfileFormatError, match="effect_selection_mismatch"):
+        with pytest.raises(ProfileFormatError, match="posting_request_conflict|effect_selection_mismatch"):
             store.post_reviewed_ordinary_batch(forged)
         assert counts(store) == before and store.post_reviewed_ordinary_batch(preview).already_posted

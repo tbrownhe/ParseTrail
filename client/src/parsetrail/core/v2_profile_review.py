@@ -7,6 +7,7 @@ import json
 from dataclasses import asdict, dataclass, replace
 
 from parsetrail.core.ledger import AccountKind, LedgerAccount, LedgerError, Observation, validate_entry
+from parsetrail.core.v2_command_serialization import command_fields, command_json_default, command_payload
 from parsetrail.core.v2_ordinary_batch import (
     OrdinaryBatchPreview,
     OrdinaryBatchResult,
@@ -108,9 +109,10 @@ class ProfileReviewPreview:
 
 
 def digest(preview):
-    value = asdict(preview)
-    value.pop("preview_sha256")
-    return hashlib.sha256(json.dumps(["profile-review-1", value], sort_keys=True, default=str).encode()).hexdigest()
+    value = command_fields(preview, exclude=("preview_sha256",))
+    return hashlib.sha256(
+        json.dumps(["profile-review-1", value], sort_keys=True, default=command_json_default).encode()
+    ).hexdigest()
 
 
 def _request_digest(groups, basis, profile, preferences, reason):
@@ -118,14 +120,14 @@ def _request_digest(groups, basis, profile, preferences, reason):
         json.dumps(
             [
                 "profile-review-request-1",
-                [asdict(group) for group in groups],
+                [command_fields(group) for group in groups],
                 basis,
                 profile,
-                asdict(preferences),
+                command_fields(preferences),
                 reason,
             ],
             sort_keys=True,
-            default=str,
+            default=command_json_default,
         ).encode()
     ).hexdigest()
 
@@ -262,7 +264,7 @@ def post(store, preview, *, cancelled=None):
         try:
             from parsetrail.core.v2_transaction_posting import read_request_receipt, record_request_receipt
 
-            receipt_payload = json.loads(json.dumps(asdict(preview), sort_keys=True, default=str))
+            receipt_payload = command_payload(preview)
             authorization = hashlib.sha256(
                 json.dumps(asdict(preview.preferences), sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
@@ -335,7 +337,7 @@ def _prepare_transfer_leg_set(store, children, prepared, context):
     accounts.setdefault(CLEARING, LedgerAccount(CLEARING, "Transfer clearing", AccountKind.ASSET, purpose="clearing"))
     consumed = context.active_consumed(store)
     categories = {
-        allocation.row_id
+        allocation.observation_id
         for child in children
         for entry in child.entries
         for posting in entry.postings

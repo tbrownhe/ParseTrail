@@ -149,6 +149,26 @@ def test_component_manifest_never_reconstructs_evidence_and_refuses_obsolete_cod
 
 
 @pytest.mark.parametrize(
+    "part,field",
+    [
+        ("components", "tracking_scope"),
+        ("components", "date_provenance"),
+        ("components", "account_kind"),
+        ("bank", "tracking_scope"),
+    ],
+)
+def test_saved_component_manifest_requires_explicit_current_scope_and_provenance(part, field):
+    import json
+
+    data = json.loads(manifest_payload(_manifest()))
+    record = data["components"][0] if part == "components" else data["bank"]
+    assert field in record
+    del record[field]
+    with pytest.raises(ValueError):
+        decode_manifest(json.dumps(data))
+
+
+@pytest.mark.parametrize(
     "change",
     [
         {"raw_principal_minor": -19999},

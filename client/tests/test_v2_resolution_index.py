@@ -95,6 +95,29 @@ def exhaustive(store, items, pending, gap):
     return tuple(expected)
 
 
+def raw_item(value):
+    """Independent input construction, before output distillation."""
+    return ResolutionItem(
+        "row:" + value.row_id,
+        "source",
+        (value.row_id,),
+        value.source_sha256,
+        value.account_id,
+        value.account_name,
+        value.posting_date,
+        abs(value.amount_minor),
+        "outgoing" if value.amount_minor < 0 else "incoming",
+        "unposted",
+        "",
+        "",
+        value.description,
+        (),
+        value.date_allowed,
+        value.date_provenance,
+        ((value.posting_date, value.date_provenance),),
+    )
+
+
 def test_index_matches_exhaustive_dates_aliases_expected_destinations_and_disabled_competitors(monkeypatch):
     posted = (
         item("out", "outgoing", 1000, "a"),
@@ -118,8 +141,14 @@ def test_index_matches_exhaustive_dates_aliases_expected_destinations_and_disabl
     monkeypatch.setattr(pending_module, "_context", lambda *_args: "current")
     result = resolution.snapshot(store, preferences=V2Preferences(), max_day_gap=7)
     actual_calls = tuple(store.canonical_calls)
-    expected = exhaustive(store, result.items, {"raw-in"}, 7)
+    complete = posted + tuple(raw_item(value) for value in movements)
+    expected = exhaustive(store, complete, {"raw-in"}, 7)
     assert result.candidates == expected
+    endpoints = {identity for pair in expected for identity in (pair.outgoing_id, pair.incoming_id)}
+    assert result.items == posted + tuple(value for value in complete[len(posted) :] if value.id in endpoints)
+    assert "row:amount-mismatch" not in {value.id for value in result.items}
+    assert "row:disabled-in" in {value.id for value in result.items}
+    assert "withdrawn" in {value.id for value in result.items}
     assert any(not pair.posting_allowed for pair in result.candidates)
     assert ("out", "bundled") in {(pair.outgoing_id, pair.incoming_id) for pair in result.candidates}
     assert len(actual_calls) == len(set(actual_calls))
@@ -146,5 +175,5 @@ def test_large_raw_only_archive_does_not_build_cartesian_date_pairs(monkeypatch)
 
     monkeypatch.setattr(resolution, "date", CountingDate)
     result = resolution.snapshot(store, preferences=V2Preferences())
-    assert result.candidates == () and len(result.items) == size
+    assert result.candidates == () and result.items == ()
     assert len(calls) == size and len(store.canonical_calls) == 2

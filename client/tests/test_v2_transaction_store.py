@@ -57,6 +57,177 @@ def _tamper(connection, table, sql, args=()):
         connection.execute(body)
 
 
+def test_current_review_and_confirmation_use_claims_without_printed_fact_graphs(tmp_path):
+    from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection
+    from parsetrail.core.v2_profile_review import ProfileReviewGroup
+
+    with V2ProfileStore.create(tmp_path / "scalar-review.db") as store:
+        evidence = _setup(store)
+
+        def scalar_reads(action, table, _column, _database, _trigger):
+            if action == sqlite3.SQLITE_READ and table in {
+                "SourceFactLocations",
+                "SourceFactRawFields",
+                "SourceObservationFragments",
+            }:
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        store.connection.set_authorizer(scalar_reads)
+        try:
+            frame = store.profile_review_snapshot(preferences=V2Preferences())
+            preview = store.preview_profile_review_batch(
+                (
+                    ProfileReviewGroup(
+                        evidence.source_sha256,
+                        "cash",
+                        (
+                            OrdinaryCategorySelection(evidence.payload.rows[0].row_id, "expense:food", "expense"),
+                            OrdinaryCategorySelection(evidence.payload.rows[2].row_id, "expense:food", "expense"),
+                        ),
+                    ),
+                ),
+                reason="Reviewed one exact expense and one nonfinancial zero",
+                expected_basis_sha256=frame.basis_sha256,
+                expected_profile_sha256=frame.profile_sha256,
+                preferences=V2Preferences(),
+            )
+            result = store.post_profile_review_batch(preview)
+            assert len(result.entry_keys) == 1 and len(result.zero_review_revision_ids) == 1
+            assert store._active_consumed() == {evidence.payload.rows[0].row_id: -501}
+        finally:
+            store.connection.set_authorizer(None)
+        store.audit_profile()
+
+
+def test_global_preview_builds_complete_occurrence_groups_once_for_all_children(tmp_path, monkeypatch):
+    from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection
+    from parsetrail.core.v2_profile_review import ProfileReviewGroup
+
+    with V2ProfileStore.create(tmp_path / "group-work.db") as store:
+        first = _setup(store)
+        raw = SOURCE.replace(b"Coffee,-$5.01", b"Travel,-$7.03")
+        second = build_source_evidence(raw, DEFINITION, suffix=".csv")
+        store.import_source(raw, DEFINITION, second, suffix=".csv")
+        store.bind_source_account(second.source_sha256, "Checking A", "opaque", "cash")
+        unrelated_raw = SOURCE.replace(b"Coffee,-$5.01", b"Unselected,-$11.17")
+        unrelated = build_source_evidence(unrelated_raw, DEFINITION, suffix=".csv")
+        store.import_source(unrelated_raw, DEFINITION, unrelated, suffix=".csv")
+        store.bind_source_account(unrelated.source_sha256, "Checking A", "opaque", "cash")
+        frame = store.profile_review_snapshot(preferences=V2Preferences())
+        calls = []
+        materialized = []
+        original = store._source_overlap_groups
+        original_claim = store._transaction_source_claim
+
+        def counted(rows, aliases):
+            calls.append(len(rows))
+            return original(rows, aliases)
+
+        monkeypatch.setattr(store, "_source_overlap_groups", counted)
+
+        def claim(record):
+            materialized.append(record[0][0])
+            return original_claim(record)
+
+        monkeypatch.setattr(store, "_transaction_source_claim", claim)
+        preview = store.preview_profile_review_batch(
+            tuple(
+                ProfileReviewGroup(
+                    evidence.source_sha256,
+                    "cash",
+                    (OrdinaryCategorySelection(evidence.payload.rows[0].row_id, "expense:food", "expense"),),
+                )
+                for evidence in (first, second)
+            ),
+            reason="Reviewed both independent exact source movements",
+            expected_basis_sha256=frame.basis_sha256,
+            expected_profile_sha256=frame.profile_sha256,
+            preferences=V2Preferences(),
+        )
+        assert len(preview.entries) == 2
+        assert calls == [0]  # No possible cross-source cohort; compute once for both children.
+        assert set(materialized) == {row.row_id for evidence in (first, second) for row in evidence.payload.rows}
+
+
+def test_posting_overlap_projection_preserves_complete_graph_and_supporters(tmp_path):
+    with V2ProfileStore.create(tmp_path / "projection-edges.db") as store:
+        first = _setup(store)
+        sources = [first]
+        for label, amount in ((b"Other coffee", b"-$5.01"), (b"Unique travel", b"-$7.03")):
+            raw = SOURCE.replace(b"Coffee", label).replace(b"-$5.01", amount)
+            evidence = build_source_evidence(raw, DEFINITION, suffix=".csv")
+            store.import_source(raw, DEFINITION, evidence, suffix=".csv")
+            store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
+            sources.append(evidence)
+        row_ids = tuple(row.row_id for evidence in sources for row in evidence.payload.rows)
+
+        def compare():
+            with store._atomic_write("compare_overlap_projection"), store._verified_source_operation():
+                complete = store._source_overlap_index()
+                projected = store._source_overlap_index(_posting_only=True)
+                assert complete[1].count_pairs() == projected[1].count_pairs()
+                assert set(complete[1].pairs()) == set(projected[1].pairs())
+                assert store._source_overlap_posting_blocks(row_ids, _verified_index=complete) == (
+                    store._source_overlap_posting_blocks(row_ids, _verified_index=projected)
+                )
+                assert sources[2].payload.rows[0].row_id in complete[0]
+                assert sources[2].payload.rows[0].row_id not in projected[0]
+
+        compare()
+        store.record_source_overlap_review(
+            first.payload.rows[0].row_id,
+            sources[1].payload.rows[0].row_id,
+            decision="repeat",
+            retained_row_id=first.payload.rows[0].row_id,
+            reason="Reviewed these two printed occurrences as one movement",
+            expected_basis_sha256=store.source_interpretation_snapshot(first.source_sha256, kind="cash").basis_sha256,
+        )
+        compare()  # Supporting rows must still contribute every unresolved outsider edge.
+        store.audit_profile()
+
+
+def test_bulk_bindings_reuse_only_the_unchanged_owned_snapshot(tmp_path):
+    with V2ProfileStore.create(tmp_path / "binding-epoch.db") as store:
+        evidence = _setup(store)
+        statements = []
+        store.connection.set_trace_callback(statements.append)
+        with store._atomic_write("binding_snapshot"):
+            first = store.current_account_bindings()
+            assert store.current_account_bindings() is first
+            assert len([sql for sql in statements if sql.startswith("SELECT o.row_id,COALESCE")]) == 1
+            store.clear_source_account_binding(evidence.source_sha256, "Checking A", "opaque")
+            after_write = store.current_account_bindings()
+            assert all(binding.ledger_account_id is None for binding in after_write)
+            assert after_write is not first
+            assert store.current_account_bindings() is after_write
+        # A separate ownership generation must reread even without another DML.
+        with store._atomic_write("another_binding_snapshot"):
+            assert store.current_account_bindings() is not after_write
+        unowned_first = store.current_account_bindings()
+        assert store.current_account_bindings() is not unowned_first
+        store.connection.set_trace_callback(None)
+
+
+def test_canonical_receipt_entry_encoder_preserves_all_journal_bytes():
+    from parsetrail.core.v2_transaction_posting import _canonical_entry
+
+    entry = JournalEntry(
+        "synthetic:entry",
+        "synthetic:event",
+        date(2024, 2, 29),
+        'Réstaurant "A" \\ café',
+        (
+            Posting("cash", -501, (Allocation("row:first", -300), Allocation("row:second", -201))),
+            Posting("expense:food", 501),
+        ),
+        reviewed=True,
+        reason="Exact reviewed amount\nA second line with ünicode",
+    )
+    expected = json.dumps(entry.payload(), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    assert _canonical_entry(entry) == expected
+
+
 def test_fresh_durable_occurrences_unknowns_zero_and_exact_retry(tmp_path):
     with V2ProfileStore.create(tmp_path / "new.db") as store:
         evidence = _import(store)
@@ -511,6 +682,7 @@ def test_savepoint_rollback_expires_caches_built_after_writes_inside_same_owner(
                             FinancialAccount("transient", "Temporary account", "asset", "synthetic")
                         )
                         store.import_source(extra, DEFINITION, extra_evidence, suffix=".csv")
+                        store.bind_source_account(extra_evidence.source_sha256, "Checking A", "opaque", "transient")
                         key = store.post_reviewed_cash_category(
                             evidence.payload.rows[0].row_id, "expense:food", reason="Temporary posting"
                         )
@@ -520,6 +692,9 @@ def test_savepoint_rollback_expires_caches_built_after_writes_inside_same_owner(
                         assert identity_map(store)["transient"] == "transient"
                         assert journal_index(store).consumption == {evidence.payload.rows[0].row_id: -501}
                         assert key in journal_index(store).entries
+                        assert any(
+                            binding.ledger_account_id == "transient" for binding in store.current_account_bindings()
+                        )
                         context = OrdinarySourceContext(store)
                         context.source(store, evidence.source_sha256)
                         postwrite_generation = snapshot_generation(store.connection)
@@ -534,6 +709,7 @@ def test_savepoint_rollback_expires_caches_built_after_writes_inside_same_owner(
                 assert "transient" not in identity_map(store)
                 assert journal_index(store).entries == {} and journal_index(store).consumption == {}
                 assert store._active_consumed() == {}
+                assert all(binding.ledger_account_id == "cash" for binding in store.current_account_bindings())
                 with pytest.raises(ProfileFormatError, match="ordinary_source_context_changed"):
                     context.check(store)
             finally:

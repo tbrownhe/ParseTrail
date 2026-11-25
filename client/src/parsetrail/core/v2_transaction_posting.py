@@ -6,6 +6,8 @@ import hashlib
 import json
 import re
 
+from parsetrail.core.v2_command_serialization import command_json_default
+
 
 def _error(code):
     from parsetrail.core.v2_profile_store import ProfileFormatError
@@ -220,6 +222,11 @@ def request_digest(payload):
 
 def _canonical(payload):
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _canonical_entry(entry):
+    """Exact journal JSON bytes without copying its immutable allocation tree."""
+    return json.dumps(entry, sort_keys=True, separators=(",", ":"), allow_nan=False, default=command_json_default)
 
 
 def ordinary_request_digest(payload, *, user_reason=None):
@@ -443,7 +450,7 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             entries = {entry.key: entry for entry in read_journal_entries(connection)}
         for requested in expected_entries:
             saved = entries.get(requested["key"])
-            if saved is None or _canonical(saved.payload()) != _canonical(requested):
+            if saved is None or _canonical_entry(saved) != _canonical(requested):
                 raise ValueError
         if result.get("resolution_event_ids", []) != expected_events:
             raise ValueError

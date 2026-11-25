@@ -21,10 +21,18 @@ Period-overlap warnings describe source coverage independently of row review.
 The inventory displays up to 2,000 pairs and prioritizes unresolved work so a
 refresh exposes later pending candidates. Posting checks inspect the full
 candidate index independently of that display limit.
-The current desktop database format is 31. Earlier development formats are
+The current desktop database format is 32. Earlier development formats are
 refused before history is decoded; start a fresh database and reimport sources.
-There is no migration or earlier-policy relationship validator. The frozen
-format-30 reference remains a read-only source fixture, not a runtime profile.
+There is no migration or earlier-policy relationship validator. Development uses
+fresh synthetic profiles; the structural reset does not read/copy the frozen
+reference database or transfer its accounts, preferences or review history.
+
+Normal occurrence checks query relational observations and saved decisions.
+Singleton-source account/signed-amount cohorts cannot form cross-source edges
+and may be omitted from the normal index; all cross-source cohorts and every
+saved decision endpoint remain. Full audit and explicit source detail retain
+the complete observation inventory. This pruning changes neither same-day
+eligibility nor supporting-member monetary consumption.
 
 Each live repeat group contains at most one occurrence from each source. Two
 equal purchases in one source cannot both be folded into one row in another

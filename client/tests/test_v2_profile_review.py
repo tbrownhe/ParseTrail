@@ -348,3 +348,91 @@ def test_admission_refuses_corrupt_unselected_source_after_category_preview(tmp_
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
         V2ProfileStore.open(path)
     assert path.read_bytes() == before
+
+
+def test_mixed_category_and_transfer_set_posts_exact_effects_and_retries(tmp_path):
+    path = tmp_path / "mixed-purpose.db"
+    card, cash = prepared(path)
+    with V2ProfileStore.open(path) as store:
+        frame = store.profile_review_snapshot(preferences=V2Preferences())
+        cash_row = cash[0].payload.rows[0]
+        card_row = card.payload.accounts[0].rows[0]
+        groups = (
+            ProfileReviewGroup(cash[0].source_sha256, "cash", (OrdinaryTransferSelection(cash_row.row_id),)),
+            ProfileReviewGroup(
+                card.source_sha256,
+                "card",
+                (OrdinaryCategorySelection(card_row.row_id, "expense:food", "expense", date(2026, 3, 17)),),
+            ),
+        )
+        proposed = store.preview_profile_review_batch(
+            groups,
+            reason="Two distinct reviewed purposes",
+            preferences=V2Preferences(),
+            expected_basis_sha256=frame.basis_sha256,
+            expected_profile_sha256=frame.profile_sha256,
+        )
+        saved = store.post_profile_review_batch(proposed)
+        assert len(saved.entry_keys) == 2 and len(saved.resolution_event_ids) == 1
+        assert counts(store) == (2, 2, 0, 1, 1)
+        assert store.post_profile_review_batch(proposed).already_posted
+        assert counts(store) == (2, 2, 0, 1, 1)
+        current = store.profile_review_snapshot(preferences=V2Preferences())
+        owner = next(item.owner for item in current.rows if item.row_id == cash_row.row_id)
+        assert owner.owner_kind == "resolution" and owner.event_id == saved.resolution_event_ids[0]
+        assert store._active_consumed() == {
+            cash_row.row_id: cash_row.amount.minor,
+            card_row.row_id: card_row.amount.minor,
+        }
+        store.audit_profile()
+
+
+def test_review_serialization_keeps_exact_request_hashes_and_receipt_payload(tmp_path):
+    import hashlib
+    import json
+    from dataclasses import asdict
+
+    from parsetrail.core.v2_command_serialization import command_payload
+    from parsetrail.core.v2_ordinary_batch import preview_digest as ordinary_digest
+    from parsetrail.core.v2_profile_review import _request_digest
+
+    path = tmp_path / "canonical-review.db"
+    card, cash = prepared(path)
+    with V2ProfileStore.open(path) as store:
+        proposed = preview(store, card, cash)
+    copied = asdict(proposed)
+    copied.pop("preview_sha256")
+    assert (
+        digest(proposed)
+        == hashlib.sha256(json.dumps(["profile-review-1", copied], sort_keys=True, default=str).encode()).hexdigest()
+    )
+    groups = tuple(ProfileReviewGroup(child.source_sha256, child.kind, child.selections) for child in proposed.children)
+    original_request = hashlib.sha256(
+        json.dumps(
+            [
+                "profile-review-request-1",
+                [asdict(group) for group in groups],
+                proposed.basis_sha256,
+                proposed.profile_sha256,
+                asdict(proposed.preferences),
+                proposed.reason,
+            ],
+            sort_keys=True,
+            default=str,
+        ).encode()
+    ).hexdigest()
+    assert (
+        _request_digest(groups, proposed.basis_sha256, proposed.profile_sha256, proposed.preferences, proposed.reason)
+        == original_request
+        == proposed.request_sha256
+    )
+    for child in proposed.children:
+        copied = asdict(child)
+        copied.pop("preview_sha256")
+        original = hashlib.sha256(
+            json.dumps(
+                ["ordinary-category-batch-1", copied], sort_keys=True, separators=(",", ":"), default=str
+            ).encode()
+        ).hexdigest()
+        assert ordinary_digest(child) == original == child.preview_sha256
+    assert command_payload(proposed) == json.loads(json.dumps(asdict(proposed), sort_keys=True, default=str))

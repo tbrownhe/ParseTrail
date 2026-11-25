@@ -142,7 +142,7 @@ def test_failed_source_preflight_releases_and_next_operation_validates_again(tmp
     path = tmp_path / "failure.db"
     evidence = prepared(path, sources=1, per_source=1)
     with V2ProfileStore.open(path) as store:
-        original = V2ProfileStore._financial_source_facts
+        original = V2ProfileStore.transaction_source_context
 
         def fail(*_args, **_kwargs):
             raise ProfileFormatError("injected")
@@ -150,12 +150,12 @@ def test_failed_source_preflight_releases_and_next_operation_validates_again(tmp
         with transaction_scope(store):
             with store._verified_transfer_operation(), store._verified_source_operation(retained_sources=frozenset()):
                 context = OrdinarySourceContext(store)
-                monkeypatch.setattr(V2ProfileStore, "_financial_source_facts", fail)
+                monkeypatch.setattr(V2ProfileStore, "transaction_source_context", fail)
                 with pytest.raises(ProfileFormatError, match="injected"):
                     with context:
                         context.source(store, evidence[0].source_sha256)
                 assert context.sources == {} and not context.active
-        monkeypatch.setattr(V2ProfileStore, "_financial_source_facts", original)
+        monkeypatch.setattr(V2ProfileStore, "transaction_source_context", original)
         assert len(store.profile_review_snapshot(preferences=V2Preferences()).rows) == 1
 
 

@@ -2,8 +2,8 @@
 
 The owner-agreed [transaction architecture roadmap](client-v2-transaction-architecture.md)
 selects a fresh storage/read redesign around durable unposted candidates and
-separate balanced posted journals. Its implementation is pending. The accounting
-meaning and scope below remain constraints on that work; schema capability alone
+separate balanced posted journals. Fresh format 32 implements this separation.
+The accounting meaning and scope below remain constraints; schema capability alone
 does not authorize additional posting shapes or turn candidates into posted money.
 
 This is the accounting contract for the fresh V2 profile. It preserves the
@@ -49,7 +49,7 @@ unprinted principal/interest breakdown or interest category is automatically
 created. An explicit category choice remains an authored interpretation.
 Bounded evidenced loan payments use printed Capital/MOHELA principal/interest or
 explicitly selected Wells components, with an optional observed owned asset outflow,
-retaining their separate dates and whole-event correction history. A default-off
+retaining their separate dates and whole-event correction history. A default-on
 standing authorization may post one complete audited Capital payment after a future
 eligible import; automatic authorization is recorded truthfully and never inferred
 from parsing or account matching. The lender-only gross remains in transfer clearing
@@ -77,6 +77,13 @@ The complete cross-document selection has a durable request identity. Every
 member is rebuilt before the first write under the same lock, with no partial
 document commits. Description grouping is a presentation aid, not classification
 or ownership proof.
+
+Normal preflight queries admitted typed source claims, current ownership and
+normalized journal allocations in one locked snapshot. It never reopens original
+bytes or complete evidence objects. Admission, import, explicit audit/recovery
+and selected evidence inspection retain full independent verification. Exact
+request/effect receipts bind confirmed sets, including zero-only decisions;
+current revision and preference checks still precede every confirmed mutation.
 
 Source review rows consumed in other workflows expose the owning reviewed event.
 They do not require another ordinary category posting. Source date provenance

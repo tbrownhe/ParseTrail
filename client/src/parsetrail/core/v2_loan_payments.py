@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import date
 from typing import Literal
 
@@ -367,6 +367,15 @@ def decode_manifest(payload: str) -> LoanPaymentManifest:
             or data["rule"] != LOAN_RULE
             or type(data["components"]) is not list
             or not 1 <= len(data["components"]) <= 32
+            or any(
+                type(proof) is not dict or set(proof) != {field.name for field in fields(LoanComponentProof)}
+                for proof in data["components"]
+            )
+            or data["bank"] is not None
+            and (
+                type(data["bank"]) is not dict
+                or set(data["bank"]) != {field.name for field in fields(TransferMovement)}
+            )
         ):
             raise ValueError
         result = LoanPaymentManifest(

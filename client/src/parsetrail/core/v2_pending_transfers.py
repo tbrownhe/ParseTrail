@@ -116,14 +116,12 @@ def read_history(store):
             ):
                 raise ValueError
             date.fromisoformat(movement.posting_date)
-            source_row = store.connection.execute(
-                "SELECT source_sha256,amount_minor FROM SourceObservations WHERE row_id=?", (row_id,)
-            ).fetchone()
-            if source_row != (source, movement.amount_minor):
-                raise ValueError
             if source_context is None:
                 source_context = store._transfer_source_validation_context()
-            # Reuse the transfer validator's immutable evidence reconstruction:
+            source_row = source_context["observations"].get(row_id)
+            if source_row is None or (source_row[0], source_row[4]) != (source, movement.amount_minor):
+                raise ValueError
+            # Reuse one bulk relational transaction-claim validation context:
             # exact row amount, source description, date/provenance and admitted
             # account scope. Historical account labels need not equal today's
             # label, and historic assignment decisions are not rewritten.
