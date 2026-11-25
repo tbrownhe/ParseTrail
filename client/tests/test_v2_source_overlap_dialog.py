@@ -47,215 +47,127 @@ def _profile(
 
 
 def test_empty_inventory_and_workspace_entry(tmp_path: Path, monkeypatch):
-    app = _app()
     from parsetrail.core.v2_workspace import V2Workspace
     from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
     from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 
+    from .v2_job_wait import wait_for_jobs
+
+    app = _app()
     workspace = V2Workspace.create(
         tmp_path / "empty.db", tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
     )
     dialog = V2SourceOverlapReview(workspace.profile_path)
-    try:
-        assert dialog.table.rowCount() == 0
-        assert not dialog.save_button.isEnabled()
-        assert not dialog.preview_left.isEnabled()
-        assert "does not establish" in dialog.note.text()
-        assert str(workspace.profile_path) == dialog.profile_path.text()
-        assert dialog.profile_path.isReadOnly()
-    finally:
-        dialog.close()
+    wait_for_jobs(dialog)
+    assert dialog.table.rowCount() == 0 and not dialog.save_button.isEnabled()
+    assert not dialog.preview_left.isEnabled() and "does not establish" in dialog.note.text()
+    assert dialog.profile_path.text() == str(workspace.profile_path) and dialog.profile_path.isReadOnly()
+    dialog.close()
     opened = []
     monkeypatch.setattr(V2SourceOverlapReview, "exec", lambda review: opened.append(review.profile))
     window = V2WorkspaceWindow(workspace)
     wait_for_inventory(window)
-    try:
-        window.overlap_review_button.click()
-        assert opened == [workspace.profile_path]
-    finally:
-        window.close()
-        app.processEvents()
+    window.overlap_review_button.click()
+    assert opened == [workspace.profile_path]
+    window.close()
+    app.processEvents()
 
 
-def test_repeat_requires_reason_confirmation_and_persists_without_posting(tmp_path: Path, monkeypatch):
-    app = _app()
-    from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
+def test_same_day_repeat_preview_and_pending_correction_keep_evidence_and_money(qtbot, tmp_path):
     from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
+
+    from .qt_journey_helpers import ModalSteps
+    from .v2_job_wait import wait_for_jobs
 
     profile = tmp_path / "review.db"
     _profile(profile)
     dialog = V2SourceOverlapReview(profile)
-    try:
-        dialog.table.selectRow(0)
-        pair = dialog._current()
-        assert pair is not None
-        assert pair.left.source_sha256 in dialog.left_details.toPlainText()
-        assert pair.right.source_sha256 in dialog.right_details.toPlainText()
-        assert "posting date, observed" in dialog.left_details.toPlainText()
-        assert "Source locations:" in dialog.left_details.toPlainText()
-        assert "row 2" in dialog.left_details.toPlainText()
-        assert "Active source allocation: $0.00" in dialog.left_details.toPlainText()
-        assert "fixes these account assignments" in dialog.review_note.text()
-        previews = []
-        monkeypatch.setattr(V2EvidencePreview, "exec", lambda preview: previews.append(preview))
-        dialog.preview_left.click()
-        dialog.preview_right.click()
-        assert len(previews) == 2
-        dialog.decision.setCurrentIndex(dialog.decision.findData("retain_left"))
-        assert not dialog.save_button.isEnabled()
-        dialog.reason.setText("Same coffee occurrence in a second export")
-        assert dialog.save_button.isEnabled()
-        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.No)
-        dialog.save_button.click()
-        with V2ProfileStore.open(profile, read_only=True) as store:
-            assert store.source_overlap_inventory().candidates[0].state == "pending"
-        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
-        dialog.save_button.click()
-        assert "saved" in dialog.status.text()
-        assert dialog._current().state == "repeat"
-        assert not dialog.reason.text()
-    finally:
-        dialog.close()
-        app.processEvents()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    wait_for_jobs(dialog)
+    dialog.table.selectRow(0)
+    wait_for_jobs(dialog)
+    pair = dialog._current()
+    assert pair is not None and pair.left.source_date == pair.right.source_date
+    assert pair.left.source_sha256 in dialog.left_details.toPlainText()
+    assert "posting date, observed" in dialog.left_details.toPlainText()
+    assert "Source locations:" in dialog.left_details.toPlainText()
+    dialog.decision.setCurrentIndex(dialog.decision.findData("retain_left"))
+    dialog.reason_choices.setCurrentText("Same movement in multiple sources")
+    modals = ModalSteps(qtbot)
+
+    def accept(preview):
+        text = preview.findChild(QPlainTextEdit).toPlainText()
+        assert pair.left.source_date in text and "Decision:" in text
+        button = next(
+            button
+            for button in preview.findChild(QDialogButtonBox).buttons()
+            if button.text() == "Confirm selected decisions"
+        )
+        qtbot.mouseClick(button, Qt.LeftButton)
+
+    modals.arm((QDialog, accept))
+    dialog.save_button.click()
+    modals.finish()
+    wait_for_jobs(dialog)
     with V2ProfileStore.open(profile, read_only=True) as store:
-        candidate = store.source_overlap_inventory().candidates[0]
-        assert candidate.state == "repeat"
-        assert candidate.retained_row_id == pair.left.row_id
-        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+        saved = store.source_overlap_inventory().candidates[0]
+        assert saved.state == "repeat" and saved.retained_row_id == pair.left.row_id
         assert "Repeated supporting" in store.source_overlap_posting_blocks((pair.right.row_id,))[pair.right.row_id]
+        assert not store._active_journal_entries()
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("reviewed"))
+    dialog.table.selectRow(0)
+    wait_for_jobs(dialog)
+    assert not dialog.reason.text()
+    dialog.decision.setCurrentIndex(dialog.decision.findData("pending"))
+    dialog.reason_choices.setCurrentText("Needs more evidence")
+    modals.arm((QDialog, accept))
+    dialog.save_button.click()
+    modals.finish()
+    wait_for_jobs(dialog)
+    with V2ProfileStore.open(profile, read_only=True) as store:
+        assert store.source_overlap_inventory().candidates[0].state == "pending"
+        assert not store._active_journal_entries()
+    dialog.reject()
 
 
-def test_supporting_outsider_pair_remains_pending_with_explicit_distinct_review(tmp_path: Path):
-    app = _app()
+def test_stale_batch_confirmation_refuses_after_a_different_saved_decision(qtbot, tmp_path, monkeypatch):
     from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog
 
-    profile = tmp_path / "supporting.db"
-    sources = _profile(profile, variants=("original", "exported", "third"))
-    retained, independent, supporting = (source.payload.rows[0].row_id for source in sources)
-    with V2ProfileStore.open(profile) as store:
-        pair = next(
-            pair
-            for pair in store.source_overlap_inventory().candidates
-            if {pair.left.row_id, pair.right.row_id} == {retained, supporting}
-        )
-        store.record_source_overlap_review(
-            pair.left.row_id,
-            pair.right.row_id,
-            decision="repeat",
-            retained_row_id=retained,
-            reason="Third source repeats original",
-            expected_basis_sha256=pair.basis_sha256,
-        )
-    dialog = V2SourceOverlapReview(profile)
-    try:
-        index = next(
-            index
-            for index in range(dialog.table.rowCount())
-            if {
-                dialog.candidates[dialog.table.item(index, 0).data(Qt.ItemDataRole.UserRole)].left.row_id,
-                dialog.candidates[dialog.table.item(index, 0).data(Qt.ItemDataRole.UserRole)].right.row_id,
-            }
-            == {independent, supporting}
-        )
-        dialog.table.selectRow(index)
-        assert dialog._current().state == "pending"
-        assert "Pending review" in dialog.details_state.text()
-        assert "does not establish identity" in dialog.details_state.text()
-        assert retained in dialog.details_state.text()
-        assert dialog.decision.isEnabled()
-        assert not dialog.save_button.isEnabled()
-        assert dialog.preview_left.isEnabled()
-        assert dialog.open_saved_pair.isEnabled()
-        assert "open its saved retained pair" in dialog.status.text()
-        dialog.decision.setCurrentIndex(dialog.decision.findData("distinct"))
-        dialog.reason.setText("These actual rows describe distinct movements")
-        assert dialog.save_button.isEnabled()
-        dialog.decision.setCurrentIndex(dialog.decision.findData("retain_left"))
-        assert not dialog.save_button.isEnabled()
-    finally:
-        dialog.close()
-        app.processEvents()
-
-
-def test_stale_form_refreshes_and_distinct_can_return_to_pending(tmp_path: Path, monkeypatch):
-    app = _app()
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
+    from .v2_job_wait import wait_for_jobs
 
     profile = tmp_path / "stale.db"
     _profile(profile)
-    first = V2SourceOverlapReview(profile)
-    stale = V2SourceOverlapReview(profile)
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
-    try:
-        for dialog in (first, stale):
-            dialog.table.selectRow(0)
-            dialog.decision.setCurrentIndex(dialog.decision.findData("distinct"))
-            dialog.reason.setText("Verified two separate purchases")
-        first.save_button.click()
-        assert first._current().state == "distinct"
-        stale.save_button.click()
-        assert "not saved" in stale.status.text()
-        assert stale._current().state == "distinct"
-        assert stale.decision.currentData() is None
-        first.decision.setCurrentIndex(first.decision.findData("pending"))
-        first.reason.setText("Need another source check")
-        first.save_button.click()
-        assert first._current().state == "pending"
-        with V2ProfileStore.open(profile, read_only=True) as store:
-            assert store.connection.execute("SELECT count(*) FROM SourceOverlapReviews").fetchone() == (2,)
-    finally:
-        first.close()
-        stale.close()
-        app.processEvents()
-
-
-def test_numeric_sort_cap_warning_and_posted_row_cannot_be_excluded(tmp_path: Path, monkeypatch):
-    app = _app()
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtCore import Qt
-
-    profile = tmp_path / "sort.db"
-    _profile(profile, amounts=(-400, -10000))
-    original = V2ProfileStore.source_overlap_inventory
-    monkeypatch.setattr(
-        V2ProfileStore, "source_overlap_inventory", lambda store, **kwargs: original(store, max_pairs=1, **kwargs)
-    )
-    limited = V2SourceOverlapReview(profile)
-    try:
-        assert limited.table.rowCount() == 1
-        assert "Display limit reached" in limited.summary.text()
-        assert "still checked before posting" in limited.summary.text()
-    finally:
-        limited.close()
-    monkeypatch.setattr(V2ProfileStore, "source_overlap_inventory", original)
-    with V2ProfileStore.open(profile) as store:
-        pair = store.source_overlap_inventory().candidates[0]
-        store.record_source_overlap_review(
-            pair.left.row_id,
-            pair.right.row_id,
-            decision="distinct",
-            reason="Separate purchases",
-            expected_basis_sha256=pair.basis_sha256,
-        )
-        store.post_reviewed_cash_category(pair.left.row_id, "expense:food", reason="Reviewed first purchase")
     dialog = V2SourceOverlapReview(profile)
-    try:
-        dialog.table.sortItems(2, Qt.SortOrder.AscendingOrder)
-        assert [dialog.table.item(index, 2).text() for index in range(2)] == ["-$100.00", "-$4.00"]
-        row = next(
-            index
-            for index in range(dialog.table.rowCount())
-            if dialog.candidates[dialog.table.item(index, 0).data(Qt.ItemDataRole.UserRole)].left.row_id
-            == pair.left.row_id
-        )
-        dialog.table.selectRow(row)
-        dialog.reason.setText("Must not exclude the posted side")
-        dialog.decision.setCurrentIndex(dialog.decision.findData("retain_right"))
-        assert not dialog.save_button.isEnabled()
-        assert "has journal history" in dialog.status.text()
-    finally:
-        dialog.close()
-        app.processEvents()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    wait_for_jobs(dialog)
+    dialog.table.selectRow(0)
+    dialog.decision.setCurrentIndex(dialog.decision.findData("distinct"))
+    dialog.reason.setText("My pending decision")
+    pair = dialog._current()
+
+    def changed(preview):
+        with V2ProfileStore.open(profile) as store:
+            store.record_source_overlap_review(
+                pair.left.row_id,
+                pair.right.row_id,
+                decision="distinct",
+                reason="Another confirmed decision",
+                expected_basis_sha256=pair.basis_sha256,
+            )
+        preview.deleteLater()
+        return QDialog.Accepted
+
+    monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", changed)
+    dialog.save_button.click()
+    wait_for_jobs(dialog)
+    assert not dialog.saved_changes and "not saved" in dialog.status.text()
+    assert "source_overlap" not in dialog.status.text()
+    with V2ProfileStore.open(profile, read_only=True) as store:
+        assert store.connection.execute("SELECT count(*) FROM SourceOverlapReviews").fetchone() == (1,)
+        assert not store._active_journal_entries()
+    dialog.reject()

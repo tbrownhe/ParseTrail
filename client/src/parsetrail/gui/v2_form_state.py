@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -20,6 +21,9 @@ from parsetrail.gui.v2_dropdowns import install_dropdown_opening
 REQUIRED_FILL = "#FFF0F0"
 READY_FILL = "#EDF7EF"
 ACTION_FILL = "#E8F2FF"
+SELECTION_FILL = "#DCEBFA"
+SELECTION_TEXT = "#172B4D"
+STAGED_FILL = "#D2EED7"
 
 _DESCRIPTIONS = {
     "required": "Required choice still needed",
@@ -34,6 +38,9 @@ _DESCRIPTIONS = {
 }
 
 _STYLE = """
+QAbstractItemView::item:selected {
+    background-color: #DCEBFA; color: #172B4D;
+}
 QLineEdit[formState="required"], QComboBox[formState="required"],
 QAbstractSpinBox[formState="required"], QCheckBox[formState="required"],
 QLineEdit[formState="invalid"], QComboBox[formState="invalid"],
@@ -102,6 +109,21 @@ def install_form_styles(root: QWidget) -> None:
         return
     root.setProperty("parsetrailFormStyles", True)
     root.setStyleSheet(root.styleSheet() + "\n" + _STYLE)
+
+
+def install_table_selection(table: QWidget) -> None:
+    """Readable active/inactive selection without focus-time layout repolishing."""
+    if table.property("parsetrailTableSelection"):
+        return
+    table.setProperty("parsetrailTableSelection", True)
+    palette = table.palette()
+    for group in (QPalette.Active, QPalette.Inactive):
+        palette.setColor(group, QPalette.Highlight, QColor(SELECTION_FILL))
+        palette.setColor(group, QPalette.HighlightedText, QColor(SELECTION_TEXT))
+    table.setPalette(palette)
+    table.setStyleSheet(
+        table.styleSheet() + "\nQAbstractItemView::item:selected { background-color: #DCEBFA; color: #172B4D; }"
+    )
 
 
 class _InitialFocusPolicy(QObject):

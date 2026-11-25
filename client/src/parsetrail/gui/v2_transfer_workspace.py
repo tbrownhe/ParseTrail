@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.gui.v2_evidence_preview import _money
-from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
+from parsetrail.gui.v2_form_state import install_form_styles, install_table_selection, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_notes import user_review_note
@@ -96,6 +96,7 @@ class V2TransferWorkspace(QWidget):
             )
         )
         self.ready_table = QTableWidget(0, 5)
+        install_table_selection(self.ready_table)
         self.ready_table.setHorizontalHeaderLabels(("Include", "From", "To", "Amount", "Effect"))
         self.ready_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.ready_table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -137,6 +138,7 @@ class V2TransferWorkspace(QWidget):
         toolbar.addWidget(manual)
         layout.addLayout(toolbar)
         self.table = QTableWidget(0, 5)
+        install_table_selection(self.table)
         self.table.setHorizontalHeaderLabels(("Account", "Date", "Amount", "Direction", "State"))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)

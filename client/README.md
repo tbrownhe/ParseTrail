@@ -291,7 +291,9 @@ product are locked for newly created PDF-import accounts; the nickname stays edi
 
 Review opens **Pending transactions** across the profile. Search descriptions,
 filter by account/status/date/kind, and sort exact dates/amounts without loading
-each statement. **Group descriptions** groups identical text ignoring case and
+each statement. **Outlays & reductions** and **Receipts & credits** separate
+compatible choices; **Needs attention** collects blocked rows with their recovery
+actions. The tabs share one staged set. **Group descriptions** groups identical text ignoring case and
 repeated whitespace; expand groups to inspect their members and exclude exceptions.
 Grouping does not assign categories or create future-import rules.
 Choose compatible rows across documents, set Type/Category, **Stage selected**,
@@ -301,6 +303,13 @@ whole review set is limited to 2,000 rows and retains each row's own source/date
 Original document and **Statement review** open evidence or specialist/correction
 actions for a selected row while preserving the global set and filters. Blocked
 dates and unsupported activity retain their explicit recovery requirements.
+Possible repeats use same-day matching. **Review possible repeats** supports
+multiple/all-shown selection, one decision and reason, an exact preview and one
+atomic save. Equal daily purchases on different dates do not trigger that rule.
+Pale blue marks selection, green marks staged or valid choices, and red marks
+required input or pending repeat review; text also identifies each state.
+After a confirmed posting, its exact rows leave the pending table immediately
+while the remaining queue is refreshed; stale reads cannot reintroduce them.
 
 The **Statement review** tab embeds a document's supported cash/card/register
 activity and retains individual dates, specialist decisions and repair/history.

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QTabBar,
     QTreeView,
     QVBoxLayout,
     QWidget,
@@ -31,8 +32,9 @@ from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection, Ordinar
 from parsetrail.core.v2_profile_review import ProfileReviewGroup
 from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS, PURPOSE_LABELS
 from parsetrail.gui.v2_categories import V2CategoryDialog
+from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_evidence_preview import _money
-from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
+from parsetrail.gui.v2_form_state import STAGED_FILL, install_form_styles, install_table_selection, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
@@ -54,6 +56,22 @@ def _date(item):
 def _group_key(item):
     # Keep digits and original text: grouping is a visible text aid, not a rule.
     return re.sub(r"\s+", " ", _description(item)).strip().casefold()
+
+
+def _queue_key(item):
+    """Present service-declared capabilities without choosing an interpretation."""
+    purposes = set(item.row.allowed_purposes)
+    if _pending(item) and (not purposes or item.status not in {"Ready for purpose review", "Description needs review"}):
+        return "attention"
+    if item.amount_minor == 0:
+        return "zero"
+    if not purposes and item.row.purpose:
+        purposes = {item.row.purpose}
+    if purposes and purposes <= {"expense", "income_adjustment"}:
+        return "outlays"
+    if purposes and purposes <= {"income", "expense_refund"}:
+        return "receipts"
+    return "other"
 
 
 @dataclass
@@ -139,7 +157,7 @@ class ProfileReviewModel(QAbstractItemModel):
         rows = node.rows if group else (node,)
         first = rows[0]
         if role == Qt.BackgroundRole and not group and first.row_id in self.staged:
-            return QColor("#EDF7EF")
+            return QColor(STAGED_FILL)
         if role == Qt.TextAlignmentRole and column == 2:
             return Qt.AlignRight | Qt.AlignVCenter
         if role not in {Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole}:
@@ -205,6 +223,16 @@ class V2GlobalReview(QWidget):
         self._sort_column, self._sort_order = 0, Qt.AscendingOrder
         self._selecting_group = False
         self._date_selection = ()
+        self._queue = "outlays"
+        self._queue_drafts = {}
+        self._restore_queue_draft = None
+        self._read_epoch = 0
+        self._active_read = None
+        self._loaded_revision = None
+        self._pending_save_rows = frozenset()
+        self._saved_rows = frozenset()
+        self._saved_notice = ""
+        self._initial_queue = True
         self.jobs = ProfileJobs(self, workspace.profile_path)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
@@ -219,6 +247,12 @@ class V2GlobalReview(QWidget):
         )
         scope.setWordWrap(True)
         layout.addWidget(scope)
+        self.queue_tabs = QTabBar()
+        self._queue_keys = ("outlays", "receipts", "zero", "other", "attention")
+        for label in ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention"):
+            self.queue_tabs.addTab(label)
+        self.queue_tabs.currentChanged.connect(self._queue_changed)
+        layout.addWidget(self.queue_tabs)
         filters = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search descriptions")
@@ -277,6 +311,7 @@ class V2GlobalReview(QWidget):
         self.model = ProfileReviewModel(self)
         self.model.staged = self.staged
         self.table = QTreeView()
+        install_table_selection(self.table)
         self.table.setModel(self.model)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -302,6 +337,9 @@ class V2GlobalReview(QWidget):
         self.source_button = QPushButton("Statement review…")
         self.source_button.clicked.connect(self._source)
         details.addWidget(self.source_button)
+        self.repeat_button = QPushButton("Review possible repeats…")
+        self.repeat_button.clicked.connect(self._repeat)
+        details.addWidget(self.repeat_button)
         layout.addLayout(details)
         editor = QHBoxLayout()
         editor.addWidget(QLabel("Type"))
@@ -368,28 +406,54 @@ class V2GlobalReview(QWidget):
             signal.connect(self._filter)
         self.refresh()
 
-    def refresh(self):
+    def refresh(self, *, force=True):
         if self.jobs.writing:
             return
         preferences = self.workspace.preferences()
+        profile = self.jobs.profile
+        revision = profile_revision(profile)
+        key = ("snapshot", self._read_epoch, revision, preferences)
+        if self._active_read == key or not force and self._loaded_revision == (revision, preferences):
+            return
+        if self._loaded_revision != (revision, preferences):
+            self._loaded_revision = None
+        self._active_read = key
+
+        def read(store, cancelled):
+            before = profile_revision(profile)
+            result = store.profile_review_snapshot(preferences=preferences, cancelled=cancelled)
+            return result, before, profile_revision(profile)
+
         self.jobs.submit(
-            "snapshot",
-            lambda store, cancelled: store.profile_review_snapshot(preferences=preferences, cancelled=cancelled),
+            key,
+            read,
         )
 
     def refresh_preserving_draft(self):
-        self.refresh()
+        self.refresh(force=False)
 
     def sync_preferences(self, preferences):
         if self.snapshot is not None and self.snapshot.preferences != preferences:
-            self.refresh()
+            self.refresh(force=False)
 
     def _completed(self, key, result):
-        if key == "snapshot":
-            if result.preferences != self.workspace.preferences():
-                self.refresh()
+        if isinstance(key, tuple) and key[0] == "snapshot":
+            snapshot, before, after = result
+            if self._active_read == key:
+                self._active_read = None
+            if (
+                key[1] != self._read_epoch
+                or before != after
+                or after != profile_revision(self.jobs.profile)
+                or snapshot.preferences != self.workspace.preferences()
+                or self.workspace.profile_path.resolve() != self.jobs.profile
+            ):
+                self.refresh(force=True)
                 return
+            self._loaded_revision = (after, snapshot.preferences)
+            result = snapshot
             self.snapshot = result
+            self._saved_rows = frozenset()
             self.model.category_labels = category_labels(
                 (category.id, category.name, category.kind) for category in result.categories
             )
@@ -405,18 +469,47 @@ class V2GlobalReview(QWidget):
                 self.account.addItem(label or "Unnamed account", identifier)
             self.account.setCurrentIndex(max(0, self.account.findData(previous)))
             self.account.blockSignals(False)
+            counts = {
+                key: sum(_queue_key(item) == key and _pending(item) for item in result.rows) for key in self._queue_keys
+            }
+            self.queue_tabs.blockSignals(True)
+            for position, queue in enumerate(self._queue_keys):
+                label = ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention")[
+                    position
+                ]
+                self.queue_tabs.setTabText(position, f"{label} ({counts[queue]})")
+                self.queue_tabs.setTabVisible(
+                    position, queue not in {"zero", "other"} or any(_queue_key(item) == queue for item in result.rows)
+                )
+            if self._initial_queue and not counts["outlays"]:
+                first = next(
+                    (queue for queue in ("receipts", "attention", "zero", "other") if counts[queue]), "outlays"
+                )
+                self._queue = first
+                self.queue_tabs.setCurrentIndex(self._queue_keys.index(first))
+            self._initial_queue = False
+            self.queue_tabs.blockSignals(False)
             self._filter()
             self.status.setText(
-                "Select rows, choose a type and category, then stage them. Review the complete set before saving."
+                (self._saved_notice + " Current queue checked. " if self._saved_notice else "")
+                + "Select rows, choose a type and category, then stage them. Review the complete set before saving."
             )
+            self._saved_notice = ""
         elif key == "preview":
             self._show_preview(result)
         else:
+            self._read_epoch += 1
+            self._active_read = None
+            self._loaded_revision = None
+            self._saved_rows = self._pending_save_rows
+            self._pending_save_rows = frozenset()
+            self._saved_notice = f"Saved {len(self._saved_rows)} reviewed transactions."
             self.staged.clear()
             self.reason.setText("Initial Review")
-            self.status.setText("Review set saved. Transfer counterparts can be resolved separately in Transfers.")
+            self._filter()
+            self.status.setText(self._saved_notice + " Updating the remaining queue…")
             self.changed.emit()
-            self.refresh()
+            self.refresh(force=False)
 
     def _visible_items(self):
         return tuple(item for node in self.model.nodes for item in (node.rows if isinstance(node, _Group) else (node,)))
@@ -427,6 +520,11 @@ class V2GlobalReview(QWidget):
         selected = {item.row_id for item in self.selected_items()}
         previous_purpose, previous_category = self.purpose.currentData(), self.category.currentData()
         previous_date = self.accounting_date.text()
+        if self._restore_queue_draft is not None:
+            selected, previous_purpose, previous_category, previous_date, scroll = self._restore_queue_draft
+            self._restore_queue_draft = None
+        else:
+            scroll = self.table.verticalScrollBar().value()
         text, account, state = (
             self.search.text().casefold().strip(),
             self.account.currentData(),
@@ -444,9 +542,10 @@ class V2GlobalReview(QWidget):
                 "Use YYYY-MM-DD dates with From no later than Through. The current rows and staged set are retained."
             )
             return
-        rows = tuple(
+        scoped = tuple(
             item
             for item in self.snapshot.rows
+            if item.row_id not in self._saved_rows
             if (not text or text in _description(item).casefold())
             and (account is None or item.financial_account_id == account)
             and (state == "all" or _pending(item) == (state == "pending"))
@@ -454,6 +553,14 @@ class V2GlobalReview(QWidget):
             and (not start or _date(item) != "Unknown" and _date(item) >= start)
             and (not end or _date(item) != "Unknown" and _date(item) <= end)
         )
+        self.queue_tabs.blockSignals(True)
+        for position, queue in enumerate(self._queue_keys):
+            count = sum(_queue_key(item) == queue for item in scoped)
+            label = ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention")[position]
+            self.queue_tabs.setTabText(position, f"{label} ({count})")
+            self.queue_tabs.setTabVisible(position, queue not in {"zero", "other"} or count > 0 or self._queue == queue)
+        self.queue_tabs.blockSignals(False)
+        rows = tuple(item for item in scoped if _queue_key(item) == self._queue)
         self.model.replace(rows, grouped=self.group.isChecked(), column=self._sort_column, order=self._sort_order)
         selection = self.table.selectionModel()
         for position, node in enumerate(self.model.nodes):
@@ -472,6 +579,7 @@ class V2GlobalReview(QWidget):
         self.category.setCurrentIndex(max(0, self.category.findData(previous_category)))
         if {item.row_id for item in self.selected_items()} == selected:
             self.accounting_date.setText(previous_date)
+        self.table.verticalScrollBar().setValue(scroll)
         self.counts.setText(
             f"{len(rows)} shown · {sum(_pending(item) for item in self.snapshot.rows)} unreviewed across all accounts"
             + (
@@ -480,7 +588,23 @@ class V2GlobalReview(QWidget):
                 else ""
             )
         )
+        if self._saved_rows:
+            self.counts.setText(self._saved_notice + " Updating the remaining current queue…")
         self._selected()
+
+    def _queue_changed(self, index):
+        if index < 0:
+            return
+        self._queue_drafts[self._queue] = (
+            {item.row_id for item in self.selected_items()},
+            self.purpose.currentData(),
+            self.category.currentData(),
+            self.accounting_date.text(),
+            self.table.verticalScrollBar().value(),
+        )
+        self._queue = self._queue_keys[index]
+        self._restore_queue_draft = self._queue_drafts.get(self._queue, (set(), None, None, "", 0))
+        self._filter()
 
     def _sort(self, column, order):
         self._sort_column, self._sort_order = column, order
@@ -608,12 +732,33 @@ class V2GlobalReview(QWidget):
         if not hasattr(self, "preview_button"):
             return
         busy = self.jobs.pending
+        current = self._loaded_revision is not None
+        selected = self.selected_items()
+        applicable = bool(selected) and all(_pending(item) for item in selected) and self.purpose.count() > 1
+        purpose = self.purpose.currentData()
+        set_field_state(
+            self.purpose, "ready" if applicable and purpose is not None else "required" if applicable else "neutral"
+        )
+        category_applicable = applicable and purpose != "transfer"
+        set_field_state(
+            self.category,
+            "ready"
+            if category_applicable and self.category.currentData() is not None
+            else "required"
+            if category_applicable
+            else "neutral",
+        )
         proposed = self._proposed()
         self.stage_button.setEnabled(
-            bool(proposed and not busy and any(self.staged.get(key) != value for key, value in proposed.items()))
+            bool(
+                proposed
+                and not busy
+                and current
+                and any(self.staged.get(key) != value for key, value in proposed.items())
+            )
         )
         set_field_state(self.stage_button, "ready" if self.stage_button.isEnabled() else "neutral")
-        self.preview_button.setEnabled(bool(self.staged and self.reason.text().strip() and not busy))
+        self.preview_button.setEnabled(bool(self.staged and self.reason.text().strip() and not busy and current))
         set_field_state(self.preview_button, "ready" if self.preview_button.isEnabled() else "neutral")
         visible = {item.row_id for item in self._visible_items()}
         hidden = len(self.staged.keys() - visible)
@@ -622,6 +767,11 @@ class V2GlobalReview(QWidget):
         self.remove_button.setEnabled(not busy and any(item.row_id in self.staged for item in self.selected_items()))
         self.original_button.setEnabled(len(self.selected_items()) == 1 and not busy)
         self.source_button.setEnabled(len({item.source_sha256 for item in self.selected_items()}) == 1 and not busy)
+        repeat = any(item.status == "Cross-source occurrence needs review" for item in selected)
+        available_repeats = any(item.status == "Cross-source occurrence needs review" for item in self._visible_items())
+        self.repeat_button.setVisible(self._queue == "attention" and available_repeats)
+        self.repeat_button.setEnabled(not busy and (repeat or not selected and available_repeats))
+        set_field_state(self.repeat_button, "ready" if self.repeat_button.isEnabled() else "neutral")
         self.reload_button.setEnabled(not busy)
         self.cancel_button.setVisible(busy and not self.jobs.writing)
         self.cancel_button.setEnabled(busy and not self.jobs.writing)
@@ -754,6 +904,9 @@ class V2GlobalReview(QWidget):
         self.jobs.submit(
             "save", lambda store, cancelled: store.post_profile_review_batch(preview, cancelled=cancelled), write=True
         )
+        self._pending_save_rows = frozenset(
+            selection.row_id for child in preview.children for selection in child.selections
+        )
 
     def _source(self):
         rows = self.selected_items()
@@ -770,22 +923,56 @@ class V2GlobalReview(QWidget):
         exec_disposable(dialog)
         self.refresh()
 
+    def _repeat(self):
+        if not self.repeat_button.isEnabled():
+            return
+        from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
+
+        selected = self.selected_items()
+        focus = selected[0].row_id if len(selected) == 1 else None
+        dialog = V2SourceOverlapReview(
+            self.jobs.profile,
+            self,
+            focus_row_id=focus,
+            focus_requires_review=focus is not None,
+            initial_search=self.search.text(),
+        )
+        exec_disposable(dialog)
+        if dialog.saved_changes:
+            self._read_epoch += 1
+            self._loaded_revision = None
+            self.changed.emit()
+            self.refresh(force=False)
+
     def _busy(self, busy):
         if busy:
             self.status.setText(
-                "Saving confirmed review set…" if self.jobs.writing else "Preparing verified review data…"
+                "Saving confirmed review set…"
+                if self.jobs.writing
+                else self._saved_notice + " Updating current review data…"
+                if self._saved_notice
+                else "Preparing verified review data…"
             )
         self._update_actions()
 
     def _cancel_read(self):
         if self.jobs.cancel_reads():
+            self._active_read = None
             self.status.setText(
-                "Preparation cancelled · nothing saved. Your staged review set is retained; reload or review it again when ready."
+                self._saved_notice + " Current-queue refresh cancelled; reload to continue."
+                if self._saved_notice
+                else "Preparation cancelled · nothing saved. Your staged review set is retained; reload or review it again when ready."
             )
 
     def _failed(self, _key, error):
+        self._active_read = None
+        self._pending_save_rows = frozenset()
         self.status.setText(
-            "Review could not be confirmed. Saved work and your staged set are retained. Reload and retry. "
+            (
+                self._saved_notice + " The updated queue is unavailable; reload to continue. "
+                if self._saved_notice
+                else "Review could not be confirmed. Saved work and your staged set are retained. Reload and retry. "
+            )
             + str(error)
         )
 

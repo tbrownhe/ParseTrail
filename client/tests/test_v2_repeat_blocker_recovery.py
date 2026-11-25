@@ -6,7 +6,7 @@ import pytest
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
 
 from .ordinary_staging_helpers import review_reason
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, close_dialog, enter_text
@@ -14,6 +14,7 @@ from .test_v2_multirow_review import choices, select, workspace_rows
 from .test_v2_review_cues import open_review
 from .test_v2_source_overlap import setup, source
 from .test_v2_wider_source_matching import decide, row
+from .v2_job_wait import wait_for_jobs
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
@@ -45,6 +46,7 @@ def test_contextual_repeat_review_cancel_then_distinct_retains_staged_work(
     modals = ModalSteps(qtbot)
 
     def cancel(dialog):
+        wait_for_jobs(dialog)
         pair = dialog._current()
         assert focused in {pair.left.row_id, pair.right.row_id}
         assert pair.state == "pending" and dialog.preview_left.isEnabled() and dialog.preview_right.isEnabled()
@@ -60,6 +62,7 @@ def test_contextual_repeat_review_cancel_then_distinct_retains_staged_work(
     assert view.batch.staged == staged and view.batch.note() == note
 
     def review(dialog):
+        wait_for_jobs(dialog)
         choice = "distinct"
         if decision == "supporting":
             choice = "retain_right" if dialog._current().left.row_id == focused else "retain_left"
@@ -68,14 +71,21 @@ def test_contextual_repeat_review_cancel_then_distinct_retains_staged_work(
         qtbot.mouseClick(dialog.save_button, Qt.LeftButton)
 
     def confirm(dialog):
-        assert "Source dates, evidence and existing journal entries remain unchanged" in dialog.text()
+        assert "No source evidence or journal money is changed" in dialog.findChild(QPlainTextEdit).toPlainText()
         artifacts.capture("03-explicit-relationship-confirmation", dialog)
-        qtbot.mouseClick(dialog.button(QMessageBox.Yes), Qt.LeftButton)
+        buttons = dialog.findChild(QDialogButtonBox)
+        button = next(button for button in buttons.buttons() if button.text() == "Confirm selected decisions")
+        qtbot.mouseClick(button, Qt.LeftButton)
+
+    def close_saved(dialog):
+        wait_for_jobs(dialog)
+        assert dialog.saved_changes
+        close_dialog(qtbot, dialog)
 
     modals.arm(
         (V2SourceOverlapReview, review),
-        (QMessageBox, confirm),
-        (V2SourceOverlapReview, lambda d: close_dialog(qtbot, d)),
+        (QDialog, confirm),
+        (V2SourceOverlapReview, close_saved),
     )
     qtbot.mouseClick(view.repeat_review_button, Qt.LeftButton)
     modals.finish()
@@ -110,13 +120,15 @@ def test_focus_follows_indirect_group_blocker_and_support_cannot_post(qtbot, tmp
     with V2ProfileStore.create(profile) as store:
         setup(store)
         first = source(store, "Root", source_date="10/01/2026")
-        support = source(store, "Support", source_date="10/04/2026")
-        outsider = source(store, "Outside", source_date="10/07/2026")
+        support = source(store, "Support", source_date="10/01/2026")
+        outsider = source(store, "Outside", source_date="10/01/2026")
         a, b, c = map(row, (first, support, outsider))
+        decide(store, a, c, "distinct")
         decide(store, a, b, retained=a)
     dialog = V2SourceOverlapReview(profile, focus_row_id=a)
     qtbot.addWidget(dialog)
     dialog.show()
+    wait_for_jobs(dialog)
     assert {dialog._current().left.row_id, dialog._current().right.row_id} == {b, c}
     assert dialog._current().state == "pending"
     with V2ProfileStore.open(profile) as store:
@@ -149,6 +161,7 @@ def test_capped_missing_focus_does_not_select_unrelated_pair(qtbot, tmp_path, mo
     dialog = V2SourceOverlapReview(profile, focus_row_id=focus)
     qtbot.addWidget(dialog)
     dialog.show()
+    wait_for_jobs(dialog)
     assert dialog._current() is None and not dialog.save_button.isEnabled()
     assert "does not clear its posting block" in dialog.summary.text()
     assert "Display limit reached" in dialog.summary.text()

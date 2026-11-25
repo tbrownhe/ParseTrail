@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
+
+from parsetrail.gui.v2_form_state import STAGED_FILL, install_table_selection
 
 
 def reviewed_elsewhere(row):
@@ -84,7 +86,7 @@ class StagedRowPresentation:
             if role == Qt.ToolTipRole:
                 return True, f"{label}. No money posted.\nSaved reason: {intent.reason}"
         if staged and role == Qt.BackgroundRole:
-            return True, QColor("#EDF7EF")
+            return True, QColor(STAGED_FILL)
         if staged and role == Qt.FontRole and choice_column:
             font = QFont()
             font.setBold(True)
@@ -147,17 +149,8 @@ class ReviewNavigation(QWidget):
         self.proxy.setSourceModel(model)
         table.setModel(self.proxy)
         table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        palette = table.palette()
-        palette.setColor(QPalette.Inactive, QPalette.Highlight, QColor("#DCEBFA"))
-        palette.setColor(QPalette.Inactive, QPalette.HighlightedText, QColor("#172B4D"))
-        table.setPalette(palette)
-        # Windows' native unfocused selection ignores the palette highlight.
-        # Scope the fallback to this table after focus moves into review fields;
-        # focused keyboard/table selection keeps the platform's native painting.
+        install_table_selection(table)
         table.setProperty("reviewSelectionFocus", table.hasFocus())
-        table.setStyleSheet(
-            'QTableView[reviewSelectionFocus="false"]::item:selected { background-color: #DCEBFA; color: #172B4D; }'
-        )
         table.installEventFilter(self)
         table.setTabKeyNavigation(False)
         table.setSortingEnabled(True)
@@ -203,8 +196,6 @@ class ReviewNavigation(QWidget):
     def eventFilter(self, watched, event):
         if watched is self.table and event.type() in {QEvent.FocusIn, QEvent.FocusOut}:
             watched.setProperty("reviewSelectionFocus", event.type() == QEvent.FocusIn)
-            watched.style().unpolish(watched)
-            watched.style().polish(watched)
             watched.viewport().update()
         return super().eventFilter(watched, event)
 

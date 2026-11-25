@@ -68,7 +68,11 @@ retain the remaining initial-release deferrals and owner/platform/release gates.
 
 The guided workspace now embeds ordinary document activity review, qualified
 account positions/history and existing report tabs across Documents / Accounts /
-Review / Transfers / Budget / Reports. Related document actions retain transfer, component-payment,
+Review / Transfers / Budget / Reports. Review starts with profile-wide pending
+transactions, compatible outlay/receipt tables and a shared staged set; Needs
+attention exposes blockers. Same-day repeat review supports an explicitly
+selected/all-shown set, common decision/reason and atomic preview/confirmation.
+Related document actions retain transfer, component-payment,
 fee and evidence-check workflows. Ordinary review supports search/status filters,
 exact sorting, next-pending navigation and explicitly staged atomic category
 batches; correction/withdrawal remains separate. Reviewed-elsewhere activity

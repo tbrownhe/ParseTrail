@@ -1,4 +1,4 @@
-"""Nearby source dates and retained-group navigation use disposable real profiles."""
+"""Current same-day source groups remain inspectable and correctable."""
 
 from __future__ import annotations
 
@@ -6,19 +6,20 @@ import hashlib
 import json
 
 import pytest
-from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QMessageBox
 
 from .test_v2_source_overlap_dialog import DEFINITION
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
+def app(qapp):
+    return qapp
 
 
 def _profile(profile, days, *, roles=None):
@@ -55,7 +56,6 @@ def _review(profile, left, right, decision, retained=None):
 
 
 def _select(dialog, left, right):
-    from PySide6.QtCore import Qt
 
     for index in range(dialog.table.rowCount()):
         pair = dialog.candidates[dialog.table.item(index, 0).data(Qt.UserRole)]
@@ -70,281 +70,132 @@ def _choose(dialog, choice):
     dialog.reason.setText("Compared immutable dates, descriptions and locations")
 
 
-def test_shifted_roles_dates_cancel_review_and_reopen(tmp_path, app, monkeypatch):
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
+def _accept(dialog):
+    dialog.deleteLater()
+    return QDialog.Accepted
 
+
+def test_same_day_roles_are_qualified_and_cross_day_purchases_are_not_candidates(tmp_path, app):
     profile = tmp_path / "dates.db"
     rows = _profile(
-        profile, ("12/30/2025", "01/02/2026", "01/06/2026"), roles=("posting_date", "activity_date", "posting_date")
+        profile, ("01/01/2026", "01/01/2026", "01/02/2026"), roles=("posting_date", "activity_date", "posting_date")
     )
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
     try:
         assert dialog.table.rowCount() == 1
         pair = _select(dialog, *rows[:2])
-        assert "3 day(s) apart; source date roles differ" in dialog.details_state.text()
-        details = dialog.left_details.toPlainText() + dialog.right_details.toPlainText()
-        assert "posting date, observed" in details and "activity date, observed" in details
-        assert "2025-12-30" in details and "2026-01-02" in details
-        assert "Signed source amount: -$4.00" in details and "row 2" in details
-        assert dialog.table.item(dialog.table.currentRow(), 1).text() == pair.left.source_date
-        assert dialog.table.item(dialog.table.currentRow(), 4).text() == pair.right.source_date
-        _choose(dialog, "distinct")
-        before = hashlib.sha256(profile.read_bytes()).hexdigest()
-        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
-        dialog.save_button.click()
-        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
-        questions = []
-
-        def accept(_parent, _title, text):
-            questions.append(text)
-            return QMessageBox.Yes
-
-        monkeypatch.setattr(QMessageBox, "question", accept)
-        dialog.save_button.click()
-        assert "2025-12-30" in questions[0] and "2026-01-02" in questions[0]
-        assert "exact signed source amount: -$4.00" in questions[0]
-        assert dialog._current().state == "distinct"
-    finally:
-        dialog.close()
-        app.processEvents()
-    reopened = V2SourceOverlapReview(profile)
-    try:
-        _select(reopened, *rows[:2])
-        assert reopened._current().state == "distinct"
-        _choose(reopened, "pending")
-        reopened.save_button.click()
-        assert reopened._current().state == "pending"
+        wait_for_jobs(dialog)
+        assert "Same source date" in dialog.details_state.text() and "roles differ" in dialog.details_state.text()
+        assert {pair.left.row_id, pair.right.row_id} == set(rows[:2])
         with V2ProfileStore.open(profile, read_only=True) as store:
-            assert not store._active_consumed()
-            assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
-    finally:
-        reopened.close()
-
-
-def test_alias_only_outsider_review_and_uncapped_saved_edge_navigation(tmp_path, app, monkeypatch):
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
-
-    profile = tmp_path / "alias.db"
-    root, alias, outsider = _profile(profile, ("01/03/2026", "01/01/2026", "12/30/2025"))
-    _review(profile, root, alias, "repeat", root)
-    original = V2ProfileStore.source_overlap_inventory
-    monkeypatch.setattr(V2ProfileStore, "source_overlap_inventory", lambda store: original(store, max_pairs=1))
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    dialog = V2SourceOverlapReview(profile)
-    try:
-        assert dialog.table.rowCount() == 1 and "Display limit" in dialog.summary.text()
-        _select(dialog, alias, outsider)
-        assert dialog._current().state == "pending"
-        _choose(dialog, "retain_left")
-        assert not dialog.save_button.isEnabled()
-        _choose(dialog, "distinct")
-        assert dialog.save_button.isEnabled()
-        dialog.save_button.click()
-        assert dialog._current().state == "distinct"
-        _choose(dialog, "pending")
-        dialog.save_button.click()
-        assert dialog._current().state == "pending"
-        assert dialog.saved_pair.count() == 1
-        calls = []
-        lookup = V2ProfileStore.source_overlap_pair
-
-        def direct(store, left, right):
-            calls.append({left, right})
-            return lookup(store, left, right)
-
-        monkeypatch.setattr(V2ProfileStore, "source_overlap_pair", direct)
-        dialog.open_saved_pair.click()
-        assert calls == [{root, alias}]
-        assert {dialog._current().left.row_id, dialog._current().right.row_id} == {root, alias}
-        assert "independently of the display limit" in dialog.summary.text()
-        _choose(dialog, "pending")
-        assert dialog.save_button.isEnabled()
-        dialog.save_button.click()
-        assert dialog._current().state == "pending"
-        assert not dialog.saved_pair.isEnabled()
-        pair = _select(dialog, alias, outsider)
-        _choose(dialog, "retain_left" if pair.left.row_id == outsider else "retain_right")
-        assert dialog.save_button.isEnabled()
-        dialog.save_button.click()
-        assert dialog._current().state == "repeat" and dialog._current().retained_row_id == outsider
-        with V2ProfileStore.open(profile, read_only=True) as store:
-            assert not store._active_consumed()
+            assert rows[2] not in store.source_overlap_posting_blocks(rows)
     finally:
         dialog.close()
         app.processEvents()
 
 
 @pytest.mark.parametrize("decision", ["pending", "distinct"])
-def test_implicit_group_pair_cannot_clear_group_and_direct_edge_clears_only_one(tmp_path, app, monkeypatch, decision):
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
-
+def test_implicit_group_is_inspectable_but_only_direct_relationship_can_be_cleared(
+    tmp_path, app, monkeypatch, decision
+):
     profile = tmp_path / "group.db"
-    root, first, second = _profile(profile, ("01/02/2026", "01/01/2026", "01/03/2026"))
+    root, first, second = _profile(profile, ("01/01/2026",) * 3)
     _review(profile, root, first, "repeat", root)
     _review(profile, root, second, "repeat", root)
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
+    monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept)
     try:
         _select(dialog, first, second)
-        assert dialog._current().state == "repeat"
-        assert dialog.saved_pair.count() == 2
+        wait_for_jobs(dialog)
         _choose(dialog, "pending")
-        assert not dialog.save_button.isEnabled()
-        assert "implicit group relationship" in dialog.status.text()
-        edge_index = next(
-            index
-            for index in range(dialog.saved_pair.count())
-            if set(dialog.saved_pair.itemData(index)) == {root, first}
-        )
-        dialog.saved_pair.setCurrentIndex(edge_index)
+        assert not dialog.save_button.isEnabled() and "implicit group" in dialog.status.text()
+        index = next(i for i in range(dialog.saved_pair.count()) if set(dialog.saved_pair.itemData(i)) == {root, first})
+        dialog.saved_pair.setCurrentIndex(index)
         dialog.open_saved_pair.click()
-        _choose(dialog, "distinct")
-        assert dialog.save_button.isEnabled()
+        wait_for_jobs(dialog)
+        assert {dialog._current().left.row_id, dialog._current().right.row_id} == {root, first}
         _choose(dialog, decision)
         assert dialog.save_button.isEnabled()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
+        assert dialog.saved_changes
         with V2ProfileStore.open(profile, read_only=True) as store:
             assert store.source_overlap_pair(root, second).state == "repeat"
             assert store.source_overlap_pair(root, first).state == decision
+            assert not store._active_journal_entries()
     finally:
         dialog.close()
         app.processEvents()
 
 
-def test_shifted_posted_repeat_repair_preserves_original_dates_and_cancellation(tmp_path, app, monkeypatch):
-    from datetime import date
+def test_saved_edge_opens_without_inventory_display_cap(tmp_path, app, monkeypatch):
+    from dataclasses import replace
 
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
+    profile = tmp_path / "capped.db"
+    root, alias, outsider = _profile(profile, ("01/01/2026",) * 3)
+    _review(profile, root, alias, "repeat", root)
+    original = V2ProfileStore.source_overlap_inventory
 
+    def capped(store, **kwargs):
+        result = original(store, **kwargs)
+        pair = next(pair for pair in result.candidates if {pair.left.row_id, pair.right.row_id} == {alias, outsider})
+        return replace(result, candidates=(pair,), truncated=True)
+
+    monkeypatch.setattr(V2ProfileStore, "source_overlap_inventory", capped)
+    dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    try:
+        assert dialog.table.rowCount() == 1 and "Display limit" in dialog.summary.text()
+        _select(dialog, alias, outsider)
+        wait_for_jobs(dialog)
+        assert dialog.open_saved_pair.isEnabled()
+        dialog.open_saved_pair.click()
+        wait_for_jobs(dialog)
+        assert {dialog._current().left.row_id, dialog._current().right.row_id} == {root, alias}
+        assert "independently of the display limit" in dialog.summary.text()
+    finally:
+        dialog.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_posted_repeat_monetary_repair_stays_individual_and_preserves_history(tmp_path, app, monkeypatch, accept):
     profile = tmp_path / "posted.db"
-    retained, redundant = _profile(profile, ("12/30/2025", "01/02/2026"))
+    retained, redundant = _profile(profile, ("01/01/2026",) * 2)
     _review(profile, retained, redundant, "distinct")
     with V2ProfileStore.open(profile) as store:
-        kept_key = store.post_reviewed_cash_category(retained, "expense:food", reason="Reviewed first occurrence")
-        old_key = store.post_reviewed_cash_category(redundant, "expense:food", reason="Reviewed second occurrence")
+        kept = store.post_reviewed_cash_category(retained, "expense:food", reason="Reviewed first observation")
+        old = store.post_reviewed_cash_category(redundant, "expense:food", reason="Reviewed second observation")
+    questions = []
+
+    def answer(_parent, _title, text):
+        questions.append(text)
+        return QMessageBox.Yes if accept else QMessageBox.No
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
         pair = _select(dialog, retained, redundant)
+        wait_for_jobs(dialog)
         _choose(dialog, "retain_left" if pair.left.row_id == retained else "retain_right")
         assert dialog.repair_button.isEnabled() and not dialog.save_button.isEnabled()
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
-        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
         dialog.repair_button.click()
-        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
-        questions = []
-
-        def accept(_parent, _title, message):
-            questions.append(message)
-            return QMessageBox.Yes
-
-        monkeypatch.setattr(QMessageBox, "question", accept)
-        dialog.repair_button.click()
-        assert "2025-12-30" in questions[0] and "2026-01-02" in questions[0]
-        assert "commit together" in questions[0]
-        assert "current state" in dialog.status.text()
+        wait_for_jobs(dialog)
+        assert questions and "commit together" in questions[0]
+        if not accept:
+            assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+            return
         with V2ProfileStore.open(profile, read_only=True) as store:
             assert store._active_consumed() == {retained: -400}
-            position = store.account_positions(as_of=date(2026, 1, 31)).accounts[0]
-            assert position.recorded_debit_minor == -400
-            history = {item.entry_key: item for item in position.history}
-            assert history[kept_key].posting_date == date(2025, 12, 30)
-            assert history[old_key].posting_date == date(2026, 1, 2)
-            inverse = [item for item in position.history if item.entry_key not in {kept_key, old_key}]
-            assert len(inverse) == 1 and inverse[0].posting_date == date(2026, 1, 2)
-            assert inverse[0].debit_change_minor == 400
             assert store.source_overlap_pair(retained, redundant).state == "repeat"
-    finally:
-        dialog.close()
-        app.processEvents()
-
-
-def test_nontransitive_group_refusal_refreshes_without_review_or_money(tmp_path, app, monkeypatch):
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
-
-    profile = tmp_path / "chain.db"
-    root, alias, outsider = _profile(profile, ("01/03/2026", "01/01/2026", "01/05/2026"))
-    _review(profile, root, alias, "repeat", root)
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    dialog = V2SourceOverlapReview(profile)
-    try:
-        pair = _select(dialog, root, outsider)
-        _choose(dialog, "retain_left" if pair.left.row_id == root else "retain_right")
-        dialog.save_button.click()
-        assert "not saved" in dialog.status.text()
-        assert dialog.decision.currentData() is None
-        assert not dialog.save_button.isEnabled()
-        with V2ProfileStore.open(profile, read_only=True) as store:
-            assert store.source_overlap_pair(root, alias).state == "repeat"
-            assert store.source_overlap_pair(root, outsider).state == "pending"
-            assert not store._active_consumed()
-    finally:
-        dialog.close()
-        app.processEvents()
-
-
-def test_posted_retained_root_with_support_can_repair_an_eligible_outsider(tmp_path, app, monkeypatch):
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-    from PySide6.QtWidgets import QMessageBox
-
-    profile = tmp_path / "root-repair.db"
-    root, alias, outsider = _profile(profile, ("01/02/2026", "01/01/2026", "01/03/2026"))
-    _review(profile, root, alias, "repeat", root)
-    _review(profile, root, outsider, "distinct")
-    _review(profile, alias, outsider, "distinct")
-    with V2ProfileStore.open(profile) as store:
-        store.post_reviewed_cash_category(root, "expense:food", reason="Retained interpretation")
-        store.post_reviewed_cash_category(outsider, "expense:food", reason="Initially independent interpretation")
-    _review(profile, alias, outsider, "pending")
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    dialog = V2SourceOverlapReview(profile)
-    try:
-        pair = _select(dialog, root, outsider)
-        _choose(dialog, "retain_left" if pair.left.row_id == root else "retain_right")
-        assert dialog.repair_button.isEnabled()
-        assert not dialog.save_button.isEnabled()
-        dialog.repair_button.click()
-        assert "repair is recorded" in dialog.status.text()
-        with V2ProfileStore.open(profile, read_only=True) as store:
-            assert store._active_consumed() == {root: -400}
-            pair = store.source_overlap_pair(alias, outsider)
-            assert pair.state == "repeat" and len(pair.left_group_row_ids) == 3
-    finally:
-        dialog.close()
-        app.processEvents()
-
-
-def test_direct_lookup_and_inventory_failures_clear_stale_controls(tmp_path, app, monkeypatch):
-    from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
-
-    profile = tmp_path / "refused.db"
-    root, alias, outsider = _profile(profile, ("01/03/2026", "01/01/2026", "12/30/2025"))
-    _review(profile, root, alias, "repeat", root)
-    dialog = V2SourceOverlapReview(profile)
-
-    def refuse(*_args, **_kwargs):
-        raise ProfileFormatError("synthetic_read_refusal")
-
-    try:
-        _select(dialog, alias, outsider)
-        _choose(dialog, "distinct")
-        assert dialog.save_button.isEnabled()
-        monkeypatch.setattr(V2ProfileStore, "source_overlap_pair", refuse)
-        dialog.open_saved_pair.click()
-        assert "could not be opened" in dialog.status.text()
-        assert not dialog.save_button.isEnabled()
-        assert dialog.decision.currentData() is None
-        monkeypatch.setattr(V2ProfileStore, "source_overlap_inventory", refuse)
-        dialog.refresh()
-        assert dialog.table.rowCount() == 0
-        assert dialog.saved_pair.count() == 0
-        assert not dialog.open_saved_pair.isEnabled()
-        assert not dialog.save_button.isEnabled()
-        assert not dialog.repair_button.isEnabled()
+            keys = {entry.key for entry in store._active_journal_entries()}
+            assert kept in keys and old not in keys
     finally:
         dialog.close()
         app.processEvents()

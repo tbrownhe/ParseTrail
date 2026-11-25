@@ -857,3 +857,49 @@ actionable issue and passed 94 synthetic checks, raw exit 0. It verified early
 format refusal, current rule/scopes and same-day history/repair invariants;
 private data and GUI were outside that review. Ruff check/format and whitespace
 checks passed for the six changed core/test files.
+
+### Current-format reimport and integrated review
+
+Fresh format-31 fixture preparation used all 946 frozen originals in captured
+source order, the verified public catalog, captured preferences and explicit
+account setup replayed through current APIs. The normal `workspace.import_files`
+path reparsed and imported every file in 267.177 seconds with zero failures.
+Current enabled automation regenerated 25 loan postings and 176 statement values;
+47 loan imports remained needs-review. Counts match the capture: 946 sources,
+30 accounts, 25 journals, 176 dated values, 1,058 source bindings, one file
+assertion and zero row assignments. Source/declaration/evidence digests, complete
+observation rows, bindings and assertions independently compare equal to the
+frozen fixture. SQLite integrity and foreign keys pass. No earlier journal or
+review history was copied; equal counts do not attest accounting acceptance.
+
+On a NEW copy of that fresh import, the cafe reproduction posted 1,562 outlays
+across 140 documents (preview 4.564 seconds, write 4.205 seconds) and left its one
+credit pending. The owner-known overdraft reproduction explicitly designated all
+168 sides across 63 documents as transfers (preview 7.462 seconds, write 8.602
+seconds), leaving none of that cohort pending. These disposable test decisions
+are absent from the delivered baseline. Large verified writes still take seconds;
+the GUI shows save progress and then hides exactly acknowledged rows while one
+current read refreshes the rest.
+
+Current-format combined Windows native verification passed 78 tests in 46.88
+seconds, raw process exit 0 with normal GC. It includes both window sizes,
+compatible queues/common staging, multi-pair reason/preview/cancel/save, saved
+group/posted repair/source recovery, transfer workspace and the prior native
+input boundary regression. Three held-read tests assert rendered saved rows,
+precommit-result refusal and late parent-inventory fencing. The command used
+`--journey-native --journey-artifacts scratch/review-followup-native-combined`
+with these files in order: `test_v2_bulk_review_followup.py`,
+`test_v2_global_review.py`, `test_v2_review_input_boundary.py`,
+`test_v2_multirow_review.py`, `test_v2_review_cues.py`,
+`test_v2_source_overlap_dialog.py`, `test_v2_wider_source_matching_dialog.py`,
+`test_v2_source_interpretation_repair_dialog.py`,
+`test_v2_repeat_blocker_recovery.py`, `test_v2_transfer_workspace.py`.
+Changed GUI/test Ruff check/format and whitespace checks pass.
+
+A single public same-day pair seeded into another NEW full reimport copy saved
+as distinct in 6.096 seconds under cProfile, versus the prior pinned runtime's
+10.044-second sequential baseline on the same frozen workload. Immutable source
+verification fell from 2,908 calls to 948; mutable graph validation still runs
+afresh. These instrumented measurements are not native UI latency guarantees.
+The remaining source-integrity pass is substantial; it runs in a cancellable
+read or confirmed-write worker with visible progress rather than blocking Qt.

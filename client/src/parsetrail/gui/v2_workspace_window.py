@@ -70,7 +70,7 @@ from parsetrail.gui.v2_document_browser import (
 from parsetrail.gui.v2_documents_table import DocumentFilters, DocumentsFilterBar, DocumentsTable
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog
-from parsetrail.gui.v2_form_state import install_form_styles, install_initial_focus, set_field_state
+from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks, exec_disposable
 from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
 from parsetrail.gui.v2_opening_review import V2OpeningReview
@@ -121,7 +121,7 @@ class V2WorkspaceWindow(QMainWindow):
 
     def __init__(self, workspace: V2Workspace, parent=None):
         super().__init__(parent)
-        install_initial_focus(self)
+        install_form_styles(self)
         self.workspace = workspace
         self.import_worker: V2ImportWorker | V2BatchImportWorker | None = None
         self.progress: V2ImportProgress | None = None
@@ -1532,6 +1532,12 @@ class V2WorkspaceWindow(QMainWindow):
             QTimer.singleShot(0, self, self.close)
             return
         if worker.generation == self._inventory_generation:
+            if worker.error is None and worker.revision != profile_revision(self.workspace.profile_path):
+                # A slow inventory may have started before a confirmed write.
+                # Never regress the current freshness hint or apply that result;
+                # refresh coalesces current financial reads at their own version.
+                self.refresh(select_source=self._inventory_selection)
+                return
             if worker.error is not None:
                 self._initial_post_pending = None
                 if self._pending_loan_task_source is not None:
@@ -2691,8 +2697,10 @@ class V2WorkspaceWindow(QMainWindow):
             self.refresh(select_source=source_id)
 
     def _review_source_overlap(self) -> None:
-        V2SourceOverlapReview(self.workspace.profile_path, self).exec()
-        self.refresh()
+        dialog = V2SourceOverlapReview(self.workspace.profile_path, self)
+        exec_disposable(dialog)
+        if dialog.saved_changes:
+            self.refresh()
 
     def _set_abbreviated_matching(self, enabled: bool) -> None:
         error = ""

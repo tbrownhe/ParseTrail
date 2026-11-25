@@ -88,7 +88,20 @@ Batch results link to outstanding loan setup, grouped by account. Waiting and
 blocked decisions remain visible with their next step; closing the result leaves
 all completed imports saved. Use Review → Loan setup to return later.
 
-Open **Review** for the selected document to decide what its transactions mean.
+Open **Review** to decide what pending transactions mean across all documents.
+Search descriptions, filter accounts/dates, and optionally group equal descriptions.
+**Outlays & reductions** and **Receipts & credits** keep batch choices compatible;
+both share one staged set. **Needs attention** shows blockers and recovery actions.
+Select compatible rows, choose Type/Category, **Stage selected**, then **Review set**
+for one exact posting confirmation. Green staged rows remain unsaved until then.
+Original document and **Statement review** preserve the global set when inspecting
+evidence or using an individual correction/specialist workflow.
+
+**Review possible repeats** compares same-day candidates. Select several or all
+shown pairs, supply one decision and reason, inspect the exact preview and confirm
+once. This saves occurrence review without posting money. Equal purchases on
+different days do not trigger the default repeat rule.
+
 Accounts created separately on the Accounts page still need explicit document/row
 assignment. Creating or assigning an account adds no spending.
 
@@ -114,7 +127,7 @@ Choose an institution by its name when creating an account, or deliberately choo
 institution. A compatible generic CSV does not necessarily identify its bank, and
 an institution being listed does not mean every format from it is supported.
 
-Select a transaction and choose its type and category. In **Review set**, enter a
+In individual **Statement review**, select a transaction and choose its type and category. In **Review set**, enter a
 **shared reason** for all the rows you plan to post. It persists as you change
 rows and stays separate from saved-entry correction reasons.
 Use **Add category…** beside the category choice to create a category in context.

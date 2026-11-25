@@ -21,6 +21,13 @@ from .v2_institution_helpers import add_test_financial_account
 from .v2_job_wait import wait_for_jobs
 
 
+def _accept_occurrence_preview(dialog):
+    from PySide6.QtWidgets import QDialog
+
+    dialog.deleteLater()
+    return QDialog.Accepted
+
+
 @pytest.fixture
 def app(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
@@ -349,9 +356,13 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
 
     monkeypatch.setattr(QMessageBox, "question", answer)
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
+    monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
         dialog.table.selectRow(0)
+        wait_for_jobs(dialog)
         pair = dialog._current()
         choice = "retain_left" if pair.left.row_id == retained_id else "retain_right"
         dialog.decision.setCurrentIndex(dialog.decision.findData(choice))
@@ -359,6 +370,7 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
         assert not dialog.save_button.isEnabled()
         assert dialog.repair_button.isEnabled()
         dialog.repair_button.click()
+        wait_for_jobs(dialog)
         assert "Travel: reviewed expense change -$4.00" in questions[0]
         assert "commit together" in questions[0]
         if not accept:
@@ -376,6 +388,7 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
             review_reason(dialog).setText("Explicit subsequent evidence review")
             assert dialog.save_button.isEnabled()
             dialog.save_button.click()
+            wait_for_jobs(dialog)
             with V2ProfileStore.open(profile, read_only=True) as store:
                 assert store._active_consumed() == {retained_id: -400}
                 assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0] == journal_count
@@ -391,9 +404,13 @@ def test_posted_repeat_repair_stale_preview_refuses_without_book_changes(tmp_pat
     profile = tmp_path / "stale-repair.db"
     _double_posted(profile)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+    monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
         dialog.table.selectRow(0)
+        wait_for_jobs(dialog)
         dialog.decision.setCurrentIndex(dialog.decision.findData("retain_left"))
         review_reason(dialog).setText("Loaded repeat preview")
         assert dialog.repair_button.isEnabled()
@@ -401,6 +418,7 @@ def test_posted_repeat_repair_stale_preview_refuses_without_book_changes(tmp_pat
             store.rename_category_account("expense:travel", "Changed after preview")
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         dialog.repair_button.click()
+        wait_for_jobs(dialog)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         assert "not repaired" in dialog.status.text()
         assert not dialog.repair_button.isEnabled()
@@ -481,9 +499,13 @@ def test_validated_repair_can_reconfirm_repeat_after_later_evidence_review_witho
         )
         journal_count = store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0]
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+    monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
         dialog.table.selectRow(0)
+        wait_for_jobs(dialog)
         pair = dialog._current()
         supporting = pair.right if pair.left.row_id == retained_id else pair.left
         assert supporting.has_journal_history and supporting.active_allocated_minor == 0
@@ -494,6 +516,7 @@ def test_validated_repair_can_reconfirm_repeat_after_later_evidence_review_witho
         assert dialog.save_button.isEnabled()
         assert not dialog.repair_button.isEnabled()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         assert dialog._current().state == "repeat"
         assert dialog._current().retained_row_id == retained_id
         with V2ProfileStore.open(profile, read_only=True) as store:
@@ -519,8 +542,11 @@ def test_unproven_inactive_journal_history_cannot_be_excluded_by_ordinary_repeat
             reason="Ordinary withdrawal supplies no repeat-repair proof",
         )
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
         dialog.table.selectRow(0)
+        wait_for_jobs(dialog)
         pair = dialog._current()
         supporting = pair.right if pair.left.row_id == retained_id else pair.left
         assert supporting.has_journal_history and supporting.active_allocated_minor == 0
@@ -596,9 +622,13 @@ def test_prior_repair_retry_after_retained_withdrawal_does_not_claim_one_active_
     sources = _double_posted(profile)
     retained_id, redundant_id = (source.payload.rows[0].row_id for source in sources)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+    monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
     dialog = V2SourceOverlapReview(profile)
+    wait_for_jobs(dialog)
+    dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
         dialog.table.selectRow(0)
+        wait_for_jobs(dialog)
         pair = dialog._current()
         choice = "retain_left" if pair.left.row_id == retained_id else "retain_right"
         dialog.decision.setCurrentIndex(dialog.decision.findData(choice))
@@ -617,8 +647,9 @@ def test_prior_repair_retry_after_retained_withdrawal_does_not_claim_one_active_
             assert store._active_consumed() == {}
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         dialog.repair_button.click()
+        wait_for_jobs(dialog)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
-        assert "repair is recorded" in dialog.status.text()
+        assert "not repaired" in dialog.status.text()
         assert "One interpretation remains active" not in dialog.status.text()
         assert dialog._current().left.active_allocated_minor == dialog._current().right.active_allocated_minor == 0
         assert not dialog.repair_button.isEnabled()
