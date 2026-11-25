@@ -223,10 +223,10 @@ def test_legacy_prepared_dto_modified_beyond_preview_cannot_be_saved(tmp_path):
         assert_unwritten(store)
 
 
-@pytest.mark.parametrize("stage", ["profile_open", "before_write"])
+@pytest.mark.parametrize("stage", ["after_select", "before_write"])
 @pytest.mark.parametrize("drift", ["source", "catalog"])
 def test_explicit_format_late_input_drift_refuses_without_writes(tmp_path, monkeypatch, stage, drift):
-    from parsetrail.core import v2_workspace as workspace_module
+    from parsetrail.core import v2_profile_imports as import_module
 
     workspace, path, activate = format_workspace(tmp_path)
 
@@ -236,18 +236,17 @@ def test_explicit_format_late_input_drift_refuses_without_writes(tmp_path, monke
         else:
             activate(2)
 
-    if stage == "profile_open":
-        original_open = V2ProfileStore.open
+    if stage == "after_select":
+        original_select = PreparedImportSession.select_format
 
-        def open_profile(_cls, profile_path, *, read_only=False):
-            store = original_open(profile_path, read_only=read_only)
-            if not read_only:
-                mutate()
-            return store
+        def select_then_change(*args, **kwargs):
+            result = original_select(*args, **kwargs)
+            mutate()
+            return result
 
-        monkeypatch.setattr(V2ProfileStore, "open", classmethod(open_profile))
+        monkeypatch.setattr(PreparedImportSession, "select_format", select_then_change)
     else:
-        original_import = workspace_module.import_prepared_catalog_source
+        original_import = import_module.import_prepared_catalog_source
 
         def import_changed(*args, **kwargs):
             original_callback = kwargs["before_write"]
@@ -259,7 +258,7 @@ def test_explicit_format_late_input_drift_refuses_without_writes(tmp_path, monke
             kwargs["before_write"] = changed
             return original_import(*args, **kwargs)
 
-        monkeypatch.setattr(workspace_module, "import_prepared_catalog_source", import_changed)
+        monkeypatch.setattr(import_module, "import_prepared_catalog_source", import_changed)
     error = WorkspaceError if drift == "source" else CatalogImportError
     code = "source_changed_since_preview" if drift == "source" else "catalog_selection_catalog_changed"
     with pytest.raises(error, match=code):

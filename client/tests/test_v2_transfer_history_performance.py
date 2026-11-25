@@ -6,6 +6,7 @@ import pytest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import transaction_scope
 from parsetrail.core.v2_transfer_batch import TransferBatchCancelled, plan_unique_transfers
 
 from .test_v2_review_read_performance import _tamper
@@ -54,14 +55,13 @@ def _posted_profile(path, *, posted_pairs=96, source_count=8, pending_pairs=2, e
     return total
 
 
-def test_posted_snapshot_validates_history_once_and_bindings_once_per_source(tmp_path, monkeypatch):
+def test_posted_snapshot_reads_current_history_once_without_reopening_evidence(tmp_path, monkeypatch):
     path = tmp_path / "posted.db"
     _posted_profile(path)
     with V2ProfileStore.open(path, read_only=True) as store:
-        calls = {"history": 0, "bindings": 0, "verified": 0}
+        calls = {"history": 0, "verified": 0}
         for name, method in (
             ("history", "_read_transfer_history_uncached"),
-            ("bindings", "_account_bindings_for_evidence"),
             ("verified", "_verified_saved_import"),
         ):
             original = getattr(store, method)
@@ -74,13 +74,13 @@ def test_posted_snapshot_validates_history_once_and_bindings_once_per_source(tmp
         snapshot = store.transfer_review_snapshot(preferences=V2Preferences())
         assert len(snapshot.events) == 98 and len(snapshot.candidates) == 2
         assert sum(event.status == "active" for event in snapshot.events) == 96
-        assert calls == {"history": 1, "bindings": 16, "verified": 8}
-        assert store._transfer_history_cache is None and store._transfer_verified_sources is None
+        assert calls == {"history": 1, "verified": 0}
+        assert store._transfer_history_cache is None and not hasattr(store, "_transfer_verified_sources")
         assert not store.connection.in_transaction
-        # A fresh operation must revalidate, rather than retain a process cache.
+        # A fresh operation reads its own SQL snapshot, without replaying evidence.
         again = store.transfer_review_snapshot(preferences=V2Preferences(), max_day_gap=3)
         assert asdict(snapshot) == {**asdict(again), "max_day_gap": 7}
-        assert calls == {"history": 2, "bindings": 32, "verified": 16}
+        assert calls == {"history": 2, "verified": 0}
 
 
 def test_history_epoch_invalidates_after_writes_and_savepoint_rollback(tmp_path, monkeypatch):
@@ -117,17 +117,20 @@ def test_active_binding_change_cannot_hide_behind_scoped_history_cache(tmp_path)
     path = tmp_path / "binding.db"
     _posted_profile(path, posted_pairs=8, source_count=2, pending_pairs=0)
     with V2ProfileStore.open(path) as store:
-        store.connection.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction_scope(store, write=True):
             with store._verified_transfer_operation():
-                store._read_transfer_history()
-                store.connection.execute(
-                    "UPDATE SourceAccountBindings SET ledger_account_id='b' WHERE ledger_account_id='a'"
-                )
-                with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-                    store._read_transfer_history()
-        finally:
-            store.connection.execute("ROLLBACK")
+                history = store._read_transfer_history()
+                event = history[0][0]
+                with pytest.raises(RuntimeError, match="rollback binding edit"):
+                    with store._atomic_write("changed"):
+                        store.connection.execute(
+                            "UPDATE SourceAccountBindings SET ledger_account_id='b' WHERE ledger_account_id='a'"
+                        )
+                        assert store._read_transfer_history() == history
+                        assert not store._transfer_pair_context_current(event.pair)
+                        raise RuntimeError("rollback binding edit")
+                assert store._transfer_pair_context_current(event.pair)
+                assert store._read_transfer_history() == history
         assert len(store.transfer_history()) == 8
 
 
@@ -157,11 +160,14 @@ def test_posted_history_source_and_journal_corruption_still_refuse(tmp_path, cor
         statement,
         lambda _source: (),
     )
-    with V2ProfileStore.open(path, read_only=True) as store:
+    before = path.read_bytes()
+    for read_only in (True, False):
         with pytest.raises(ProfileFormatError, match=error):
-            store.transfer_review_snapshot(preferences=V2Preferences())
-        assert store._transfer_history_cache is None and store._transfer_verified_sources is None
-        assert not store.connection.in_transaction
+            V2ProfileStore.open(path, read_only=read_only)
+        assert path.read_bytes() == before
+    with pytest.raises(ProfileFormatError, match=error):
+        V2ProfileStore.snapshot_to(path, tmp_path / "refused-backup.db")
+    assert path.read_bytes() == before
 
 
 def test_active_usage_index_keeps_every_competing_allocation(tmp_path):
@@ -170,24 +176,25 @@ def test_active_usage_index_keeps_every_competing_allocation(tmp_path):
     path = tmp_path / "extra-use.db"
     _posted_profile(path, posted_pairs=8, source_count=2, pending_pairs=0)
     with V2ProfileStore.open(path) as store:
-        store.connection.execute("BEGIN IMMEDIATE")
-        try:
-            with store._verified_transfer_operation():
-                store._read_transfer_history()
-                key, payload = store.connection.execute("SELECT key,payload FROM JournalEntries LIMIT 1").fetchone()
-                copied = json.loads(payload)
-                copied["key"] = copied["event_id"] = "synthetic:additional-use"
-                store.connection.execute(
-                    "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (copied["key"], json.dumps(copied))
-                )
-                store.connection.execute(
-                    "INSERT INTO JournalAllocations SELECT ?,row_id,amount_minor FROM JournalAllocations WHERE entry_key=?",
-                    (copied["key"], key),
-                )
-                with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        with transaction_scope(store, write=True):
+            with pytest.raises(RuntimeError, match="rollback competing allocation"), store._atomic_write("changed"):
+                with store._verified_transfer_operation():
                     store._read_transfer_history()
-        finally:
-            store.connection.execute("ROLLBACK")
+                    key, payload = store.connection.execute("SELECT key,payload FROM JournalEntries LIMIT 1").fetchone()
+                    copied = json.loads(payload)
+                    copied["key"] = copied["event_id"] = "synthetic:additional-use"
+                    store.connection.execute(
+                        "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (copied["key"], json.dumps(copied))
+                    )
+                    store.connection.execute(
+                        "INSERT INTO JournalAllocations SELECT ?,row_id,amount_minor FROM JournalAllocations WHERE entry_key=?",
+                        (copied["key"], key),
+                    )
+                    with pytest.raises(
+                        ProfileFormatError, match="transfer_history_integrity|journal_projection_integrity"
+                    ):
+                        store.audit_profile()
+                    raise RuntimeError("rollback competing allocation")
         assert len(store.transfer_history()) == 8
 
 

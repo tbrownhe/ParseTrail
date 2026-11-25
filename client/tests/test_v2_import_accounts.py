@@ -387,13 +387,18 @@ def test_all_unknown_and_mixed_groups_are_explicit_and_atomic(tmp_path, mode):
 
 
 def test_caller_owned_rollback_removes_successful_composite_apply(tmp_path):
+    from parsetrail.core.v2_transactions import command_transaction
+
     with V2ProfileStore.create(tmp_path / "outer.db") as store:
         catalog, _review, plan, prepared = proposal(store)
         store.connection.execute("BEGIN IMMEDIATE")
-        commit_import_accounts(store, prepared, catalog, plan)
-        assert store.connection.in_transaction and store.source_ids()
+        with command_transaction(store.connection, write=True):
+            commit_import_accounts(store, prepared, catalog, plan)
+            assert store.connection.in_transaction and store.source_ids()
         store.connection.execute("ROLLBACK")
         assert_unwritten(store)
+        assert store.connection.execute("SELECT count(*) FROM SourceFacts").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM DraftTransactions").fetchone() == (0,)
 
 
 @pytest.mark.parametrize("allow_abbreviated", [False, True])

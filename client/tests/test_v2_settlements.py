@@ -243,8 +243,11 @@ def test_stale_selection_and_post_failure_roll_back_builtin_clearing_and_every_s
             )
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert store.connection.execute(
-            "SELECT count(*) FROM Accounts WHERE id IN ('builtin:loan-interest','internal:transfer-clearing:USD')"
+            "SELECT count(*) FROM Accounts WHERE id='internal:transfer-clearing:USD'"
         ).fetchone() == (0,)
+        assert store.connection.execute(
+            "SELECT count(*) FROM Accounts WHERE id='builtin:loan-interest'"
+        ).fetchone() == (1,)
         store.connection.execute("DROP TRIGGER fail_manifest")
         event_id = store.post_reviewed_settlement(
             outgoing,
@@ -322,11 +325,10 @@ def test_active_transfer_refuses_an_extra_pending_allocation_of_any_member(tmp_p
             "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (extra.key, json.dumps(extra.payload()))
         )
         connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (extra.key, outgoing, amount))
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-            store.transfer_history()
-        with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-            store.account_positions(as_of=date(2026, 10, 31))
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
+    assert path.read_bytes() == before
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
 
@@ -344,13 +346,12 @@ def test_clearing_account_cannot_be_reclassified_as_expense_in_history_or_backup
             store.post_reviewed_transfer(outgoing, incoming, preferences=PREFS, reason="Reviewed pair")
     with sqlite3.connect(path) as connection:
         connection.execute("UPDATE Accounts SET kind='expense' WHERE id='internal:transfer-clearing:USD'")
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="transfer_clearing_integrity"):
-            store.transfer_history()
-        with pytest.raises(ProfileFormatError, match="transfer_clearing_integrity"):
-            store.reviewed_category_summary(kind="expense", start=date(2026, 1, 1), end=END)
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="transfer_clearing_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="transfer_clearing_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_tampered_manifest_refuses_reports_and_backup_without_publishing(tmp_path):
@@ -370,9 +371,8 @@ def test_tampered_manifest_refuses_reports_and_backup_without_publishing(tmp_pat
         connection.execute("UPDATE TransferEvents SET pair_payload=? WHERE event_id=?", (json.dumps(payload), event_id))
         connection.execute(trigger)
     before = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-            store.reviewed_journal_export(start=START, end=END)
+    with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
@@ -501,12 +501,13 @@ def test_deeply_nested_manifest_json_is_a_controlled_history_refusal_even_with_m
             "UPDATE TransferEvents SET record_sha256=? WHERE event_id=?", (_transfer_record_digest(*fields), event_id)
         )
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-            store.transfer_history()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize(
@@ -515,9 +516,11 @@ def test_deeply_nested_manifest_json_is_a_controlled_history_refusal_even_with_m
 def test_authored_accounts_cannot_claim_the_reserved_internal_namespace(tmp_path, account_id):
     path = tmp_path / "reserved.db"
     with V2ProfileStore.create(path) as store:
+        before = store.connection.execute("SELECT * FROM Accounts").fetchall()
         with pytest.raises(ProfileFormatError, match="invalid_category_account"):
             store.add_category_account(account_id, "Custom category", "expense")
         with pytest.raises(ProfileFormatError, match="invalid_financial_account"):
             add_test_financial_account(store, FinancialAccount(account_id, "Custom cash", "asset", "synthetic"))
-        assert store.connection.execute("SELECT count(*) FROM Accounts").fetchone() == (0,)
-        assert store.category_accounts() == () and store.financial_accounts() == ()
+        assert store.connection.execute("SELECT * FROM Accounts").fetchall() == before
+        assert tuple(category.id for category in store.category_accounts()) == ("builtin:loan-interest",)
+        assert store.financial_accounts() == ()

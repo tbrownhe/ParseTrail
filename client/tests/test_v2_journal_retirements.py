@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore, _decode_journal
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import transaction_scope
 
 from .test_v2_category_reports import DEFINITION, SOURCE
 from .test_v2_opening_corrections import _correct, _new_source, _review
@@ -32,13 +33,12 @@ def test_retired_replacement_releases_allocation_without_resurrecting_original_c
             store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (replacement,)).fetchone()[0]
         )
         version_before = store._source_overlap_basis()
-        store.connection.execute("BEGIN IMMEDIATE")
-        inverse = store._retire_journal_entry(entry, reason="Synthetic internal foundation check")
-        store.connection.execute("COMMIT")
+        with transaction_scope(store, write=True):
+            inverse = store._retire_journal_entry(entry, reason="Synthetic internal foundation check")
         assert {original, replacement, inverse} <= store._inactive_journal_keys()
         assert store._active_journal_entries() == ()
         assert store._active_consumed() == {}
-        assert store._active_reviewed_entries(evidence.source_sha256) == {}
+        assert store._active_reviewed_entries_for_rows({row.row_id for row in evidence.payload.rows}) == {}
         assert store._unallocated_activity_counts() == (3, 1)
         assert store._source_overlap_basis() != version_before
         assert not store.cash_activity_review_rows(evidence.source_sha256)[0].entry_key
@@ -55,10 +55,9 @@ def test_retired_replacement_releases_allocation_without_resurrecting_original_c
             store.correct_reviewed_cash_category(replacement, "expense:food", reason="Retired cannot be corrected")
         with pytest.raises(ProfileFormatError, match="cash_review_already_corrected"):
             store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed")
-        store.connection.execute("BEGIN")
         with pytest.raises(ProfileFormatError, match="journal_retirement_original_inactive"):
-            store._retire_journal_entry(entry, reason="Repeat inverse refused")
-        store.connection.execute("ROLLBACK")
+            with transaction_scope(store, write=True):
+                store._retire_journal_entry(entry, reason="Repeat inverse refused")
 
 
 def test_retirement_and_opening_revisions_are_append_only_and_backup_independent(tmp_path: Path) -> None:
@@ -131,19 +130,13 @@ def test_corrupt_retirement_inverse_refuses_common_reads_and_backup(tmp_path: Pa
         connection.execute("DROP TRIGGER immutable_JournalEntries_update")
         connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), inverse))
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        for read in (
-            store._active_consumed,
-            lambda: store.opening_decision_history("cash"),
-            lambda: store.account_positions(as_of=date(2026, 1, 31)),
-            lambda: store.financial_journal_summary(start=date(2025, 12, 1), end=date(2026, 2, 1)),
-            lambda: store.reviewed_category_summary(kind="expense", start=date(2025, 12, 1), end=date(2026, 2, 1)),
-        ):
-            with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
-                read()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before
 
 
 def test_retirement_inverse_cannot_also_participate_in_correction_graph(tmp_path: Path) -> None:
@@ -159,10 +152,12 @@ def test_retirement_inverse_cannot_also_participate_in_correction_graph(tmp_path
             "INSERT INTO JournalCorrections(original_key,reversal_key,replacement_key,reason) VALUES (?,?,?,?)",
             (initial.entry_key, inverse, initial.entry_key, "Corrupt overlapping history"),
         )
-        with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
-            store._inactive_journal_keys()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_retirement_inverse_cannot_have_indexed_source_allocations(tmp_path: Path) -> None:
@@ -176,7 +171,9 @@ def test_retirement_inverse_cannot_have_indexed_source_allocations(tmp_path: Pat
         inverse = store.connection.execute("SELECT reversal_key FROM JournalRetirements").fetchone()[0]
         row = evidence.payload.accounts[0].rows[0]
         store.connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (inverse, row.row_id, 10_000))
-        with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
-            store._active_consumed()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()

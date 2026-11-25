@@ -252,7 +252,7 @@ def test_failed_write_and_retired_retry_never_leave_a_partial_or_revived_value(t
         assert not store.statement_summary_snapshot(evidence.source_sha256).complete
 
 
-def test_inventory_reuses_proof_sources_once_per_snapshot_and_revalidates_next_read(tmp_path, monkeypatch):
+def test_inventory_uses_admitted_sql_proofs_without_decoding_sources_again(tmp_path, monkeypatch):
     path = tmp_path / "summary.db"
     evidence = prepared(path)
     with V2ProfileStore.open(path) as store:
@@ -271,10 +271,10 @@ def test_inventory_reuses_proof_sources_once_per_snapshot_and_revalidates_next_r
 
         monkeypatch.setattr(store, "_verified_saved_import", count)
         assert all(summary.reviewed_summary_values == 1 for summary in store.document_summaries())
-        assert sorted(parsed) == sorted(source.source_sha256 for source in sources)
+        assert parsed == []
         parsed.clear()
         assert all(summary.reviewed_summary_values == 1 for summary in store.document_summaries())
-        assert sorted(parsed) == sorted(source.source_sha256 for source in sources)
+        assert parsed == []
         assert store._source_read_evidence is None
         assert store._deferred_dated_proofs is None
 
@@ -299,7 +299,7 @@ def test_deferred_proof_failure_never_escapes_as_reviewed_and_releases_context(t
         assert not store.connection.in_transaction
 
 
-def test_selected_summary_retains_only_its_source_not_other_proof_pdfs(tmp_path, monkeypatch):
+def test_selected_summary_retains_no_full_source_objects(tmp_path, monkeypatch):
     path = tmp_path / "summary.db"
     first = prepared(path)
     with V2ProfileStore.open(path) as store:
@@ -316,8 +316,7 @@ def test_selected_summary_retains_only_its_source_not_other_proof_pdfs(tmp_path,
 
         monkeypatch.setattr(store, "_verified_saved_import", count)
         assert store.statement_summary_snapshot(first.source_sha256).complete
-        assert parsed.count(first.source_sha256) == 1
-        assert len(parsed) == 4
+        assert parsed == []
         assert store._source_read_evidence is None and store._deferred_dated_proofs is None
 
 

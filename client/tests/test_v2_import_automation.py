@@ -205,12 +205,17 @@ def test_preview_policy_requires_attention_for_new_unknown_ambiguous_and_warning
         assert automatic_import_plan(changed) is None
 
 
-def test_live_preference_change_during_preparation_forces_preview_without_partial_import(known_pdf, monkeypatch):
+def test_outside_preference_change_during_preparation_requires_fresh_retry_without_partial_import(
+    known_pdf, monkeypatch
+):
     from parsetrail.core.v2_prepared_import import PreparedImportSession
+    from parsetrail.core.v2_profile_service import ProfileServiceError
 
     workspace, source = known_pdf
     workspace.set_allow_abbreviated_account_matching(True)
     workspace.set_import_preview_mode("when_needed")
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        original_sources = store.source_ids()
     original = PreparedImportSession.select
 
     def preference_changed(*args, **kwargs):
@@ -225,11 +230,18 @@ def test_live_preference_change_during_preparation_forces_preview_without_partia
         asked.append(review.recovery_notice)
         return None
 
+    with pytest.raises(ProfileServiceError, match="profile_preferences_changed"):
+        workspace.import_file(source, review_import=cancel)
+    assert asked == []
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert store.source_ids() == original_sources
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+    monkeypatch.setattr(PreparedImportSession, "select", original)
     with pytest.raises(ImportSkipped):
         workspace.import_file(source, review_import=cancel)
-    assert len(asked) == 1 and "needs attention" in asked[0]
+    assert len(asked) == 1
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-        assert len(store.source_ids()) == 1
+        assert store.source_ids() == original_sources
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
 
 

@@ -259,19 +259,15 @@ def test_corrupt_binding_history_refuses_common_reads_and_backup(tmp_path, colum
         store.connection.execute("DROP TRIGGER immutable_BindingCorrections_update")
         store.connection.execute(f"UPDATE BindingCorrections SET {column}=?", (value,))
         store.connection.execute(trigger)
-        for read in (
-            store.binding_correction_history,
-            store._active_consumed,
-            store._source_overlap_basis,
-            store._reconciliation_rule_and_version,
-            lambda: store.reviewed_journal_export(start=date(2026, 10, 1), end=date(2026, 11, 1)),
-            lambda: store.account_positions(as_of=date(2026, 10, 31)),
-        ):
-            with pytest.raises(ProfileFormatError, match="binding_correction_history_integrity"):
-                read()
+    before = path.read_bytes()
+    for read_only in (True, False):
+        with pytest.raises(ProfileFormatError, match="binding_correction_history_integrity"):
+            V2ProfileStore.open(path, read_only=read_only)
+        assert path.read_bytes() == before
     with pytest.raises(ProfileFormatError, match="binding_correction_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("amount", [0, 10_000])
@@ -385,10 +381,12 @@ def test_read_only_nested_transactions_and_prior_schema_refusal(tmp_path):
         account(store, "other")
         evidence = source(store, "Expense")
         selected = target(evidence)
+        from parsetrail.core.v2_transactions import TransactionOwnershipError
+
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.binding_correction_snapshot(selected, destination_account_id="other")
-        with pytest.raises(ProfileFormatError, match="committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.correct_reviewed_binding(
                 selected, destination_account_id="other", expected_basis_sha256="0" * 64, reason="Nested refusal"
             )

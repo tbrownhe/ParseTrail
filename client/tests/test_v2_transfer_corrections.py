@@ -260,6 +260,8 @@ def test_replacement_failures_leave_original_event_and_allocations_intact(tmp_pa
 
 
 def test_stale_event_selection_and_read_only_nested_refusals(tmp_path: Path) -> None:
+    from parsetrail.core.v2_transactions import TransactionOwnershipError
+
     path = tmp_path / "stale.db"
     outgoing, incoming = _profile(path, bank_date="01/05/2026")
     with V2ProfileStore.open(path) as store:
@@ -270,9 +272,9 @@ def test_stale_event_selection_and_read_only_nested_refusals(tmp_path: Path) -> 
             store.withdraw_reviewed_transfer(event, expected_basis_sha256=old.basis_sha256, reason="Stale confirmation")
         current = _snapshot(store)
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="transfer_requires_committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             _snapshot(store)
-        with pytest.raises(ProfileFormatError, match="transfer_requires_committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.withdraw_reviewed_transfer(event, expected_basis_sha256=current.basis_sha256, reason="Nested refused")
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")
@@ -305,11 +307,12 @@ def test_backup_retains_transfer_decisions_and_rejects_corrupt_event_manifest(tm
         connection.execute("DROP TRIGGER immutable_TransferEvents_update")
         connection.execute("UPDATE TransferEvents SET entry_versions='[]'")
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-            store.transfer_history()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_revision_thirteen_profile_is_refused_without_writes(tmp_path: Path) -> None:
@@ -455,23 +458,13 @@ def test_corrupt_transfer_history_refuses_common_reads_and_backup(tmp_path: Path
         else:
             connection.execute(sql)
         connection.execute(trigger)
-    if corruption == "missing_event":
-        with pytest.raises(ProfileFormatError):
-            V2ProfileStore.open(path, read_only=True)
-        with pytest.raises(ProfileFormatError):
-            V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
-        return
-    with V2ProfileStore.open(path, read_only=True) as store:
-        for read in (
-            lambda: _snapshot(store),
-            store._active_consumed,
-            lambda: store.reviewed_journal_export(start=date(2026, 1, 1), end=date(2026, 2, 1)),
-        ):
-            with pytest.raises(ProfileFormatError):
-                read()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before
 
 
 def test_transfer_history_tables_are_append_only(tmp_path: Path) -> None:
@@ -612,18 +605,10 @@ def test_malformed_transfer_storage_uses_profile_errors_across_versioned_reads_a
         connection.execute(f"DROP TRIGGER immutable_{table}_update")
         connection.execute(f"UPDATE {table} SET {column}=?", (value,))
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        for read in (
-            lambda: _snapshot(store),
-            store.transfer_history,
-            store._active_consumed,
-            store._source_overlap_basis,
-            store._reconciliation_rule_and_version,
-            store.statement_reconciliation_checks,
-        ):
-            with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-                read()
-        assert not store.connection.in_transaction
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before

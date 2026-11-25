@@ -71,7 +71,7 @@ def test_batch_keeps_exact_dates_clearing_and_no_expense_then_retries_idempotent
         retry = _post(store, plan)
         assert retry.posted_pairs == 0 and retry.already_posted_pairs == 2 and retry.event_ids == result.event_ids
         assert path.read_bytes() == before
-        assert store._transfer_verified_sources is None and not store.connection.in_transaction
+        assert not hasattr(store, "_transfer_verified_sources") and not store.connection.in_transaction
         assert _plan(store).pairs == ()
     with V2ProfileStore.open(path, read_only=True) as store:
         assert len(store.transfer_history()) == 2
@@ -175,7 +175,7 @@ def test_batch_failure_rolls_back_every_entry_event_allocation_and_clearing_acco
         for table in ("JournalEntries", "JournalAllocations", "TransferEvents"):
             assert store.connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
         assert store.connection.execute("SELECT count(*) FROM Accounts WHERE role='internal'").fetchone() == (0,)
-        assert store._transfer_verified_sources is None and not store.connection.in_transaction
+        assert not hasattr(store, "_transfer_verified_sources") and not store.connection.in_transaction
 
 
 def test_stale_state_scope_preferences_and_copied_profile_refuse_without_posting(tmp_path):
@@ -200,7 +200,7 @@ def test_stale_state_scope_preferences_and_copied_profile_refuse_without_posting
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
 
 
-def test_one_verified_source_pass_for_read_single_post_and_batch(tmp_path, monkeypatch):
+def test_admission_verifies_once_and_transfer_commands_use_only_facts(tmp_path, monkeypatch):
     path = tmp_path / "onepass.db"
     evidence = _profile(path)
     verified = []
@@ -223,13 +223,13 @@ def test_one_verified_source_pass_for_read_single_post_and_batch(tmp_path, monke
             reason=REASON,
             expected_basis_sha256=plan.basis_sha256,
         )
-        assert verified == [evidence.source_sha256]
+        assert verified == []
         verified.clear()
         fresh = _plan(store)
-        assert verified == [evidence.source_sha256]
+        assert verified == []
         verified.clear()
         _post(store, fresh)
-        assert verified == [evidence.source_sha256]
+        assert verified == []
 
 
 def test_cache_never_survives_to_a_later_corrupt_read_or_failed_write(tmp_path):
@@ -237,7 +237,8 @@ def test_cache_never_survives_to_a_later_corrupt_read_or_failed_write(tmp_path):
     evidence = _profile(path)
     with V2ProfileStore.open(path, read_only=True) as store:
         plan = _plan(store)
-        assert store._transfer_verified_sources is None
+        assert plan.pairs
+        assert not hasattr(store, "_transfer_verified_sources")
     _tamper(
         path,
         evidence.source_sha256,
@@ -246,11 +247,6 @@ def test_cache_never_survives_to_a_later_corrupt_read_or_failed_write(tmp_path):
         lambda source: (source,),
     )
     before = path.read_bytes()
-    with V2ProfileStore.open(path) as store:
-        with pytest.raises(ProfileFormatError, match="observation_inventory_mismatch"):
-            _plan(store)
-        assert store._transfer_verified_sources is None and not store.connection.in_transaction
-        with pytest.raises(ProfileFormatError, match="observation_inventory_mismatch"):
-            _post(store, plan)
-        assert store._transfer_verified_sources is None and not store.connection.in_transaction
+    with pytest.raises(ProfileFormatError, match="observation_inventory_mismatch"):
+        V2ProfileStore.open(path)
     assert path.read_bytes() == before

@@ -31,14 +31,14 @@ def counted_history(store, monkeypatch):
     return calls
 
 
-def test_summary_validates_loan_history_once_and_preserves_exact_journal(tmp_path, monkeypatch):
+def test_summary_uses_admitted_sql_without_replaying_loan_history_and_preserves_exact_journal(tmp_path, monkeypatch):
     path = tmp_path / "summary.db"
     event, summary = posted_profile(path)
     with V2ProfileStore.open(path) as store:
         calls = counted_history(store, monkeypatch)
         snapshot = store.statement_summary_snapshot(summary.source_sha256)
         assert snapshot.sections[0].status == "pending"
-        assert len(calls) == 1
+        assert calls == []
         assert store._source_read_loan_history is None
         assert store.loan_history() == (event,)
         proof = event.manifest.components[0]
@@ -72,29 +72,31 @@ def test_one_manifest_reuses_admitted_source_but_rechecks_bindings_and_correctio
             store._loan_validate_source(event.manifest, active=True)
 
 
-def test_any_dml_even_rolled_back_prevents_further_loan_history_reuse(tmp_path, monkeypatch):
+def test_rollback_refreshes_loan_history_and_current_source_guard(tmp_path, monkeypatch):
+    from parsetrail.core.v2_transactions import transaction_scope
+
     path = tmp_path / "rollback.db"
     event, _summary = posted_profile(path)
     with V2ProfileStore.open(path) as store:
         calls = counted_history(store, monkeypatch)
-        store.connection.execute("BEGIN")
-        try:
+        with transaction_scope(store, write=True):
             with store._verified_source_operation(retained_sources=frozenset()):
                 assert store._read_loan_history()[0] == (event,)
                 assert store._read_loan_history()[0] == (event,)
                 assert len(calls) == 1
-                store.connection.execute("SAVEPOINT changed")
-                store.connection.execute("DELETE FROM SourceAccountBindings WHERE ledger_account_id='loan'")
-                with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
-                    store._read_loan_history()
-                store.connection.execute("ROLLBACK TO changed")
-                store.connection.execute("RELEASE changed")
+                with pytest.raises(RuntimeError, match="Rollback synthetic binding edit"):
+                    with store._atomic_write("changed"):
+                        store.connection.execute("DELETE FROM SourceAccountBindings WHERE ledger_account_id='loan'")
+                        # Historical interpretation stays discoverable; current
+                        # source authorization is a separate preflight check.
+                        assert store._read_loan_history()[0] == (event,)
+                        with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
+                            store._loan_validate_source(event.manifest, active=True)
+                        raise RuntimeError("Rollback synthetic binding edit")
+                store._loan_validate_source(event.manifest, active=True)
                 assert store._read_loan_history()[0] == (event,)
                 assert store._read_loan_history()[0] == (event,)
-                assert len(calls) == 4
-                assert store._source_read_loan_history is None
-        finally:
-            store.connection.execute("ROLLBACK")
+                assert len(calls) == 3
         assert store._source_read_loan_history is None
 
 

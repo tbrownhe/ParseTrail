@@ -1,4 +1,4 @@
-"""Archive review reads stream validated evidence without repeated global scans."""
+"""Admission verifies full evidence; normal review reads only current SQL facts."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def test_bulk_and_single_reads_match_including_unbound_and_empty_sources(populat
 
 
 @pytest.mark.parametrize("operation", ["cash", "reconciliation"])
-def test_unrelated_sources_are_verified_once_per_archive_review(populated, monkeypatch, operation):
+def test_admission_verifies_all_sources_once_and_normal_review_decodes_none(populated, monkeypatch, operation):
     path, evidence = populated
     selected = evidence[0].source_sha256
     verified = []
@@ -69,14 +69,14 @@ def test_unrelated_sources_are_verified_once_per_archive_review(populated, monke
 
     monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
     with V2ProfileStore.open(path, read_only=True) as store:
+        assert sorted(verified) == sorted(item.source_sha256 for item in evidence)
+        verified.clear()
         if operation == "cash":
             snapshot = store.source_interpretation_snapshot(selected, kind="cash")
             assert len(snapshot.rows) == 1 and snapshot.rows[0].financial_account is None
         else:
             assert store.reconciliation_snapshot().checks == ()
-    for item in evidence:
-        if item.source_sha256 != selected or operation == "reconciliation":
-            assert verified.count(item.source_sha256) == 1
+        assert verified == [] and store._source_read_evidence is None
 
 
 def _tamper(path, source, table, statement, parameters):
@@ -90,7 +90,6 @@ def _tamper(path, source, table, statement, parameters):
         connection.execute(trigger)
 
 
-@pytest.mark.parametrize("operation", ["cash", "reconciliation", "overlap"])
 @pytest.mark.parametrize(
     "table,statement,parameters,error",
     [
@@ -117,23 +116,18 @@ def _tamper(path, source, table, statement, parameters):
             "EvidenceSnapshots",
             "DELETE FROM EvidenceSnapshots WHERE source_sha256=?",
             lambda source: (source,),
-            "source_missing",
+            "profile_integrity",
         ),
     ],
 )
-def test_archive_checks_still_refuse_corrupt_unbound_sources(populated, operation, table, statement, parameters, error):
+def test_admission_refuses_corrupt_unbound_sources(populated, table, statement, parameters, error):
     path, evidence = populated
     _tamper(path, evidence[1].source_sha256, table, statement, parameters)
     before = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
+    for read_only in (True, False):
         with pytest.raises(ProfileFormatError, match=error):
-            if operation == "cash":
-                store.source_interpretation_snapshot(evidence[0].source_sha256, kind="cash")
-            elif operation == "reconciliation":
-                store.reconciliation_snapshot()
-            else:
-                store.source_overlap_inventory()
-        assert not store.connection.in_transaction
+            V2ProfileStore.open(path, read_only=read_only)
+        assert path.read_bytes() == before
     assert path.read_bytes() == before
 
 
@@ -144,19 +138,19 @@ def test_archive_snapshot_keeps_external_writes_out_then_observes_next_read(popu
         store.connection.execute("PRAGMA journal_mode=WAL")
     with V2ProfileStore.open(path, read_only=True) as reader:
         baseline = reader.source_interpretation_snapshot(selected, kind="cash")
-        original = V2ProfileStore._iter_verified_imports
+        original = V2ProfileStore.current_account_bindings
         written = False
 
-        def concurrent_write(store):
+        def concurrent_write(store, source_sha256=None):
             nonlocal written
             if not written:
                 written = True
                 with V2ProfileStore.open(path) as writer:
                     add_test_financial_account(writer, FinancialAccount("cash", "Cash", "asset", "synthetic"))
                     writer.bind_source_account(selected, "Checking A", "opaque", "cash")
-            yield from original(store)
+            return original(store, source_sha256)
 
-        monkeypatch.setattr(V2ProfileStore, "_iter_verified_imports", concurrent_write)
+        monkeypatch.setattr(V2ProfileStore, "current_account_bindings", concurrent_write)
         same_snapshot = reader.source_interpretation_snapshot(selected, kind="cash")
         assert same_snapshot == baseline
         next_snapshot = reader.source_interpretation_snapshot(selected, kind="cash")

@@ -295,6 +295,8 @@ def test_correction_invalidates_saved_reconciliation_and_backup_preserves_revisi
 
 
 def test_opening_snapshot_and_nested_refusal_preserve_caller_transaction(tmp_path: Path) -> None:
+    from parsetrail.core.v2_transactions import TransactionOwnershipError
+
     path = tmp_path / "nested.db"
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
@@ -302,9 +304,9 @@ def test_opening_snapshot_and_nested_refusal_preserve_caller_transaction(tmp_pat
         store.post_reviewed_opening("cash")
         selected = store.opening_review_snapshot("cash")
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="opening_requires_committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.opening_review_snapshot("cash")
-        with pytest.raises(ProfileFormatError, match="opening_requires_committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.correct_reviewed_opening(
                 "cash",
                 expected_decision_version=selected.decision.version,
@@ -338,17 +340,13 @@ def test_persisted_decision_digest_refuses_unconfirmed_basis_in_initial_or_revis
         connection.execute(f"DROP TRIGGER immutable_{table}_update")
         connection.execute(f"UPDATE {table} SET basis_sha256=?", (basis,))
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        for read in (
-            lambda: store.opening_decision("cash"),
-            lambda: store.opening_decision_history("cash"),
-            lambda: store.account_positions(as_of=date(2026, 1, 31)),
-        ):
-            with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
-                read()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before
 
 
 def test_latest_opening_cannot_point_at_retired_money_without_a_revision(tmp_path: Path) -> None:
@@ -404,18 +402,13 @@ def test_linked_initial_opening_requires_full_balanced_shape_without_allocations
                 "UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), initial.entry_key)
             )
             connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
-            store.opening_decision_history("cash")
-        with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
-            store.account_positions(as_of=date(2026, 1, 31))
-        for report in (
-            lambda: store.financial_journal_summary(start=date(2025, 12, 1), end=date(2026, 2, 1)),
-            lambda: store.reviewed_category_summary(kind="expense", start=date(2025, 12, 1), end=date(2026, 2, 1)),
-            lambda: store.reviewed_journal_export(start=date(2025, 12, 1), end=date(2026, 2, 1)),
-        ):
-            with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
-                report()
-    with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
+    # A malformed canonical entry or a disagreement with normalized postings
+    # may be refused before the later opening-history relation is inspected.
+    errors = "opening_decision_history_invalid|journal_entry_invalid|journal_projection_integrity"
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match=errors):
+        V2ProfileStore.open(path, read_only=True)
+    with pytest.raises(ProfileFormatError, match=errors):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before

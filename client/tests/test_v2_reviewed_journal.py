@@ -54,7 +54,10 @@ def test_reviewed_cash_expense_reopens_once_and_other_row_stays_pending(tmp_path
         )
     with V2ProfileStore.open(profile, read_only=True) as store:
         assert store.load_import(evidence.source_sha256).evidence == evidence
-        assert [(category.name, category.kind) for category in store.category_accounts()] == [("Dining", "expense")]
+        assert [(category.name, category.kind) for category in store.category_accounts()] == [
+            ("Dining", "expense"),
+            ("Loan interest", "expense"),
+        ]
         rows = store.connection.execute("SELECT key,payload FROM JournalEntries").fetchall()
         assert len(rows) == 1 and rows[0][0] == key
         posted = json.loads(rows[0][1])

@@ -55,8 +55,8 @@ def test_landing_matches_full_component_proofs_history_and_statuses_without_cand
         assert landing.source_sha256 == source
         assert calls == []
         assert (
-            store._transfer_verified_sources is None
-            and store._source_read_evidence is None
+            not hasattr(store, "_transfer_verified_sources")
+            and not getattr(store, "_source_read_evidence", None)
             and not store.connection.in_transaction
         )
     assert path.read_bytes() == before
@@ -157,8 +157,8 @@ def test_wrong_source_missing_source_and_cancelled_read_never_return_partial_lan
         with pytest.raises(ProfileFormatError, match="cancelled"):
             store.loan_document_snapshot(PREFERENCES, source_sha256=source, cancelled=cancel_after_source_pass)
         assert (
-            store._source_read_evidence is None
-            and store._transfer_verified_sources is None
+            not getattr(store, "_source_read_evidence", None)
+            and not hasattr(store, "_transfer_verified_sources")
             and not store.connection.in_transaction
         )
 

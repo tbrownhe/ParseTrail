@@ -1,7 +1,9 @@
 """Repeated archive validation is shared only within an unchanged operation."""
 
+import pytest
 from parsetrail.core.v2_loan_history_lines import parse_loan_history
 from parsetrail.core.v2_profile_store import V2ProfileStore
+from parsetrail.core.v2_transactions import transaction_scope
 
 from devtools.parser_engine_pilot import test_loan_history_lines as capital
 
@@ -29,13 +31,10 @@ def test_multiple_loan_components_share_one_overlap_inventory(tmp_path, monkeypa
             return original(**kwargs)
 
         monkeypatch.setattr(store, "_source_overlap_index", counted)
-        store.connection.execute("BEGIN")
-        try:
+        with transaction_scope(store):
             rows = store._loan_component_rows(PREFERENCES, source_sha256=evidence.source_sha256)
             assert len(rows) == 2 and all(row.eligible for row in rows)
             assert calls == 1
-        finally:
-            store.connection.execute("ROLLBACK")
 
 
 def test_lender_only_manifest_does_not_build_unused_bank_inventory(tmp_path, monkeypatch):
@@ -47,12 +46,9 @@ def test_lender_only_manifest_does_not_build_unused_bank_inventory(tmp_path, mon
             raise AssertionError("A lender-only posting has no selected bank evidence")
 
         monkeypatch.setattr(store, "_transfer_movements", unused_bank_inventory)
-        store.connection.execute("BEGIN")
-        try:
+        with transaction_scope(store):
             manifest = store._loan_build((None, rows), PREFERENCES)
             assert manifest.bank is None and manifest.principal_minor == 20000 and manifest.interest_minor == 2000
-        finally:
-            store.connection.execute("ROLLBACK")
 
 
 def test_posting_index_reuse_ends_on_any_write_epoch_even_rolled_back(tmp_path):
@@ -62,16 +58,14 @@ def test_posting_index_reuse_ends_on_any_write_epoch_even_rolled_back(tmp_path):
         source = store.connection.execute(
             "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
         ).fetchone()[0]
-        store.connection.execute("BEGIN")
-        try:
+        with transaction_scope(store, write=True):
             with store._verified_source_operation(retained_sources=frozenset({source})):
                 first = store._source_overlap_index(_posting_only=True)
                 assert store._source_overlap_index(_posting_only=True) is first
-                store.connection.execute("SAVEPOINT changed")
-                store.add_category_account("expense:changed", "Changed", "expense")
-                store.connection.execute("ROLLBACK TO changed")
-                store.connection.execute("RELEASE changed")
+                with pytest.raises(RuntimeError, match="Rollback category edit"):
+                    with store._atomic_write("changed"):
+                        store.add_category_account("expense:changed", "Changed", "expense")
+                        raise RuntimeError("Rollback category edit")
                 assert store._source_overlap_index(_posting_only=True) is not first
+                assert all(category.id != "expense:changed" for category in store.category_accounts())
             assert store._source_read_posting_overlap is None and store._source_read_evidence is None
-        finally:
-            store.connection.execute("ROLLBACK")

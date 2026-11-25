@@ -168,8 +168,8 @@ def test_failure_cancel_and_unexpected_write_roll_back_every_review(tmp_path, fa
         assert store.connection.execute("SELECT count(*) FROM SourceOverlapReviews").fetchone() == (0,)
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert (
-            store._transfer_verified_sources is None
-            and store._source_read_evidence is None
+            not hasattr(store, "_transfer_verified_sources")
+            and not getattr(store, "_source_read_evidence", None)
             and not store.connection.in_transaction
         )
 
@@ -195,12 +195,15 @@ def test_stale_basis_cloned_profile_and_unselected_corruption_refuse(tmp_path):
         "UPDATE Sources SET content=? WHERE sha256=?",
         lambda source: (b"changed", source),
     )
-    with V2ProfileStore.open(path) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            store.post_source_overlap_batch(preview)
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        V2ProfileStore.open(path)
+    assert path.read_bytes() == before
 
 
 def test_current_repeat_and_supporting_only_outsider_guard_survive_restore(tmp_path):
+    from parsetrail.core.v2_profile_store import SCHEMA_VERSION
+
     path = tmp_path / "current.db"
     with V2ProfileStore.create(path) as store:
         setup(store)
@@ -220,7 +223,7 @@ def test_current_repeat_and_supporting_only_outsider_guard_survive_restore(tmp_p
     backup = V2ProfileStore.snapshot_to(path, tmp_path / "restored.db")
     with V2ProfileStore.open(backup) as store:
         assert store.source_overlap_pair(a, b).state == "repeat"
-        assert store.connection.execute("PRAGMA user_version").fetchone() == (31,)
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         clear = proposed(
             store, (SourceOverlapSelection(a, b, "pending"),), reason="Recheck current occurrence decision"
         )
@@ -229,12 +232,17 @@ def test_current_repeat_and_supporting_only_outsider_guard_survive_restore(tmp_p
         assert store.load_import(first.source_sha256).evidence == first
 
 
-def test_version_30_is_refused_without_decoding_or_mutating_or_restoring_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("prior_format", [30, 31])
+def test_previous_development_format_is_refused_without_decoding_or_mutating_or_restoring_it(
+    tmp_path, monkeypatch, prior_format
+):
+    from parsetrail.core.v2_profile_store import SCHEMA_VERSION
+
     path = tmp_path / "earlier.db"
     prepared(path)
     with V2ProfileStore.open(path) as store:
-        assert store.connection.execute("PRAGMA user_version").fetchone() == (31,)
-        store.connection.execute("PRAGMA user_version=30")
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+        store.connection.execute(f"PRAGMA user_version={prior_format}")
     before = path.read_bytes()
 
     def no_old_decoder(*_args, **_kwargs):
@@ -266,7 +274,7 @@ def test_posted_repeat_retirement_remains_individual_and_batch_never_reverses_mo
         assert len(store._active_journal_entries()) == 2 and store._active_consumed() == {a: -400, b: -400}
 
 
-def test_each_batch_phase_and_single_save_verify_sources_once_not_once_per_pair(tmp_path, monkeypatch):
+def test_each_batch_phase_and_single_save_use_admitted_facts_without_evidence_replay(tmp_path, monkeypatch):
     path = tmp_path / "scale.db"
     first, second, third, fourth = prepared(path)
     with V2ProfileStore.open(path) as store:
@@ -280,10 +288,10 @@ def test_each_batch_phase_and_single_save_verify_sources_once_not_once_per_pair(
 
         monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(checked))
         store.post_source_overlap_batch(preview)
-        assert len(calls) == len(set(calls)) == 4
+        assert calls == []
         calls.clear()
         inventory = store.source_overlap_inventory()
-        assert len(calls) == len(set(calls)) == 4
+        assert calls == []
         calls.clear()
         item = preview.selections[0]
         result = store.record_source_overlap_review(
@@ -293,7 +301,7 @@ def test_each_batch_phase_and_single_save_verify_sources_once_not_once_per_pair(
             reason="Individual correction",
             expected_basis_sha256=inventory.basis_sha256,
         )
-        assert result.state == "pending" and len(calls) == len(set(calls)) == 4
+        assert result.state == "pending" and calls == []
 
 
 def test_canonical_selection_order_and_finite_unique_set_are_explicit(tmp_path):

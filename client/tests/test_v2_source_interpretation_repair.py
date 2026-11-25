@@ -296,6 +296,8 @@ def test_withdrawal_invalidates_saved_reconciliation_and_backup_retains_history(
 
 
 def test_transfer_legs_are_refused_and_nested_transaction_is_preserved(tmp_path: Path) -> None:
+    from parsetrail.core.v2_transactions import TransactionOwnershipError
+
     path = tmp_path / "transfer.db"
     outgoing, incoming = transfer_profile(path, bank_date="01/03/2026")
     with V2ProfileStore.open(path) as store:
@@ -308,7 +310,7 @@ def test_transfer_legs_are_refused_and_nested_transaction_is_preserved(tmp_path:
             store.withdraw_reviewed_interpretation(key, expected_basis_sha256=basis, reason="Cannot withdraw a leg")
         assert store.transfer_history()[0].event_id == event and store.transfer_history()[0].status == "active"
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.withdraw_reviewed_interpretation(key, expected_basis_sha256=basis, reason="Nested refused")
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")
@@ -340,20 +342,13 @@ def test_malformed_action_or_repair_refuses_reports_version_hashes_and_backup(
         connection.execute(f"DROP TRIGGER immutable_{table}_update")
         connection.execute(f"UPDATE {table} SET {column}=?", (value,))
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        for read in (
-            lambda: _snapshot(store, first),
-            store._active_consumed,
-            store._source_overlap_basis,
-            store._reconciliation_rule_and_version,
-            lambda: store.reviewed_journal_export(start=date(2026, 10, 1), end=date(2026, 11, 1)),
-        ):
-            with pytest.raises(ProfileFormatError, match="source_interpretation_history_integrity"):
-                read()
-        assert not store.connection.in_transaction
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="source_interpretation_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="source_interpretation_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before
 
 
 def test_repair_history_and_actions_are_append_only_and_restore_independent(tmp_path: Path) -> None:

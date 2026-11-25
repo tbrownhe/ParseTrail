@@ -59,7 +59,12 @@ def test_register_expense_and_repayment_keep_cash_spending_and_whole_liability_d
         report = store.reviewed_journal_export(start=FEB, end=MAR)
         assert store.reviewed_category_summary(kind="expense", start=FEB, end=MAR).total_minor == 1000
         assert report.loan_events == () and report.loan_source_links == ()
-        assert not store.connection.execute("SELECT 1 FROM Accounts WHERE id='builtin:loan-interest'").fetchone()
+        assert store.connection.execute(
+            "SELECT kind,role,purpose FROM Accounts WHERE id='builtin:loan-interest'"
+        ).fetchone() == ("expense", "category", "normal")
+        assert store.connection.execute(
+            "SELECT count(*),coalesce(sum(amount_minor),0) FROM JournalPostings WHERE account_id='builtin:loan-interest'"
+        ).fetchone() == (0, 0)
         assert not store.connection.execute("SELECT 1 FROM DerivedFinancialObservations").fetchone()
     before = profile.read_bytes()
     cash = read_cash_movement(profile, ("bank",), start=FEB, end=MAR)

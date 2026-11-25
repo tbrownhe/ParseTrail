@@ -1,12 +1,8 @@
 """Selected reads retain integrity while avoiding repeated evidence/JSON work."""
 
-import hashlib
-import json
-
 import pytest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
-from parsetrail.core.v2_source_overlap import OVERLAP_RULE
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 
 from .test_v2_ordinary_batch import DEFINITION, SOURCE, _counts, _profile
@@ -36,7 +32,7 @@ def test_cash_read_model_preserves_derived_date_origin(tmp_path):
         assert any(row.date_provenance == "derived" for row in frame.rows)
 
 
-def test_every_import_decodes_once_and_only_requested_evidence_is_retained(tmp_path, monkeypatch):
+def test_admission_decodes_once_and_normal_reads_retain_no_evidence(tmp_path, monkeypatch):
     path = tmp_path / "streamed.db"
     selected = _profile(path)
     with V2ProfileStore.open(path) as store:
@@ -53,78 +49,52 @@ def test_every_import_decodes_once_and_only_requested_evidence_is_retained(tmp_p
 
     monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(verified))
     with V2ProfileStore.open(path, read_only=True) as store:
-        iterator = store._iter_verified_imports
 
-        def streamed():
-            for item in iterator():
-                assert len(store._source_read_evidence) <= 1
-                yield item
+        def no_replay():
+            pytest.fail("Normal reads must not revisit full imported objects")
 
-        monkeypatch.setattr(store, "_iter_verified_imports", streamed)
+        monkeypatch.setattr(store, "_iter_verified_imports", no_replay)
         frame = store.source_interpretation_snapshot(selected.source_sha256, kind="cash")
         assert len(frame.rows) == 3 and len(decoded) == 25 and len(set(decoded)) == 25
         assert store._source_read_evidence is None and store._transfer_history_cache is None
         assert not store.connection.in_transaction
         store.source_interpretation_snapshot(selected.source_sha256, kind="cash")
-        assert len(decoded) == 50
+        assert len(decoded) == 25
 
 
-def test_basis_preserves_previous_exact_digest_encoding(tmp_path):
+def test_basis_binds_current_revision_without_scanning_financial_history(tmp_path):
+    import sqlite3
+
     path = tmp_path / "basis.db"
-    _profile(path)
+    evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
+        reads = set()
+
+        def authorize(action, table, _column, _database, _trigger):
+            if action == sqlite3.SQLITE_READ:
+                reads.add(table)
+                assert table == "ProfileState", "Basis must not scan source or journal history"
+            return sqlite3.SQLITE_OK
+
+        store.connection.set_authorizer(authorize)
+        try:
+            initial = store._source_overlap_basis()
+            assert initial == store._source_overlap_basis() and len(initial) == 64
+            assert reads == {"ProfileState"}
+        finally:
+            store.connection.set_authorizer(None)
+        before = store.profile_revision()
         store.add_category_account("expense:unicode", "Caf\u00e9 \u2615", "expense")
-        actual = store._source_overlap_basis()
-        digest = hashlib.sha256(OVERLAP_RULE.encode())
-        for table in (
-            "LoanEvents",
-            "LoanEventActions",
-            "LoanSourceUses",
-            "DerivedFinancialObservations",
-            "JournalDerivedAllocations",
-            "EvidenceSnapshots",
-            "SourceObservations",
-            "Accounts",
-            "SourceAccountBindings",
-            "FileAccountAssertions",
-            "RowAccountAssignments",
-            "JournalEntries",
-            "JournalAllocations",
-            "JournalCorrections",
-            "JournalRetirements",
-            "OpeningDecisionRevisions",
-            "OpeningDecisions",
-            "AccountDatedValues",
-            "DatedValueWithdrawals",
-            "AccountLifecycleDecisions",
-            "TransferEvents",
-            "TransferEventActions",
-            "TransferPairReviews",
-            "SourceInterpretationActions",
-            "PostedRepeatRepairs",
-            "SourceOverlapReviews",
-            "BindingCorrections",
-            "PendingTransferReviews",
-            "AccountConsolidations",
-            "UnresolvedTransferLegs",
-            "UnresolvedTransferActions",
-            "TransferResolutionLinks",
-            "TransferResolutionActions",
-            "AccountImportOrigins",
-            "ZeroAmountReviews",
-            "LoanOriginationEvents",
-            "LoanOriginationActions",
-            "LoanOriginationSourceUses",
-            "TangibleAssetValues",
-        ):
-            digest.update(table.encode())
-            columns = "source_sha256,definition_sha256,size,sha256" if table == "EvidenceSnapshots" else "*"
-            for row in sorted(
-                store.connection.execute(f"SELECT {columns} FROM {table}"),
-                key=lambda value: json.dumps(value, separators=(",", ":")),
-            ):
-                digest.update(json.dumps(row, separators=(",", ":")).encode())
-        assert digest.hexdigest() == actual
+        current = store._source_overlap_basis()
+        assert current != initial and store.profile_revision() > before
+        assert not store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
+        assert store._source_overlap_basis() == current
+        with pytest.raises(RuntimeError, match="Rollback synthetic category"):
+            with store._atomic_write("basis_test"):
+                store.add_category_account("expense:transient", "Transient", "expense")
+                assert store._source_overlap_basis() != current
+                raise RuntimeError("Rollback synthetic category")
+        assert store._source_overlap_basis() == current
 
 
 def test_guard_index_keeps_all_neighbors_and_durable_repeat_rules(tmp_path):
@@ -156,29 +126,28 @@ def test_guard_index_keeps_all_neighbors_and_durable_repeat_rules(tmp_path):
         assert full[0][left].locations and not light[0][left].locations
 
 
-def test_requested_source_cache_refuses_own_write_and_savepoint_rollback(tmp_path):
+def test_transaction_claim_cache_refreshes_on_write_and_savepoint_rollback(tmp_path):
+    from parsetrail.core.v2_transactions import transaction_scope
+
     path = tmp_path / "epochs.db"
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
-        store.connection.execute("BEGIN IMMEDIATE")
-        try:
+        with transaction_scope(store, write=True):
             with store._verified_source_operation():
-                saved = store.load_import(evidence.source_sha256)
-                assert store.load_import(evidence.source_sha256) is saved
-                trigger = store.connection.execute(
-                    "SELECT sql FROM sqlite_master WHERE name='immutable_Sources_update'"
-                ).fetchone()[0]
-                store.connection.execute("SAVEPOINT transient")
-                store.connection.execute("DROP TRIGGER immutable_Sources_update")
-                store.connection.execute("UPDATE Sources SET content=x'00' WHERE sha256=?", (evidence.source_sha256,))
-                store.connection.execute(trigger)
-                with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+                original = store.transaction_source_context(evidence.source_sha256)
+                assert store.transaction_source_context(evidence.source_sha256) is original
+                row = evidence.payload.rows[0].row_id
+                assert original[2][row] == "cash"
+                with pytest.raises(ProfileFormatError, match="normal_operation_requires_relational_facts"):
                     store.load_import(evidence.source_sha256)
-                store.connection.execute("ROLLBACK TO transient")
-                restored = store.load_import(evidence.source_sha256)
-                assert restored == saved and restored is not saved
-        finally:
-            store.connection.execute("ROLLBACK")
+                with pytest.raises(RuntimeError, match="Rollback synthetic assignment"):
+                    with store._atomic_write("transient"):
+                        store.clear_source_account_binding(evidence.source_sha256, "Checking A", "opaque")
+                        changed = store.transaction_source_context(evidence.source_sha256)
+                        assert changed[2][row] is None
+                        raise RuntimeError("Rollback synthetic assignment")
+                restored = store.transaction_source_context(evidence.source_sha256)
+                assert restored == original and restored is not original
         assert store._source_read_evidence is None
 
 
@@ -261,7 +230,7 @@ def test_statement_period_warnings_reuse_verified_dates_without_retaining_archiv
 
         def overlaps(source):
             result = original_periods(source)
-            assert len(store._source_read_evidence) == 1
+            assert store._source_read_evidence is None
             return result
 
         monkeypatch.setattr(store, "overlapping_statement_sources", overlaps)

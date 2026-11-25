@@ -188,13 +188,14 @@ def test_refund_posted_repeat_repair_retires_one_credit_without_double_count(tmp
         )
 
 
-def test_builtin_post_materialization_checks_original_basis_and_rolls_back_on_any_failure(tmp_path):
+def test_builtin_post_checks_original_basis_and_rolls_back_on_any_failure(tmp_path):
     with V2ProfileStore.create(tmp_path / "cash.db") as store:
         categories(store)
         evidence = source(store, "Explicit category review")
         row = evidence.payload.rows[0]
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
-        assert all(c.id != "builtin:loan-interest" for c in store.category_accounts())
+        categories_before = store.category_accounts()
+        assert any(c.id == "builtin:loan-interest" for c in categories_before)
         with pytest.raises(ProfileFormatError, match="source_interpretation_changed_since_selection"):
             store.post_reviewed_cash_category(
                 row.row_id, "builtin:loan-interest", reason="Review", purpose="expense", expected_basis_sha256="0" * 64
@@ -210,8 +211,9 @@ def test_builtin_post_materialization_checks_original_basis_and_rolls_back_on_an
                 purpose="expense",
                 expected_basis_sha256=frame.basis_sha256,
             )
-        assert all(c.id != "builtin:loan-interest" for c in store.category_accounts())
+        assert store.category_accounts() == categories_before
         assert store._active_consumed() == {}
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         store.connection.execute("DROP TRIGGER fail_entry")
         key = store.post_reviewed_cash_category(
             row.row_id,
@@ -227,7 +229,7 @@ def test_builtin_post_materialization_checks_original_basis_and_rolls_back_on_an
 def test_builtin_namespace_is_code_owned_and_custom_same_name_remains_distinct(tmp_path):
     path = tmp_path / "categories.db"
     with V2ProfileStore.create(path) as store:
-        assert store.category_accounts() == ()
+        assert tuple(category.id for category in store.category_accounts()) == ("builtin:loan-interest",)
         with pytest.raises(ProfileFormatError, match="invalid_category_account"):
             store.add_category_account("builtin:loan-interest", "Loan interest", "expense")
         with pytest.raises(ProfileFormatError, match="invalid_category_account"):
@@ -286,14 +288,8 @@ def test_malformed_builtin_account_refuses_common_reads_and_backup(tmp_path, fie
     with sqlite3.connect(path) as connection:
         connection.execute(f"UPDATE Accounts SET {field}=? WHERE id='builtin:loan-interest'", (value,))
     before = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
-        for read in (
-            store.category_accounts,
-            lambda: store.account_positions(as_of=START),
-            lambda: store.reviewed_category_summary(kind="expense", start=START, end=END),
-        ):
-            with pytest.raises(ProfileFormatError, match="(builtin_category_integrity|account_identity_integrity)"):
-                read()
+    with pytest.raises(ProfileFormatError, match="(builtin_category_integrity|account_identity_integrity)"):
+        V2ProfileStore.open(path, read_only=True)
     destination = tmp_path / "refused.db"
     with pytest.raises(ProfileFormatError, match="(builtin_category_integrity|account_identity_integrity)"):
         V2ProfileStore.snapshot_to(path, destination)
@@ -321,8 +317,9 @@ def test_historical_correction_cannot_change_category_class_even_with_balanced_p
         payload["postings"][1]["account_id"] = "income:pay"
         connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), corrected))
         connection.execute(trigger_sql)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):
-            store.reviewed_category_summary(kind="income", start=START, end=END)
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()

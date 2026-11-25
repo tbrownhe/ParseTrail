@@ -303,12 +303,12 @@ def test_register_common_reads_refuse_corrupted_initial_posting_and_backup(tmp_p
         store.connection.execute("DROP TRIGGER immutable_JournalEntries_update")
         store.connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), key))
         store.connection.execute(trigger)
-        with pytest.raises(ProfileFormatError):
-            store.reviewed_journal_export(start=date(2026, 2, 1), end=date(2026, 3, 1))
-        with pytest.raises(ProfileFormatError):
-            store.account_positions(as_of=date(2026, 2, 28))
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_register_api_never_admits_an_already_posted_card_interpretation(tmp_path):
@@ -486,10 +486,12 @@ def test_register_original_date_tamper_refuses_common_report_and_backup(tmp_path
         store.connection.execute("DROP TRIGGER immutable_JournalEntries_update")
         store.connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), key))
         store.connection.execute(trigger)
-        with pytest.raises(ProfileFormatError):
-            store.reviewed_journal_export(start=date(2026, 2, 1), end=date(2026, 3, 1))
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_schema_twenty_one_refuses_before_any_write(tmp_path):

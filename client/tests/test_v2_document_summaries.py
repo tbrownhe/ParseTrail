@@ -1,4 +1,4 @@
-"""Recognizable documents and positions retain one-snapshot evidence checks."""
+"""Recognizable documents and positions query admitted facts in one snapshot."""
 
 from datetime import date
 
@@ -226,7 +226,6 @@ def test_unbound_archive_sources_are_verified_once(archive, monkeypatch, operati
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("operation", ["positions", "summaries"])
 @pytest.mark.parametrize(
     "table,statement,parameters,error",
     [
@@ -253,21 +252,18 @@ def test_unbound_archive_sources_are_verified_once(archive, monkeypatch, operati
             "EvidenceSnapshots",
             "DELETE FROM EvidenceSnapshots WHERE source_sha256=?",
             lambda source: (source,),
-            "source_missing",
+            "profile_integrity",
         ),
     ],
 )
-def test_corrupted_unbound_sources_are_refused(archive, operation, table, statement, parameters, error):
+def test_corrupted_unbound_sources_refuse_admission(archive, table, statement, parameters, error):
     path, evidence = archive
     _tamper(path, evidence[1].source_sha256, table, statement, parameters)
     before = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
+    for read_only in (True, False):
         with pytest.raises(ProfileFormatError, match=error):
-            if operation == "positions":
-                store.account_positions(as_of=date(2026, 10, 31))
-            else:
-                store.document_summaries()
-        assert not store.connection.in_transaction
+            V2ProfileStore.open(path, read_only=read_only)
+        assert path.read_bytes() == before
     assert path.read_bytes() == before
 
 
@@ -278,19 +274,19 @@ def test_concurrent_assignment_uses_current_snapshot_then_next_read(archive, mon
     with V2ProfileStore.open(path) as store:
         store.connection.execute("PRAGMA journal_mode=WAL")
     written = False
-    original = V2ProfileStore._iter_verified_imports
+    original = V2ProfileStore.current_account_bindings
 
-    def concurrent_write(store):
+    def concurrent_write(store, source_sha256=None):
         nonlocal written
         if not written:
             written = True
             with V2ProfileStore.open(path) as writer:
                 add_test_financial_account(writer, FinancialAccount("cash", "Cash", "asset", "synthetic"))
                 writer.bind_source_account(selected, "Checking A", "opaque", "cash")
-        yield from original(store)
+        return original(store, source_sha256)
 
-    monkeypatch.setattr(V2ProfileStore, "_iter_verified_imports", concurrent_write)
     with V2ProfileStore.open(path, read_only=True) as store:
+        monkeypatch.setattr(V2ProfileStore, "current_account_bindings", concurrent_write)
         if operation == "positions":
             first = store.account_positions(as_of=date(2026, 10, 31))
             second = store.account_positions(as_of=date(2026, 10, 31))
@@ -308,7 +304,9 @@ def test_nested_summary_read_refuses_without_rolling_back_callers_transaction(ar
     path, _evidence = archive
     with V2ProfileStore.open(path) as store:
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="document_summaries_requires_committed_snapshot"):
+        from parsetrail.core.v2_transactions import TransactionOwnershipError
+
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.document_summaries()
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")

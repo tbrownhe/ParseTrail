@@ -367,8 +367,8 @@ def test_missing_receipt_stale_and_atomic_failure_leave_original_money_and_histo
         assert not store.connection.in_transaction
 
 
-@pytest.mark.parametrize("payload", ["[]", "[" * 11000 + "0" + "]" * 11000, b"binary"])
-def test_scope_edit_validates_bounded_history_and_rolls_back_malformed_payload(tmp_path, payload):
+@pytest.mark.parametrize("payload", ["[]", "[" * 11000 + "0" + "]" * 11000, b"binary"], ids=("array", "deep", "binary"))
+def test_malformed_history_refuses_admission_before_scope_edit(tmp_path, payload):
     path = tmp_path / "tampered.db"
     _, outgoing, _ = settlement_profile(path)
     with V2ProfileStore.open(path) as store:
@@ -380,15 +380,13 @@ def test_scope_edit_validates_bounded_history_and_rolls_back_malformed_payload(t
         store.connection.execute("DROP TRIGGER immutable_TransferEvents_update")
         store.connection.execute("UPDATE TransferEvents SET pair_payload=?", (payload,))
         store.connection.execute(trigger)
-        with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-            store.update_financial_account(
-                FinancialAccount("spare", "Spare", "asset", "synthetic", tracking_scope="cash_component")
-            )
-        assert not store.connection.in_transaction
-        assert next(a for a in store.financial_accounts() if a.id == "spare").tracking_scope == "account_total"
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        V2ProfileStore.open(path)
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("field,value", [("tracking_scope", "cash_component"), ("kind", "liability")])
@@ -403,10 +401,12 @@ def test_expected_destination_historical_scope_and_kind_tamper_refuse_reads_and_
             reason="Retain expectation only in history",
         )
         store.connection.execute(f"UPDATE Accounts SET {field}=? WHERE id='savings'", (value,))
-        with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
-            store.transfer_history()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_schema_nineteen_is_refused_without_touching_profile(tmp_path):

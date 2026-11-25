@@ -132,16 +132,12 @@ def test_zero_activity_section_origin_rejects_unrelated_account(tmp_path):
         with pytest.raises(ProfileFormatError, match="account_identity_origin_requires_bound_pdf"):
             store.lock_pdf_import_account("unrelated", source)
         # A raw assignment to a nonexistent PDF section cannot create provenance.
-        store.connection.execute("SAVEPOINT nonexistent_section")
-        try:
-            store.connection.execute(
-                "INSERT INTO SourceAccountBindings VALUES (?,?,?,?)", (source, "9999", "last_four", "unrelated")
-            )
-            with pytest.raises(ProfileFormatError, match="account_identity_origin_requires_bound_pdf"):
+        with pytest.raises(ProfileFormatError, match="account_identity_origin_requires_bound_pdf"):
+            with store._atomic_write("nonexistent_section"):
+                store.connection.execute(
+                    "INSERT INTO SourceAccountBindings VALUES (?,?,?,?)", (source, "9999", "last_four", "unrelated")
+                )
                 store.lock_pdf_import_account("unrelated", source)
-        finally:
-            store.connection.execute("ROLLBACK TO nonexistent_section")
-            store.connection.execute("RELEASE nonexistent_section")
         account = next(account for account in store.financial_accounts() if account.id == "occu-savings")
         with pytest.raises(ProfileFormatError, match="identity_locked"):
             store.update_financial_account(replace(account, product_type="checking"))
@@ -162,7 +158,7 @@ def test_pdf_origin_lock_rejects_a_bound_csv(tmp_path):
         assert store.account_identity_lock(plan.new_accounts[0].id) is None
 
 
-def test_cancelling_after_first_origin_lock_rolls_back_all_accounts_and_source_then_retries(tmp_path, monkeypatch):
+def test_cancel_after_confirmation_finishes_whole_source_and_stops_remaining_then_retries(tmp_path, monkeypatch):
     workspace, paths = occu_workspace(tmp_path, inactive_savings=True)
     cancelled = False
     original_lock = V2ProfileStore.lock_pdf_import_account
@@ -176,11 +172,16 @@ def test_cancelling_after_first_origin_lock_rolls_back_all_accounts_and_source_t
     with monkeypatch.context() as patch:
         patch.setattr(V2ProfileStore, "lock_pdf_import_account", lock_then_cancel)
         result = workspace.import_files(paths, review_import=choose_occu, cancelled=lambda: cancelled)
-    assert [item.status for item in result.files] == ["cancelled", "not_attempted"]
+    assert result.cancelled
+    assert [item.status for item in result.files] == ["imported", "not_attempted"]
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-        assert store.financial_accounts() == () and store.source_ids() == ()
-        assert store.connection.execute("SELECT count(*) FROM AccountImportOrigins").fetchone() == (0,)
-        assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (0,)
+        assert {account.id for account in store.financial_accounts()} == {"occu-checking", "occu-savings"}
+        assert store.source_ids() == (result.files[0].source_sha256,)
+        assert store.connection.execute("SELECT count(*) FROM AccountImportOrigins").fetchone() == (2,)
+        assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (2,)
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
     retry = workspace.import_files(paths, review_import=choose_occu)
-    assert [item.status for item in retry.files] == ["imported", "imported"]
+    assert [item.status for item in retry.files] == ["already_imported", "imported"]
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert len(store.source_ids()) == 2 and len(store.financial_accounts()) == 2
+        assert store.connection.execute("SELECT count(*) FROM AccountImportOrigins").fetchone() == (2,)

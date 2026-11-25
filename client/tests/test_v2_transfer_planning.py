@@ -190,7 +190,7 @@ def test_ready_and_explicit_proposals_post_atomically_keep_dates_rule_and_retry(
 
         monkeypatch.setattr(store, "_verified_saved_import", counted)
         result = _post(store, selected)
-        assert result.posted_pairs == 3 and len(verified) == 1
+        assert result.posted_pairs == 3 and not verified
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (5,)
         assert store.connection.execute("SELECT count(*) FROM JournalAllocations").fetchone() == (6,)
         history = store.transfer_history()

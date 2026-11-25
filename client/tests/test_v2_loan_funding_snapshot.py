@@ -54,12 +54,14 @@ def test_funding_read_matches_complete_snapshots_without_unused_candidates(tmp_p
 
 
 def test_funding_read_refuses_nested_transaction_without_ending_it(tmp_path):
+    from parsetrail.core.v2_transactions import TransactionOwnershipError
+
     path = tmp_path / "nested.db"
     setup_profile(path)
     with V2ProfileStore.open(path) as store:
         store.connection.execute("BEGIN")
         try:
-            with pytest.raises(ProfileFormatError, match="loan_setup_requires_committed_snapshot"):
+            with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
                 store.loan_setup_funding_snapshot()
             assert store.connection.in_transaction
         finally:

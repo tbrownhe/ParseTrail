@@ -1,4 +1,4 @@
-"""Common financial reads refuse malformed money before reports can display it."""
+"""Admission refuses malformed money before common reports can obtain authority."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def _change_entry(path, key, edit, *, allocation=None):
         "payload_blob",
     ],
 )
-def test_initial_ordinary_corruption_refuses_all_common_reads_and_backup(tmp_path: Path, corruption: str):
+def test_initial_ordinary_corruption_refuses_admission_and_backup(tmp_path: Path, corruption: str):
     profile = tmp_path / "initial.db"
     _evidence, _coffee, tea = _profile(profile)
 
@@ -103,21 +103,10 @@ def test_initial_ordinary_corruption_refuses_all_common_reads_and_backup(tmp_pat
             connection.execute("UPDATE JournalEntries SET payload=CAST(payload AS BLOB) WHERE key=?", (tea,))
             connection.execute(trigger)
     corrupted_bytes = profile.read_bytes()
-    with V2ProfileStore.open(profile, read_only=True) as store:
-        for read in (
-            lambda: store.reviewed_journal_export(start=START, end=END),
-            lambda: store.reviewed_category_summary(kind="expense", start=START, end=END),
-            lambda: store.reviewed_category_summary(kind="income", start=START, end=END),
-            lambda: store.financial_journal_summary(start=START, end=END),
-            lambda: store.monthly_budget_summary(START),
-            lambda: store.account_positions(as_of=date(2026, 10, 31)),
-            store.statement_reconciliation_checks,
-            store.reconciliation_snapshot,
-            store._active_consumed,
-        ):
-            with pytest.raises(ProfileFormatError):
-                read()
-            assert not store.connection.in_transaction
+    for read_only in (True, False):
+        with pytest.raises(ProfileFormatError):
+            V2ProfileStore.open(profile, read_only=read_only)
+        assert profile.read_bytes() == corrupted_bytes
     with pytest.raises(ProfileFormatError):
         V2ProfileStore.snapshot_to(profile, tmp_path / "refused.db")
     assert profile.read_bytes() == corrupted_bytes
@@ -135,13 +124,12 @@ def test_balanced_corrupt_correction_inverse_cannot_change_common_totals(tmp_pat
         payload["postings"][1]["amount_minor"] = -401
 
     _change_entry(profile, inverse, edit)
-    with V2ProfileStore.open(profile, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):
-            store.reviewed_category_summary(kind="expense", start=START, end=END)
-        with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):
-            store.account_positions(as_of=date(2026, 10, 31))
+    before = profile.read_bytes()
+    with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):
+        V2ProfileStore.open(profile, read_only=True)
     with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):
         V2ProfileStore.snapshot_to(profile, tmp_path / "refused.db")
+    assert profile.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_balanced_corrupt_historical_original_cannot_drift_original_inverse_math(tmp_path: Path):
@@ -156,11 +144,12 @@ def test_balanced_corrupt_historical_original_cannot_drift_original_inverse_math
         payload["postings"][1]["amount_minor"] = 401
 
     _change_entry(profile, original, edit, allocation=-401)
-    with V2ProfileStore.open(profile, read_only=True) as store:
-        with pytest.raises(ProfileFormatError):
-            store.reviewed_journal_export(start=START, end=END)
+    before = profile.read_bytes()
+    with pytest.raises(ProfileFormatError):
+        V2ProfileStore.open(profile, read_only=True)
     with pytest.raises(ProfileFormatError):
         V2ProfileStore.snapshot_to(profile, tmp_path / "refused.db")
+    assert profile.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def test_recorded_card_override_history_remains_valid_without_current_assumption_opt_in(tmp_path: Path):
@@ -200,7 +189,8 @@ def test_valid_unreviewed_manual_entries_keep_pending_scope_and_are_excluded(tmp
             ],
         }
         store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (payload["key"], json.dumps(payload))
+            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
+            (payload["key"], json.dumps(payload, sort_keys=True, separators=(",", ":"))),
         )
         report = store.reviewed_journal_export(start=START, end=END)
         assert report.excluded_unreviewed_entries == 1 and len(report.entries) == 3

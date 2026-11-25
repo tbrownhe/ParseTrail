@@ -1,4 +1,4 @@
-"""Nearby evidence needs explicit actual-pair review, never transitive matching."""
+"""Same-day evidence requires actual-pair review and distinct source occurrences."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from parsetrail.core.v2_profile_store import (
     ProfileFormatError,
     V2ProfileStore,
 )
+from parsetrail.core.v2_transactions import TransactionOwnershipError
 
 from .test_v2_card_purchase_review import CHASE_DEFINITION, _chase_profile
 from .test_v2_source_overlap import account, setup, source
@@ -41,13 +42,13 @@ def decide(store, left, right, decision="repeat", retained=None, reason="Compare
     "other_date,role,eligible",
     [
         ("12/31/2026", "posting_date", True),
-        ("01/03/2027", "activity_date", True),
+        ("12/31/2026", "activity_date", True),
+        ("01/01/2027", "posting_date", False),
+        ("01/03/2027", "activity_date", False),
         ("01/04/2027", "posting_date", False),
     ],
 )
-def test_exact_window_crosses_year_and_preserves_description_date_role_and_originals(
-    tmp_path, other_date, role, eligible
-):
+def test_same_day_only_across_year_preserves_description_date_role_and_originals(tmp_path, other_date, role, eligible):
     path = tmp_path / "window.db"
     with V2ProfileStore.create(path) as store:
         setup(store)
@@ -72,10 +73,10 @@ def test_exact_window_crosses_year_and_preserves_description_date_role_and_origi
 def test_alias_only_neighbor_blocks_root_and_every_actual_outsider_edge_needs_distinct_review(tmp_path):
     with V2ProfileStore.create(tmp_path / "alias.db") as store:
         setup(store)
-        first = source(store, "Root", source_date="10/01/2026")
-        support = source(store, "Support", source_date="10/04/2026")
-        outsider = source(store, "Outside", source_date="10/07/2026")
-        a, b, c = map(row, (first, support, outsider))
+        first = source(store, "Separate occurrences in one export", count=2)
+        support = source(store, "Supporting export")
+        a, c = (r.row_id for r in first.payload.rows)
+        b = row(support)
         decide(store, a, b, retained=a)
         pair = store.source_overlap_pair(b, c)
         assert pair.state == "pending" and {pair.left_root_row_id, pair.right_root_row_id} == {a, c}
@@ -102,7 +103,7 @@ def test_distinct_root_pair_never_resolves_support_member_outsider_edge(tmp_path
         setup(store)
         a, b, c = (
             row(source(store, label, source_date=day))
-            for label, day in (("A", "10/01/2026"), ("B", "10/02/2026"), ("C", "10/03/2026"))
+            for label, day in (("A", "10/01/2026"), ("B", "10/01/2026"), ("C", "10/01/2026"))
         )
         decide(store, a, b, retained=a)
         decide(store, a, c, "distinct")
@@ -114,16 +115,15 @@ def test_distinct_root_pair_never_resolves_support_member_outsider_edge(tmp_path
         assert set(store.source_overlap_posting_blocks((a, c))) == {a, c}
 
 
-def test_nontransitive_three_day_chain_cannot_become_repeat_group_and_is_atomic(tmp_path):
+def test_two_occurrences_from_one_source_cannot_become_repeat_group_and_is_atomic(tmp_path):
     with V2ProfileStore.create(tmp_path / "chain.db") as store:
         setup(store)
-        a, b, c = (
-            row(source(store, label, source_date=day))
-            for label, day in (("A", "10/01/2026"), ("B", "10/04/2026"), ("C", "10/07/2026"))
-        )
+        multiple = source(store, "Separate original occurrences", count=2)
+        a, c = (r.row_id for r in multiple.payload.rows)
+        b = row(source(store, "Supporting export"))
         decide(store, a, b, retained=b)
         before = store.connection.execute("SELECT * FROM SourceOverlapReviews").fetchall()
-        with pytest.raises(ProfileFormatError, match="group_not_pairwise_eligible"):
+        with pytest.raises(ProfileFormatError, match="occurrence_multiplicity"):
             decide(store, b, c, retained=b)
         assert store.connection.execute("SELECT * FROM SourceOverlapReviews").fetchall() == before
         assert not store.connection.in_transaction
@@ -146,7 +146,7 @@ def test_implicit_same_group_pair_cannot_clear_group_and_actual_saved_edge_is_di
         assert set(implicit.repeat_edges) == {tuple(sorted((a, b))), tuple(sorted((a, c)))}
         before = store.connection.execute("SELECT count(*) FROM SourceOverlapReviews").fetchone()
         for decision in ("pending", "distinct"):
-            with pytest.raises(ProfileFormatError, match="clear_repeat_first"):
+            with pytest.raises(ProfileFormatError, match="clear_repeat_first|conflicts_with_distinct"):
                 decide(store, b, c, decision)
         assert store.connection.execute("SELECT count(*) FROM SourceOverlapReviews").fetchone() == before
         decide(store, a, b, "pending")
@@ -159,11 +159,11 @@ def test_implicit_same_group_pair_cannot_clear_group_and_actual_saved_edge_is_di
         assert not store._source_overlap_index()[3]
 
 
-def test_shifted_hidden_candidates_and_direct_read_ignore_display_cap_and_refuse_stale_forms(tmp_path):
+def test_same_day_hidden_candidates_and_direct_read_ignore_display_cap_and_refuse_stale_forms(tmp_path):
     with V2ProfileStore.create(tmp_path / "cap.db") as store:
         setup(store)
         first = source(store, "First", count=46, source_date="10/01/2026")
-        second = source(store, "Later export", count=46, source_date="10/04/2026")
+        second = source(store, "Revised export", count=46, source_date="10/01/2026")
         inventory = store.source_overlap_inventory()
         assert inventory.total_pairs == 2116 and inventory.truncated and len(inventory.candidates) == 2000
         visible = {(p.left.row_id, p.right.row_id) for p in inventory.candidates}
@@ -182,18 +182,18 @@ def test_shifted_hidden_candidates_and_direct_read_ignore_display_cap_and_refuse
             )
         assert set(store.source_overlap_posting_blocks(hidden)) == set(hidden)  # Other exact pairs remain unresolved.
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.source_overlap_pair(*hidden)
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")
 
 
-def test_shifted_posted_repair_keeps_each_journal_date_and_historical_proof_after_rebinding(tmp_path):
+def test_posted_repair_keeps_journal_date_and_historical_proof_after_rebinding(tmp_path):
     path = tmp_path / "repair.db"
     with V2ProfileStore.create(path) as store:
         setup(store)
         account(store, "other")
-        retained = source(store, "Later retained", source_date="10/04/2026")
+        retained = source(store, "Retained", source_date="10/01/2026")
         redundant = source(store, "Earlier redundant", source_date="10/01/2026")
         a, b = map(row, (retained, redundant))
         decide(store, a, b, "distinct")
@@ -208,7 +208,7 @@ def test_shifted_posted_repair_keeps_each_journal_date_and_historical_proof_afte
                 a,
                 b,
                 expected_basis_sha256=store.source_overlap_pair(a, b).basis_sha256,
-                reason="Same occurrence across dates",
+                reason="Same occurrence in two exports",
             )
         assert store.connection.execute("SELECT * FROM JournalEntries").fetchall() == before
         store.connection.execute("DROP TRIGGER fail_shifted_repair")
@@ -216,7 +216,7 @@ def test_shifted_posted_repair_keeps_each_journal_date_and_historical_proof_afte
             a,
             b,
             expected_basis_sha256=store.source_overlap_pair(a, b).basis_sha256,
-            reason="Same occurrence across dates",
+            reason="Same occurrence in two exports",
         )
         inverse = json.loads(
             store.connection.execute(
@@ -224,8 +224,8 @@ def test_shifted_posted_repair_keeps_each_journal_date_and_historical_proof_afte
             ).fetchone()[0]
         )
         assert inverse["posting_date"] == "2026-10-01"
-        assert store.account_positions(as_of=date(2026, 10, 2)).accounts[0].recorded_debit_minor == 0
-        assert store.account_positions(as_of=date(2026, 10, 4)).accounts[0].recorded_debit_minor == -400
+        assert store.account_positions(as_of=date(2026, 9, 30)).accounts[0].recorded_debit_minor == 0
+        assert store.account_positions(as_of=date(2026, 10, 1)).accounts[0].recorded_debit_minor == -400
         assert store.reviewed_journal_export(start=date(2026, 10, 1), end=date(2026, 11, 1)).entries[0].key == key_a
         store.withdraw_reviewed_interpretation(
             key_a,
@@ -247,7 +247,7 @@ def test_shifted_posted_repair_keeps_each_journal_date_and_historical_proof_afte
     V2ProfileStore.snapshot_to(path, tmp_path / "repair-backup.db")
 
 
-def test_card_different_source_dates_roles_and_effective_dates_repair_without_rewriting_evidence(tmp_path):
+def test_card_same_source_day_different_roles_and_effective_dates_repair_without_rewriting_evidence(tmp_path):
     path = tmp_path / "card.db"
     first = _chase_profile(path)
     with V2ProfileStore.open(path) as store:
@@ -259,9 +259,7 @@ def test_card_different_source_dates_roles_and_effective_dates_repair_without_re
             update={
                 "row_id": hashlib.sha256(raw + purchase.row_id.encode()).hexdigest(),
                 "date_role": "posting_date",
-                "date": purchase.date.model_copy(
-                    update={"iso": "2026-03-18", "raw": "03/18", "provenance": "observed"}
-                ),
+                "date": purchase.date.model_copy(update={"raw": purchase.date.iso, "provenance": "observed"}),
                 "posting_date_guess": None,
             }
         )
@@ -321,10 +319,9 @@ def test_transfer_candidate_and_posting_cannot_bypass_alias_only_pending_edge(tm
     with V2ProfileStore.create(tmp_path / "transfer.db") as store:
         setup(store)
         account(store, "savings")
-        a, b, c = (
-            row(source(store, label, source_date=day))
-            for label, day in (("Root", "10/01/2026"), ("Support", "10/04/2026"), ("Outsider", "10/07/2026"))
-        )
+        multiple = source(store, "Separate original occurrences", count=2)
+        a, c = (r.row_id for r in multiple.payload.rows)
+        b = row(source(store, "Supporting export"))
         receiving = source(store, "Owned receipt", amount="$4.00", source_date="10/01/2026", account_id="savings")
         decide(store, a, b, retained=a)
         assert not store.transfer_candidates(preferences=V2Preferences())
@@ -343,15 +340,15 @@ def test_transfer_candidate_and_posting_cannot_bypass_alias_only_pending_edge(tm
         )
 
 
-def test_changed_money_sign_account_and_unbound_rows_stay_outside_wider_candidates(tmp_path):
+def test_changed_money_sign_account_and_unbound_rows_stay_outside_same_day_candidates(tmp_path):
     with V2ProfileStore.create(tmp_path / "exclusions.db") as store:
         setup(store)
         account(store, "other")
         original = source(store, "Original")
-        source(store, "Revised amount", amount="-$4.01", source_date="10/02/2026")
-        source(store, "Opposite sign", amount="$4.00", source_date="10/03/2026")
-        source(store, "Different account", account_id="other", source_date="10/04/2026")
-        unbound = source(store, "Unbound", source_date="10/02/2026")
+        source(store, "Revised amount", amount="-$4.01")
+        source(store, "Opposite sign", amount="$4.00")
+        source(store, "Different account", account_id="other")
+        unbound = source(store, "Unbound")
         store.clear_source_account_binding(unbound.source_sha256, "Checking A", "opaque")
         assert store.source_overlap_inventory().total_pairs == 0
         assert not store.source_overlap_posting_blocks((row(original),))
@@ -362,7 +359,7 @@ def test_direct_pair_is_one_wal_snapshot_and_old_selection_refuses_after_concurr
     with V2ProfileStore.create(path) as store:
         store.connection.execute("PRAGMA journal_mode=WAL")
         setup(store)
-        a, b = (row(source(store, label, source_date=day)) for label, day in (("A", "10/01/2026"), ("B", "10/04/2026")))
+        a, b = (row(source(store, label)) for label in ("A", "B"))
         expected = store.source_overlap_pair(a, b)
         original = store._source_overlap_basis
         fired = False
@@ -385,7 +382,7 @@ def test_direct_pair_is_one_wal_snapshot_and_old_selection_refuses_after_concurr
         assert store.source_overlap_pair(a, b).state == "distinct"
 
 
-def test_prior_reconciliation_rule_history_remains_exact_stale_and_recoverable(tmp_path, monkeypatch):
+def test_prior_reconciliation_rule_cannot_create_history_in_fresh_profile(tmp_path, monkeypatch):
     path = tmp_path / "prior-rule.db"
     evidence = bank_profile(path)
     with V2ProfileStore.open(path) as store:
@@ -397,19 +394,27 @@ def test_prior_reconciliation_rule_history_remains_exact_stale_and_recoverable(t
             return "v2-statement-reconciliation-3", version
 
         with monkeypatch.context() as patch:
-            # Emulate a successful saved decision produced by the prior rule.
+            # Fresh profiles accept only the current rule, with no earlier-stage codec.
             patch.setattr(store, "_reconciliation_rule_and_version", prior_rule)
             check = store.statement_reconciliation_checks()[0]
-            saved = store.save_reconciliation_decision(
-                "cash",
-                evidence.source_sha256,
-                expected_input_version=check.input_version,
-                reason="Explicitly confirmed prior rule",
-            )
+            with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
+                store.save_reconciliation_decision(
+                    "cash",
+                    evidence.source_sha256,
+                    expected_input_version=check.input_version,
+                    reason="Unsupported prior rule",
+                )
+            assert store.connection.execute("SELECT count(*) FROM ReconciliationDecisions").fetchone() == (0,)
         current = store.statement_reconciliation_checks()[0]
         assert current.rule == "v2-statement-reconciliation-6"
+        saved = store.save_reconciliation_decision(
+            "cash",
+            evidence.source_sha256,
+            expected_input_version=current.input_version,
+            reason="Explicitly confirmed current rule",
+        )
         history = store.reconciliation_history("cash")[0]
-        assert history.stale and history.check == saved.check and history.journal_versions == saved.journal_versions
+        assert not history.stale and history.check == saved.check and history.journal_versions == saved.journal_versions
     V2ProfileStore.snapshot_to(path, tmp_path / "prior-rule-backup.db")
 
 
