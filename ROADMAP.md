@@ -184,10 +184,14 @@ and coherent Wells loan reads. Focused/native/integrity checks and fresh screens
 discovery/recheck pass; significant saved-result and native selection findings are
 resolved. A new pinned disposable reference copy is verified. Human/platform/
 release gates remain separate; no unattended posting or daily-profile activation.
-November 25 owner feedback selects a followup in the same record: readable state
-colors, compatible bulk-review queues, same-day repeat discovery with preserved
-saved history, atomic multi-pair occurrence decisions and coherent faster refresh.
-Implementation and fresh verification of those refinements are active.
+November 25 refinements add readable state colors, compatible bulk-review queues,
+same-day repeat discovery, atomic multi-pair occurrence decisions and coherent
+saved-state refresh. Core/native/independent checks and fresh screenshot journeys
+pass, with count clarity and saved-repeat discovery findings resolved. The owner
+selected greenfield format 31: older development databases are refused, with no
+migration or compatibility validators. All 946 frozen originals reimported
+successfully into a fresh disposable baseline; the frozen capture stays unchanged.
+Owner workflow testing and platform/release acceptance remain separate.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,

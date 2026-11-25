@@ -903,3 +903,61 @@ verification fell from 2,908 calls to 948; mutable graph validation still runs
 afresh. These instrumented measurements are not native UI latency guarantees.
 The remaining source-integrity pass is substantial; it runs in a cancellable
 read or confirmed-write worker with visible progress rather than blocking Qt.
+
+The fresh screenshot reviewer found an ambiguous repeat-count summary after a
+save: the filtered Pending table was empty while the upper line still called
+the complete inventory "shown." The upper line now explicitly labels the
+profile inventory total; the adjacent live selected/shown count describes the
+filter. Seven focused native followup checks passed in 3.99 seconds, raw exit 0,
+including empty Pending, zero shown and preserved no-journal-change notice.
+The only product change after the 78-test run is that summary wording.
+
+Prepared the NEW ignored baseline at
+`scratch/review-refinements-reimport-20261125-a31`, with
+`Open-review-refinements.cmd` and pointer
+`scratch/current-review-refinements-runtime.txt`. It contains the fresh reimport,
+no cafe/overdraft benchmark postings, isolated settings/home/catalog and 345
+hash-verified public runtime files pinned to `66c0e92`. Its actual pinned helper
+opened global Review and Transfers on native Windows with display suppressed;
+profile hash unchanged, raw app/process exit 0. Final frozen-reference digest,
+size and read-only attribute match the original manifest. Prior launchers and
+owner workspace remain untouched. No migration, daily-profile activation,
+production signing, publication or release was performed.
+
+Fresh ui_ux discovery used screenshot coordinates on a public synthetic profile,
+without implementation/tests/work-record access or a control walkthrough. The
+reviewer found global cafe grouping, staged purchases across statements, inspected
+originals and returned without losing the set, canceled then confirmed repeat
+decisions with one common reason, and saved six cafe expenses while leaving the
+positive credit pending. Reviewed repeat rows were green and feedback explicitly
+said no journals changed. The reviewer also completed signed transfers through
+Statement review. A separate goal on a NEW unposted synthetic profile then tested
+global queues specifically: outlay transfer, receipt transfer, shared set with one
+hidden proposal, exact two-sided preview and Cancel preserving both proposals.
+No control assistance or wrong turn was needed for that global task.
+
+The initial cafe attempt used a stale Ctrl-click row position after expansion;
+the reviewer recovered through group headings and verified the selected count.
+Some group State/Review choice text truncates at the tested sizes; full text is
+available in tooltips. No financial misunderstanding or significant color issue
+was found. Screenshots show pale-blue active/inactive selection, stronger green
+stages, red required/green valid fields, red pending/green reviewed repeats and
+blue next actions at 1050×700 and 1280×800.
+
+The reviewer visually rechecked the count clarification with zero Pending and
+one filtered Reviewed row. They then found that reopening saved repeats after
+Needs attention reached zero required buried Statement review actions. The global
+repeat action now remains available for history inspection/correction; ordinary
+selection does not invent a required comparison or posting block. Focused native
+checks cover empty inventory, pending and reviewed history. This discovery finding
+is resolved in addition to the original owner feedback.
+The history-access change passed 18 focused native checks in 8.91 seconds;
+the final action-hierarchy adjustment keeps history access neutral and highlights
+actual repeat recovery blue. Its ten focused native followup checks passed in
+5.05 seconds, raw exit 0. Ruff check/format and whitespace checks passed.
+
+UI evidence is native Windows rendering with Qt software input through an ignored
+engineering harness; desktop inventory could not see that isolated test surface.
+It does not establish physical mouse input, uncoached human acceptance, screen
+reader/high-contrast/scaling behavior or another platform. The synthetic app's
+completed close/restart sequences exited normally with raw app/process exit 0.

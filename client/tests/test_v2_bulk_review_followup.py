@@ -85,6 +85,63 @@ def accept_dialog(dialog):
     return QDialog.Accepted
 
 
+@pytest.mark.parametrize("repeat_state", ["none", "pending", "reviewed"])
+def test_global_repeat_action_remains_available_for_history_without_implying_a_block(
+    qtbot, tmp_path, monkeypatch, repeat_state
+):
+    from parsetrail.core.v2_source_overlap_batch import SourceOverlapSelection
+
+    workspace = followup_workspace(tmp_path, repeats=repeat_state != "none")
+    if repeat_state == "reviewed":
+        with V2ProfileStore.open(workspace.profile_path) as store:
+            inventory = store.source_overlap_inventory()
+            preview = store.preview_source_overlap_batch(
+                tuple(
+                    SourceOverlapSelection(pair.left.row_id, pair.right.row_id, "distinct")
+                    for pair in inventory.candidates
+                ),
+                reason="Separate purchases checked against their source evidence",
+                expected_basis_sha256=inventory.basis_sha256,
+                expected_profile_sha256=inventory.profile_sha256,
+            )
+            store.post_source_overlap_batch(preview)
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_jobs(view)
+    pending = repeat_state == "pending"
+    view.search.setText("Possible repeat" if pending else "Harbor Cafe")
+    if pending:
+        view.queue_tabs.setCurrentIndex(view._queue_keys.index("attention"))
+    view.table.selectionModel().select(view.model.index(0, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    assert len(view.selected_items()) == 1
+    selected = view.selected_items()[0]
+    assert view.repeat_button.isVisible() and view.repeat_button.isEnabled()
+    assert view.repeat_button.property("formState") == ("ready" if pending else "neutral")
+    opened = []
+
+    def inspect(dialog):
+        opened.append(dialog)
+        wait_for_jobs(dialog)
+        assert dialog.search.text() == view.search.text()
+        assert dialog.focus_row_id == (selected.row_id if pending else None)
+        assert dialog.focus_requires_review == pending
+        assert "required comparison" not in dialog.summary.text()
+        if repeat_state == "reviewed":
+            dialog.search.clear()
+            dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("reviewed"))
+            assert dialog.table.rowCount() == 3
+            assert not dialog.reason.text() and dialog.decision.currentData() is None
+        dialog.reject()
+        dialog.deleteLater()
+        return QDialog.Rejected
+
+    monkeypatch.setattr("parsetrail.gui.v2_global_review.exec_disposable", inspect)
+    view.repeat_button.click()
+    assert len(opened) == 1
+    assert view.shutdown()
+
+
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
 def test_compatible_tabs_keep_one_set_with_readable_selection_and_required_choices(
     qtbot, qapp, tmp_path, journey_artifacts, size

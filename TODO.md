@@ -7,9 +7,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Transaction review owner followup](docs/work/2026-11-24-transaction-review-transfers.md#november-25-owner-followup-usable-bulk-review-and-repeat-decisions)
-is selected: readable review colors, compatible pending queues, same-day repeat
-discovery, atomic multi-pair occurrence review and coherent faster saved-state
-refresh. Existing financial history and disposable-reference boundaries remain.
+is implemented and agent-verified: readable review colors, compatible pending
+queues, same-day repeat discovery, atomic multi-pair occurrence review and
+coherent saved-state refresh. Fresh screenshot journeys pass; count clarity and
+saved-history access findings are resolved. Owner selected fresh format 31 with
+no earlier-development compatibility layer; 946 frozen originals reimported
+successfully. Owner workflow testing uses a new pinned disposable baseline;
+the frozen reference and prior owner workspace remain unchanged. Broader
+financial/platform/release acceptance stays separate.
 
 [Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
 is implemented and agent-verified: primary folder import, every extracted row in

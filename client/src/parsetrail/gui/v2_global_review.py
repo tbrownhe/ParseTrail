@@ -767,11 +767,12 @@ class V2GlobalReview(QWidget):
         self.remove_button.setEnabled(not busy and any(item.row_id in self.staged for item in self.selected_items()))
         self.original_button.setEnabled(len(self.selected_items()) == 1 and not busy)
         self.source_button.setEnabled(len({item.source_sha256 for item in self.selected_items()}) == 1 and not busy)
-        repeat = any(item.status == "Cross-source occurrence needs review" for item in selected)
-        available_repeats = any(item.status == "Cross-source occurrence needs review" for item in self._visible_items())
-        self.repeat_button.setVisible(self._queue == "attention" and available_repeats)
-        self.repeat_button.setEnabled(not busy and (repeat or not selected and available_repeats))
-        set_field_state(self.repeat_button, "ready" if self.repeat_button.isEnabled() else "neutral")
+        self.repeat_button.setEnabled(self.snapshot is not None and current and not busy)
+        repeat_action = any(item.status == "Cross-source occurrence needs review" for item in selected) or (
+            self._queue == "attention"
+            and any(item.status == "Cross-source occurrence needs review" for item in self._visible_items())
+        )
+        set_field_state(self.repeat_button, "ready" if self.repeat_button.isEnabled() and repeat_action else "neutral")
         self.reload_button.setEnabled(not busy)
         self.cancel_button.setVisible(busy and not self.jobs.writing)
         self.cancel_button.setEnabled(busy and not self.jobs.writing)
@@ -929,7 +930,11 @@ class V2GlobalReview(QWidget):
         from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
 
         selected = self.selected_items()
-        focus = selected[0].row_id if len(selected) == 1 else None
+        focus = (
+            selected[0].row_id
+            if len(selected) == 1 and selected[0].status == "Cross-source occurrence needs review"
+            else None
+        )
         dialog = V2SourceOverlapReview(
             self.jobs.profile,
             self,
