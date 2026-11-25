@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 
 from parsetrail.gui.v2_form_state import install_form_styles, install_initial_focus, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_preferences_request import preference_snapshot, update_preferences
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending
 from parsetrail.version import __developer__, __version__
 
 _REFERENCE_STEPS = (
@@ -88,10 +90,17 @@ _REFERENCE_STEPS = (
 class V2GettingStarted(QDialog):
     """Confirmation saves preferences only; importing and posting start afterward."""
 
-    def __init__(self, workspace, parent=None, *, first_import=False):
+    def __init__(self, workspace, parent=None, *, first_import=False, snapshot=None):
         super().__init__(parent)
         self.workspace, self.first_import = workspace, first_import
-        self.expected_preferences = workspace.preferences()
+        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        try:
+            self.expected_snapshot = snapshot or preference_snapshot(workspace, self, introduction=first_import)
+        except BaseException:
+            self.jobs.close()
+            self.deleteLater()
+            raise
+        self.expected_preferences = self.expected_snapshot.preferences
         self.setWindowTitle("Getting started")
         self.resize(760, 650)
         install_form_styles(self)
@@ -182,10 +191,14 @@ class V2GettingStarted(QDialog):
 
     def _save(self):
         try:
-            self.workspace.save_import_options(
-                loan_payments=self.loan_payments.isChecked(),
-                statement_values=self.statement_values.isChecked(),
-                expected_preferences=self.expected_preferences,
+            outcome = update_preferences(
+                self.workspace,
+                self,
+                changes={
+                    "auto_post_loan_payments": self.loan_payments.isChecked(),
+                    "auto_record_statement_values": self.statement_values.isChecked(),
+                },
+                expected_snapshot=self.expected_snapshot,
                 introduce=self.first_import,
             )
         except (OSError, ValueError) as exc:
@@ -193,7 +206,24 @@ class V2GettingStarted(QDialog):
                 "Choices could not be saved. Close and reopen this guide to use current settings. " + str(exc)
             )
             return
+        if not outcome.current:
+            self.save.setEnabled(False)
+            self.status.setText(
+                "Choices saved. Current settings require reload; close and reopen this guide before another change."
+            )
+            return
         self.accept()
+
+    def done(self, result):
+        if profile_write_pending(self.workspace.profile_path) or not self.jobs.close():
+            return
+        super().done(result)
+
+    def closeEvent(self, event):
+        if profile_write_pending(self.workspace.profile_path):
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 def show_workspace_help(parent=None):
@@ -201,8 +231,10 @@ def show_workspace_help(parent=None):
     return exec_disposable(V2GettingStarted(workspace, parent))
 
 
-def show_import_introduction(workspace, parent=None):
-    return exec_disposable(V2GettingStarted(workspace, parent, first_import=True)) == QDialog.Accepted
+def show_import_introduction(workspace, parent=None, *, snapshot=None):
+    return (
+        exec_disposable(V2GettingStarted(workspace, parent, first_import=True, snapshot=snapshot)) == QDialog.Accepted
+    )
 
 
 def show_workspace_about(parent=None) -> None:

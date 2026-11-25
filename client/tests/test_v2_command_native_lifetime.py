@@ -24,7 +24,7 @@ def test_modal_import_evidence_and_report_combined_raw_exit(qapp, tmp_path, pend
         from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
         from PySide6.QtWidgets import QApplication, QDialog, QWidget
         from shiboken6 import isValid
-        from parsetrail.core.v2_profile_commands import ExternalCommand, StoreCommand
+        from parsetrail.core.v2_profile_commands import ExternalCommand, PreferencesCommand, StoreCommand
         from parsetrail.core.v2_profile_store import V2ProfileStore
         from parsetrail.gui.v2_batch_import import V2BatchImportWorker
         from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
@@ -66,6 +66,11 @@ def test_modal_import_evidence_and_report_combined_raw_exit(qapp, tmp_path, pend
         run_file_request(owner, created, ExternalCommand('create_profile', (created,)), title='Creating separate synthetic profile')
         assert created.is_file() and created.resolve() not in _SERVICES
         run_profile_request(owner, workspace.profile_path, StoreCommand('category_accounts'))
+        preferences = run_profile_request(owner, workspace.profile_path, PreferencesCommand())
+        preference_saved = run_profile_request(owner, workspace.profile_path,
+            PreferencesCommand('patch', {'show_original_for_new_accounts': False}, preferences.file_fingerprint),
+            write=True, return_outcome=True)
+        assert preference_saved.committed and preference_saved.current
         worker = V2BatchImportWorker(workspace, paths, owner, service=owner.jobs.service)
         watch(worker, 'import-worker')
         worker.import_review_requested.connect(lambda request: request.finish(choose_occu(request.path, request.review)))

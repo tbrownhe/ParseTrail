@@ -4,4 +4,4 @@ import re
 
 
 def user_review_note(reason: str) -> str:
-    return re.sub(r"\n\[(?:Review|Resolution|Occurrence) set [0-9a-f]{64}\]$", "", reason)
+    return re.sub(r"\n\[(?:Ordinary review|Review|Resolution|Occurrence) set [0-9a-f]{64}\]$", "", reason)

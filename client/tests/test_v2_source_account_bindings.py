@@ -94,7 +94,7 @@ def test_statement_identity_can_be_bound_without_changing_evidence(tmp_path: Pat
         assert store.source_account_bindings(source_id)[0].ledger_account_id == "card"
 
 
-def test_statement_overlap_uses_explicit_account_and_printed_period(tmp_path: Path) -> None:
+def test_statement_overlap_uses_explicit_account_and_printed_period(tmp_path: Path, qapp) -> None:
     path = tmp_path / "overlap.db"
     original = from_synchrony_table(CARD_DEFINITION, *card_channels())
     account = original.payload.accounts[0]
@@ -200,9 +200,9 @@ def test_statement_overlap_uses_explicit_account_and_printed_period(tmp_path: Pa
     from parsetrail.gui.v2_evidence_preview import _money
     from parsetrail.gui.v2_statement_coverage import V2StatementCoverageDialog
     from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
-    from PySide6.QtWidgets import QApplication, QLabel, QTabWidget
+    from PySide6.QtWidgets import QLabel, QTabWidget
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     workspace = V2Workspace.open(path, tmp_path / "catalog", preferences_path=tmp_path / "preferences.json")
     window = V2WorkspaceWindow(workspace)
     wait_for_inventory(window)
@@ -246,12 +246,11 @@ def test_statement_overlap_uses_explicit_account_and_printed_period(tmp_path: Pa
         app.processEvents()
 
 
-def test_source_account_review_assigns_and_clears_without_posting(tmp_path: Path) -> None:
+def test_source_account_review_assigns_and_clears_without_posting(tmp_path: Path, qapp) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from parsetrail.gui.v2_source_account_review import V2SourceAccountReview
-    from PySide6.QtWidgets import QApplication
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     path = tmp_path / "review.db"
     evidence = build_source_evidence(CASH_SOURCE, CASH_DEFINITION, suffix=".csv")
     with V2ProfileStore.create(path) as store:
@@ -259,6 +258,7 @@ def test_source_account_review_assigns_and_clears_without_posting(tmp_path: Path
         add_test_financial_account(store, FinancialAccount("checking-a", "Checking A", "asset", "synthetic"))
     workspace = V2Workspace.open(path, tmp_path / "catalog", preferences_path=tmp_path / "preferences.json")
     dialog = V2SourceAccountReview(workspace, evidence.source_sha256)
+    wait_for_jobs(dialog)
     try:
         assert dialog.identities.count() == 2
         assert "2 of 2" in dialog.status.text()
@@ -266,10 +266,12 @@ def test_source_account_review_assigns_and_clears_without_posting(tmp_path: Path
         dialog.account_combo.setCurrentIndex(1)
         assert dialog.assign_button.isEnabled()
         dialog.assign_button.click()
+        wait_for_jobs(dialog)
         assert "1 of 2" in dialog.status.text()
         with V2ProfileStore.open(path, read_only=True) as store:
             assert store.account_bindings(evidence.source_sha256)[0].basis == "source"
         dialog.clear_button.click()
+        wait_for_jobs(dialog)
         assert "2 of 2" in dialog.status.text()
     finally:
         dialog.close()
@@ -279,12 +281,12 @@ def test_source_account_review_assigns_and_clears_without_posting(tmp_path: Path
         assert all(binding.ledger_account_id is None for binding in store.account_bindings(evidence.source_sha256))
 
 
-def test_source_account_review_explains_posted_assignment_lock(tmp_path: Path, monkeypatch) -> None:
+def test_source_account_review_explains_posted_assignment_lock(tmp_path: Path, monkeypatch, qapp) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from parsetrail.gui.v2_source_account_review import V2SourceAccountReview
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QMessageBox
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     path = tmp_path / "review.db"
     evidence = build_source_evidence(CASH_SOURCE, CASH_DEFINITION, suffix=".csv")
     row = evidence.payload.rows[0]
@@ -295,6 +297,7 @@ def test_source_account_review_explains_posted_assignment_lock(tmp_path: Path, m
         store.bind_source_account(evidence.source_sha256, row.source_account, row.source_account_form, "checking-a")
     workspace = V2Workspace.open(path, tmp_path / "catalog", preferences_path=tmp_path / "preferences.json")
     stale_dialog = V2SourceAccountReview(workspace, evidence.source_sha256)
+    wait_for_jobs(stale_dialog)
     assert stale_dialog.clear_button.isEnabled()
     messages = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: messages.append(message))
@@ -302,11 +305,14 @@ def test_source_account_review_explains_posted_assignment_lock(tmp_path: Path, m
         store.post_reviewed_cash_category(row.row_id, "expense:food", reason="Reviewed coffee")
         assert row.row_id in store.journal_history_row_ids(evidence.source_sha256)
     stale_dialog.clear_button.click()
-    assert messages and "posted journal history" in messages[0]
-    assert "account_binding_has_journal_history" not in messages[0]
+    wait_for_jobs(stale_dialog)
+    assert "Choices retained" in stale_dialog.status.text()
     assert not stale_dialog.clear_button.isEnabled()
-    stale_dialog.close()
+    stale_dialog._reload()
+    wait_for_jobs(stale_dialog)
+    assert "posted journal history" in stale_dialog.lock_notice.text()
     dialog = V2SourceAccountReview(workspace, evidence.source_sha256)
+    wait_for_jobs(dialog)
     try:
         selected = next(
             index for index, binding in enumerate(dialog.bindings) if binding.source_identity == row.source_account
@@ -319,22 +325,23 @@ def test_source_account_review_explains_posted_assignment_lock(tmp_path: Path, m
         assert not dialog.clear_button.isEnabled()
     finally:
         dialog.close()
+        stale_dialog.close()
         app.processEvents()
 
 
-def test_suggested_account_remains_pending_until_explicit_confirmation(tmp_path: Path):
+def test_suggested_account_remains_pending_until_explicit_confirmation(tmp_path: Path, qapp):
     from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
     from parsetrail.gui.v2_source_account_review import V2SourceAccountReview
-    from PySide6.QtWidgets import QApplication
 
     from .test_v2_signed_account_context import _workspace
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     workspace = _workspace(tmp_path)
     workspace.set_allow_abbreviated_account_matching(True)
     source_id = workspace.source_ids()[0]
     before = sha256(workspace.profile_path.read_bytes()).hexdigest()
     dialog = V2SourceAccountReview(workspace, source_id)
+    wait_for_jobs(dialog)
     card = V2CardPurchaseReview(workspace, source_id)
     wait_for_jobs(card)
     card.navigation.status_filter.setCurrentIndex(card.navigation.status_filter.findData("all"))
@@ -347,6 +354,7 @@ def test_suggested_account_remains_pending_until_explicit_confirmation(tmp_path:
         assert card.model.rows[0].financial_account is None
         assert sha256(workspace.profile_path.read_bytes()).hexdigest() == before
         dialog.assign_button.click()
+        wait_for_jobs(dialog)
         card.refresh()
         wait_for_jobs(card)
         assert "0 of 1" in dialog.status.text()

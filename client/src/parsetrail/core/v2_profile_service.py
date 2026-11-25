@@ -13,14 +13,19 @@ import math
 import sqlite3
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future
-from dataclasses import asdict, dataclass, fields, is_dataclass, replace
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from datetime import date
 from enum import Enum
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 from threading import Event, Lock, Thread
 from types import MappingProxyType
 from uuid import uuid4
+
+from parsetrail.core.v2_command_serialization import command_field_descriptors
+from parsetrail.core.v2_preferences import V2Preferences
+
+_SCALAR_TYPES = frozenset((bool, int, str, bytes))
 
 
 class ProfileServiceError(RuntimeError):
@@ -33,6 +38,115 @@ class ProfileCommandCancelled(ProfileServiceError):
 
 class ProfileCommitUncertain(ProfileServiceError):
     """Reconcile the durable request receipt before retrying a financial write."""
+
+
+class ProfileCheckpointRefused(ProfileServiceError):
+    def __init__(self, reason):
+        super().__init__("profile_optional_" + reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class AuthorizationState:
+    cancelled: bool
+    preferences: object
+    profile_path: Path | None
+
+
+class CancellationControl:
+    """Owned checkpoint channel; only frozen caller observations cross it."""
+
+    def __init__(self, cancellation, profile, preferences_path, *, monitored):
+        self.cancellation = cancellation
+        self.profile, self.preferences_path = profile, preferences_path
+        self.monitored = monitored
+        self.activity = Event()
+        self._requests = Queue()
+        self._lock = Lock()
+        self._waiting = set()
+        self._closed = False
+        self._instance = self._preferences = None
+        self._refusals = {}
+
+    def bind(self, instance):
+        self._instance = instance
+
+    def configure(self, preferences, *, changed, cancelled):
+        self._preferences = _data(preferences)
+        self._refusals = {
+            "changed": _data(changed, evidence_access=True),
+            "cancelled": _data(cancelled, evidence_access=True),
+        }
+
+    def refusal_value(self, reason):
+        return self._refusals[reason]
+
+    def _refuse(self, reason):
+        raise ProfileCheckpointRefused(reason)
+
+    def _check_owned_inputs(self):
+        from parsetrail.core.v2_preferences import load_preferences
+
+        if self.cancellation.is_set() or self._closed:
+            self._refuse("cancelled")
+        if self._preferences is None or self.preferences_path is None:
+            self._refuse("changed")
+        try:
+            if (
+                load_preferences(self.preferences_path) != self._preferences
+                or _file_instance(self.profile) != self._instance
+            ):
+                self._refuse("changed")
+        except (OSError, ValueError):
+            self._refuse("changed")
+
+    def checkpoint(self):
+        self._check_owned_inputs()
+        if self.monitored:
+            probe = Future()
+            with self._lock:
+                if self._closed:
+                    self._refuse("cancelled")
+                self._waiting.add(probe)
+                self._requests.put(probe)
+                self.activity.set()
+            try:
+                state = probe.result()
+            finally:
+                with self._lock:
+                    self._waiting.discard(probe)
+            if state.cancelled:
+                self._refuse("cancelled")
+            if state.preferences != self._preferences or state.profile_path != self.profile:
+                self._refuse("changed")
+        self._check_owned_inputs()
+
+    def take_probe(self):
+        try:
+            return self._requests.get_nowait()
+        except Empty:
+            return None
+
+    def respond(self, probe, state):
+        if type(state) is not AuthorizationState or type(state.cancelled) is not bool:
+            raise TypeError("profile_checkpoint_data_invalid")
+        state = _data(state)
+        with self._lock:
+            if not probe.done():
+                probe.set_result(state)
+
+    def stop(self):
+        with self._lock:
+            self._closed = True
+            for probe in self._waiting:
+                if not probe.done():
+                    probe.set_result(AuthorizationState(True, None, None))
+            while self.take_probe() is not None:
+                pass
+            self.activity.set()
+
+    def completed(self, _future):
+        self.stop()
 
 
 @dataclass(frozen=True)
@@ -63,6 +177,8 @@ class ProfileOperation:
     evidence_access: bool = False
     evidence_input: bool = False
     receipt_id: Callable | None = None
+    preferences: bool = False
+    supports_checkpoints: bool = False
 
 
 class CommandFuture(Future):
@@ -70,11 +186,16 @@ class CommandFuture(Future):
         super().__init__()
         self.write = write
         self.cancellation = Event()
+        self.control = None
 
     def request_cancel(self):
-        if self.write:
+        if self.write and self.control is None:
+            return False
+        if self.control is not None and self.done():
             return False
         self.cancellation.set()
+        if self.control is not None:
+            self.control.stop()
         return True
 
     def cancel(self):
@@ -89,11 +210,12 @@ class _Request:
     arguments: object
     expected: ProfileToken | None
     future: CommandFuture
+    authorization_preferences: tuple[str, ...]
 
 
-def _data(value, *, evidence_access=False):
+def _data(value, *, evidence_access=False, authorization_preferences=None):
     """Reject widget/connection/callback captures and freeze ordinary containers."""
-    if value is None or type(value) in {bool, int, str, bytes}:
+    if value is None or type(value) in _SCALAR_TYPES:
         return value
     if type(value) is float and math.isfinite(value):
         return value  # Geometry/chart presentation; money handlers require ints.
@@ -111,7 +233,11 @@ def _data(value, *, evidence_access=False):
         "SourceValueReviewAnnotation",
     }:
         for name in type(value).model_fields:
-            _data(getattr(value, name), evidence_access=evidence_access)
+            _data(
+                getattr(value, name),
+                evidence_access=evidence_access,
+                authorization_preferences=authorization_preferences,
+            )
         return value
     if type(value).__module__ == "parsetrail.core.source_evidence" and (
         evidence_access
@@ -133,27 +259,47 @@ def _data(value, *, evidence_access=False):
         }
     ):
         for name in type(value).model_fields:
-            _data(getattr(value, name), evidence_access=evidence_access)
+            _data(
+                getattr(value, name),
+                evidence_access=evidence_access,
+                authorization_preferences=authorization_preferences,
+            )
         return value
     if isinstance(value, (tuple, list)):
-        copied = tuple(_data(item, evidence_access=evidence_access) for item in value)
+        copied = tuple(
+            _data(item, evidence_access=evidence_access, authorization_preferences=authorization_preferences)
+            for item in value
+        )
         return value if type(value) is tuple and all(a is b for a, b in zip(value, copied, strict=True)) else copied
     if isinstance(value, (set, frozenset)):
-        return frozenset(_data(item, evidence_access=evidence_access) for item in value)
+        return frozenset(
+            _data(item, evidence_access=evidence_access, authorization_preferences=authorization_preferences)
+            for item in value
+        )
     if isinstance(value, Mapping):
         if any(type(key) is not str for key in value):
             raise TypeError("profile_command_mapping_keys")
-        return MappingProxyType({key: _data(item, evidence_access=evidence_access) for key, item in value.items()})
+        return MappingProxyType(
+            {
+                key: _data(item, evidence_access=evidence_access, authorization_preferences=authorization_preferences)
+                for key, item in value.items()
+            }
+        )
     if is_dataclass(value) and value.__dataclass_params__.frozen:
         changed = {}
-        for field in fields(value):
+        for field in command_field_descriptors(type(value)):
             child = getattr(value, field.name)
-            copied = _data(child, evidence_access=evidence_access)
+            copied = _data(child, evidence_access=evidence_access, authorization_preferences=authorization_preferences)
             if copied is not child:
                 if not field.init:
                     raise TypeError("profile_command_mutable_dataclass")
                 changed[field.name] = copied
-        return replace(value, **changed) if changed else value
+        result = replace(value, **changed) if changed else value
+        if authorization_preferences is not None and isinstance(result, V2Preferences):
+            # Collect only after every field passed the data boundary. A widget
+            # in a malformed preference must never reach asdict/deepcopy.
+            authorization_preferences.add(_preferences_digest(result))
+        return result
     raise TypeError("profile_command_requires_data")
 
 
@@ -164,14 +310,12 @@ def _file_instance(path):
 
 def _assert_authorization_preferences(value, fingerprint):
     """A fresh service token cannot authorize a preview carrying older consent."""
-    from parsetrail.core.v2_preferences import V2Preferences
-
     if isinstance(value, V2Preferences):
         actual = hashlib.sha256(json.dumps(asdict(value), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         if actual != fingerprint:
             raise ProfileServiceError("profile_authorization_preferences_stale")
     elif is_dataclass(value):
-        for field in fields(value):
+        for field in command_field_descriptors(type(value)):
             _assert_authorization_preferences(getattr(value, field.name), fingerprint)
     elif isinstance(value, Mapping):
         for child in value.values():
@@ -181,11 +325,24 @@ def _assert_authorization_preferences(value, fingerprint):
             _assert_authorization_preferences(child, fingerprint)
 
 
+def _preferences_digest(value):
+    return hashlib.sha256(json.dumps(asdict(value), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def _preferences(path):
     from parsetrail.core.v2_preferences import V2Preferences, load_preferences
 
     value = load_preferences(path) if path is not None else V2Preferences()
-    return hashlib.sha256(json.dumps(asdict(value), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return _preferences_digest(value)
+
+
+_PREFERENCES_LOCKS = {}
+_PREFERENCES_LOCK_GUARD = Lock()
+
+
+def _preferences_lock(path):
+    with _PREFERENCES_LOCK_GUARD:
+        return _PREFERENCES_LOCKS.setdefault(path, Lock())
 
 
 def _open_store(path):
@@ -265,12 +422,21 @@ class ProfileService:
         self._thread = Thread(target=self._run, name="ParseTrail profile service", daemon=False)
         self._thread.start()
 
-    def submit(self, name, arguments=None, *, expected=None):
+    def submit(self, name, arguments=None, *, expected=None, checkpoint_monitor=False):
         if name not in self._operations:
             raise ProfileServiceError("profile_operation_unavailable")
         operation = self._operations[name]
+        if type(checkpoint_monitor) is not bool or checkpoint_monitor and not operation.supports_checkpoints:
+            raise ProfileServiceError("profile_checkpoint_operation_unavailable")
         future = CommandFuture(write=operation.write)
-        request = _Request(name, _data(arguments, evidence_access=operation.evidence_input), expected, future)
+        if operation.supports_checkpoints:
+            future.control = CancellationControl(
+                future.cancellation, self.profile, self.preferences_path, monitored=checkpoint_monitor
+            )
+            future.add_done_callback(future.control.completed)
+        consent = set()
+        frozen = _data(arguments, evidence_access=operation.evidence_input, authorization_preferences=consent)
+        request = _Request(name, frozen, expected, future, tuple(sorted(consent)))
         with self._lock:
             if self._closed:
                 raise ProfileServiceError("profile_service_closed")
@@ -282,10 +448,12 @@ class ProfileService:
         with self._lock:
             if not self._closed:
                 self._closed = True
-                if not any(future.write and not future.done() for future in self._pending):
+                if not any(future.write and future.control is None and not future.done() for future in self._pending):
                     self._opening_cancelled.set()
                 for future in self._pending:
                     future.request_cancel()
+                    if future.control is not None:
+                        future.control.stop()
                 self._queue.put(None)
         self._thread.join(timeout)
         return not self._thread.is_alive()
@@ -377,12 +545,147 @@ class ProfileService:
 
         return authorize
 
+    def _execute_preferences(self, request, operation):
+        """Serialize the separate preference file without a SQL write transaction."""
+        from parsetrail.core.v2_preferences import (
+            PreferencesContext,
+            PreferencesSnapshot,
+            load_preferences_snapshot,
+            preferences_bytes,
+            preferences_file_fingerprint,
+            save_preferences,
+        )
+
+        if self.preferences_path is None:
+            raise ProfileServiceError("profile_service_preferences_path_required")
+        cancelled = (lambda: False) if operation.write else request.future.cancellation.is_set
+        with _preferences_lock(self.preferences_path):
+            if cancelled():
+                raise ProfileCommandCancelled("profile_command_cancelled")
+            self._ensure_admitted(cancelled)
+            connection = self._store.connection
+            if connection.in_transaction:
+                raise ProfileServiceError("preferences_transaction_unavailable")
+
+            def profile_current():
+                try:
+                    return (
+                        self._instance == _file_instance(self.profile)
+                        and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
+                    )
+                except (OSError, sqlite3.Error):
+                    return False
+
+            def remember(preferences):
+                fingerprint = _preferences_digest(preferences)
+                if fingerprint != self._preferences_sha256:
+                    self._preferences_sha256 = fingerprint
+                    self._generation += 1
+
+            if not profile_current():
+                self._admitted = False
+                raise ProfileServiceError("profile_snapshot_not_admitted")
+            snapshot = load_preferences_snapshot(self.preferences_path)
+            remember(snapshot.preferences)
+            if operation.write and request.expected is not None and request.expected != self._token():
+                raise ProfileServiceError("profile_command_stale")
+            identity = hashlib.sha256(f"{self.profile}:{self._instance[0]}:{self._instance[1]}".encode()).hexdigest()
+            if getattr(request.arguments, "kind", None) == "introduction":
+                has_sources = bool(connection.execute("SELECT EXISTS(SELECT 1 FROM Sources)").fetchone()[0])
+                snapshot = replace(
+                    snapshot,
+                    introduction_needed=identity not in snapshot.preferences.import_intro_profiles and not has_sources,
+                )
+            if (
+                operation.write
+                and getattr(request.arguments, "expected_file_fingerprint", None) != snapshot.file_fingerprint
+            ):
+                raise ProfileServiceError("preferences_file_changed")
+            value = _data(operation.handler(PreferencesContext(snapshot, identity), request.arguments, cancelled))
+            if not operation.write:
+                if cancelled():
+                    raise ProfileCommandCancelled("profile_command_cancelled")
+                if not profile_current():
+                    self._admitted = False
+                    raise ProfileServiceError("profile_read_obsolete")
+                if preferences_file_fingerprint(self.preferences_path) != snapshot.file_fingerprint:
+                    raise ProfileServiceError("preferences_file_changed")
+                return ProfileOutcome(value, self._token())
+            # The handler only computes validated data. Only this queue boundary
+            # can publish it, against the exact file observed by the caller.
+            content = preferences_bytes(value)
+            if not profile_current():
+                self._admitted = False
+                raise ProfileServiceError("profile_snapshot_not_admitted")
+            if value == snapshot.preferences:
+                if preferences_file_fingerprint(self.preferences_path) != snapshot.file_fingerprint:
+                    raise ProfileServiceError("preferences_file_changed")
+                return ProfileOutcome(PreferencesSnapshot(value, snapshot.file_fingerprint), self._token())
+            target_fingerprint = hashlib.sha256(content).hexdigest()
+            saved, save_error = False, None
+            try:
+                save_preferences(self.preferences_path, value, expected_fingerprint=snapshot.file_fingerprint)
+                saved = True
+            except Exception as exc:
+                save_error = exc
+            try:
+                latest = load_preferences_snapshot(self.preferences_path)
+            except (OSError, ValueError):
+                latest = None
+            if not saved:
+                if getattr(save_error, "publication_attempted", None) is False:
+                    raise save_error
+                if latest is not None and latest.file_fingerprint == target_fingerprint:
+                    saved = True  # Atomic replacement succeeded before its acknowledgment failed.
+                elif latest is not None and latest.file_fingerprint == snapshot.file_fingerprint:
+                    raise save_error
+                else:
+                    raise ProfileServiceError(
+                        "preferences_save_unconfirmed; reload settings before retrying"
+                    ) from save_error
+            remember(value)
+            saved_token = self._token()
+            result = PreferencesSnapshot(value, target_fingerprint)
+            current = latest is not None and latest.file_fingerprint == target_fingerprint
+            if latest is not None:
+                remember(latest.preferences)
+            if not profile_current():
+                self._admitted = False
+                current = False
+            publication_error = "preferences_save_acknowledgment_failed" if save_error is not None else None
+            if not current:
+                publication_error = "preferences_saved_current_settings_unavailable"
+            elif self._publish is not None:
+                try:
+                    self._publish(saved_token, result)
+                except Exception:
+                    current, publication_error = False, "preferences_memory_publication_failed"
+            if current:
+                try:
+                    latest = load_preferences_snapshot(self.preferences_path)
+                    if latest.file_fingerprint != target_fingerprint:
+                        remember(latest.preferences)
+                        current, publication_error = False, "preferences_saved_current_settings_changed"
+                except (OSError, ValueError):
+                    current, publication_error = False, "preferences_saved_current_settings_unavailable"
+            if not profile_current():
+                self._admitted = False
+                current, publication_error = False, "preferences_saved_profile_changed"
+            return ProfileOutcome(result, saved_token, True, current, publication_error)
+
     def _execute(self, request):
         operation = self._operations[request.name]
+        if operation.preferences:
+            return self._execute_preferences(request, operation)
         cancelled = (lambda: False) if operation.write else request.future.cancellation.is_set
         if cancelled():
             raise ProfileCommandCancelled("profile_command_cancelled")
+        control = request.future.control
+        if control is not None and not self._admitted and request.future.cancellation.is_set():
+            raise ProfileCommandCancelled("profile_command_cancelled")
         self._ensure_admitted(cancelled)
+        if control is not None:
+            control.bind(self._instance)
         connection = self._store.connection
         connection.execute("BEGIN IMMEDIATE" if operation.write else "BEGIN")
         uncertain_error = None
@@ -401,7 +704,11 @@ class ProfileService:
             if request.expected is not None and request.expected != token:
                 raise ProfileServiceError("profile_command_stale")
             if operation.write:
-                _assert_authorization_preferences(request.arguments, self._preferences_sha256)
+                # The immutable payload was traversed at submit. Its consent
+                # digests were collected in that same traversal, never supplied
+                # by the caller. Check them against this locked current state.
+                if any(item != self._preferences_sha256 for item in request.authorization_preferences):
+                    raise ProfileServiceError("profile_authorization_preferences_stale")
             connection.set_authorizer(self._authorizer(operation))
             connection.set_progress_handler(lambda: int(cancelled()), 1000)
             try:
@@ -411,7 +718,9 @@ class ProfileService:
                     connection, write=operation.write, authorization_generation=self._preferences_sha256
                 ):
                     value = _data(
-                        operation.handler(self._store, request.arguments, cancelled),
+                        operation.handler(
+                            self._store, request.arguments, control if control is not None else cancelled
+                        ),
                         evidence_access=operation.evidence_access,
                     )
             finally:
@@ -421,7 +730,9 @@ class ProfileService:
                 raise ProfileCommitUncertain("profile_command_lost_transaction")
             if cancelled():
                 raise ProfileCommandCancelled("profile_command_cancelled")
-            if _preferences(self.preferences_path) != self._preferences_sha256:
+            if control is not None:
+                control._check_owned_inputs()
+            elif _preferences(self.preferences_path) != self._preferences_sha256:
                 raise ProfileServiceError("profile_preferences_changed")
             token = self._token()
             if operation.write:
@@ -440,6 +751,8 @@ class ProfileService:
                     if receipt_row is not None:
                         receipt_proof = (self._store.profile_identity(), receipt_id, receipt_row)
                 try:
+                    if control is not None:
+                        control.checkpoint()
                     connection.execute("COMMIT")
                 except BaseException as exc:
                     if not connection.in_transaction:
@@ -448,11 +761,32 @@ class ProfileService:
                         raise
             else:
                 connection.execute("ROLLBACK")
-        except BaseException:
+        except BaseException as error:
             connection.set_authorizer(None)
             connection.set_progress_handler(None, 0)
             if connection.in_transaction:
                 connection.execute("ROLLBACK")
+            if control is not None and isinstance(error, ProfileCheckpointRefused):
+                self._store._invalidate_rollback_caches()
+                current = False
+                try:
+                    current = (
+                        self._instance == _file_instance(self.profile)
+                        and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
+                    )
+                    preferences = _preferences(self.preferences_path)
+                    if current and preferences != self._preferences_sha256:
+                        self._preferences_sha256 = preferences
+                        self._generation += 1
+                except (OSError, ValueError, sqlite3.Error):
+                    current = False
+                self._admitted = self._admitted and current
+                return ProfileOutcome(
+                    _data(control.refusal_value(error.reason), evidence_access=operation.evidence_access),
+                    self._token() if current else token,
+                    False,
+                    current,
+                )
             # A refused read cannot mutate SQL. Keep its admitted generation
             # when the exact file/connection/preferences still agree; expected
             # domain refusals must not invalidate every sibling preparation.
@@ -507,25 +841,51 @@ class ProfileService:
             except Exception:
                 self._admitted = False
                 raise ProfileCommitUncertain("profile_commit_uncertain") from uncertain_error
-        try:
-            current = (
-                reconciled_current
-                and self._instance == _file_instance(self.profile)
-                and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
-            )
-        except OSError:
-            current = False
+
+        def profile_current():
+            try:
+                return (
+                    self._instance == _file_instance(self.profile)
+                    and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
+                )
+            except (OSError, sqlite3.Error):
+                return False
+
+        def preferences_current():
+            try:
+                return _preferences(self.preferences_path) == authorization
+            except (OSError, ValueError):
+                return False
+
+        profile_is_current, preferences_are_current = profile_current(), preferences_current()
+        current = reconciled_current and profile_is_current and preferences_are_current
         if not current:
-            self._admitted = False
+            if not profile_is_current or not reconciled_current:
+                self._admitted = False
             if not operation.write:
                 raise ProfileServiceError("profile_read_obsolete")
-        publication_error = None
+        publication_error = (
+            "profile_preferences_changed_after_commit" if operation.write and not preferences_are_current else None
+        )
         if operation.write and current and self._publish is not None:
             try:
                 self._publish(token, value)
             except Exception:
                 self._admitted = False
                 current, publication_error = False, "profile_memory_publication_failed"
+        if current:
+            profile_is_current, preferences_are_current = profile_current(), preferences_current()
+            if not profile_is_current or not preferences_are_current:
+                if not profile_is_current:
+                    self._admitted = False
+                current = False
+                publication_error = (
+                    "profile_preferences_changed_after_commit"
+                    if not preferences_are_current
+                    else "profile_changed_after_commit"
+                )
+                if not operation.write:
+                    raise ProfileServiceError("profile_read_obsolete")
         return ProfileOutcome(value, token, operation.write, current, publication_error)
 
     def _run(self):

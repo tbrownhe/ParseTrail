@@ -32,6 +32,7 @@ from parsetrail.gui.v2_binding_correction import V2BindingCorrection, ordinary_b
 from parsetrail.gui.v2_financial_account import create_financial_account
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -343,7 +344,11 @@ class V2SourceAccountReview(QDialog):
 
     def _toggle_abbreviated_matching(self, enabled: bool) -> None:
         try:
-            self.workspace.set_allow_abbreviated_account_matching(enabled)
+            if not update_preference(self.workspace, "allow_abbreviated_account_matching", enabled, self):
+                self._failed(
+                    "preferences", ValueError("Settings saved; reload current settings before assigning accounts.")
+                )
+                return
             self._reload()
             if self.parent() is not None and hasattr(self.parent(), "abbreviated_matching_action"):
                 action = self.parent().abbreviated_matching_action

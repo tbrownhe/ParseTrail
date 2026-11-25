@@ -37,6 +37,7 @@ from parsetrail.core.v2_settlements import ExpectedOwnedDestination, SettlementF
 from parsetrail.gui.v2_cash_activity_review import _category_labels, _money
 from parsetrail.gui.v2_evidence_preview import preview_saved_source
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -826,7 +827,12 @@ class V2SettlementReview(QDialog):
 
     def _toggle_dates(self, enabled):
         try:
-            self.workspace.set_allow_assumed_posting_dates(enabled)
+            if not update_preference(self.workspace, "allow_assumed_posting_dates", enabled, self):
+                self.preview = None
+                self.confirm.setEnabled(False)
+                self.withdraw.setEnabled(False)
+                self.status.setText("Settings saved. Reload current settings before confirming; choices are retained.")
+                return
         except (OSError, ValueError):
             self.assumed_dates.blockSignals(True)
             self.assumed_dates.setChecked(not enabled)

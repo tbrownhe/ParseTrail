@@ -1570,3 +1570,91 @@ positions checks passed 22. Standalone dialog reopen tests now keep an explicit
 synthetic workspace service owner, matching real workspace lifetime rather than
 racing a deliberately closing sole owner. These test updates add no runtime
 compatibility aliases. Structural performance hunk committed as `7a713da`.
+
+Admission/lifetime/catalogue and journey integration committed as `2ab955e`;
+hooks pass. A five-repeat quiet diagnostic then measured Review save plus refresh
+at 1.968, 1.875, 2.230, 1.953 and 2.390 seconds: its p95 misses the two-second
+target. All samples remain in `scratch/c9-final-quiet.json`. That run exposed a
+second instrumentation defect: MagicMock side-effect spies retained every full
+evidence JSON admission/audit argument in call history, growing private memory
+from roughly 290 to 958 MB across repetitions. Production uses no such mock.
+Direct classmethod wrappers replace those recording spies while preserving
+decoder counts and denial guards; normal GC remains enabled. The complete gate
+must be rerun, rather than dropping the slower samples or claiming that miss passed.
+
+Final command inventory also found application preference setters still writing
+outside the actor and the first-import introduction querying through a separate
+full admission. The selected C2 closure adds explicit queued preference operations
+and an admitted introduction snapshot. Exact file fingerprints, existing defaults,
+manual-import reauthorization and independent date consent remain required;
+preference changes create no journals or database financial revision.
+
+The corrected nonrecording-spy quiet gate passes all headless targets across five
+complete repetitions: p95 Review read 0.739 seconds, transfer graph 0.859,
+transfer preview 0.809, Review preview 0.694, 1,562-row save plus refresh
+1.9953355, and 200-link save plus refresh 1.605. The Review margin is narrow;
+this is a measured synthetic-machine result, not a universal latency promise.
+All five independent recovery audits and exact retries pass, with zero normal
+archive/evidence/journal-blob accesses. The retained report is
+`scratch/c9-final-quiet-no-retention.json`. Peak working set levels near 625 MiB
+after the second repetition; OS private reservation still rises, so these counters
+alone do not establish bounded live Python heap. This benchmark matches transfer
+sides before the ordinary Review save; the actual GUI case below reviews first.
+
+Separate actual Windows Qt/Segoe UI 9 measurements exposed presentation cost:
+19,169-row model update/events/native widget grab took about 0.28 seconds at
+900/1280 widths, and one real 1,562-row GUI save/refresh/paint took 2.664 seconds.
+Selection restoration was constructing indexes for every row, tab counts rescanned
+the same queue, and sorting eagerly computed every unused display column. It now
+classifies once, sorts only the chosen value, indexes selected rows only and
+restores selection in one batch. Group selection also updates the form once.
+Native 1,000-row grouped selection/refilter and existing journeys pass 14 tests;
+render p95 falls to 0.140/0.160 seconds and the same native roundtrip to 2.272.
+That still misses the visible two-second target and is not declared complete.
+Normal receipt verification now targets selected source rows/journal keys while
+retaining every selected posting/allocation; independent complete audit remains.
+The writer also avoids deep-copy serialization of immutable journals, with exact
+canonical-byte parity. Focused/broader financial checks pass 155 tests. Confirmed
+GUI writes are frozen once at their immediate service handoff; deferred reads
+retain submit-time freezing. A caller-mutation/queued-write regression plus
+native jobs/lifetime/Review checks pass 38 tests.
+
+Broader regression checks identified two substantive gaps rather than merely
+stale test adapters. Optional import automation had lost its late cancellation
+authorization checks and could expand standing consent changed during current
+document review. C5 restoration keeps import-start consent and adds data-only
+caller authorization checkpoints; source commits remain independent and confirmed
+source writes finish before stopping the batch. C6 admission also needs exact
+current reconciliation comparison when its saved version is current: passing no
+live checks incorrectly marked every saved record stale and admitted a changed
+name with a recomputed checksum. Both findings remain gated by their original
+financial/cancellation/recovery tests and independent follow-up.
+
+The preference queue now preserves exact file compare-and-swap, saved/current
+qualification and existing first-run defaults without changing financial revisions.
+Its native combined checks pass 134 tests. Import automation restoration passes
+103 focused/native checks, plus seven checkpoint controls on the final service.
+Initial standing consent cannot expand during current-document review; optional
+effects roll back on late refusal while the source remains saved. A genuinely
+separate committed manual value wins over later automation. Reconciliation's
+admission fix passes 33 history cases and independent follow-up; selected receipt
+reads, reconciliation and preference races pass 53 independent focused checks.
+
+The native harness now actually selects and stages all 1,562 rows before
+confirmation. That stronger scenario measured 2.691 seconds. Fusing command-data
+freezing with preference fingerprint collection cuts GUI submission from 0.221
+to 0.136 seconds; cached field descriptors contain class metadata only. The next
+quiet native sample is still 2.825 seconds, including 1.707 seconds in posting
+and 0.468 in the SQL refresh handler. It remains a failed visible-latency gate;
+all samples are retained, and actual-handler CPU profiling will select the next
+change. New data/consent/queue/control checks pass 52 tests; canonical serialization
+and preflight checks pass 38. These counts overlap earlier runs.
+
+Independent follow-up finds no actionable issue in C5 controls, nested consent
+collection or immediate queued-write freezing: 78 focused checks pass, plus a
+mixed old/current nested-preference and post-submit caller-mutation counterexample.
+The integrated 83-module consumer run passes 1,127 tests with three optional
+platform/tool skips; its sole failure is an obsolete assertion that the seeded
+loan-interest category is absent. Exact liability, clearing, expense and no-loan-
+event assertions all pass. The replacement checks its exact built-in identity
+and zero posted interest effects; the focused register gate is recorded below.

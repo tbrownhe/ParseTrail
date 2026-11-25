@@ -67,6 +67,37 @@ def test_shutdown_starts_queued_confirmed_write_and_delivers_saved_outcome(qtbot
     jobs.deleteLater()
 
 
+def test_confirmed_write_is_frozen_before_return_even_when_waiting_behind_a_read(qtbot, tmp_path, monkeypatch):
+    path, jobs = fresh_jobs(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    original = V2ProfileStore.financial_accounts
+
+    def held(store):
+        entered.set()
+        assert release.wait(5)
+        return original(store)
+
+    monkeypatch.setattr(V2ProfileStore, "financial_accounts", held)
+    try:
+        jobs.submit("read", StoreCommand("financial_accounts"))
+        qtbot.waitUntil(entered.is_set)
+        arguments = ["expense:frozen", "Original choice", "expense"]
+        assert jobs.submit("save", StoreCommand("add_category_account", arguments), write=True)
+        arguments[1] = "Later mutation"
+        release.set()
+        qtbot.waitUntil(lambda: not jobs.pending)
+    finally:
+        release.set()
+        jobs.close()
+        finish_profile_jobs()
+        jobs.deleteLater()
+    with V2ProfileStore.open(path, read_only=True) as store:
+        assert (
+            next(account.name for account in store.category_accounts() if account.id == "expense:frozen")
+            == "Original choice"
+        )
+
+
 @pytest.mark.parametrize("during_admission", [False, True])
 @pytest.mark.parametrize("destroy_owner", [False, True])
 def test_confirmed_write_queues_behind_read_before_shutdown_or_owner_destruction(

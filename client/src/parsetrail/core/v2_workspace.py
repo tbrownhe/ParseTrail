@@ -224,6 +224,7 @@ class V2Workspace:
             return not store.source_ids()
 
     def save_import_options(self, *, loan_payments, statement_values, expected_preferences, introduce=False):
+        """Synchronous headless configuration; desktop confirmation uses its actor."""
         if any(type(value) is not bool for value in (loan_payments, statement_values, introduce)):
             raise ValueError("invalid_import_options")
         current = self.preferences()

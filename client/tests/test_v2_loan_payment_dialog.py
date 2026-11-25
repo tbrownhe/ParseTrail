@@ -433,7 +433,7 @@ def test_historical_withdrawal_retry_cannot_retire_fresh_payment(tmp_path):
     stale.withdraw.click()
     wait_for_jobs(stale)
     assert stale.selected_event.status == "cancelled" and not stale.withdraw.isEnabled()
-    assert "Refreshed history shows current state" in stale.status.text()
+    assert "Inspect refreshed sources and whole-event history" in stale.status.text()
     with V2ProfileStore.open(path, read_only=True) as store:
         assert store.loan_history()[0].event_id == new.event_id and store.loan_history()[0].status == "active"
         assert store._active_consumed() == {bank: -22000, rows[0]: -22000}

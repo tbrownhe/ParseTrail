@@ -23,6 +23,7 @@ from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_tangible_assets import V2TangibleAssets
 
@@ -472,7 +473,9 @@ class V2LoanOriginationReview(QDialog):
 
     def _toggle_dates(self, enabled):
         try:
-            self.workspace.set_allow_assumed_posting_dates(enabled)
+            if not update_preference(self.workspace, "allow_assumed_posting_dates", enabled, self):
+                self._failed("preferences", ValueError("Settings saved; reload current settings before confirming."))
+                return
         except (OSError, ValueError):
             self.assumed_dates.blockSignals(True)
             self.assumed_dates.setChecked(not enabled)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,55 @@ class V2Preferences:
     import_intro_profiles: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class PreferencesSnapshot:
+    preferences: V2Preferences
+    file_fingerprint: str
+    introduction_needed: bool | None = None
+
+
+@dataclass(frozen=True)
+class PreferencesContext:
+    snapshot: PreferencesSnapshot
+    introduction_identity: str
+
+
+class PreferencesSaveError(OSError):
+    def __init__(self, message, *, publication_attempted):
+        super().__init__(message)
+        self.publication_attempted = publication_attempted
+
+
+def _read_preferences_bytes(path: Path) -> bytes | None:
+    if path.is_symlink():
+        raise ValueError("v2_preferences_shape")
+    if not path.exists():
+        return None
+    before = path.stat()
+    if not path.is_file() or before.st_size > 4096:
+        raise ValueError("v2_preferences_shape")
+    raw = path.read_bytes()
+    after = path.stat()
+    if (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size) != (
+        after.st_dev,
+        after.st_ino,
+        after.st_mtime_ns,
+        after.st_size,
+    ) or len(raw) != before.st_size:
+        raise ValueError("preferences_file_changed")
+    return raw
+
+
+def preferences_file_fingerprint(path: Path) -> str:
+    raw = _read_preferences_bytes(path)
+    return "missing" if raw is None else hashlib.sha256(raw).hexdigest()
+
+
+def load_preferences_snapshot(path: Path) -> PreferencesSnapshot:
+    raw = _read_preferences_bytes(path)
+    return PreferencesSnapshot(_parse_preferences(raw), "missing" if raw is None else hashlib.sha256(raw).hexdigest())
+
+
 def _valid_introductions(values):
     return (
         type(values) in {tuple, list}
@@ -47,12 +97,14 @@ def default_preferences_path() -> Path:
 
 
 def load_preferences(path: Path) -> V2Preferences:
-    if not path.exists():
+    return load_preferences_snapshot(path).preferences
+
+
+def _parse_preferences(content: bytes | None) -> V2Preferences:
+    if content is None:
         return V2Preferences()
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
-        raise ValueError("v2_preferences_shape")
     try:
-        raw = json.loads(path.read_bytes())
+        raw = json.loads(content)
     except (OSError, UnicodeError, ValueError):
         raise ValueError("v2_preferences_shape") from None
     if (
@@ -98,7 +150,7 @@ def load_preferences(path: Path) -> V2Preferences:
     )
 
 
-def save_preferences(path: Path, preferences: V2Preferences) -> None:
+def preferences_bytes(preferences: V2Preferences) -> bytes:
     if (
         not isinstance(preferences, V2Preferences)
         or type(preferences.allow_abbreviated_account_matching) is not bool
@@ -119,27 +171,37 @@ def save_preferences(path: Path, preferences: V2Preferences) -> None:
         )
     ):
         raise ValueError("v2_preferences_shape")
+    return json.dumps(
+        {
+            "allow_abbreviated_account_matching": preferences.allow_abbreviated_account_matching,
+            "allow_assumed_posting_dates": preferences.allow_assumed_posting_dates,
+            "import_preview_mode": preferences.import_preview_mode,
+            "auto_post_loan_payments": preferences.auto_post_loan_payments,
+            "auto_record_statement_values": preferences.auto_record_statement_values,
+            "show_original_for_new_accounts": preferences.show_original_for_new_accounts,
+            "preparation_workers": preferences.preparation_workers,
+            "import_intro_profiles": list(preferences.import_intro_profiles),
+        }
+    ).encode("utf-8")
+
+
+def save_preferences(path: Path, preferences: V2Preferences, *, expected_fingerprint: str | None = None) -> None:
+    content = preferences_bytes(preferences)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise ValueError("v2_preferences_shape")
     descriptor, name = tempfile.mkstemp(prefix="v2-preferences-", suffix=".tmp", dir=path.parent)
+    publication_attempted = False
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(
-                {
-                    "allow_abbreviated_account_matching": preferences.allow_abbreviated_account_matching,
-                    "allow_assumed_posting_dates": preferences.allow_assumed_posting_dates,
-                    "import_preview_mode": preferences.import_preview_mode,
-                    "auto_post_loan_payments": preferences.auto_post_loan_payments,
-                    "auto_record_statement_values": preferences.auto_record_statement_values,
-                    "show_original_for_new_accounts": preferences.show_original_for_new_accounts,
-                    "preparation_workers": preferences.preparation_workers,
-                    "import_intro_profiles": list(preferences.import_intro_profiles),
-                },
-                stream,
-            )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        if expected_fingerprint is not None and preferences_file_fingerprint(path) != expected_fingerprint:
+            raise ValueError("preferences_file_changed")
+        publication_attempted = True
         os.replace(name, path)
+    except Exception as exc:
+        raise PreferencesSaveError(str(exc), publication_attempted=publication_attempted) from exc
     finally:
         Path(name).unlink(missing_ok=True)

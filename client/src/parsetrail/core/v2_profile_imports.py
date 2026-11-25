@@ -8,7 +8,13 @@ from parsetrail.core.v2_format_recognition import ImportCancelled
 from parsetrail.core.v2_import_accounts import _profile_identity, commit_import_accounts
 from parsetrail.core.v2_parallel_preparation import OrderedPreparation
 from parsetrail.core.v2_prepared_import import PreparedImportSession
-from parsetrail.core.v2_profile_service import ProfileOperation, ProfileServiceError
+from parsetrail.core.v2_profile_service import (
+    AuthorizationState,
+    ProfileCheckpointRefused,
+    ProfileOperation,
+    ProfileServiceError,
+    _assert_authorization_preferences,
+)
 from parsetrail.core.v2_source_import import SourceImportResult, import_prepared_catalog_source
 
 
@@ -75,6 +81,8 @@ class _Batch:
         self.request = request
         self.index = 0
         self.active = self.context = self.result = None
+        self.initial_preferences = None
+        self.automation_attempted = False
         self.established = frozenset()
         self.cancelled = lambda: False
         self.queue = OrderedPreparation(
@@ -93,6 +101,8 @@ class _Batch:
             context.__exit__(None, None, None)
             self.index += 1
         self.result = None
+        self.initial_preferences = None
+        self.automation_attempted = False
 
     def close(self):
         try:
@@ -132,6 +142,9 @@ def next_import(store, arguments, cancelled):
     from parsetrail.core.v2_workspace import _read_source
 
     identity, catalog, preferences = arguments
+    from parsetrail.core.v2_transactions import authorization_generation
+
+    _assert_authorization_preferences(preferences, authorization_generation(store.connection))
     batch = _batch(store, identity)
     batch.release()
     if cancelled():
@@ -167,6 +180,7 @@ def next_import(store, arguments, cancelled):
         prepared.session = PreparedImportSession(source, catalog=catalog, suffix=suffix, cancelled=cancelled)
     batch.established = frozenset(account.id for account in store.financial_accounts())
     batch.profile = _profile_identity(store)
+    batch.initial_preferences = preferences
     review = (
         prepared.session.review(store, preferences=preferences)
         if batch.request.account_mode
@@ -230,7 +244,30 @@ def commit(store, arguments, cancelled):
     return result
 
 
-def automate(store, arguments, _cancelled):
+def automation_refusal(result, preferences, reason):
+    from parsetrail.core.v2_loan_automation import LoanAutomationResult
+    from parsetrail.core.v2_loan_payments import LOAN_PARSERS
+    from parsetrail.core.v2_statement_summary_review import SUMMARY_VALUE_PARSERS
+    from parsetrail.core.v2_statement_value_automation import StatementValueAutomationResult
+
+    status = "cancelled" if reason == "cancelled" else "needs_review"
+    parser = result.evidence.parser_id
+    return replace(
+        result,
+        loan_automation=(
+            LoanAutomationResult(status, reason_code="loan_auto_" + reason)
+            if preferences.auto_post_loan_payments and parser in LOAN_PARSERS
+            else None
+        ),
+        statement_value_automation=(
+            StatementValueAutomationResult(status, reason_code="statement_value_auto_" + reason)
+            if preferences.auto_record_statement_values and parser in SUMMARY_VALUE_PARSERS
+            else None
+        ),
+    )
+
+
+def automate(store, identity, control):
     """Standing policy applies only to this actor's just-imported source."""
     from parsetrail.core.v2_loan_automation import LoanAutomationResult, post_imported_loan_payment
     from parsetrail.core.v2_profile_store import ProfileFormatError
@@ -239,11 +276,17 @@ def automate(store, arguments, _cancelled):
         record_imported_statement_value,
     )
 
-    identity, preferences = arguments
     batch = _batch(store, identity)
     result = batch.result
-    if result is None or result.status != "imported":
+    preferences = batch.initial_preferences
+    if result is None or result.status != "imported" or preferences is None or batch.automation_attempted:
         raise ProfileServiceError("import_automation_fresh_source_required")
+    batch.automation_attempted = True
+    control.configure(
+        preferences,
+        changed=automation_refusal(result, preferences, "changed"),
+        cancelled=automation_refusal(result, preferences, "cancelled"),
+    )
     loan = value = None
     for enabled, label, run in (
         (
@@ -255,7 +298,7 @@ def automate(store, arguments, _cancelled):
                 preferences=preferences,
                 established_accounts=batch.established,
                 expected_profile=batch.profile,
-                authorize=lambda: None,
+                authorize=control.checkpoint,
             ),
         ),
         (
@@ -266,7 +309,7 @@ def automate(store, arguments, _cancelled):
                 result.source_sha256,
                 preferences=preferences,
                 expected_profile=batch.profile,
-                authorize=lambda: None,
+                authorize=control.checkpoint,
             ),
         ),
     ):
@@ -275,6 +318,10 @@ def automate(store, arguments, _cancelled):
         store.connection.execute("SAVEPOINT import_automation")
         try:
             outcome = run()
+        except ProfileCheckpointRefused:
+            store.connection.execute("ROLLBACK TO import_automation")
+            store._invalidate_rollback_caches()
+            raise
         except Exception as error:
             store.connection.execute("ROLLBACK TO import_automation")
             store._invalidate_rollback_caches()
@@ -291,7 +338,6 @@ def automate(store, arguments, _cancelled):
         else:
             value = outcome
     result = replace(result, loan_automation=loan, statement_value_automation=value)
-    batch.result = result
     return result
 
 
@@ -314,7 +360,7 @@ def profile_import_operations():
         "import.next": ProfileOperation(next_import, evidence_access=True, evidence_input=True),
         "import.materialize": ProfileOperation(materialize, evidence_access=True),
         "import.commit": ProfileOperation(commit, write=True, evidence_access=True, evidence_input=True),
-        "import.automate": ProfileOperation(automate, write=True, evidence_access=True),
+        "import.automate": ProfileOperation(automate, write=True, evidence_access=True, supports_checkpoints=True),
         "import.discard": ProfileOperation(discard),
         "import.authorize": ProfileOperation(authorize_manual_import),
     }
@@ -338,13 +384,36 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
     batch_id = None
 
     def request(name, arguments=None, *, expected=None):
-        future = service.submit(name, arguments, expected=expected)
-        while True:
-            try:
-                return future.result(0.05)
-            except TimeoutError:
-                if cancelled is not None and cancelled():
-                    future.request_cancel()
+        options = {"expected": expected}
+        if name == "import.automate":
+            options["checkpoint_monitor"] = True
+        future = service.submit(name, arguments, **options)
+        try:
+            while True:
+                if future.control is not None:
+                    future.control.activity.wait(0.05)
+                    future.control.activity.clear()
+                    while (probe := future.control.take_probe()) is not None:
+                        try:
+                            state = AuthorizationState(
+                                bool(cancelled is not None and cancelled()),
+                                workspace.preferences(),
+                                workspace.profile_path.resolve(),
+                            )
+                        except Exception:
+                            state = AuthorizationState(False, None, None)
+                        future.control.respond(probe, state)
+                    if future.done():
+                        return future.result()
+                    continue
+                try:
+                    return future.result(0.05)
+                except TimeoutError:
+                    if cancelled is not None and cancelled():
+                        future.request_cancel()
+        finally:
+            if future.control is not None:
+                future.control.stop()
 
     def begin_at(index):
         catalog = workspace.catalog_cache.load_current()
@@ -373,6 +442,7 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
             while True:
                 try:
                     preferences = workspace.preferences()
+                    initial_preferences = preferences
                     catalog = workspace.catalog_cache.load_current()
                     step = request("import.next", (batch_id, catalog, preferences))
                     if step.value.result is not None:
@@ -413,20 +483,18 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
                         ).value
                         # Admission persists independently of optional standing policy.
                         if result.status == "imported" and (
-                            preferences.auto_post_loan_payments or preferences.auto_record_statement_values
+                            initial_preferences.auto_post_loan_payments
+                            or initial_preferences.auto_record_statement_values
                         ):
                             try:
-                                result = request("import.automate", (batch_id, preferences)).value
+                                result = request("import.automate", batch_id).value
                             except Exception:
                                 # The import was confirmed. Never label its saved
                                 # outcome failed because optional automation refused.
-                                from parsetrail.core.v2_loan_automation import LoanAutomationResult
-
-                                result = replace(
+                                result = automation_refusal(
                                     result,
-                                    loan_automation=LoanAutomationResult(
-                                        "needs_review", reason_code="import_automation_changed"
-                                    ),
+                                    initial_preferences,
+                                    "cancelled" if cancelled is not None and cancelled() else "changed",
                                 )
                     yield path, result
                     break

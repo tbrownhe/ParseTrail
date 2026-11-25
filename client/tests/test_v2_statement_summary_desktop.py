@@ -165,6 +165,7 @@ def test_missing_account_and_value_conflict_have_meaningful_actions(
     anchors = []
 
     def inspect(dialog):
+        wait_for_jobs(dialog)
         anchors.append(dialog.account.currentData())
         assert dialog.tabs.currentIndex() == 1
         assert "150.00" in dialog.value_state.text() and "2026-01-31" in dialog.value_state.text()
@@ -353,6 +354,7 @@ def test_value_report_uses_statement_account_and_date_without_changing_budget(
     opened = []
 
     def inspect(dialog):
+        wait_for_jobs(dialog)
         opened.append(dialog)
         assert dialog._as_of == date(2026, 1, 31)
         assert "2026-01-31" in dialog.books.text()

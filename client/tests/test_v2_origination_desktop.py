@@ -17,6 +17,25 @@ from .test_v2_origination import origination_profile
 from .v2_job_wait import wait_for_jobs
 
 
+@pytest.fixture
+def profile_host(qtbot):
+    """Keep the workspace actor while disposable origination dialogs reopen."""
+    from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
+    from PySide6.QtWidgets import QWidget
+
+    owners = []
+
+    def create(workspace):
+        host = QWidget()
+        host.jobs = ProfileJobs(host, workspace.profile_path, preferences_path=workspace.preferences_path)
+        qtbot.addWidget(host)
+        owners.append(host)
+        return host
+
+    yield create
+    finish_profile_jobs()
+
+
 def prepared(tmp_path):
     path = tmp_path / "origination.db"
     bank, row = origination_profile(path)
@@ -31,10 +50,11 @@ def check(qtbot, checkbox):
 
 @pytest.mark.parametrize("size", [(960, 540), (1050, 700), (1280, 800)], ids=["default", "1050", "1280"])
 def test_principal_only_optional_destination_posts_reopens_and_withdraws(
-    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size, profile_host
 ):
     workspace, _bank, row = prepared(tmp_path)
-    view = V2LoanOriginationReview(workspace, focus_row_id=row)
+    host = profile_host(workspace)
+    view = V2LoanOriginationReview(workspace, host, focus_row_id=row)
     qtbot.addWidget(view)
     view.resize(*size)
     view.show()
@@ -63,7 +83,7 @@ def test_principal_only_optional_destination_posts_reopens_and_withdraws(
     assert not view.correction.button.isChecked() and not view.correction_reason.text()
     artifacts.capture("02-principal-only-saved", view)
     view.close()
-    reopened = V2LoanOriginationReview(workspace, focus_row_id=row)
+    reopened = V2LoanOriginationReview(workspace, host, focus_row_id=row)
     qtbot.addWidget(reopened)
     reopened.show()
     wait_for_jobs(reopened)
@@ -215,12 +235,13 @@ def test_document_relays_initial_post_only_after_modal_closes(qtbot, tmp_path, m
     view.close()
 
 
-def test_empty_origination_and_named_asset_states(qtbot, qapp, tmp_path, journey_artifacts):
+def test_empty_origination_and_named_asset_states(qtbot, qapp, tmp_path, journey_artifacts, profile_host):
     path = tmp_path / "empty.db"
     with V2ProfileStore.create(path):
         pass
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
-    view = V2LoanOriginationReview(workspace)
+    host = profile_host(workspace)
+    view = V2LoanOriginationReview(workspace, host)
     qtbot.addWidget(view)
     view.resize(760, 560)
     view.show()
@@ -229,7 +250,7 @@ def test_empty_origination_and_named_asset_states(qtbot, qapp, tmp_path, journey
     assert all(not widget.isEnabled() for widget in (view.destination, view.reason, view.assumed_dates))
     JourneyArtifacts(journey_artifacts, qapp, (760, 560)).capture("05-empty-origination", view)
     view.close()
-    assets = V2TangibleAssets(workspace)
+    assets = V2TangibleAssets(workspace, host)
     qtbot.addWidget(assets)
     assets.show()
     wait_for_jobs(assets)
@@ -301,7 +322,9 @@ def test_refinancing_destination_label_and_asset_create_date_default(qtbot, tmp_
     view.close()
 
 
-def test_payment_initial_success_distinguishes_post_cancel_and_saved_correction(qtbot, tmp_path, monkeypatch):
+def test_payment_initial_success_distinguishes_post_cancel_and_saved_correction(
+    qtbot, tmp_path, monkeypatch, profile_host
+):
     from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
 
     from .test_v2_loan_payment_dialog import form
@@ -310,7 +333,8 @@ def test_payment_initial_success_distinguishes_post_cancel_and_saved_correction(
     path = tmp_path / "payment.db"
     bank, rows = _profile(path)
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
-    view = V2LoanPaymentReview(workspace)
+    host = profile_host(workspace)
+    view = V2LoanPaymentReview(workspace, host)
     qtbot.addWidget(view)
     wait_for_jobs(view)
     form(view, bank, rows)
@@ -323,7 +347,7 @@ def test_payment_initial_success_distinguishes_post_cancel_and_saved_correction(
     assert view.initial_posting_succeeded
     event_id = view.selected_event.event_id
     view.close()
-    saved = V2LoanPaymentReview(workspace, event_id=event_id)
+    saved = V2LoanPaymentReview(workspace, host, event_id=event_id)
     qtbot.addWidget(saved)
     wait_for_jobs(saved)
     assert not saved.initial_posting_succeeded
@@ -334,13 +358,14 @@ def test_payment_initial_success_distinguishes_post_cancel_and_saved_correction(
     saved.close()
 
 
-def test_saved_finite_acquisition_retains_known_cost_in_dialog_and_landing(qtbot, tmp_path):
+def test_saved_finite_acquisition_retains_known_cost_in_dialog_and_landing(qtbot, tmp_path, profile_host):
     from .test_v2_origination import preview
 
     workspace, _, row = prepared(tmp_path)
     with V2ProfileStore.open(workspace.profile_path) as store:
         event = store.post_loan_origination(preview(store, row))
-    view = V2LoanOriginationReview(workspace, focus_row_id=row)
+    host = profile_host(workspace)
+    view = V2LoanOriginationReview(workspace, host, focus_row_id=row)
     qtbot.addWidget(view)
     view.show()
     wait_for_jobs(view)
@@ -349,7 +374,7 @@ def test_saved_finite_acquisition_retains_known_cost_in_dialog_and_landing(qtbot
     assert "unknown" not in view.limits.text()
     assert view.allocation_date.isVisible()
     view.close()
-    landing = V2LoanDocumentReview(workspace, event.source_sha256)
+    landing = V2LoanDocumentReview(workspace, event.source_sha256, host)
     qtbot.addWidget(landing)
     wait_for_jobs(landing)
     assert "Reviewed acquisition cost $10,000.00" in landing.status.text()

@@ -40,6 +40,7 @@ from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _location, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 REASONS = {
@@ -795,7 +796,12 @@ class V2LoanPaymentReview(QDialog):
 
     def _toggle_dates(self, enabled):
         try:
-            self.workspace.set_allow_assumed_posting_dates(enabled)
+            if not update_preference(self.workspace, "allow_assumed_posting_dates", enabled, self):
+                self.preview = None
+                self.confirm.setEnabled(False)
+                self.withdraw.setEnabled(False)
+                self.status.setText("Settings saved. Reload current settings before confirming; choices are retained.")
+                return
         except (OSError, ValueError):
             self.assumed_dates.blockSignals(True)
             self.assumed_dates.setChecked(not enabled)
@@ -805,7 +811,12 @@ class V2LoanPaymentReview(QDialog):
 
     def _toggle_auto_post(self, enabled):
         try:
-            self.workspace.set_auto_post_loan_payments(enabled)
+            if not update_preference(self.workspace, "auto_post_loan_payments", enabled, self):
+                self.preview = None
+                self.confirm.setEnabled(False)
+                self.withdraw.setEnabled(False)
+                self.status.setText("Settings saved. Reload current settings before confirming; choices are retained.")
+                return
             preferences = self.workspace.preferences()
         except (OSError, ValueError):
             self.auto_post.blockSignals(True)
@@ -817,6 +828,7 @@ class V2LoanPaymentReview(QDialog):
             self.refresh()
         else:
             self.review_preferences = preferences
+            self._draft_changed()
             self.status.setText(
                 "Automatic posting enabled for future supported imports. This payment is unchanged."
                 if enabled

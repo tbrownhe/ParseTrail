@@ -338,7 +338,12 @@ class ProfileJobs(QObject):
         if self._file_only and type(command) is not ExternalCommand:
             raise TypeError("file_jobs_require_external_command")
         command_operation(command, write=write)
-        command = _data(command)
+        # Reads wait for a coalescing timer, so capture their data now. Writes
+        # enter the service (or external worker) immediately below; that boundary
+        # freezes them before submit returns. Do not traverse a large confirmed
+        # preview twice on the GUI thread.
+        if not write:
+            command = _data(command)
         if not connection and type(command) is not ExternalCommand:
             raise TypeError("profile_external_command_requires_explicit_adapter")
         if self._closed or self.writing or _DRAINING:

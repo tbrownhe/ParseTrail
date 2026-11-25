@@ -12,6 +12,25 @@ from .qt_journey_helpers import JourneyArtifacts
 from .test_v2_workspace import _workspace as _source_workspace
 
 
+@pytest.fixture(autouse=True)
+def profile_owner(qtbot, qapp):
+    from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
+    from PySide6.QtWidgets import QWidget
+
+    hosts = []
+
+    def create(workspace):
+        host = QWidget()
+        host.jobs = ProfileJobs(host, workspace.profile_path, preferences_path=workspace.preferences_path)
+        qtbot.addWidget(host)
+        hosts.append(host)
+        return host
+
+    yield create
+    finish_profile_jobs()
+    assert qapp is not None
+
+
 def _workspace(tmp_path):
     workspace = _source_workspace(tmp_path)
     workspace.preferences_path = tmp_path / "preferences.json"
@@ -19,11 +38,14 @@ def _workspace(tmp_path):
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
-def test_cancel_then_save_current_choices_before_any_import(qtbot, qapp, tmp_path, journey_artifacts, size):
+def test_cancel_then_save_current_choices_before_any_import(
+    qtbot, qapp, tmp_path, journey_artifacts, size, profile_owner
+):
     workspace = _workspace(tmp_path)
+    host = profile_owner(workspace)
     assert workspace.import_introduction_needed()
     assert not workspace.preferences_path.exists()
-    dialog = V2GettingStarted(workspace, first_import=True)
+    dialog = V2GettingStarted(workspace, host, first_import=True)
     qtbot.addWidget(dialog)
     dialog.resize(*size)
     dialog.show()
@@ -31,7 +53,7 @@ def test_cancel_then_save_current_choices_before_any_import(qtbot, qapp, tmp_pat
     dialog.loan_payments.setChecked(False)
     dialog.reject()
     assert not workspace.preferences_path.exists() and workspace.import_introduction_needed()
-    fresh = V2GettingStarted(workspace, first_import=True)
+    fresh = V2GettingStarted(workspace, host, first_import=True)
     qtbot.addWidget(fresh)
     fresh.resize(*size)
     fresh.show()
@@ -49,7 +71,7 @@ def test_cancel_then_save_current_choices_before_any_import(qtbot, qapp, tmp_pat
         preferences_path=workspace.preferences_path,
     )
     assert not reopened.import_introduction_needed()
-    replay = V2GettingStarted(reopened)
+    replay = V2GettingStarted(reopened, host)
     qtbot.addWidget(replay)
     assert not replay.loan_payments.isChecked() and replay.statement_values.isChecked()
     replay.reject()
@@ -98,7 +120,7 @@ def test_cancelled_first_import_guide_starts_no_worker(qtbot, tmp_path, monkeypa
     monkeypatch.setattr(
         v2_workspace_window,
         "show_import_introduction",
-        lambda current, _parent: shown.append(current.profile_path) or False,
+        lambda current, _parent, **_kwargs: shown.append(current.profile_path) or False,
     )
     window.start_batch_import((selected,))
     assert shown == [workspace.profile_path]

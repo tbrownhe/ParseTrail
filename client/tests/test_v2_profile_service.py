@@ -264,6 +264,44 @@ def test_current_token_cannot_authorize_preview_carrying_old_preferences(tmp_pat
         assert service.close(5)
 
 
+@pytest.mark.parametrize("malformed", [False, True], ids=["superseded", "unreadable"])
+def test_known_commit_keeps_original_ack_when_preferences_change_inside_publication(tmp_path, malformed):
+    from dataclasses import replace
+
+    from parsetrail.core.v2_preferences import V2Preferences, save_preferences
+
+    path, preferences = profile(tmp_path), tmp_path / "preferences.json"
+    initial = V2Preferences()
+    save_preferences(preferences, initial)
+    published = []
+
+    def publish(token, value):
+        published.append((token, value))
+        if malformed:
+            preferences.write_bytes(b"invalid replacement after commit")
+        else:
+            save_preferences(preferences, replace(initial, allow_assumed_posting_dates=True))
+
+    service, audits, _owners = make_service(path, preferences_path=preferences, publish=publish)
+    try:
+        basis = service.submit("read").result(5)
+        outcome = service.submit("write", 20, expected=basis.token).result(5)
+        assert outcome.committed and not outcome.current and outcome.value == 20
+        assert outcome.token == published[0][0] and published == [(outcome.token, 20)]
+        assert outcome.token.preferences_sha256 == basis.token.preferences_sha256
+        assert outcome.token.revision == 1
+        assert outcome.publication_error == "profile_preferences_changed_after_commit"
+        with sqlite3.connect(path) as verify:
+            assert verify.execute("SELECT amount FROM Facts").fetchone() == (20,)
+        if malformed:
+            save_preferences(preferences, replace(initial, allow_assumed_posting_dates=True))
+        current = service.submit("read").result(5)
+        assert current.value[0] == 20 and current.token.preferences_sha256 != outcome.token.preferences_sha256
+        assert len(audits) == 1
+    finally:
+        assert service.close(5)
+
+
 def test_file_identity_change_before_commit_rolls_back(tmp_path, monkeypatch):
     from parsetrail.core import v2_profile_service as module
 

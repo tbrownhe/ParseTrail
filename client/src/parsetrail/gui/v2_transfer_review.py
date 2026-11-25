@@ -38,6 +38,7 @@ from parsetrail.core.v2_transfer_planning import (
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.v2_settlement_review import (
     V2SettlementReview,
@@ -882,7 +883,20 @@ class V2TransferReview(QDialog):
 
     def _toggle_assumed_dates(self, enabled: bool) -> None:
         try:
-            self.workspace.set_allow_assumed_posting_dates(enabled)
+            if not update_preference(self.workspace, "allow_assumed_posting_dates", enabled, self):
+                self._generation += 1
+                self._requested = False
+                self._timer.stop()
+                if self._worker is not None and self._worker.kind != "write":
+                    self._worker.requestInterruption()
+                self.basis = None
+                self.confirm.setEnabled(False)
+                self.batch.setEnabled(False)
+                self.withdraw.setEnabled(False)
+                self.replace.setEnabled(False)
+                self.reopen.setEnabled(False)
+                self.status.setText("Settings saved. Reload current settings before confirming; choices are retained.")
+                return
         except (OSError, ValueError) as exc:
             self.assumed_dates.blockSignals(True)
             self.assumed_dates.setChecked(not enabled)

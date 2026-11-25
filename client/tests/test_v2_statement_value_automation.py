@@ -239,7 +239,7 @@ def test_material_extractor_warning_keeps_successful_import_for_manual_review(tm
 
 
 @pytest.mark.parametrize("withdrawn", [False, True])
-def test_history_created_after_snapshot_cannot_use_historical_retry_or_duplicate(tmp_path, monkeypatch, withdrawn):
+def test_history_injected_inside_optional_transaction_is_rolled_back(tmp_path, monkeypatch, withdrawn):
     workspace, path = statement_workspace(tmp_path)
     workspace.set_auto_record_statement_values(True)
     original = V2ProfileStore.record_reviewed_source_value
@@ -259,6 +259,63 @@ def test_history_created_after_snapshot_cannot_use_historical_retry_or_duplicate
 
     monkeypatch.setattr(V2ProfileStore, "record_reviewed_source_value", add_racing_history)
     result = workspace.import_file(path, review_import=choose_summary)
+    assert result.status == "imported" and result.statement_value_automation.status == "needs_review"
+    assert result.statement_value_automation.reason_code == "statement_value_auto_prior_review"
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        _assert_only_value(store, result.source_sha256, 0)
+        assert not store.statement_summary_snapshot(result.source_sha256).complete
+
+
+def _commit_manual_history(store, withdrawn, _cancelled):
+    source = store.source_ids()[0]
+    snapshot = store.statement_summary_snapshot(source)
+    section = snapshot.sections[0]
+    candidate = section.candidate
+    existing = store.record_reviewed_source_value(
+        section.account_id,
+        candidate.candidate_id,
+        expected_candidate_sha256=candidate.version,
+        expected_basis_sha256=section.basis_sha256,
+        expected_profile_identity=snapshot.profile_identity,
+        source_sha256=source,
+        reference="Separately confirmed manual value",
+        reason="Manual review before automation",
+    )
+    if withdrawn:
+        store.withdraw_reviewed_dated_value(
+            section.account_id,
+            existing.value_id,
+            expected_value_version=existing.version,
+            expected_basis_sha256=store.account_anchor_snapshot(section.account_id).basis_sha256,
+            reason="Withdraw separately committed manual value",
+        )
+    return existing.value_id
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_committed_manual_history_before_automation_is_retained_without_duplicate(tmp_path, monkeypatch, withdrawn):
+    from parsetrail.core.v2_profile_commands import profile_operations
+    from parsetrail.core.v2_profile_service import ProfileOperation, ProfileService
+
+    workspace, path = statement_workspace(tmp_path)
+    workspace.set_auto_record_statement_values(True)
+    operations = profile_operations()
+    operations["test.manual_value"] = ProfileOperation(_commit_manual_history, write=True)
+    service = ProfileService(workspace.profile_path, operations, preferences_path=workspace.preferences_path)
+    submit = service.submit
+    interposed = []
+
+    def before_automation(name, arguments=None, **kwargs):
+        if name == "import.automate":
+            interposed.append(submit("test.manual_value", withdrawn).result(5))
+        return submit(name, arguments, **kwargs)
+
+    monkeypatch.setattr(service, "submit", before_automation)
+    try:
+        result = workspace.import_file(path, review_import=choose_summary, service=service)
+    finally:
+        service.close()
+    assert len(interposed) == 1
     assert result.status == "imported" and result.statement_value_automation.status == "needs_review"
     assert result.statement_value_automation.reason_code == "statement_value_auto_prior_review"
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:

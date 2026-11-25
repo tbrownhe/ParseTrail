@@ -76,6 +76,7 @@ from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
 from parsetrail.gui.v2_opening_review import V2OpeningReview
 from parsetrail.gui.v2_original_document import open_original_document
 from parsetrail.gui.v2_path_notice import show_data_locations, show_path_notice
+from parsetrail.gui.v2_preferences_request import preference_snapshot, update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending, window_write_pending
 from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_profile_startup import choose_new_workspace
@@ -2430,8 +2431,9 @@ class V2WorkspaceWindow(QMainWindow):
 
     def _confirm_import_options(self):
         try:
-            if self.workspace.import_introduction_needed():
-                if not show_import_introduction(self.workspace, self):
+            introduction = preference_snapshot(self.workspace, self, introduction=True)
+            if introduction.introduction_needed:
+                if not show_import_introduction(self.workspace, self, snapshot=introduction):
                     return False
                 self._sync_preference_controls()
             return True
@@ -2825,7 +2827,8 @@ class V2WorkspaceWindow(QMainWindow):
     def _set_abbreviated_matching(self, enabled: bool) -> None:
         error = ""
         try:
-            self.workspace.set_allow_abbreviated_account_matching(enabled)
+            if not update_preference(self.workspace, "allow_abbreviated_account_matching", enabled, self):
+                return
         except (OSError, ValueError) as exc:
             error = str(exc)
             QMessageBox.warning(self, "Preference was not saved", str(exc))
@@ -2837,7 +2840,8 @@ class V2WorkspaceWindow(QMainWindow):
     def _preparation_workers_selected(self, action):
         error = ""
         try:
-            self.workspace.set_preparation_workers(action.data())
+            if not update_preference(self.workspace, "preparation_workers", action.data(), self):
+                return
         except (OSError, ValueError) as exc:
             error = str(exc)
             QMessageBox.warning(self, "Preference was not saved", error)
@@ -2846,7 +2850,8 @@ class V2WorkspaceWindow(QMainWindow):
     def _set_show_original_for_new_accounts(self, enabled):
         error = ""
         try:
-            self.workspace.set_show_original_for_new_accounts(enabled)
+            if not update_preference(self.workspace, "show_original_for_new_accounts", enabled, self):
+                return
         except (OSError, ValueError) as exc:
             error = str(exc)
             QMessageBox.warning(self, "Preference was not saved", error)
@@ -2855,11 +2860,30 @@ class V2WorkspaceWindow(QMainWindow):
     def _set_import_preview_mode(self, mode):
         error = ""
         try:
-            self.workspace.set_import_preview_mode(mode)
+            if not update_preference(self.workspace, "import_preview_mode", mode, self):
+                return
         except (OSError, ValueError) as exc:
             error = str(exc)
             QMessageBox.warning(self, "Preference was not saved", str(exc))
         self._sync_preference_controls(error)
+
+    def _preferences_reload_required(self):
+        error = ValueError("Settings saved. Reload current settings and review retained choices again.")
+        for view, key in ((self._global_review, "snapshot"), (self._transfers_view, "prepare")):
+            if view is not None:
+                view.jobs.cancel_reads()
+                view._failed(key, error)
+        view = self._review_widget
+        if view is not None:
+            self._review_dirty = True
+            view.jobs.cancel_reads()
+            preserve = getattr(view, "_remember_row_form", None)
+            if preserve is not None:
+                preserve()
+            # The existing read-failure protocol disables confirmation while
+            # preserving staged choices; no financial command was attempted.
+            view.jobs.failed.emit(("snapshot",), error)
+        self.status.setText(str(error))
 
     def _sync_preference_controls(self, error=""):
         try:
@@ -2910,7 +2934,8 @@ class V2WorkspaceWindow(QMainWindow):
 
     def _set_assumed_posting_dates(self, enabled: bool) -> None:
         try:
-            self.workspace.set_allow_assumed_posting_dates(enabled)
+            if not update_preference(self.workspace, "allow_assumed_posting_dates", enabled, self):
+                return
         except (OSError, ValueError) as exc:
             self.assumed_posting_action.blockSignals(True)
             self.assumed_posting_action.setChecked(not enabled)
@@ -2921,7 +2946,8 @@ class V2WorkspaceWindow(QMainWindow):
     def _set_auto_post_loan_payments(self, enabled: bool) -> None:
         error = ""
         try:
-            self.workspace.set_auto_post_loan_payments(enabled)
+            if not update_preference(self.workspace, "auto_post_loan_payments", enabled, self):
+                return
             self.status.setText(
                 "Automatic loan posting enabled for future supported imports. Principal reduces debt; interest is expense; "
                 "paying-account counterparts stay in Transfers."
@@ -2936,7 +2962,8 @@ class V2WorkspaceWindow(QMainWindow):
     def _set_auto_record_statement_values(self, enabled: bool) -> None:
         error = ""
         try:
-            self.workspace.set_auto_record_statement_values(enabled)
+            if not update_preference(self.workspace, "auto_record_statement_values", enabled, self):
+                return
             self.status.setText(
                 "Automatic statement value recording enabled for future supported imports. "
                 "Summary totals remain evidence; no transactions or budget changes."

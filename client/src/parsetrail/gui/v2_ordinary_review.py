@@ -1978,9 +1978,9 @@ class OrdinaryBatchPanel(QGroupBox):
         details.setAccessibleName("Transactions and exact financial effects")
         details.setPlainText(
             (
-                f"Reason for correction: {preview.reason}\n\n"
+                f"Reason for correction: {user_review_note(preview.reason)}\n\n"
                 if correction_row_id is not None
-                else f"Shared reason for all {count} row{'s' if count != 1 else ''}: {preview.reason}\n\n"
+                else f"Shared reason for all {count} row{'s' if count != 1 else ''}: {user_review_note(preview.reason)}\n\n"
             )
             + "\n\n".join(text)
         )
@@ -2017,7 +2017,7 @@ class OrdinaryBatchPanel(QGroupBox):
             (
                 review._current() is not None
                 and review._current().row_id == correction_row_id
-                and review.reason.text().strip() == preview.reason
+                and review.reason.text().strip() == user_review_note(preview.reason)
                 and review.purpose.currentData() == preview.selections[0].purpose
                 and review.category.currentData() == preview.selections[0].category_id
             )
@@ -2026,7 +2026,7 @@ class OrdinaryBatchPanel(QGroupBox):
         )
         if (
             correction_row_id is None
-            and (tuple(self.staged.values()) != preview.selections or self.note() != preview.reason)
+            and (tuple(self.staged.values()) != preview.selections or self.note() != user_review_note(preview.reason))
         ) or not correction_matches:
             QMessageBox.warning(
                 review,

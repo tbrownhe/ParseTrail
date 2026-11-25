@@ -233,22 +233,30 @@ def test_nonroutine_source_requires_manual_review(tmp_path, case):
         assert len(store.source_ids()) == 1 and not store.loan_history()
 
 
-def test_profile_switch_after_evidence_import_refuses_automatic_posting(tmp_path, monkeypatch):
+def test_profile_switch_after_evidence_import_refuses_automatic_posting(tmp_path):
+    from parsetrail.core.v2_profile_imports import profile_import_operations
+    from parsetrail.core.v2_profile_service import ProfileService
+
     workspace, path = loan_workspace(tmp_path)
     enable(workspace)
     original_profile = workspace.profile_path
     other_profile = tmp_path / "other.db"
     with V2ProfileStore.create(other_profile):
         pass
-    original = workspace._import_file_evidence
 
-    def import_then_switch(*args, **kwargs):
-        result = original(*args, **kwargs)
+    def import_then_switch(_token, _result):
         workspace.profile_path = other_profile
-        return result
 
-    monkeypatch.setattr(workspace, "_import_file_evidence", import_then_switch)
-    result = workspace.import_file(path, review_import=choose_loan)
+    service = ProfileService(
+        original_profile,
+        profile_import_operations(),
+        preferences_path=workspace.preferences_path,
+        publish=import_then_switch,
+    )
+    try:
+        result = workspace.import_file(path, review_import=choose_loan, service=service)
+    finally:
+        service.close()
     assert result.status == "imported" and result.loan_automation.reason_code == "loan_auto_changed"
     with V2ProfileStore.open(original_profile, read_only=True) as store:
         assert len(store.source_ids()) == 1 and not store.loan_history()

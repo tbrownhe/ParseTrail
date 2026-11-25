@@ -36,6 +36,7 @@ from parsetrail.gui.v2_cash_activity_review import (
     _purpose_effects,
 )
 from parsetrail.gui.v2_ordinary_review import OrdinaryReviewMixin
+from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_review_navigation import (
     ReviewNavigation,
     StagedRowPresentation,
@@ -565,7 +566,12 @@ class V2CardPurchaseReview(OrdinaryReviewMixin, QDialog):
         if self.register_mode:
             return
         try:
-            self.workspace.set_allow_assumed_posting_dates(enabled)
+            if not update_preference(self.workspace, "allow_assumed_posting_dates", enabled, self):
+                self._remember_row_form()
+                self._job_failed(
+                    ("snapshot",), ValueError("Settings saved; reload current settings before confirming.")
+                )
+                return
         except (OSError, ValueError) as exc:
             self.assumed_dates.blockSignals(True)
             self.assumed_dates.setChecked(not enabled)

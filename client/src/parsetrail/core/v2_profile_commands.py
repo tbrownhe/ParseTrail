@@ -36,6 +36,61 @@ class ExternalCommand:
     kwargs: Mapping = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class PreferencesCommand:
+    kind: str = "snapshot"
+    changes: Mapping = field(default_factory=dict)
+    expected_file_fingerprint: str | None = None
+    expected_preferences: object | None = None
+    introduce: bool = False
+
+
+def preferences_command(context, command, _cancelled):
+    from dataclasses import replace
+
+    from parsetrail.core.v2_preferences import V2Preferences, preferences_bytes
+
+    if type(command) is not PreferencesCommand or type(command.introduce) is not bool:
+        raise ProfileServiceError("preferences_command_invalid")
+    if command.kind in {"snapshot", "introduction"}:
+        if command.changes or command.introduce or command.expected_preferences is not None:
+            raise ProfileServiceError("preferences_command_invalid")
+        return context.snapshot
+    allowed = {
+        "allow_abbreviated_account_matching",
+        "allow_assumed_posting_dates",
+        "import_preview_mode",
+        "show_original_for_new_accounts",
+        "preparation_workers",
+        "auto_post_loan_payments",
+        "auto_record_statement_values",
+    }
+    if command.kind == "import_options":
+        if (
+            type(command.expected_preferences) is not V2Preferences
+            or command.expected_preferences != context.snapshot.preferences
+        ):
+            raise ValueError("import_options_changed")
+        if set(command.changes) != {"auto_post_loan_payments", "auto_record_statement_values"}:
+            raise ProfileServiceError("preferences_command_invalid")
+    elif command.kind != "patch" or command.introduce or command.expected_preferences is not None:
+        raise ProfileServiceError("preferences_command_invalid")
+    if not command.changes or set(command.changes) - allowed:
+        raise ProfileServiceError("preferences_command_invalid")
+    desired = replace(context.snapshot.preferences, **command.changes)
+    if command.introduce:
+        introduced = desired.import_intro_profiles
+        desired = replace(
+            desired,
+            import_intro_profiles=(
+                *tuple(value for value in introduced if value != context.introduction_identity),
+                context.introduction_identity,
+            )[-32:],
+        )
+    preferences_bytes(desired)
+    return desired
+
+
 READ_METHODS = frozenset(
     """
     profile_review_snapshot preview_profile_review_batch
@@ -371,6 +426,12 @@ def read_evidence(store, command, _cancelled):
 
 
 def command_operation(command, *, write=False):
+    if type(command) is PreferencesCommand:
+        if not write and command.kind in {"snapshot", "introduction"}:
+            return "preferences.read"
+        if write and command.kind in {"patch", "import_options"}:
+            return "preferences.update"
+        raise ProfileServiceError("preferences_command_invalid")
     if type(command) is StoreCommand:
         if command.method == "load_import" and not write:
             return "evidence.detail"
@@ -425,6 +486,8 @@ def profile_operations():
     from parsetrail.core.v2_profile_imports import profile_import_operations
 
     return {
+        "preferences.read": ProfileOperation(preferences_command, preferences=True),
+        "preferences.update": ProfileOperation(preferences_command, write=True, preferences=True),
         "store.read": ProfileOperation(read_store),
         "store.write": ProfileOperation(write_store, write=True, receipt_id=confirmed_receipt_id),
         "compound.read": ProfileOperation(read_compound),

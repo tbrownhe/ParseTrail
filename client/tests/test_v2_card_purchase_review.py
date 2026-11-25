@@ -184,13 +184,12 @@ def test_printed_post_date_card_purchase_needs_no_assumption_toggle(tmp_path: Pa
         assert store._active_consumed() == {rows[1].row_id: -1000}
 
 
-def test_card_review_dialog_toggles_assumed_date_and_corrects_it(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+def test_card_review_dialog_toggles_assumed_date_and_corrects_it(tmp_path: Path, monkeypatch, qapp) -> None:
     from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
     from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QMessageBox
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     path = tmp_path / "card.db"
     evidence = _chase_profile(path)
     with V2ProfileStore.open(path) as store:
@@ -210,6 +209,11 @@ def test_card_review_dialog_toggles_assumed_date_and_corrects_it(tmp_path: Path,
     wait_for_inventory(window)
     dialog = V2CardPurchaseReview(workspace, evidence.source_sha256, window)
     wait_for_review(dialog)
+
+    def warning(_parent, title, message):
+        pytest.fail(f"{title}: {message}")
+
+    monkeypatch.setattr(QMessageBox, "warning", warning)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
         assert window.card_review_button.isEnabled()

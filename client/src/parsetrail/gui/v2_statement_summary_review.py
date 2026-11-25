@@ -28,6 +28,7 @@ from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -213,7 +214,9 @@ class V2StatementSummaryReview(QWidget):
 
     def _toggle_auto_record(self, enabled):
         try:
-            self.workspace.set_auto_record_statement_values(enabled)
+            if not update_preference(self.workspace, "auto_record_statement_values", enabled, self):
+                self._failed("preferences", ValueError("Settings saved; reload current settings before confirming."))
+                return
             self.sync_preferences(self.workspace.preferences())
         except (OSError, ValueError):
             self.auto_record.blockSignals(True)

@@ -7,6 +7,7 @@ import threading
 import time
 
 import pytest
+from parsetrail.core import v2_transfer_planning as transfer_planning
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_transfer_planning import RULE, pair_key, plan_transfers
@@ -21,10 +22,9 @@ from .test_v2_transfer_review_async import wait_for_transfers
 
 
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+def app(monkeypatch, qapp):
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
-    return QApplication.instance() or QApplication([])
+    return qapp
 
 
 def _dialog(tmp_path):
@@ -67,7 +67,7 @@ def test_default_plan_only_prechecks_ready_and_highlight_never_includes(tmp_path
             raise AssertionError("Checkboxes and row inspection must not read or rank")
 
         monkeypatch.setattr(V2ProfileStore, "open", forbidden)
-        monkeypatch.setattr(v2_transfer_review, "plan_transfers", forbidden)
+        monkeypatch.setattr(transfer_planning, "plan_transfers", forbidden)
         original = page.selected_keys()
         for index, row in enumerate(page.rows):
             page.table.selectRow(index)
@@ -189,8 +189,8 @@ def test_nested_draft_changes_do_not_expand_captured_selection_or_reason(tmp_pat
 
 def test_ranking_and_selection_preparation_run_off_gui_and_prepare_has_no_db(tmp_path, app, monkeypatch):
     ranked, selected = [], []
-    rank = v2_transfer_review.plan_transfers
-    select = v2_transfer_review.select_transfer_plan
+    rank = transfer_planning.plan_transfers
+    select = transfer_planning.select_transfer_plan
 
     def rank_worker(*args, **kwargs):
         assert QThread.currentThread() != app.thread()
@@ -202,8 +202,8 @@ def test_ranking_and_selection_preparation_run_off_gui_and_prepare_has_no_db(tmp
         selected.append(True)
         return select(*args, **kwargs)
 
-    monkeypatch.setattr(v2_transfer_review, "plan_transfers", rank_worker)
-    monkeypatch.setattr(v2_transfer_review, "select_transfer_plan", select_worker)
+    monkeypatch.setattr(transfer_planning, "plan_transfers", rank_worker)
+    monkeypatch.setattr(transfer_planning, "select_transfer_plan", select_worker)
     dialog = _dialog(tmp_path)
     try:
         assert ranked and selected
@@ -260,7 +260,7 @@ def test_tied_and_oversized_groups_never_get_include_checkboxes(app, incoming_co
 def test_close_during_prepare_does_not_open_a_late_manifest(tmp_path, app, monkeypatch):
     dialog = _dialog(tmp_path)
     started, release = threading.Event(), threading.Event()
-    original = v2_transfer_review.select_transfer_plan
+    original = transfer_planning.select_transfer_plan
     manifests = []
 
     def delayed(*args, **kwargs):
@@ -268,7 +268,7 @@ def test_close_during_prepare_does_not_open_a_late_manifest(tmp_path, app, monke
         assert release.wait(5)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(v2_transfer_review, "select_transfer_plan", delayed)
+    monkeypatch.setattr(transfer_planning, "select_transfer_plan", delayed)
     monkeypatch.setattr(V2TransferSelectionManifest, "exec", lambda _self: manifests.append(True) or QDialog.Accepted)
     try:
         dialog.plan_page.review.click()

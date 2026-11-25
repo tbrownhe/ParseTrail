@@ -2,10 +2,21 @@
 
 import json
 from dataclasses import fields, is_dataclass
+from functools import lru_cache
+
+
+@lru_cache(maxsize=256)
+def command_field_descriptors(record_type):
+    """Cache trusted class metadata, never profile values or proof instances."""
+    return fields(record_type)
 
 
 def command_fields(record, *, exclude=()):
-    return {field.name: getattr(record, field.name) for field in fields(record) if field.name not in exclude}
+    return {
+        field.name: getattr(record, field.name)
+        for field in command_field_descriptors(type(record))
+        if field.name not in exclude
+    }
 
 
 def command_json_default(value):
