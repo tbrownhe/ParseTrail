@@ -108,7 +108,10 @@ from parsetrail.core.v2_source_overlap import (
     SourceOverlapCandidate,
     SourceOverlapInventory,
     SourceOverlapRow,
+    legacy_source_pair,
+    legacy_source_reason,
     nearby_source_pair,
+    nearby_source_reason,
     pairwise_source_group,
 )
 from parsetrail.core.v2_source_values import (
@@ -3483,7 +3486,7 @@ class V2ProfileStore:
         for root, members in groups.items():
             if any(member in aliases for member in (root,)) or any(member not in rows for member in members):
                 raise ProfileFormatError("source_overlap_history_integrity")
-            if not pairwise_source_group(rows[member] for member in members):
+            if not pairwise_source_group((rows[member] for member in members), legacy=True):
                 raise ProfileFormatError("source_overlap_history_integrity")
             if any(review[1] == "distinct" and set(pair) <= set(members) for pair, review in reviews.items()):
                 raise ProfileFormatError("source_overlap_history_integrity")
@@ -3631,6 +3634,8 @@ class V2ProfileStore:
             tuple(sorted(left_group)),
             tuple(sorted(right_group)),
             edges,
+            nearby_source_pair(left, right),
+            nearby_source_reason(left, right) or legacy_source_reason(left, right),
         )
 
     def source_overlap_pair(self, left_row_id: str, right_row_id: str) -> SourceOverlapCandidate:
@@ -3641,12 +3646,24 @@ class V2ProfileStore:
             raise ProfileFormatError("source_overlap_requires_committed_snapshot")
         self.connection.execute("BEGIN")
         try:
-            rows, _index, reviews, aliases = self._source_overlap_index()
-            left_id, right_id = sorted((left_row_id, right_row_id))
-            left, right = rows.get(left_id), rows.get(right_id)
-            if left is None or right is None or not nearby_source_pair(left, right):
-                raise ProfileFormatError("source_overlap_pair_unavailable")
-            return self._source_overlap_candidate(left, right, reviews, aliases, self._source_overlap_basis())
+            with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
+                rows, _index, reviews, aliases = self._source_overlap_index()
+                left_id, right_id = sorted((left_row_id, right_row_id))
+                left, right = rows.get(left_id), rows.get(right_id)
+                if (
+                    left is None
+                    or right is None
+                    or not (
+                        nearby_source_pair(left, right)
+                        or ((left_id, right_id) in reviews and legacy_source_pair(left, right))
+                        or (
+                            aliases.get(left_id, (left_id, None))[0] == aliases.get(right_id, (right_id, None))[0]
+                            and legacy_source_pair(left, right)
+                        )
+                    )
+                ):
+                    raise ProfileFormatError("source_overlap_pair_unavailable")
+                return self._source_overlap_candidate(left, right, reviews, aliases, self._source_overlap_basis())
         finally:
             self.connection.execute("ROLLBACK")
 
@@ -3660,30 +3677,53 @@ class V2ProfileStore:
         if owns_snapshot:
             self.connection.execute("BEGIN")
         try:
-            if source_sha256 is not None:
-                self.load_import(source_sha256)
-            rows, index, reviews, aliases = self._source_overlap_index()
-            basis = self._source_overlap_basis()
-            candidates = []
-            total = index.count_pairs(source_sha256=source_sha256)
+            with self._verified_transfer_operation(), self._verified_source_operation(retained_sources=frozenset()):
+                from parsetrail.core.v2_transfer_batch import profile_identity
 
-            # Resolve the visible pending work, refresh, and the next pending pairs
-            # become reachable even when the complete inventory exceeds the cap.
-            for resolved in (False, True):
-                for left_id, right_id in index.pairs(source_sha256=source_sha256):
-                    same_group = aliases.get(left_id, (left_id, None))[0] == aliases.get(right_id, (right_id, None))[0]
-                    is_resolved = (
-                        same_group or reviews.get((left_id, right_id), (None, "pending", None))[1] == "distinct"
+                if source_sha256 is not None:
+                    self.load_import(source_sha256)
+                rows, index, reviews, aliases = self._source_overlap_index()
+                basis = self._source_overlap_basis()
+                legacy_edges = tuple(
+                    pair
+                    for pair in sorted(reviews)
+                    if all(row_id in rows for row_id in pair)
+                    and (
+                        source_sha256 is None
+                        or source_sha256 in (rows[pair[0]].source_sha256, rows[pair[1]].source_sha256)
                     )
-                    if is_resolved != resolved:
-                        continue
-                    candidate = self._source_overlap_candidate(rows[left_id], rows[right_id], reviews, aliases, basis)
-                    candidates.append(candidate)
+                    and not nearby_source_pair(rows[pair[0]], rows[pair[1]])
+                    and legacy_source_pair(rows[pair[0]], rows[pair[1]])
+                )
+                candidates = []
+                total = index.count_pairs(source_sha256=source_sha256) + len(legacy_edges)
+                # Current unresolved discovery comes first. Saved wider reviews
+                # remain visible as qualified history without widening blockers.
+                for resolved in (False, True):
+                    for left_id, right_id in index.pairs(source_sha256=source_sha256):
+                        same_group = (
+                            aliases.get(left_id, (left_id, None))[0] == aliases.get(right_id, (right_id, None))[0]
+                        )
+                        is_resolved = (
+                            same_group or reviews.get((left_id, right_id), (None, "pending", None))[1] == "distinct"
+                        )
+                        if is_resolved == resolved:
+                            candidates.append(
+                                self._source_overlap_candidate(rows[left_id], rows[right_id], reviews, aliases, basis)
+                            )
+                        if len(candidates) == max_pairs:
+                            break
                     if len(candidates) == max_pairs:
                         break
-                if len(candidates) == max_pairs:
-                    break
-            return SourceOverlapInventory(tuple(candidates), total > len(candidates), total)
+                for left_id, right_id in legacy_edges:
+                    if len(candidates) == max_pairs:
+                        break
+                    candidates.append(
+                        self._source_overlap_candidate(rows[left_id], rows[right_id], reviews, aliases, basis)
+                    )
+                return SourceOverlapInventory(
+                    tuple(candidates), total > len(candidates), total, OVERLAP_RULE, basis, profile_identity(self)
+                )
         finally:
             if owns_snapshot:
                 self.connection.execute("ROLLBACK")
@@ -3736,7 +3776,10 @@ class V2ProfileStore:
         reason: str,
         expected_basis_sha256: str,
     ) -> SourceOverlapCandidate:
-        return self._record_source_overlap_review(
+        from parsetrail.core.v2_source_overlap_batch import record_one
+
+        return record_one(
+            self,
             left_row_id,
             right_row_id,
             decision=decision,
@@ -3744,6 +3787,25 @@ class V2ProfileStore:
             reason=reason,
             expected_basis_sha256=expected_basis_sha256,
         )
+
+    def preview_source_overlap_batch(
+        self, selections, *, reason, expected_basis_sha256, expected_profile_sha256, cancelled=None
+    ):
+        from parsetrail.core.v2_source_overlap_batch import preview
+
+        return preview(
+            self,
+            selections,
+            reason=reason,
+            expected_basis_sha256=expected_basis_sha256,
+            expected_profile_sha256=expected_profile_sha256,
+            cancelled=cancelled,
+        )
+
+    def post_source_overlap_batch(self, preview, *, cancelled=None):
+        from parsetrail.core.v2_source_overlap_batch import post
+
+        return post(self, preview, cancelled=cancelled)
 
     def _record_source_overlap_review(
         self,
@@ -3779,7 +3841,14 @@ class V2ProfileStore:
                 raise ProfileFormatError("source_overlap_changed_since_selection")
             rows, _buckets, reviews, aliases = self._source_overlap_index()
             left, right = rows.get(left_id), rows.get(right_id)
-            if left is None or right is None or not nearby_source_pair(left, right):
+            if (
+                left is None
+                or right is None
+                or not (
+                    nearby_source_pair(left, right)
+                    or ((left_id, right_id) in reviews and legacy_source_pair(left, right))
+                )
+            ):
                 raise ProfileFormatError("source_overlap_pair_unavailable")
             old = reviews.get((left_id, right_id))
             left_root = aliases.get(left_id, (left_id, None))[0]
@@ -3840,7 +3909,7 @@ class V2ProfileStore:
                 sources = [rows[row_id].source_sha256 for row_id in group]
                 if len(set(sources)) != len(sources):
                     raise ProfileFormatError("source_overlap_occurrence_multiplicity")
-                if not pairwise_source_group(rows[row_id] for row_id in group):
+                if not pairwise_source_group((rows[row_id] for row_id in group), legacy=True):
                     raise ProfileFormatError("source_overlap_group_not_pairwise_eligible")
                 if any(
                     pair != (left_id, right_id) and review[1] == "distinct" and set(pair) <= group
@@ -4123,7 +4192,7 @@ class V2ProfileStore:
                     or review_sha != _transfer_record_digest(*review)
                 ):
                     raise ValueError
-                if not nearby_source_pair(
+                if not legacy_source_pair(
                     self._historical_overlap_row(retained, retained_entry.postings[0].account_id),
                     self._historical_overlap_row(redundant, redundant_entry.postings[0].account_id),
                 ):
@@ -4596,7 +4665,13 @@ class V2ProfileStore:
             if (
                 retained is None
                 or redundant is None
-                or not nearby_source_pair(retained, redundant)
+                or not (
+                    nearby_source_pair(retained, redundant)
+                    or (
+                        tuple(sorted((retained_row_id, redundant_row_id))) in _reviews
+                        and legacy_source_pair(retained, redundant)
+                    )
+                )
                 or retained.active_allocated_minor != retained.amount_minor
                 or redundant.active_allocated_minor != redundant.amount_minor
             ):

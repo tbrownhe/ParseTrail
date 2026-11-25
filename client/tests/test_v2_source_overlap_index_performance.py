@@ -107,7 +107,9 @@ def test_date_window_can_start_and_end_inside_same_source_runs():
         _row(8, day=4),
     )
     index = NearbySourceIndex(rows)
-    assert index.neighbors(rows[2].row_id) == (rows[5].row_id,)
+    assert index.neighbors(rows[2].row_id) == ()
+    assert index.neighbors(rows[7].row_id) == (rows[5].row_id,)
+    assert index.neighbors(rows[8].row_id) == (rows[6].row_id,)
     for row in rows:
         expected = tuple(
             other.row_id

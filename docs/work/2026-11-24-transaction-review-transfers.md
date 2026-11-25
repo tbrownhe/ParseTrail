@@ -723,6 +723,12 @@ The owner-designated cafe and overdraft description filters are relevant local
 reproduction cases, not automatic classification rules. Existing retained-data
 and original-document read permissions continue; all writes use new disposable
 copies. This followup continues the same work record.
+The owner clarified that reproductions and the delivered test copy must continue
+from the FROZEN reference to repeat the workflow that exposed the issues. An
+initial primary assumption about copying newer saved workspace progress was
+rejected; it is not the validation/delivery baseline. A read-only compatibility
+probe had been started on a separate copy before this clarification; no owner
+workspace was mutated, and that probe is not followup acceptance evidence.
 
 Selected changes and criteria:
 
@@ -773,3 +779,51 @@ overdraft cohorts, one staging set across compatible tables, contextual repeat
 return, slow-read/confirmed-write feedback and repeated close with normal GC/raw
 process exits. Commit this scope documentation before implementation; logical
 code hunks remain gated by focused checks and coordinated commit hooks.
+
+### November 25 core result
+
+Rule 3 now discovers and blocks only same-day candidates, while saved rule-2
+three-day groups, direct-edge corrections, posted-repeat proofs and restore retain
+their finite legacy validator. Date-role/provenance eligibility is unchanged.
+No schema migration or financial posting is introduced by an occurrence decision.
+
+`v2_source_overlap_batch.py` adds exact multi-pair previews and one atomic writer.
+The complete final graph validates before any append, with selected direct edges
+removed together before replacement. Distinct/pending and compatible per-pair
+retained-root decisions can batch; contradictory stars/cliques, multiple rows
+from one source and implicit group edits refuse as a whole. Existing legacy roots
+cannot be silently normalized; explicit group correction remains the prerequisite.
+Durable full-set identity protects exact retries. A single-pair save uses the same
+one-operation immutable verification and append protocol, with mutable validation
+refreshed after writes. Posted-repeat monetary repair stays individual.
+
+Independent integrity review passed 44 synthetic checks and separate legacy
+history/stale-form/posted-repair/backup reproductions, with no actionable finding.
+Final focused command passed 54 tests in 13.58 seconds, raw exit 0:
+
+```powershell
+$env:PYTHONPATH='.;client/src;client'
+.\client\.venv\Scripts\python.exe -m pytest -p no:cacheprovider client/tests/test_v2_source_overlap.py client/tests/test_v2_source_overlap_batch.py client/tests/test_v2_source_overlap_matching.py client/tests/test_v2_source_overlap_index_performance.py client/tests/test_v2_ordinary_snapshot_performance.py -q
+```
+
+A broader 12-file run passed 198 checks and exposed one pre-existing digest-test
+oracle omission. `git show 9a3f9cb` confirmed the omitted pending/consolidation/
+resolution tables were already included by production. The independent explicit
+table list was corrected while retaining exact JSON/Unicode encoding assertions;
+all nine checks in that file passed and are included in the final focused run.
+All seven owned Python files passed Ruff check/format and diff whitespace checks;
+the store diff has no non-ASCII content changes.
+
+Frozen-reference probes retained all 18,606 ordinary activity rows. The cafe
+filter contains 1,563 rows (1,562 negative and one positive); same-day discovery
+removes its 34 prior eligibility blockers. Overdraft has 168 rows, evenly split
+by sign, with its three prior blockers removed. All 90 old discovery pairs were
+outside the new default day window. This does not certify unique/full financial
+coverage. Genuine same-day batch review is therefore exercised synthetically.
+
+On NEW disposable frozen-reference copies, an owner-cohort reproduction saved
+1,562 cafe outlays across 140 documents in one set (4.383-second preview,
+4.464-second write), leaving the one credit pending. Another set saved all 168
+overdraft sides across 63 documents (7.558-second preview, 8.942-second write),
+leaving none of that cohort pending. These are test decisions, not owner posting
+acceptance. The frozen digest/read-only attribute remain unchanged.

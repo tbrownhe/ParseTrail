@@ -8,6 +8,8 @@ import pytest
 from parsetrail.core.v2_source_overlap import (
     NearbySourceIndex,
     SourceOverlapRow,
+    legacy_source_pair,
+    legacy_source_reason,
     nearby_source_pair,
     nearby_source_reason,
     pairwise_source_group,
@@ -23,11 +25,18 @@ def _row(key, source, day="2026-01-01", **changes):
     )
 
 
-def test_three_calendar_days_across_years_and_roles_never_assert_identity():
+def test_same_calendar_day_roles_and_legacy_three_day_history_never_assert_identity():
     first = _row("a", "one", "2025-12-30")
     revised = _row("b", "two", "2026-01-02", date_role="activity_date", description="Revised merchant text")
-    assert nearby_source_pair(first, revised)
-    assert nearby_source_reason(first, revised) == "Source dates 3 day(s) apart; source date roles differ"
+    assert not nearby_source_pair(first, revised)
+    assert legacy_source_pair(first, revised)
+    assert (
+        legacy_source_reason(first, revised)
+        == "Saved earlier review: source dates 3 day(s) apart; source date roles differ"
+    )
+    same_day = replace(revised, source_date="2025-12-30")
+    assert nearby_source_pair(first, same_day)
+    assert nearby_source_reason(first, same_day) == "Same source date; source date roles differ"
     assert not nearby_source_pair(first, replace(revised, source_date="2026-01-03"))
     assert nearby_source_reason(first, replace(revised, source_date="2026-01-03")) is None
     assert nearby_source_reason(first, _row("c", "three", "2025-12-30")) == "Same source date"
@@ -39,7 +48,7 @@ def test_three_calendar_days_across_years_and_roles_never_assert_identity():
         replace(revised, amount_minor=-400.0),
         replace(revised, date_role="statement_period_end"),
     ):
-        assert not nearby_source_pair(first, changed)
+        assert not legacy_source_pair(first, changed)
     assert not nearby_source_pair(replace(first, amount_minor=0), replace(revised, amount_minor=0))
 
 
@@ -48,14 +57,12 @@ def test_nontransitive_groups_and_alias_only_outsider_neighbors_remain_visible()
     root = _row("b", "two", "2026-01-03")
     later = _row("c", "three", "2026-01-05")
     outsider = _row("d", "four", "2025-12-30")
-    assert pairwise_source_group((first, root))
-    assert nearby_source_pair(root, later) and not pairwise_source_group((first, root, later))
-    assert not pairwise_source_group((first, replace(root, source_sha256="one")))
+    assert pairwise_source_group((first, root), legacy=True)
+    assert legacy_source_pair(root, later) and not pairwise_source_group((first, root, later), legacy=True)
+    assert not pairwise_source_group((first, replace(root, source_sha256="one")), legacy=True)
     index = NearbySourceIndex((first, root, later, outsider))
-    assert set(index.pairs()) == {("a", "b"), ("b", "c"), ("a", "d")}
-    # A may support B, but its edge to D must still reach the posting guard.
-    assert index.neighbors("d") == ("a",) and "d" not in index.neighbors("b")
-    assert index.count_pairs() == 3
+    assert set(index.pairs()) == set()
+    assert index.neighbors("d") == () and index.count_pairs() == 0
 
 
 def test_index_counts_and_full_neighbors_match_independent_pair_oracle():
@@ -77,7 +84,7 @@ def test_index_counts_and_full_neighbors_match_independent_pair_oracle():
         if left.source_sha256 != right.source_sha256
         and left.account_id == right.account_id
         and left.amount_minor == right.amount_minor
-        and abs(int(left.source_date[-2:]) - int(right.source_date[-2:])) <= 3
+        and left.source_date == right.source_date
     }
     index = NearbySourceIndex(reversed(rows))
     assert set(index.pairs()) == expected
@@ -105,8 +112,8 @@ def test_large_equal_cohort_counts_without_materializing_pair_list_or_display_ca
 def test_equal_occurrences_within_one_source_are_not_collapsed():
     rows = (_row("a", "one"), _row("b", "one"), _row("c", "two"), _row("d", "two", "2026-01-04"))
     index = NearbySourceIndex(rows)
-    assert set(index.pairs()) == {("a", "c"), ("a", "d"), ("b", "c"), ("b", "d")}
-    assert index.count_pairs() == index.count_pairs(source_sha256="one") == 4
+    assert set(index.pairs()) == {("a", "c"), ("b", "c")}
+    assert index.count_pairs() == index.count_pairs(source_sha256="one") == 2
     assert not pairwise_source_group(rows)
 
 

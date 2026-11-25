@@ -104,6 +104,18 @@ def test_basis_preserves_previous_exact_digest_encoding(tmp_path):
             "PostedRepeatRepairs",
             "SourceOverlapReviews",
             "BindingCorrections",
+            "PendingTransferReviews",
+            "AccountConsolidations",
+            "UnresolvedTransferLegs",
+            "UnresolvedTransferActions",
+            "TransferResolutionLinks",
+            "TransferResolutionActions",
+            "AccountImportOrigins",
+            "ZeroAmountReviews",
+            "LoanOriginationEvents",
+            "LoanOriginationActions",
+            "LoanOriginationSourceUses",
+            "TangibleAssetValues",
         ):
             digest.update(table.encode())
             columns = "source_sha256,definition_sha256,size,sha256" if table == "EvidenceSnapshots" else "*"

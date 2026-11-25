@@ -10,8 +10,8 @@ implementation, review and verification.
 
 The fresh V2 store provides a read-only inventory of activity-row candidates
 from different saved sources explicitly bound to the same financial account.
-Overlap rule 2 requires the same signed exact amount and immutable source dates
-within three calendar days. Activity/posting date-role differences are permitted
+Overlap rule 3 requires the same signed exact amount and the same immutable source
+calendar day. Activity/posting date-role differences are permitted
 as candidates; source dates and assumed accounting-date candidates stay separate.
 Descriptions and source locations remain available for review; matching values
 never establish that two occurrences are the same movement. Equal rows within
@@ -21,6 +21,10 @@ Period-overlap warnings describe source coverage independently of row review.
 The inventory displays up to 2,000 pairs and prioritizes unresolved work so a
 refresh exposes later pending candidates. Posting checks inspect the full
 candidate index independently of that display limit.
+Saved earlier rule-2 decisions can remain visible outside this discovery window.
+Their finite three-day relationship/posted-repair validation is retained; reducing
+new discovery does not corrupt history, revive supporting evidence or change
+posted money. Old pending forms carry a different basis and must reload.
 
 Each live repeat group contains at most one occurrence from each source. Two
 equal purchases in one source cannot both be folded into one row in another
@@ -33,6 +37,10 @@ actual row pair only; it never certifies all edges between two groups. Direct
 saved repeat edges can be replaced by explicit distinct/pending review. Implicit
 within-group pairs cannot clear a different edge. Saved edge navigation uses a
 coherent uncapped pair read, even beyond the ordinary inventory display limit.
+New groups use the same-day predicate; retained earlier wider-day groups continue
+under their historical finite validator. A new pair cannot silently normalize an
+existing retained root. Incompatible group changes require explicit correction of
+the saved direct relationship first.
 
 An explicit review either establishes distinct occurrences or chooses one
 retained row and identifies the other as repeated supporting evidence. Save the
@@ -50,6 +58,24 @@ checks, retaining prior mappings and invalidating connected repeat decisions
 atomically. Transfer suggestion review history is also locked and invalidated
 through this workflow; an account change away and back cannot revive it. A fresh
 form and reason can append another occurrence decision.
+
+Occurrence review supports explicit multi-pair sets of at most 2,000 decisions.
+`preview_source_overlap_batch` binds each pair/decision/retained row, the complete
+final graph, common reason, expected revisions, current rule/basis and physical
+profile identity. `post_source_overlap_batch` freshly validates under one write
+lock before appending any review. Selected direct edges are replaced together in
+the shadow graph; shared-row contradictions, chained roots, multiple same-source
+members and unsupported implicit-edge edits refuse the whole set. No selection
+is silently skipped. A full-set identity in immutable history prevents altered or
+superseded requests from being reported as exact saved retries.
+
+Single-pair saves share the same one-operation source verification and atomic
+append protocol. Original/evidence/inventory validation still covers all retained
+sources, and mutable reviews/groups are checked afresh after the write. Cancellation,
+failure or unexpected writes leave no partial decisions. Occurrence decisions
+create no journals; posted-repeat monetary repair remains an explicit individual
+workflow. Displayed counts distinguish pairs from affected transactions, including
+truncated inventories and selected versus all-shown scope.
 
 Unresolved detected candidates block new cash, card and transfer allocations.
 Confirmed supporting repeats cannot be allocated independently; the retained
@@ -84,7 +110,10 @@ The completed [packet record](work/2026-10-25-v2-source-overlap.md) owns file/ro
 assignments, commands/results, review findings and remaining milestone evidence.
 This heading preserves existing links without maintaining a second work log.
 The [wider-matching packet](work/2026-10-25-v2-wider-source-matching.md) records
-rule-2 integration and group/full-index verification. Reconciliation rule 4 keeps
+historical rule-2 integration and group/full-index verification. The
+[November 25 followup](work/2026-11-24-transaction-review-transfers.md#november-25-owner-followup-usable-bulk-review-and-repeat-decisions)
+records the owner-selected same-day policy, atomic multi-pair review and preserved
+legacy relationships. Reconciliation rule 4 keeps
 prior-rule saved decisions as stale history; no old check is silently relabeled.
 
 ## Disposable review scenario
@@ -98,7 +127,9 @@ $env:PYTHONPATH='.;client/src;client'
 ```
 
 Compare the locations. Retaining the single copy cannot collapse both original
-occurrences into one. Date shifts up to three days can now produce candidates;
-they remain explicit review, not automatic identity or accounting-date changes.
+occurrences into one. Different-day routine purchases no longer produce new
+default candidates; existing wider-day saved relationships remain explicit
+history. Equal same-day values still require review rather than establishing
+identity or changing accounting dates.
 Closing the demo removes its temporary profile. This is an optional reproducible
 scenario for the later integrated UX pass, without a per-feature owner gate.

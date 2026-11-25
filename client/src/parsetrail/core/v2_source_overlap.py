@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-OVERLAP_RULE = "v2-source-overlap-2"
-SOURCE_DATE_WINDOW_DAYS = 3
+LEGACY_OVERLAP_RULE = "v2-source-overlap-2"
+OVERLAP_RULE = "v2-source-overlap-3"
+SOURCE_DATE_WINDOW_DAYS = 0
+LEGACY_SOURCE_DATE_WINDOW_DAYS = 3
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,8 @@ class SourceOverlapCandidate:
     left_group_row_ids: tuple[str, ...] = ()
     right_group_row_ids: tuple[str, ...] = ()
     repeat_edges: tuple[tuple[str, str], ...] = ()
+    current_candidate: bool = True
+    date_match_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,8 @@ class SourceOverlapInventory:
     truncated: bool
     total_pairs: int
     rule: str = OVERLAP_RULE
+    basis_sha256: str = ""
+    profile_sha256: str = ""
 
 
 def bucket_key(row: SourceOverlapRow) -> tuple[str, int, str, str]:
@@ -77,6 +83,15 @@ def _candidate_row(row: SourceOverlapRow) -> bool:
 
 def nearby_source_pair(left: SourceOverlapRow, right: SourceOverlapRow) -> bool:
     """Candidate eligibility only; no identity, group or posting decision."""
+    return _source_pair(left, right, SOURCE_DATE_WINDOW_DAYS)
+
+
+def legacy_source_pair(left: SourceOverlapRow, right: SourceOverlapRow) -> bool:
+    """Validate retained rule-2 history without widening new discovery."""
+    return _source_pair(left, right, LEGACY_SOURCE_DATE_WINDOW_DAYS)
+
+
+def _source_pair(left, right, window):
     if (
         left.row_id == right.row_id
         or left.source_sha256 == right.source_sha256
@@ -86,7 +101,7 @@ def nearby_source_pair(left: SourceOverlapRow, right: SourceOverlapRow) -> bool:
         or left.amount_minor != right.amount_minor
     ):
         return False
-    return abs(_source_day(left) - _source_day(right)) <= SOURCE_DATE_WINDOW_DAYS
+    return abs(_source_day(left) - _source_day(right)) <= window
 
 
 def nearby_source_reason(left: SourceOverlapRow, right: SourceOverlapRow) -> str | None:
@@ -97,10 +112,19 @@ def nearby_source_reason(left: SourceOverlapRow, right: SourceOverlapRow) -> str
     return ("Same source date" if days == 0 else f"Source dates {days} day(s) apart") + role_note
 
 
-def pairwise_source_group(rows: Iterable[SourceOverlapRow]) -> bool:
+def legacy_source_reason(left: SourceOverlapRow, right: SourceOverlapRow) -> str | None:
+    if not legacy_source_pair(left, right):
+        return None
+    days = abs(_source_day(left) - _source_day(right))
+    role_note = "; source date roles differ" if left.date_role != right.date_role else ""
+    return f"Saved earlier review: source dates {days} day(s) apart" + role_note
+
+
+def pairwise_source_group(rows: Iterable[SourceOverlapRow], *, legacy: bool = False) -> bool:
     """A repeat group cannot extend a date window through a chain."""
     members = tuple(rows)
-    return all(nearby_source_pair(left, right) for index, left in enumerate(members) for right in members[index + 1 :])
+    predicate = legacy_source_pair if legacy else nearby_source_pair
+    return all(predicate(left, right) for index, left in enumerate(members) for right in members[index + 1 :])
 
 
 class NearbySourceIndex:
