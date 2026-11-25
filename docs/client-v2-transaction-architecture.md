@@ -28,16 +28,68 @@ restrictions remain; schema capability alone adds no new accounting workflows.
 
 ```mermaid
 flowchart LR
-    A[Import and strict evidence validation] --> B[Immutable SQL source facts]
-    B --> C[Durable transaction candidates]
-    C --> D[Review and transient staging]
-    D --> E[Explicit confirmation and fresh preflight]
-    E --> F[Atomic posted journals and saved decisions]
-    B --> G[Indexed SQL views and revision-bound memory]
+    A[Originals and full evidence] -->|Validate import| B[Complete typed SQL source facts]
+    B --> C[Durable candidates and saved interpretations]
+    C -->|Stage, confirm and preflight| D[Atomic posted journals and allocations]
+    B --> E[Pending Review: SQL only]
+    C --> E
+    D --> F[Posted accounting totals: SQL only]
+    B --> G[Source metadata, register detail and coverage: SQL only]
     C --> G
-    F --> G
-    A --> H[Retained originals and evidence for detail and audit]
+    D --> G
+    A -.->|Explicit inspection or audit| H[Full evidence access]
 ```
+
+The consumer boxes are different read models, not one universal join. Posted
+amounts come from journals. Pending Review needs unposted candidates and facts.
+Registers can join source descriptions/provenance by stable ID; completeness
+views compare statement facts, pending state and posted effects. Those are
+ordinary indexed SQL joins, including after posting. They never imply reading
+the original evidence object. Explicit import/open/audit/recovery/detail commands
+have the separate verification boundary defined below.
+
+### Progressively distilled representations
+
+Every ingestion/review phase produces durable data that the next phase can use
+directly. Preserve a traceable chain to the original objects while making normal
+downstream work independent of their object graphs.
+
+| Phase | Durable result | Normal downstream use |
+| --- | --- | --- |
+| Extraction and admission | Retained originals/declarations/evidence plus complete typed source sections, observations, components, summary facts and location references | Query literal descriptions, exact amounts, dates/roles/provenance, source account identifiers, periods, printed balances and capture qualifications from SQL. |
+| Candidate materialization | Versioned transaction candidates with source membership and explicit unknowns/blockers | Find/filter/group pending work without rebuilding statement evidence. |
+| Confirmed review | Saved interpretation versions, authorizations, relationships and current heads | Read assigned accounts, purpose/category, accounting-date decisions and review state through indexed current records. UI staging remains transient. |
+| Posting and correction | Balanced entries/postings, exact allocations, receipts and original/reversal/replacement history | Calculate posted books directly; join typed source facts only for required metadata or qualifications. |
+| Derived views | Set-based query results and bounded revision-bound memory | Serve UI/reports quickly from the appropriate current representation without replaying earlier phases. |
+
+Commonly needed evidence belongs in queryable columns/child tables, including
+original description, signed minor amount/currency, all relevant source dates
+and provenance, row/component roles, section/account identifiers, period/endpoints,
+capture qualifications and lightweight page/row/location references. Authored
+account associations, categories, effective dates, readiness and current review
+state remain separate, joined current data. Do not duplicate mutable decisions
+into immutable source facts or cache a stale readiness flag as source truth.
+
+Retained evidence and SQL facts deliberately contain some of the same values.
+Import creates them atomically and binds them through stable source/evidence/
+section/row/version identities; admission/audit verifies exact correspondence.
+Posting preserves links through draft versions and allocations to those facts.
+Drill-down can follow that chain to the exact original location without requiring
+the normal view to deserialize evidence or synchronize copies on every read.
+Distillation must preserve material unknowns, scope and provenance; it cannot
+turn an unsupported fact into certainty or grant posting authority.
+
+**Self-sufficient consumer contract:** ordinary Review, Transfers, registers,
+reports and posting/correction/matching preflight obtain their required data
+from relational records and admitted proof indexes. They read zero archive
+content blobs and construct zero evidence objects. A missing commonly needed
+field is an import/schema/query-contract gap to fix; a consumer must not silently
+fall back to evidence JSON extraction, parser invocation or statement replay.
+Reusing a full evidence object cached during admission is also outside this
+boundary. Normal in-memory data consists of distilled SQL facts, current read
+models and proof references, not the retained evidence envelope/object graph.
+Full evidence access is an explicit inspection/verification operation, not a
+hidden prerequisite for rendering a row or confirming its financial effects.
 
 Use a fresh database and reimport for breaking format changes. Start with the
 next development format, expected to be 32; further necessary development breaks
@@ -214,6 +266,10 @@ automation can retain an actionable candidate when its posting command refuses.
 Inventory every public reader/writer and its target route here; C6 completes
 their conversion. C1 is a non-user-ready import/audit slice. C3 can test query
 fixtures independently; later gates must compare against actual C4/C5 writers.
+Create a consumer-field matrix covering display, filters, sorting, matching,
+preflight, totals and qualifications: identify each field's authoritative SQL
+column, type/provenance, stable join key and extraction/derivation version. Every
+ordinary consumer requirement must have a relational source before cutover.
 
 Exit: fresh creation/refusal, every supported parser family, exact retry,
 cancel/failure at each import stage, standalone audit, missing/extra/changed facts
@@ -253,6 +309,12 @@ cases; selected provenance is recoverable; no source loop issuing one query per
 statement; query count remains bounded as sources grow. A single linear scan
 for a full-scope query is acceptable. Normal reads touch no archive blobs or
 evidence models and cannot count drafts in posted totals.
+Enforce the boundary after session admission with SQL column-access/trace guards
+and evidence-decoder spies: fail if an ordinary view reads archive content or
+constructs an evidence object, even for a posted row's description or provenance.
+Also guard full-evidence loader/cache access; zero decoder calls alone must not
+permit reading a previously cached evidence object instead of the SQL read model.
+Positive-control audit/detail tests must still exercise and verify full evidence.
 
 ### C4 — Ordinary draft-to-post lifecycle
 
@@ -271,6 +333,10 @@ undo a confirmed result. Independent integrity review covers this writer.
 An import introducing another matching counterpart must stale a prepared set
 even if none of its selected row versions changed. Preference-file changes must
 likewise invalidate stale authorization.
+Apply the same zero-evidence-object/zero-archive-blob guard to confirmed posting,
+correction and matching preflight. Needed component/provenance proofs must be
+available in typed facts or admitted proof indexes, not fetched by replaying a
+statement after confirmation.
 
 ### C5 — Specialist events and counterpart relationships
 
@@ -375,9 +441,16 @@ separate from agent verification.
 - Record repeat count, cold admission, SQL/query count, financial preflight,
   commit, memory, result delivery and native rendering separately. Exercise
   a larger synthetic history to detect source-count-times-history growth.
-- Ordinary reads decode zero unchanged evidence models, read zero archive blobs
-  and launch zero hidden heavy reads after a commit. Imports/audits/detail access
+- Ordinary views and confirmed financial preflight access/decode zero full
+  evidence objects and read zero archive content blobs. This applies even when
+  displaying source metadata after posting. Runtime guards enforce the boundary,
+  with audit/detail positive controls.
+  No hidden heavy read launches after a commit. Import/open/audit/recovery/detail
   retain their separate thorough verification and honest progress feedback.
+- Every derived representation retains stable audit links through source facts,
+  draft/review versions, journal allocations and corrections to the original
+  objects. Independently check common field values, unknowns and provenance
+  across that chain; no routine consumer repairs a missing field from raw JSON.
 - Financial parity includes source roles/unknowns, dated clearing, signs,
   principal/interest/fees, ownership/consumption, corrections, standing policy,
   source values and incomplete coverage. Counts alone do not establish parity.

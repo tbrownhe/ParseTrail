@@ -13,6 +13,9 @@ The owner agreed the changed verification boundaries. Nine cohesive chunks have
 dependencies and explicit exit gates; begin with C1 fresh schema/import/audit.
 The roadmap is documented; runtime/schema implementation has not started.
 Use fresh reimport for breaking changes, without old-development adapters.
+Each phase materializes efficient records with stable audit links. Common source
+metadata is queryable SQL; zero evidence-object/blob access in ordinary views and
+financial preflight is an enforced implementation gate, not merely a cache goal.
 
 [Transaction review owner followup](docs/work/2026-11-24-transaction-review-transfers.md#november-25-owner-followup-usable-bulk-review-and-repeat-decisions)
 is implemented and agent-verified: readable review colors, compatible pending

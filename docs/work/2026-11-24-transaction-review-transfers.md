@@ -1286,3 +1286,19 @@ reviewers' disposition rechecks report no remaining actionable findings.
 This is plan review, not implementation verification or owner acceptance of an
 unbuilt client. Documentation links/fragments and whitespace were checked; no
 application tests were run for this documentation-only change.
+
+The owner subsequently clarified the progressive-distillation requirement:
+retain auditability to originals while each ingestion/review/posting phase
+produces more efficient downstream records. The target roadmap now explicitly
+separates pending, posted-accounting and source-metadata/coverage consumers in
+its diagram; all normal dependencies point to relational records. A phase/output
+matrix, common evidence-field materialization rules and stable audit lineage
+make clear that downstream views never reopen evidence objects for metadata.
+C1 requires a consumer-field matrix; C3/C4 and integrated gates require SQL
+archive-column and evidence-decoder guards, with audit/detail positive controls.
+Missing query fields cannot trigger a hidden JSON/parser fallback. This updates
+the agreed plan only; current format-31 runtime behavior remains unchanged.
+Guards also cover full-evidence loader/cache access, so zero decoding alone
+cannot conceal reuse of a cached full evidence object. Documentation links and
+fragments (131 local targets) and whitespace checks pass. No application tests
+were run for this documentation-only clarification.

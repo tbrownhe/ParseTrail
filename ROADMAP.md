@@ -198,7 +198,11 @@ Further latency research isolates missing join indexes, repeated evidence-model
 construction and hidden-page refresh competition. The owner has now agreed the
 [transaction architecture roadmap](docs/client-v2-transaction-architecture.md):
 complete durable SQL facts and unposted candidates, separate balanced posted
-journals, set-based reads and profile-owned revision-bound memory. Full evidence
+journals, set-based reads and profile-owned revision-bound memory. Source metadata
+needed downstream is materialized as typed SQL data at ingestion; each
+review/posting phase produces a more distilled record with stable audit links.
+Ordinary consumers, including posted metadata and financial preflight, must read
+zero archive content blobs and construct zero evidence objects. Full evidence
 verification moves to import/open/audit/recovery and relevant detail access;
 ordinary clicks no longer replay or hash the archive. Nine dependent chunks
 cover fresh schema/import, owned sessions, SQL reads, posting, specialist/transfer
