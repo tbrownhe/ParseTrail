@@ -139,9 +139,6 @@ def test_funding_read_refuses_corrupt_evidence_and_history_and_releases_transact
         else:
             connection.execute("UPDATE LoanOriginationEvents SET reason='Changed synthetic review'")
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        before = store.connection.total_changes
-        with pytest.raises(ProfileFormatError):
+    with pytest.raises(ProfileFormatError):
+        with V2ProfileStore.open(path, read_only=True) as store:
             store.loan_setup_funding_snapshot()
-        assert store.connection.total_changes == before
-        assert not store.connection.in_transaction

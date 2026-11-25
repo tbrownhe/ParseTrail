@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parsetrail.core.source_evidence import ObservationEvidence
 from parsetrail.core.v2_loan_automation import AUTOMATIC_REASON
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
@@ -210,8 +209,7 @@ class V2LoanDocumentReview(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.rows))
         for index, row in enumerate(self.rows):
-            evidence = ObservationEvidence.model_validate_json(row.row_evidence)
-            parts = {part.role: part.amount for part in evidence.components}
+            parts = {part.role: part.amount for part in row.fact.components}
             values = (
                 row.activity_date or "Unknown",
                 row.description or "Description not printed",

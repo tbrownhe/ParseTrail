@@ -228,7 +228,7 @@ def parse_dual_text_card(definition_bytes: bytes, layout: PDFLineEvidence, simpl
         )
     )
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=simple.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

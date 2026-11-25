@@ -213,7 +213,7 @@ def test_corrupt_unbound_archive_source_still_blocks_post(tmp_path):
     parsed = build_source_evidence(other, DEFINITION, suffix=".csv")
     with V2ProfileStore.open(path) as store:
         store.import_source(other, DEFINITION, parsed, suffix=".csv")
-        preview = _preview(store, evidence)
+        _preview(store, evidence)
     _tamper(
         path,
         parsed.source_sha256,
@@ -221,10 +221,8 @@ def test_corrupt_unbound_archive_source_still_blocks_post(tmp_path):
         "UPDATE Sources SET content=? WHERE sha256=?",
         lambda source: (b"bad", source),
     )
-    with V2ProfileStore.open(path) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            store.post_reviewed_ordinary_batch(preview)
-        assert _counts(store) == (0, 0, 0, 0)
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        V2ProfileStore.open(path)
 
 
 def test_card_batch_keeps_source_and_explicit_accounting_dates_separate(tmp_path):

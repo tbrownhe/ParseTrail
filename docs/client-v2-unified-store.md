@@ -8,10 +8,11 @@ evidence belong in [packet records](work/README.md).
 **Next architecture:** the owner-agreed
 [transaction roadmap](client-v2-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
-changed verification boundaries. It is an implementation target, not current
-format-31 behavior. The per-operation verification rules below remain current
-until their replacement is implemented and verified; update affected sections
-with each corresponding roadmap chunk.
+changed verification boundaries. Format 32 implements the initial source/draft
+foundation; complete consumer/session/desktop cutover is still pending. Migrated
+normal paths use admitted SQL facts; unported paths must fail closed rather than
+restore the earlier per-click archive replay. Update affected sections with each
+corresponding roadmap chunk; this development foundation is not owner-ready.
 
 ## Target boundary
 
@@ -39,19 +40,17 @@ with each corresponding roadmap chunk.
 
 ## Profile format and lifecycle
 
-The current pre-release profile schema is revision 31; check `SCHEMA_VERSION`
+The current development profile schema is revision 32; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
 are refused. Earlier pilot profiles are recreated without migration or aliases.
 Ordinary migrations apply only between released 2.x revisions.
 
-Revision 29 admits evidence-envelope version 3 with explicit graphic provenance.
-Version 2 snapshots remain readable without rewriting their stored bytes; version
-2 cannot acquire image/region locations or supporting graphic proof. An older
-revision-28 binary cannot read these new location types, so earlier disposable
-profiles remain pinned to their existing runtime and new development uses a fresh
-profile. This is no migration or daily-profile activation.
+Current imports/readers require evidence-envelope version 3, including explicit
+graphic provenance. Earlier development envelopes and profile formats are
+refused. Fresh source import produces current evidence; snapshots are never
+relabeled or copied from an earlier database.
 
 Revision 30 adds an explicit `bank_funding` borrowing-proof codec to existing
 origination history. Revision-29 readers must refuse this profile rather than
@@ -66,20 +65,31 @@ validator or old reconciliation scope backfill is provided. Captured account
 setup can be replayed explicitly for disposable tests; old evidence projections,
 journals and review history are not copied into the new database.
 
+Revision 32 establishes complete typed SQL source facts and durable unposted
+candidates, normalized journal postings/current consumption and transactional
+revisions. Required triggers maintain authored draft versions/current heads with
+all source-consumption paths. Independent admission audits compare evidence,
+fact/candidate inventories, journal projections and exact authored histories.
+The structural cutover is in progress and is not owner-ready. Unported operations
+must fail closed; no compatibility path opens an earlier database. The owner's
+latest reset instruction supersedes earlier captured-account replay: no data,
+account setup, preferences or history from an old/reference DB populates the new
+workspace. Development uses fresh synthetic profiles and fresh settings.
+
 Imports atomically retain source bytes and digest, exact declaration, immutable
 strict evidence, and source observation identities. An identical source retry
 returns saved evidence; a reparse is a comparison, not an overwrite. Revised
 bytes remain a separate pending source. Failure/cancellation must preserve
 completed imports and leave no partial new source.
 
-`EvidenceSnapshots.content` preserves the complete typed parser result as JSON,
-including source locations and provenance. `SourceObservations` is its relational
-projection for observation identity, date, amount and allocation checks; authored
-accounts and journals remain separate. The snapshot is evidence of extraction,
-not an approved transaction list. Archive-wide reads stream and validate retained
-sources and observation inventories once per operation, reuse that verified
-evidence within the existing read snapshot and retain all corruption checks.
-No process-wide evidence cache or duplicate authoritative store is introduced.
+`EvidenceSnapshots.content` preserves the complete typed parser result as JSON.
+Complete relational source facts retain sections, observations, components,
+descriptions, dates/provenance, endpoints, qualifications and locations; authored
+accounts/journals remain separate. Ordinary migrated readers and preflight use
+these SQL facts, with no full-evidence loader/cache or archive-blob access.
+Full verification belongs to import, admission/open, explicit audit/recovery and
+selected evidence inspection. It is not repeated on ordinary clicks. A candidate
+is persistent pending work, not an approved or posted financial transaction.
 
 Statement-value automation may construct candidates for its newly imported source
 after admitting the same complete set of relevant bound imports and validating
@@ -91,7 +101,7 @@ rolled back to a savepoint, disables that reuse. Post-write pure-read inventory
 passes are stack-scoped; all operation state clears on success or failure. Binding
 guards still validate complete dated history, even when the target has no values.
 
-The document-summary read verifies every retained source within one consistent
+The document-summary read queries retained source facts within one consistent
 snapshot and reports recognizable saved identities, explicit account assignments,
 typed dates/provenance and conservative pending counts. Empty statement sections
 still need account confirmation even when they contain no activity rows. Source
@@ -538,11 +548,11 @@ Whole-transfer withdrawal/replacement preserves every original leg and creates
 fresh replacement identities. Unsupported interpretations and unknown posting dates remain
 pending.
 
-Transfer review reads and confirmed mutations may reuse verified immutable
-evidence within their owning SQLite transaction. Every original/declaration/
-evidence/inventory is validated at operation start; parsed evidence is released
-unconditionally afterward. Mutable assignments, journal/history, lifecycle and
-consumption remain authoritative. No process-global source trust cache is created.
+Migrated transfer reads and mutations use admitted relational source/proof facts
+within their owning SQLite transaction. Full source/evidence/inventory validation
+occurs at admission/audit/detail boundaries, not every operation. Mutable
+assignments, financial history, lifecycle and consumption remain authoritative.
+No process-global full-evidence cache or hidden reconstruction fallback is created.
 History validation builds per-pass source/binding, event/journal and allocation
 indexes instead of scanning the same records for each event. Its complete result
 may be reused only inside the owning transaction before any local write. After
@@ -550,12 +560,12 @@ the first write, including one rolled back to a savepoint, subsequent history
 checks validate afresh; all operation state is cleared on success or failure.
 
 Complete loan-history reads use the same initial unchanged source-operation
-transaction/deferred-context boundary. Manifest-local admitted evidence may support
+transaction/deferred-context boundary. Manifest-local admitted relational facts may support
 its current binding checks without loading that immutable source again; full
 binding-correction/current-assignment checks still run. Reads outside that scope,
 any DML/rollback, mutation context, proof-context change and operation exit prevent
-reuse. Neither this reuse nor summary value automation weakens source inventory,
-unselected-source corruption or financial history validation.
+reuse. Complete source inventory and corruption checks remain at the documented
+admission/audit boundaries; fresh financial checks remain necessary on commands.
 Nearby-source Boolean guards iterate lazily in the existing date/row order and
 skip contiguous same-source runs; candidate policy, full enumeration and review
 requirements do not change.

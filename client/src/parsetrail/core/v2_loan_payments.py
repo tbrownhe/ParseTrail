@@ -8,21 +8,35 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Literal
 
-from parsetrail.core.ledger import AccountKind, Allocation, JournalEntry, LedgerAccount, Posting
-from parsetrail.core.source_evidence import ObservationEvidence
-from parsetrail.core.v2_settlements import TransferMovement, validate_movement
+from pydantic import TypeAdapter
 
-LOAN_RULE = "v2-loan-payment-1"
+from parsetrail.core.ledger import AccountKind, Allocation, JournalEntry, LedgerAccount, Posting
+from parsetrail.core.source_evidence import SourceLocation
+from parsetrail.core.v2_settlements import TransferMovement, validate_movement
+from parsetrail.core.v2_source_facts import SourceObservationFacts
+
+LOAN_RULE = "v2-loan-payment-2"
 CLEARING = "internal:transfer-clearing:USD"
 INTEREST = "builtin:loan-interest"
 LOAN_PARSERS = frozenset(
     {"pdf_capitaloneauto_202402", "mohela_account_history_export", "mohela_detailed_export", "pdf_wfloanper_202306"}
 )
 MAX_LOAN_PAYLOAD = 2 * 1024 * 1024
+_LOCATION = TypeAdapter(SourceLocation)
 
 
 def digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class LoanPrintedField:
+    name: str
+    raw: str | None
+    minor: int | None
+    text: str | None
+    provenance: str
+    locations: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -38,7 +52,9 @@ class LoanComponentProof:
     raw_principal_minor: int | None
     raw_interest_minor: int | None
     raw_fee_minor: int | None
-    row_evidence: str
+    evidence_sha256: str
+    section_id: str
+    printed_fields: tuple[LoanPrintedField, ...]
     tracking_scope: str = "principal_component"
     date_provenance: str = "assumed"
     account_kind: str = "liability"
@@ -60,7 +76,7 @@ class LoanComponentProof:
         return self.raw_amount_minor * self.sign_factor
 
 
-def validate_component(proof: LoanComponentProof) -> ObservationEvidence:
+def validate_component(proof: LoanComponentProof) -> LoanComponentProof:
     if type(proof) is not LoanComponentProof or any(
         type(v) is not str or not v
         for v in (
@@ -71,7 +87,8 @@ def validate_component(proof: LoanComponentProof) -> ObservationEvidence:
             proof.account_name,
             proof.activity_date,
             proof.effective_date,
-            proof.row_evidence,
+            proof.evidence_sha256,
+            proof.section_id,
         )
     ):
         raise ValueError("loan_component_invalid")
@@ -80,11 +97,16 @@ def validate_component(proof: LoanComponentProof) -> ObservationEvidence:
         or proof.account_kind != "liability"
         or proof.tracking_scope != "principal_component"
         or proof.date_provenance != "assumed"
-        or len(proof.row_evidence) > 128 * 1024
         or len(proof.account_id) > 80
         or len(proof.account_name) > 200
         or len(proof.source_sha256) != 64
         or any(c not in "0123456789abcdef" for c in proof.source_sha256)
+        or len(proof.evidence_sha256) != 64
+        or any(c not in "0123456789abcdef" for c in proof.evidence_sha256)
+        or len(proof.row_id) != 64
+        or any(c not in "0123456789abcdef" for c in proof.row_id)
+        or len(proof.section_id) != 64
+        or any(c not in "0123456789abcdef" for c in proof.section_id)
     ):
         raise ValueError("loan_component_invalid")
     if (
@@ -92,17 +114,38 @@ def validate_component(proof: LoanComponentProof) -> ObservationEvidence:
         or proof.effective_date != proof.activity_date
     ):
         raise ValueError("loan_component_date_invalid")
-    row = ObservationEvidence.model_validate_json(proof.row_evidence)
-    parts = {part.role: part.amount.minor for part in row.components}
+    if type(proof.printed_fields) is not tuple or any(
+        type(field) is not LoanPrintedField for field in proof.printed_fields
+    ):
+        raise ValueError("loan_component_invalid")
+    for field in proof.printed_fields:
+        if (
+            type(field.name) is not str
+            or field.provenance not in {"observed", "derived", "assumed", "unknown"}
+            or (field.raw is not None and type(field.raw) is not str)
+            or (field.text is not None and type(field.text) is not str)
+            or (field.minor is not None and (type(field.minor) is not int or not -(2**63) < field.minor < 2**63))
+            or type(field.locations) is not tuple
+            or any(type(location) is not str or not location for location in field.locations)
+        ):
+            raise ValueError("loan_component_invalid")
+        for location in field.locations:
+            _LOCATION.validate_json(location)
+    fields = {field.name: field for field in proof.printed_fields}
+    parts = {name: field.minor for name, field in fields.items() if name in {"principal", "interest", "fee"}}
     if (
-        row.row_id != proof.row_id
-        or row.row_role != "activity"
-        or row.date_role != "activity_date"
-        or row.date.provenance != "observed"
-        or row.date.iso != proof.activity_date
-        or row.amount.provenance != "observed"
-        or row.amount.minor != proof.raw_amount_minor
-        or any(part.amount.provenance != "observed" for part in row.components)
+        len(fields) != len(proof.printed_fields)
+        or set(fields) != {"raw payment", "activity date", "description", *parts}
+        or any(field.provenance != "observed" for field in proof.printed_fields if field.name != "description")
+        or fields["activity date"].text != proof.activity_date
+        or fields["activity date"].minor is not None
+        or fields["description"].minor is not None
+        or any(
+            field.text is not None
+            for field in proof.printed_fields
+            if field.name not in {"activity date", "description"}
+        )
+        or fields["raw payment"].minor != proof.raw_amount_minor
         or parts
         != {
             k: v
@@ -125,14 +168,17 @@ def validate_component(proof: LoanComponentProof) -> ObservationEvidence:
     ):
         raise ValueError("loan_component_amount_invalid")
     if proof.parser_id == "pdf_wfloanper_202306":
-        if set(parts) not in ({"principal"}, {"interest"}) or row.description.text != (
+        if set(parts) not in ({"principal"}, {"interest"}) or fields["description"].text != (
             "PRINCIPAL PAYMENT" if "principal" in parts else "INTEREST PAYMENT"
         ):
             raise ValueError("loan_component_unsupported")
     elif proof.parser_id == "pdf_capitaloneauto_202402":
-        if set(parts) != {"principal", "interest"} or (row.description.text or "").casefold() != "payment received":
+        if (
+            set(parts) != {"principal", "interest"}
+            or (fields["description"].text or "").casefold() != "payment received"
+        ):
             raise ValueError("loan_component_unsupported")
-    elif set(parts) != {"principal", "interest", "fee"} or (row.description.text or "").casefold() != "payment":
+    elif set(parts) != {"principal", "interest", "fee"} or (fields["description"].text or "").casefold() != "payment":
         raise ValueError("loan_component_unsupported")
     if (
         proof.raw_fee_minor not in {None, 0}
@@ -141,13 +187,39 @@ def validate_component(proof: LoanComponentProof) -> ObservationEvidence:
         or proof.principal_minor + proof.interest_minor != proof.gross_minor
     ):
         raise ValueError("loan_component_unsupported")
-    return row
+    return proof
 
 
 def component_proof(
-    row: ObservationEvidence, *, source_sha256: str, parser_id: str, account_id: str, account_name: str
+    row: SourceObservationFacts,
+    *,
+    source_sha256: str,
+    parser_id: str,
+    account_id: str,
+    account_name: str,
+    evidence_sha256: str,
 ) -> LoanComponentProof:
+    if (
+        type(row) is not SourceObservationFacts
+        or row.source_sha256 != source_sha256
+        or row.row_role != "activity"
+        or row.date_role != "activity_date"
+    ):
+        raise ValueError("loan_component_evidence_mismatch")
     parts = {part.role: part.amount.minor for part in row.components}
+    if len(parts) != len(row.components):
+        raise ValueError("loan_component_evidence_mismatch")
+
+    def field(name, value):
+        return LoanPrintedField(
+            name,
+            value.raw,
+            getattr(value, "minor", None),
+            getattr(value, "text", getattr(value, "iso", None)),
+            value.provenance,
+            tuple(location.model_dump_json() for location in value.locations),
+        )
+
     proof = LoanComponentProof(
         row.row_id,
         source_sha256,
@@ -160,7 +232,14 @@ def component_proof(
         parts.get("principal"),
         parts.get("interest"),
         parts.get("fee"),
-        row.model_dump_json(),
+        evidence_sha256,
+        row.section_id,
+        (
+            field("raw payment", row.amount),
+            *(field(part.role, part.amount) for part in row.components),
+            field("activity date", row.date),
+            field("description", row.description),
+        ),
     )
     validate_component(proof)
     return proof
@@ -292,7 +371,20 @@ def decode_manifest(payload: str) -> LoanPaymentManifest:
             raise ValueError
         result = LoanPaymentManifest(
             TransferMovement(**data["bank"]) if data["bank"] is not None else None,
-            tuple(LoanComponentProof(**p) for p in data["components"]),
+            tuple(
+                LoanComponentProof(
+                    **(
+                        p
+                        | {
+                            "printed_fields": tuple(
+                                LoanPrintedField(**(field | {"locations": tuple(field["locations"])}))
+                                for field in p["printed_fields"]
+                            )
+                        }
+                    )
+                )
+                for p in data["components"]
+            ),
         )
         validate_manifest(result)
         return result
@@ -335,7 +427,7 @@ class LoanComponentReviewRow:
     account_id: str | None = None
     account_name: str | None = None
     tracking_scope: str | None = None
-    row_evidence: str = ""
+    fact: SourceObservationFacts | None = None
 
 
 @dataclass(frozen=True)

@@ -231,7 +231,7 @@ def from_wells_business(
         independent_balance_verified=True,
     )
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=table.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

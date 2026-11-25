@@ -10,6 +10,8 @@ from parsetrail.core.v2_loan_setup import LoanSetupSnapshot
 from parsetrail.core.v2_origination import OriginationSnapshot
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import ProfileFormatError
+from parsetrail.core.v2_source_facts import read_source_facts
+from parsetrail.core.v2_transactions import require_transaction_start, transaction_scope
 
 
 @dataclass(frozen=True)
@@ -30,10 +32,8 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
         raise ProfileFormatError("loan_document_source_invalid")
     if type(preferences) is not V2Preferences or type(preferences.allow_assumed_posting_dates) is not bool:
         raise ProfileFormatError("loan_preferences_invalid")
-    if store.connection.in_transaction:
-        raise ProfileFormatError("loan_requires_committed_snapshot")
-    store.connection.execute("BEGIN")
-    try:
+    require_transaction_start(store, "loan_requires_committed_snapshot")
+    with transaction_scope(store):
         with (
             store._verified_transfer_operation(cancelled),
             store._verified_source_operation(cancelled, retained_sources=frozenset()),
@@ -44,7 +44,9 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
                     raise ProfileFormatError("loan_document_cancelled")
 
             check()
-            source = store.load_import(source_sha256).evidence
+            if store.connection.execute("SELECT 1 FROM Sources WHERE sha256=?", (source_sha256,)).fetchone() is None:
+                raise ProfileFormatError("source_missing")
+            source = read_source_facts(store.connection, source_sha256)
             if source.parser_id not in LOAN_PARSERS:
                 raise ProfileFormatError("loan_document_source_unsupported")
             history, actions = store._read_loan_history()
@@ -68,5 +70,3 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
             setup = setup_snapshot(store, source_sha256, include_receipts=False, _basis_sha256=basis)
             check()
             return LoanDocumentSnapshot(loan, states, origination, setup, source_sha256)
-    finally:
-        store.connection.execute("ROLLBACK")

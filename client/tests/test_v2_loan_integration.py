@@ -1,5 +1,6 @@
 """Loan raw use, principal, interest and cash reports remain separate and exact."""
 
+import hashlib
 from datetime import date
 from pathlib import Path
 
@@ -208,7 +209,11 @@ def test_actual_bounded_pdf_components_survive_posting_and_verified_restore(tmp_
     with V2ProfileStore.open(profile) as store:
         event = _post(store, bank, rows)
         assert store.load_import(evidence.source_sha256).evidence == evidence
-        assert event.manifest.components[0].row_evidence == original_row.model_dump_json()
+        proof = event.manifest.components[0]
+        assert proof.row_id == original_row.row_id
+        assert proof.raw_amount_minor == original_row.amount.minor
+        assert {field.name: field.raw for field in proof.printed_fields}["raw payment"] == original_row.amount.raw
+        assert proof.evidence_sha256 == hashlib.sha256(evidence.model_dump_json().encode()).hexdigest()
     restored = tmp_path / "restored.db"
     V2ProfileStore.snapshot_to(profile, restored)
     with V2ProfileStore.open(restored, read_only=True) as store:

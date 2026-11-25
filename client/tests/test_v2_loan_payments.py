@@ -34,6 +34,7 @@ from parsetrail.core.v2_profile_store import (
     _reconciliation_snapshot_digest,
 )
 from parsetrail.core.v2_settlements import ExpectedOwnedDestination, TransferMovement
+from parsetrail.core.v2_source_facts import SourceObservationFacts
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_wells_loan_lines import parse_wells_loan
 
@@ -48,12 +49,35 @@ from .v2_institution_helpers import add_test_financial_account
 
 def _proof():
     evidence = parse_loan_history(capital.DEFINITION, capital.lines())
+    row = evidence.payload.accounts[0].rows[0]
+    fact = SourceObservationFacts(
+        row_id=row.row_id,
+        source_sha256=evidence.source_sha256,
+        section_id="c" * 64,
+        ordinal=0,
+        occurrence=row.occurrence,
+        kind="observation",
+        source_account=row.source_account,
+        source_account_form=row.source_account_form,
+        row_role=row.row_role,
+        date_role=row.date_role,
+        currency=None,
+        date=row.date,
+        transaction_date=row.transaction_date,
+        posting_date_guess=row.posting_date_guess,
+        description=row.description,
+        amount=row.amount,
+        running_balance=row.running_balance,
+        components=row.components,
+        fragments=(),
+    )
     return component_proof(
-        evidence.payload.accounts[0].rows[0],
+        fact,
         source_sha256=evidence.source_sha256,
         parser_id=evidence.parser_id,
         account_id="loan",
         account_name="Car principal",
+        evidence_sha256=hashlib.sha256(evidence.model_dump_json().encode()).hexdigest(),
     )
 
 
@@ -104,6 +128,23 @@ def test_component_proof_principal_is_not_raw_gross_and_roundtrip_is_exact():
     assert loan.postings[0].allocations[0].observation_id == principal_id("event", proof.row_id)
     validate_component_postings(proof, loan, _accounts())
     assert Observation(principal_id("event", proof.row_id), "loan", 20000, loan.posting_date).amount_minor == 20000
+
+
+def test_component_manifest_never_reconstructs_evidence_and_refuses_obsolete_codec(monkeypatch):
+    from parsetrail.core.source_evidence import ObservationEvidence, SourceEvidence
+
+    manifest = _manifest()
+    payload = manifest_payload(manifest)
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("payment proof codec reconstructed source evidence")
+
+    for model in (ObservationEvidence, SourceEvidence):
+        monkeypatch.setattr(model, "model_validate", forbidden)
+        monkeypatch.setattr(model, "model_validate_json", forbidden)
+    assert decode_manifest(payload) == manifest
+    with pytest.raises(ValueError):
+        decode_manifest(payload.replace('"v2-loan-payment-2"', '"v2-loan-payment-1"'))
 
 
 @pytest.mark.parametrize(
@@ -389,7 +430,7 @@ def test_initial_payment_failpoints_roll_back_every_fact_and_category(tmp_path, 
         assert store.connection.total_changes >= before
 
 
-def test_rule_five_saved_hsa_cash_scope_is_retained_exactly_stale_and_restorable(tmp_path, hsa_source):
+def test_obsolete_reconciliation_rule_is_refused_without_repair(tmp_path, hsa_source):
     path = tmp_path / "old-scope.db"
     evidence = hsa_profile(path, hsa_source)
     with V2ProfileStore.open(path) as store:
@@ -430,16 +471,15 @@ def test_rule_five_saved_hsa_cash_scope_is_retained_exactly_stale_and_restorable
                 "Prior cash-only rule check",
             ),
         )
-        saved = store.reconciliation_history()[0]
-        assert saved.stale and saved.check == previous
-        assert saved.check.tracking_scope == saved.check.balance_scope == "cash_component"
-    backup = tmp_path / "restored.db"
-    V2ProfileStore.snapshot_to(path, backup)
-    with V2ProfileStore.open(backup, read_only=True) as store:
-        assert store.reconciliation_history()[0] == saved
+        with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
+            store.reconciliation_history()
         assert store.connection.execute(
             "SELECT check_payload,journal_versions FROM ReconciliationDecisions"
         ).fetchone() == (payload, versions)
+    backup = tmp_path / "restored.db"
+    with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
+        V2ProfileStore.snapshot_to(path, backup)
+    assert not backup.exists()
 
 
 @pytest.mark.parametrize("interest_only", [False, True])

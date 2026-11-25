@@ -211,7 +211,7 @@ def parse_two_date_card(definition_bytes: bytes, lines: PDFLineEvidence) -> Sour
         if line.normalized in {definition.transaction_post_header, definition.description_amount_header}
     )
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

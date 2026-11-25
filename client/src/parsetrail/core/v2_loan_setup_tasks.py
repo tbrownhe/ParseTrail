@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from parsetrail.core.source_evidence import StatementPayload
+from parsetrail.core.v2_account_consolidation import identity_map
 
 
 @dataclass(frozen=True)
@@ -32,55 +32,55 @@ class LoanSetupTaskGroup:
 
 def tasks(store, source_sha256s=None):
     from parsetrail.core.v2_loan_setup import _receipts, discover
-    from parsetrail.core.v2_origination import _source_proof, history
-    from parsetrail.core.v2_profile_store import ProfileFormatError, _rows
+    from parsetrail.core.v2_origination import _source_proof, _source_proof_context, history
+    from parsetrail.core.v2_profile_store import ProfileFormatError
 
     completed = {event.row_id for event in history(store) if event.status == "active"}
     consumed = store._active_consumed()
     result = []
-    for (source,) in store.connection.execute(
-        "SELECT e.source_sha256 FROM EvidenceSnapshots e JOIN Definitions d ON d.sha256=e.definition_sha256 "
-        "WHERE json_extract(CAST(d.content AS TEXT),'$.parser_id')='pdf_capitaloneauto_202402' "
-        "ORDER BY e.source_sha256"
-    ):
-        evidence = store.load_import(source).evidence
-        bindings = {binding.row_id: binding.ledger_account_id for binding in store.account_bindings(source)}
-        for row in _rows(evidence):
-            if (row.description.text or "").strip().casefold() != "amount financed" or row.row_id in completed:
-                continue
-            account = bindings.get(row.row_id)
-            blockers = []
-            try:
-                _source_proof(store, row.row_id)
-            except ProfileFormatError as exc:
-                blockers.append(str(exc))
-            if consumed.get(row.row_id, 0):
-                blockers.append("origination_source_already_used")
-            if account is None:
-                blockers.insert(0, "loan_account_assignment_required")
-            else:
-                account = store.canonical_account_id(account)
-            result.append(
-                LoanSetupTask(
-                    "loan-origination:" + row.row_id,
-                    source,
-                    account,
-                    store.effective_account_name(account) if account else "Account not assigned",
-                    "capital_origination",
-                    "blocked" if blockers else "ready",
-                    row.amount.minor,
-                    date.fromisoformat(evidence.payload.end.iso)
-                    if isinstance(evidence.payload, StatementPayload)
-                    else None,
-                    date.fromisoformat(row.date.iso) if row.date.iso else None,
-                    tuple(dict.fromkeys(blockers)),
-                    "Confirm the account before reviewing this borrowing."
-                    if account is None
-                    else "Existing evidence or account decisions need correction before this borrowing can post."
-                    if blockers
-                    else "Review the printed amount financed and choose its destination.",
-                )
+    context = _source_proof_context(store)
+    headers, observations, bindings, _accounts = context
+    canonical = identity_map(store)
+    names = dict(store.connection.execute("SELECT id,name FROM Accounts"))
+    for row in observations.values():
+        facts = headers[row.source_sha256]
+        if (
+            facts.parser_id != "pdf_capitaloneauto_202402"
+            or (row.description.text or "").strip().casefold() != "amount financed"
+            or row.row_id in completed
+        ):
+            continue
+        account = bindings.get(row.row_id)
+        blockers = []
+        try:
+            _source_proof(store, row.row_id, _context=context)
+        except ProfileFormatError as exc:
+            blockers.append(str(exc))
+        if consumed.get(row.row_id, 0):
+            blockers.append("origination_source_already_used")
+        if account is None:
+            blockers.insert(0, "loan_account_assignment_required")
+        else:
+            account = canonical.get(account, account)
+        result.append(
+            LoanSetupTask(
+                "loan-origination:" + row.row_id,
+                row.source_sha256,
+                account,
+                names.get(account, account) if account else "Account not assigned",
+                "capital_origination",
+                "blocked" if blockers else "ready",
+                row.amount.minor,
+                date.fromisoformat(facts.end.iso) if facts.kind == "statement" and facts.end.iso is not None else None,
+                date.fromisoformat(row.date.iso) if row.date.iso else None,
+                tuple(dict.fromkeys(blockers)),
+                "Confirm the account before reviewing this borrowing."
+                if account is None
+                else "Existing evidence or account decisions need correction before this borrowing can post."
+                if blockers
+                else "Review the printed amount financed and choose its destination.",
             )
+        )
     pending = tuple(row for row in discover(store) if row.status != "reviewed")
     receipts = _receipts(store) if any(row.status == "waiting_for_funding" for row in pending) else ()
     explanations = {
@@ -99,7 +99,7 @@ def tasks(store, source_sha256s=None):
             LoanSetupTask(
                 row.setup_id,
                 row.source_sha256,
-                store.canonical_account_id(row.account_id),
+                canonical.get(row.account_id, row.account_id),
                 row.account_name,
                 "funding_setup",
                 "blocked" if row.blockers else "ready" if ready else "waiting_for_funding",
@@ -147,7 +147,7 @@ def tasks(store, source_sha256s=None):
                 "ON o.row_id=a.row_id WHERE o.source_sha256=?",
                 (source, source, source),
             ):
-                accounts.add(store.canonical_account_id(account))
+                accounts.add(canonical.get(account, account))
         groups = tuple(
             group
             for group in groups

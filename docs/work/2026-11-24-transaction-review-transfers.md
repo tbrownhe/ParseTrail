@@ -1319,3 +1319,38 @@ Focused checks gate logical commits, independent financial/evidence review gates
 material changes, and native/fresh screenshot review gates integrated journeys.
 The nine roadmap chunks remain the scope; recording an intermediate passing
 chunk does not claim final cutover or owner acceptance.
+
+### First structural foundation
+
+Fresh schema 32 now atomically materializes complete relational source facts,
+deterministic unposted candidates, authored draft histories and normalized
+journal/current-consumption projections. All normal producers emit envelope 3;
+older development profiles/envelopes are refused. No old/reference database,
+account setup, preferences or history was read/copied for this implementation.
+
+Source-fact readers have bounded bulk SQL query counts independent of source
+count. Ordinary profile Review now queries current SQL facts/journals instead of
+looping statement evidence. Specialist loan/setup/origination/value/export proof
+paths use typed facts and explicit transaction ownership. A headless named-command
+profile service owns one connection/thread, admission, revisions and data-only
+handoff; normal commands reject archive-column access and manual transaction SQL.
+Its GUI integration and remaining consumers are still in progress.
+
+Focused integrated foundation command passed 95 tests in 47.80 seconds, raw exit
+0: `test_source_evidence.py`, `test_v2_source_facts.py`,
+`test_v2_transaction_store.py`, `test_v2_specialist_sql_facts.py`,
+`test_v2_profile_service.py`, `test_v2_transaction_reads.py`,
+`test_v2_profile_review.py`, using locked client pytest/PYTHONPATH and no cache.
+Separate producer/pilot verification passed 648 tests. Independent integrity
+review passed 52 fact/store and seven specialist boundary checks. It found a
+fabricated draft-head/action audit gap; exact derived version/claim/blocker/head
+inventory now rejects that case and extra claims, independently rechecked.
+
+Current-format tests assert admission corruption refusal and zero evidence access
+after admission, rather than requiring the superseded per-click archive replay.
+Exact normalized correction retains original/reversal/replacement and one active
+source consumption. Required trigger side effects have explicit expected-write
+budgets instead of weakening unexpected-DML guards. Remaining binding/opening/
+value/report ports, full command receipts, GUI adapters, performance and native/
+fresh-discovery gates are not complete. Intermediate passing foundation is not
+an accepted replacement for the old client or a release.

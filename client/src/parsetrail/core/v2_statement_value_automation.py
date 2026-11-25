@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from parsetrail.core.v2_automation_source_checks import automation_source_blockers
+from parsetrail.core.v2_automation_source_checks import admitted_automation_source_blockers
 from parsetrail.core.v2_preferences import V2Preferences
-from parsetrail.core.v2_statement_summary_review import SUMMARY_VALUE_PARSERS, summary_shape_blockers
+from parsetrail.core.v2_source_facts import read_source_facts, read_source_qualifications, read_source_sections
+from parsetrail.core.v2_statement_summary_review import SUMMARY_VALUE_PARSERS
 
 AUTOMATIC_REASON = "Automatically recorded under the statement-value preference"
 
@@ -50,19 +51,21 @@ def record_imported_statement_value(
             raise ProfileFormatError("statement_value_auto_changed")
 
     def check_policy():
-        evidence = store.load_import(source_sha256).evidence
-        if evidence.parser_id not in SUMMARY_VALUE_PARSERS or summary_shape_blockers(evidence):
+        facts = read_source_facts(store.connection, source_sha256)
+        if facts.parser_id not in SUMMARY_VALUE_PARSERS or any(
+            finding.kind == "summary_shape" for finding in read_source_qualifications(store.connection, source_sha256)
+        ):
             raise ProfileFormatError("statement_value_auto_unsupported")
-        if len(evidence.payload.accounts) != 1:
+        if len(read_source_sections(store.connection, source_sha256)) != 1:
             raise ProfileFormatError("statement_value_auto_multiple_sections")
-        if automation_source_blockers(evidence):
+        if admitted_automation_source_blockers(store.connection, source_sha256):
             raise ProfileFormatError("statement_value_auto_source_warning")
         if store._dated_value_references_source(source_sha256):
             store._read_dated_values()
             raise ProfileFormatError("statement_value_auto_prior_review")
 
-    evidence = store.load_import(source_sha256).evidence
-    if evidence.parser_id not in SUMMARY_VALUE_PARSERS:
+    facts = read_source_facts(store.connection, source_sha256)
+    if facts.parser_id not in SUMMARY_VALUE_PARSERS:
         return None
     check_authorization()
     check_policy()

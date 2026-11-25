@@ -204,7 +204,7 @@ def parse_retirement_summary(definition_bytes: bytes, lines: PDFLineEvidence) ->
                 SourceDisposition(code="summary_parallel_text", location=_location(line), raw_values=(tail,))
             )
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

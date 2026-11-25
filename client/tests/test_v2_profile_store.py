@@ -150,9 +150,8 @@ def test_saved_blob_integrity_is_checked_on_reopen(tmp_path: Path) -> None:
         connection.execute("DROP TRIGGER immutable_EvidenceSnapshots_update")
         connection.execute("UPDATE EvidenceSnapshots SET content=?", (b"{}",))
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            store.load_import(evidence.source_sha256)
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        V2ProfileStore.open(path, read_only=True)
 
 
 def test_changed_schema_is_refused_before_writable_open(tmp_path: Path) -> None:

@@ -1,7 +1,8 @@
 # Transaction architecture and implementation roadmap
 
 Status: **owner-authorized implementation in progress**.
-The starting runtime is format 31. This document owns the target model,
+The starting runtime was format 31; the current development foundation is fresh
+format 32 and integrated cutover is in progress, not owner-ready. This document owns the target model,
 implementation sequence and completion criteria. The
 [work record](work/2026-11-24-transaction-review-transfers.md) owns measurements,
 dated decisions and subsequent verification. [ROADMAP](../ROADMAP.md) owns product

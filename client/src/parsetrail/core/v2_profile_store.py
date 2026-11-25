@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -23,6 +24,9 @@ from typing import Literal
 from pydantic import ValidationError
 
 from parsetrail.core import v2_account_consolidation as consolidation
+from parsetrail.core import v2_source_facts as source_facts
+from parsetrail.core import v2_transaction_drafts as transaction_drafts
+from parsetrail.core import v2_transaction_schema as transaction_schema
 from parsetrail.core.ledger import (
     AccountKind,
     Allocation,
@@ -61,7 +65,6 @@ from parsetrail.core.v2_liability_register import (
     REGISTER_PARSER,
     RegisterActivityReviewRow,
     register_posting_date,
-    register_review_scopes,
 )
 from parsetrail.core.v2_loan_payments import (
     LOAN_PARSERS,
@@ -126,12 +129,12 @@ from parsetrail.core.v2_statement_summary_review import (
     SUMMARY_VALUE_PARSERS,
     StatementSummarySection,
     StatementSummarySnapshot,
-    summary_shape_blockers,
     summary_value_state,
 )
+from parsetrail.core.v2_transactions import require_transaction_start, transaction_scope
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -605,6 +608,13 @@ FOREIGN_KEYS.update(RESOLUTION_FOREIGN_KEYS)
 FOREIGN_KEYS[consolidation.TABLE] = consolidation.FOREIGN_KEYS
 IMMUTABLE_TABLES += tuple(RESOLUTION_TABLES)
 IMMUTABLE_TABLES += (consolidation.TABLE,)
+TABLE_COLUMNS.update(source_facts.TABLES)
+TABLE_COLUMNS.update(transaction_schema.TABLES)
+FOREIGN_KEYS.update(source_facts.FOREIGN_KEYS)
+FOREIGN_KEYS.update(transaction_schema.FOREIGN_KEYS)
+IMMUTABLE_TABLES += tuple(name for name in source_facts.TABLES if name not in IMMUTABLE_TABLES)
+IMMUTABLE_TABLES += transaction_schema.IMMUTABLE_TABLES
+REVISION_TABLES = tuple(name for name in TABLE_COLUMNS if name != "ProfileState")
 
 _INACTIVE_JOURNAL_SQL = (
     "SELECT original_key FROM JournalCorrections UNION SELECT reversal_key FROM JournalCorrections "
@@ -1742,9 +1752,26 @@ def _check_format(connection: sqlite3.Connection) -> None:
         expected_triggers = {
             f"immutable_{table}_{action}" for table in IMMUTABLE_TABLES for action in ("update", "delete")
         }
-        triggers = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
-        if triggers != expected_triggers:
+        persistence_triggers = transaction_schema.expected_objects(connection, revision_tables=REVISION_TABLES)
+        triggers = dict(connection.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
+        if triggers.keys() != expected_triggers | persistence_triggers.keys():
             raise ProfileFormatError("profile_schema_mismatch")
+        for name, sql in persistence_triggers.items():
+            if triggers[name] != sql:
+                raise ProfileFormatError("profile_schema_mismatch")
+        for table in IMMUTABLE_TABLES:
+            for action in ("UPDATE", "DELETE"):
+                name = f"immutable_{table}_{action.lower()}"
+                expected = (
+                    f"CREATE TRIGGER {name} BEFORE {action} ON {table} "
+                    "BEGIN SELECT RAISE(ABORT,'immutable evidence'); END"
+                )
+                if triggers[name] != expected:
+                    raise ProfileFormatError("profile_schema_mismatch")
+        for name, sql in {**source_facts.OBJECTS, **transaction_schema.OBJECTS}.items():
+            actual = connection.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()
+            if actual != (sql,):
+                raise ProfileFormatError("profile_schema_mismatch")
         if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ProfileFormatError("profile_integrity")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
@@ -1791,6 +1818,8 @@ class V2ProfileStore:
         self._source_read_loan_history = None
         self._dated_inventory_pass_epoch = None
         self._deferred_dated_proofs = None
+        self._source_scope_active = False
+        self._audit_in_progress = False
 
     @contextmanager
     def _atomic_write(self, savepoint: str):
@@ -1809,20 +1838,87 @@ class V2ProfileStore:
                 self.connection.execute(f"RELEASE {savepoint}")
             raise
 
+    def profile_revision(self) -> int:
+        row = self.connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()
+        if row is None or type(row[0]) is not int or row[0] < 0:
+            raise ProfileFormatError("profile_revision_integrity")
+        return row[0]
+
+    def profile_identity(self) -> str:
+        rows = self.connection.execute("SELECT singleton,profile_id FROM ProfileState").fetchall()
+        if len(rows) != 1 or rows[0][0] != 1:
+            raise ProfileFormatError("profile_identity_integrity")
+        try:
+            if str(uuid.UUID(rows[0][1])) != rows[0][1]:
+                raise ValueError
+        except (ValueError, TypeError, AttributeError):
+            raise ProfileFormatError("profile_identity_integrity") from None
+        return rows[0][1]
+
+    def _audit_saved_facts(self, evidence) -> None:
+        try:
+            source_facts.audit_source_facts(self.connection, evidence, cancelled=self._source_read_cancelled)
+            transaction_drafts.audit_import_candidates(self.connection, evidence)
+        except source_facts.SourceFactError as exc:
+            raise ProfileFormatError(str(exc)) from None
+
+    def audit_profile(self, *, cancelled=None) -> None:
+        """Independently verify the complete current profile in one snapshot.
+
+        A caller-owned snapshot is preserved. No successful admission marker is
+        persisted, and cancellation/failure never publishes partial authority.
+        """
+        from parsetrail.core.v2_pending_transfers import read_history
+        from parsetrail.core.v2_transaction_posting import audit_transaction_records
+
+        owns_snapshot = not self.connection.in_transaction
+        if owns_snapshot:
+            self.connection.execute("BEGIN")
+        previous_audit = self._audit_in_progress
+        self._audit_in_progress = True
+        try:
+            _check_format(self.connection)
+            self.profile_identity()
+            self.profile_revision()
+            with self._verified_source_operation(cancelled):
+                for _source, _saved in self._iter_verified_imports():
+                    if cancelled is not None and cancelled():
+                        raise ProfileFormatError("profile_audit_cancelled")
+                for check in (
+                    self._validate_journal_retirements,
+                    self._validate_opening_decision_histories,
+                    self._validate_transfer_history,
+                    self._validate_source_interpretation_history,
+                    self._read_binding_corrections,
+                    lambda: read_history(self),
+                    self._validate_common_journal_read,
+                    self._source_overlap_index,
+                    lambda: self._reconciliation_history(None),
+                    lambda: audit_transaction_records(self.connection, _decode_journal),
+                ):
+                    if cancelled is not None and cancelled():
+                        raise ProfileFormatError("profile_audit_cancelled")
+                    check()
+            if owns_snapshot:
+                self.connection.execute("COMMIT")
+        except BaseException:
+            if owns_snapshot and self.connection.in_transaction:
+                self.connection.execute("ROLLBACK")
+            raise
+
+        finally:
+            self._audit_in_progress = previous_audit
+
     @contextmanager
     def _verified_source_operation(self, cancelled=None, *, retained_sources=None):
-        """Reuse requested imports and history only in an unwritten snapshot.
-
-        The archive-wide overlap scan still streams every other import. Retaining
-        its entire decoded archive would make a selected-document read consume
-        archive-sized memory and increase Python collection work.
-        """
-        if self._source_read_evidence is not None:
+        """Scope current fact/read models to one epoch; full evidence is audit-only."""
+        if self._source_scope_active:
             yield
             return
         if not self.connection.in_transaction:
             raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
-        self._source_read_evidence = {}
+        self._source_scope_active = True
+        self._source_read_evidence = {} if self._audit_in_progress else None
         self._source_read_periods = {}
         self._source_read_epoch = self.connection.total_changes
         self._source_read_cancelled = cancelled
@@ -1834,6 +1930,7 @@ class V2ProfileStore:
         try:
             yield
         finally:
+            self._source_scope_active = False
             self._source_read_evidence = None
             self._source_read_periods = None
             self._source_read_epoch = None
@@ -1881,41 +1978,28 @@ class V2ProfileStore:
             self._prime_dated_source_inventory()
         while state[1]:
             source_id = next(iter(state[1]))
-            saved = self.load_import(source_id, _retain_in_operation=False)
+            header = source_facts.read_source_facts(self.connection, source_id)
             digest = self.connection.execute(
                 "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (source_id,)
             ).fetchone()[0]
-            self._validate_deferred_dated_source(source_id, saved.evidence, digest)
+            self._validate_deferred_dated_source(source_id, header, digest)
 
     @contextmanager
     def _verified_transfer_operation(self, cancelled=None):
-        """Reuse verified immutable evidence only within the owning transaction.
-
-        Original bytes are streamed and discarded, not retained in the cache.
-        Validated history may be reused only at the same SQLite write epoch.
-        Source/binding indexes built during validation never cross that epoch.
-        Transfer writes never alter the immutable tables verified by this pass.
-        """
-        if self._transfer_verified_sources is not None:
-            yield
-            return
+        """Own current relational proof/history lifetime inside an admitted snapshot."""
         if not self.connection.in_transaction:
             raise ProfileFormatError("transfer_requires_committed_snapshot")
-        evidence = {}
-        for source_id, saved in self._iter_verified_imports():
-            if cancelled is not None and cancelled():
-                from parsetrail.core.v2_transfer_batch import TransferBatchCancelled
+        if cancelled is not None and cancelled():
+            from parsetrail.core.v2_transfer_batch import TransferBatchCancelled
 
-                raise TransferBatchCancelled("transfer_batch_cancelled")
-            evidence[source_id] = (saved.evidence, saved.suffix)
-        self._transfer_verified_sources = evidence
+            raise TransferBatchCancelled("transfer_batch_cancelled")
+        previous_epoch = self._transfer_history_epoch
         self._transfer_history_epoch = self.connection.total_changes
         try:
             yield
         finally:
-            self._transfer_verified_sources = None
             self._transfer_history_cache = None
-            self._transfer_history_epoch = None
+            self._transfer_history_epoch = previous_epoch
 
     @classmethod
     def create(cls, path: Path) -> V2ProfileStore:
@@ -1941,15 +2025,7 @@ class V2ProfileStore:
                     definition_sha256 TEXT NOT NULL REFERENCES Definitions(sha256),
                     size INTEGER NOT NULL, sha256 TEXT NOT NULL, content BLOB NOT NULL
                 );
-                CREATE TABLE SourceObservations (
-                    row_id TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL REFERENCES Sources(sha256),
-                    source_account TEXT,
-                    source_account_form TEXT CHECK(source_account_form IN ('full','last_four','opaque')),
-                    row_role TEXT NOT NULL CHECK(row_role IN ('activity','period_summary','header_charge')),
-                    date_role TEXT NOT NULL CHECK(date_role IN ('posting_date','activity_date','statement_period_end')),
-                    observed_date TEXT NOT NULL, amount_minor INTEGER NOT NULL,
-                    CHECK((source_account IS NULL) = (source_account_form IS NULL))
-                );
+                {source_facts.SQL}
                 CREATE TABLE Institutions (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL
                 );
@@ -2193,7 +2269,17 @@ class V2ProfileStore:
                 );
                 COMMIT;
             """)
-            connection.executescript("BEGIN IMMEDIATE;" + RESOLUTION_SQL + consolidation.SQL)
+            common_sql = transaction_schema.JOURNAL_TRIGGER_SQL + "".join(
+                transaction_schema.claim_trigger_sql(table)
+                for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses")
+            )
+            connection.executescript(
+                "BEGIN IMMEDIATE;" + RESOLUTION_SQL + consolidation.SQL + transaction_schema.SQL + common_sql
+            )
+            connection.execute("INSERT INTO ProfileState VALUES (1,?,0)", (str(uuid.uuid4()),))
+            for table in REVISION_TABLES:
+                for action in ("INSERT", "UPDATE", "DELETE"):
+                    connection.execute(transaction_schema.revision_trigger_sql(table, action))
             connection.executemany(
                 "INSERT INTO Institutions VALUES (?,?)", ((item.id, item.name) for item in BUILTIN_INSTITUTIONS)
             )
@@ -2216,7 +2302,10 @@ class V2ProfileStore:
             raise
 
     @classmethod
-    def open(cls, path: Path, *, read_only: bool = False) -> V2ProfileStore:
+    def open(cls, path: Path, *, read_only: bool = False, audit: bool = True) -> V2ProfileStore:
+        """Open/admit a current profile. ``audit=False`` is for the session owner
+        that immediately performs ``audit_profile`` in its pinned snapshot.
+        """
         path = path.resolve()
         from parsetrail.core.v2_profile_session import leased_store
 
@@ -2239,7 +2328,10 @@ class V2ProfileStore:
                 if read_only:
                     connection.execute("PRAGMA query_only=ON")
                 _check_format(connection)
-                return cls(connection, read_only=read_only)
+                store = cls(connection, read_only=read_only)
+                if audit:
+                    store.audit_profile()
+                return store
             except BaseException:
                 connection.close()
                 raise
@@ -3048,10 +3140,8 @@ class V2ProfileStore:
         if source_row is None:
             raise ProfileFormatError("source_observation_missing")
         if _source_context is None:
-            evidence = self.load_import(source_row[0]).evidence
-            scopes = _cash_review_scopes(evidence)
-            bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_row[0])}
-            row = next((item for item in _rows(evidence) if item.row_id == row_id), None)
+            evidence, rows, bindings, scopes, _card, _register = self.source_fact_context(source_row[0])
+            row = rows.get(row_id)
         else:
             evidence, rows, bindings, scopes, _card, _register = _source_context.source(self, source_row[0])
             row = rows.get(row_id)
@@ -3118,10 +3208,9 @@ class V2ProfileStore:
         if source_row is None:
             raise ProfileFormatError("source_observation_missing")
         if _source_context is None:
-            evidence = self.load_import(source_row[0]).evidence
-            scopes = register_review_scopes(evidence) if _register else _card_review_scopes(evidence)
-            row = next((item for item in _rows(evidence) if item.row_id == row_id), None)
-            bindings = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_row[0])}
+            evidence, rows, bindings, _cash, card_scopes, register_scopes = self.source_fact_context(source_row[0])
+            scopes = register_scopes if _register else card_scopes
+            row = rows.get(row_id)
         else:
             evidence, rows, bindings, _cash, card_scopes, register_scopes = _source_context.source(self, source_row[0])
             scopes = register_scopes if _register else card_scopes
@@ -3162,38 +3251,22 @@ class V2ProfileStore:
         )
 
     def _active_consumed(self, *, excluding: str | None = None) -> dict[str, int]:
-        self._validate_journal_retirements()
-        self._validate_transfer_history()
-        self._validate_source_interpretation_history()
-        self._validate_common_journal_read()
-        query = (
-            f"SELECT row_id,SUM(amount_minor) FROM JournalAllocations WHERE entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})"
-        )
-        parameters: tuple[str, ...] = ()
+        """Read current consumption; full history validation belongs to admission/audit."""
+        result = dict(self.connection.execute("SELECT row_id,amount_minor FROM CurrentSourceConsumption"))
         if excluding is not None:
-            query += " AND entry_key<>?"
-            parameters = (excluding,)
-        result = dict(self.connection.execute(query + " GROUP BY row_id", parameters))
-        loan_query = (
-            f"SELECT row_id,SUM(amount_minor) FROM LoanSourceUses WHERE entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})"
-        )
-        if excluding is not None:
-            loan_query += " AND entry_key<>?"
-        for row_id, amount in self.connection.execute(loan_query + " GROUP BY row_id", parameters):
-            result[row_id] = result.get(row_id, 0) + amount
-        origination_query = f"SELECT row_id,SUM(amount_minor) FROM LoanOriginationSourceUses WHERE entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})"
-        if excluding is not None:
-            origination_query += " AND entry_key<>?"
-        for row_id, amount in self.connection.execute(origination_query + " GROUP BY row_id", parameters):
-            result[row_id] = result.get(row_id, 0) + amount
+            for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"):
+                for row_id, amount in self.connection.execute(
+                    f"SELECT a.row_id,a.amount_minor FROM {table} a JOIN CurrentJournalEntries c "
+                    "ON c.entry_key=a.entry_key AND c.active=1 WHERE a.entry_key=?",
+                    (excluding,),
+                ):
+                    result[row_id] = result.get(row_id, 0) - amount
         return result
 
     def _inactive_journal_keys(self) -> frozenset[str]:
-        self._validate_journal_retirements()
-        self._validate_transfer_history()
-        self._validate_source_interpretation_history()
-        self._validate_loan_history()
-        return frozenset(key for (key,) in self.connection.execute(_INACTIVE_JOURNAL_SQL))
+        return frozenset(
+            key for (key,) in self.connection.execute("SELECT entry_key FROM CurrentJournalEntries WHERE active=0")
+        )
 
     def _validate_journal_retirements(self) -> None:
         """A persisted retirement is exactly its original's reviewed inverse."""
@@ -3260,13 +3333,9 @@ class V2ProfileStore:
                 raise ProfileFormatError("journal_retirement_integrity") from None
 
     def _opening_journal_keys(self) -> frozenset[str]:
-        """Opening inverses retain opening scope in movement and export views."""
-        self._validate_journal_retirements()
-        self._validate_opening_decision_histories()
+        """Opening inverses retain their distinct position-claim classification."""
         openings = {
-            key
-            for key, payload in self.connection.execute("SELECT key,payload FROM JournalEntries")
-            if _decode_journal(payload).origin == "opening"
+            key for (key,) in self.connection.execute("SELECT entry_key FROM JournalEntryFacts WHERE origin='opening'")
         }
         openings.update(
             reversal
@@ -3278,12 +3347,9 @@ class V2ProfileStore:
         return frozenset(openings)
 
     def _active_journal_entries(self) -> tuple[JournalEntry, ...]:
-        inactive = self._inactive_journal_keys()
-        return tuple(
-            _decode_journal(payload)
-            for key, payload in self.connection.execute("SELECT key,payload FROM JournalEntries")
-            if key not in inactive
-        )
+        from parsetrail.core.v2_journal_reads import journal_index
+
+        return tuple(journal_index(self).active.values())
 
     def _require_unposted_rows(self, row_ids: tuple[str, ...]) -> None:
         from parsetrail.core.v2_pending_transfers import read_history
@@ -3393,7 +3459,7 @@ class V2ProfileStore:
         scoped = (
             _posting_only
             and _source_consumer is None
-            and self._source_read_evidence is not None
+            and self._source_scope_active
             and self.connection.in_transaction
             and self.connection.total_changes == self._source_read_epoch
             and not any(
@@ -3412,10 +3478,14 @@ class V2ProfileStore:
         consumed = self._active_consumed()
         proven_support = set()
         if not self._source_interpretation_mutating:
-            _actions, repairs = self._read_source_interpretation_history()
-            proven_support = {repair.redundant_row_id for repair in repairs}
+            proven_support = {
+                row_id for (row_id,) in self.connection.execute("SELECT redundant_row_id FROM PostedRepeatRepairs")
+            }
             proven_support.update(
-                p.row_id for e in self._read_loan_history()[0] if e.status != "active" for p in e.manifest.components
+                row_id
+                for (row_id,) in self.connection.execute(
+                    "SELECT DISTINCT u.row_id FROM LoanSourceUses u JOIN LoanEventActions a ON a.event_id=u.event_id"
+                )
             )
         history = {
             row[0]
@@ -3423,34 +3493,35 @@ class V2ProfileStore:
                 "SELECT row_id FROM JournalAllocations UNION SELECT row_id FROM LoanSourceUses"
             )
         }
+        all_facts = {row.row_id: row for row in source_facts.read_source_observations(self.connection)}
+        bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
+        canonical = consolidation.identity_map(self)
         rows = {}
-        for source_id, saved, effective_bindings in self._iter_verified_bound_imports():
-            evidence = saved.evidence
-            bindings = {binding.row_id: binding.ledger_account_id for binding in effective_bindings}
-            if _source_consumer is not None:
-                _source_consumer(source_id, evidence, effective_bindings)
-            for row in _rows(evidence):
-                account = accounts.get(bindings.get(row.row_id))
-                if account is None or row.row_role != "activity" or not row.amount.minor:
-                    continue
-                item = SourceOverlapRow(
-                    row.row_id,
-                    source_id,
-                    self.canonical_account_id(account.id),
-                    self.effective_account_name(account.id),
-                    row.date.iso,
-                    row.date_role,
-                    row.date.provenance,
-                    row.amount.minor,
-                    "" if _posting_only else row.description.text or "Description not printed",
-                    ()
-                    if _posting_only
-                    else tuple(dict.fromkeys(fragment.location.model_dump_json() for fragment in row.fragments)),
-                    consumed.get(row.row_id, 0),
-                    row.row_id in history,
-                    row.row_id in proven_support and not consumed.get(row.row_id, 0),
-                )
-                rows[item.row_id] = item
+        if _source_consumer is not None:
+            raise ProfileFormatError("source_consumer_requires_relational_read_model")
+        for row in all_facts.values():
+            account = accounts.get(bindings.get(row.row_id))
+            if account is None or row.row_role != "activity" or not row.amount.minor:
+                continue
+            canonical_id = canonical[account.id]
+            item = SourceOverlapRow(
+                row.row_id,
+                row.source_sha256,
+                canonical_id,
+                accounts[canonical_id].name,
+                row.date.iso,
+                row.date_role,
+                row.date.provenance,
+                row.amount.minor,
+                "" if _posting_only else row.description.text or "Description not printed",
+                ()
+                if _posting_only
+                else tuple(dict.fromkeys(fragment.location.model_dump_json() for fragment in row.fragments)),
+                consumed.get(row.row_id, 0),
+                row.row_id in history,
+                row.row_id in proven_support and not consumed.get(row.row_id, 0),
+            )
+            rows[item.row_id] = item
         reviews = {}
         for revision, left, right, decision, retained in self.connection.execute(
             "SELECT revision_id,left_row_id,right_row_id,decision,retained_row_id "
@@ -3460,14 +3531,10 @@ class V2ProfileStore:
         aliases = {}
         for (left, right), (revision, decision, retained) in reviews.items():
             if decision == "repeat":
-                raw_rows = {}
-                for selected in (left, right):
-                    source_id = self.connection.execute(
-                        "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (selected,)
-                    ).fetchone()[0]
-                    raw_rows[selected] = next(
-                        r for r in _rows(self.load_import(source_id).evidence) if r.row_id == selected
-                    )
+                try:
+                    raw_rows = {selected: all_facts[selected] for selected in (left, right)}
+                except KeyError:
+                    raise ProfileFormatError("source_overlap_history_integrity") from None
                 if (
                     any(r.components for r in raw_rows.values())
                     and {tuple((p.role, p.amount.minor) for p in r.components) for r in raw_rows.values()}.__len__()
@@ -3544,58 +3611,11 @@ class V2ProfileStore:
         return groups
 
     def _source_overlap_basis(self) -> str:
-        from parsetrail.core.v2_pending_transfers import read_history
-
-        read_history(self)
-        self._validate_account_metadata()
-        self._read_binding_corrections()
-        self._validate_loan_history()
-        self._validate_journal_retirements()
-        self._validate_transfer_history()
-        self._validate_source_interpretation_history()
-        digest = hashlib.sha256(OVERLAP_RULE.encode())
-        for table in (
-            "LoanEvents",
-            "LoanEventActions",
-            "LoanSourceUses",
-            "DerivedFinancialObservations",
-            "JournalDerivedAllocations",
-            "EvidenceSnapshots",
-            "SourceObservations",
-            "Accounts",
-            "SourceAccountBindings",
-            "FileAccountAssertions",
-            "RowAccountAssignments",
-            "JournalEntries",
-            "JournalAllocations",
-            "JournalCorrections",
-            "JournalRetirements",
-            "OpeningDecisionRevisions",
-            "OpeningDecisions",
-            "AccountDatedValues",
-            "DatedValueWithdrawals",
-            "AccountLifecycleDecisions",
-            "TransferEvents",
-            "TransferEventActions",
-            "TransferPairReviews",
-            "SourceInterpretationActions",
-            "PostedRepeatRepairs",
-            "SourceOverlapReviews",
-            "BindingCorrections",
-            "PendingTransferReviews",
-            "AccountConsolidations",
-            *RESOLUTION_TABLES,
-        ):
-            digest.update(table.encode())
-            columns = "source_sha256,definition_sha256,size,sha256" if table == "EvidenceSnapshots" else "*"
-            # Order and hash the very same encoding. The former sort-key pass
-            # serialized every observation a second time in growing archives.
-            for encoded in sorted(
-                json.dumps(row, separators=(",", ":"))
-                for row in self.connection.execute(f"SELECT {columns} FROM {table}")
-            ):
-                digest.update(encoded.encode())
-        return digest.hexdigest()
+        # Every current financial/source dependency advances this global revision.
+        # Unknown outside commits are rejected by the admitted session boundary.
+        return hashlib.sha256(
+            f"{OVERLAP_RULE}:{self.profile_identity()}:{self.profile_revision()}".encode()
+        ).hexdigest()
 
     @staticmethod
     def _source_overlap_candidate(left, right, reviews, aliases, basis):
@@ -3958,23 +3978,15 @@ class V2ProfileStore:
         )
         if source is None:
             raise ProfileFormatError("source_interpretation_unsupported")
-        evidence_by_source = cache.setdefault("evidence", {})
-        if source[0] not in evidence_by_source:
-            evidence_by_source[source[0]] = self.load_import(source[0]).evidence
-            cache.setdefault("source_rows", {})[source[0]] = {
-                row.row_id: row for row in _rows(evidence_by_source[source[0]])
-            }
-        evidence = evidence_by_source[source[0]]
-        row = cache["source_rows"][source[0]][row_id]
+        contexts = cache.setdefault("fact_contexts", {})
+        if source[0] not in contexts:
+            contexts[source[0]] = self.source_fact_context(source[0])
+        evidence, source_rows, _bindings, cash_scopes, card_scopes, register_scopes = contexts[source[0]]
+        row = source_rows[row_id]
         if "tracking_scopes" not in cache:
             cache["tracking_scopes"] = dict(self.connection.execute("SELECT id,tracking_scope FROM Accounts"))
         scopes = cache.setdefault("review_scopes", {})
-        if source[0] not in scopes:
-            scopes[source[0]] = (
-                _cash_review_scopes(evidence),
-                _card_review_scopes(evidence),
-                register_review_scopes(evidence),
-            )
+        scopes[source[0]] = (cash_scopes, card_scopes, register_scopes)
         if "accounts" not in cache:
             cache["accounts"] = self._ledger_accounts()
             cache["roles"] = dict(self.connection.execute("SELECT id,role FROM Accounts"))
@@ -4189,8 +4201,10 @@ class V2ProfileStore:
         ).fetchone()
         if source is None:
             raise ProfileFormatError("source_interpretation_history_integrity")
-        evidence = self.load_import(source[0]).evidence
-        row = next((row for row in _rows(evidence) if row.row_id == row_id), None)
+        row = next(
+            (row for row in source_facts.read_source_observations(self.connection, source[0]) if row.row_id == row_id),
+            None,
+        )
         if row is None or row.row_role != "activity":
             raise ProfileFormatError("source_interpretation_history_integrity")
         return SourceOverlapRow(
@@ -4393,60 +4407,29 @@ class V2ProfileStore:
             self.connection.execute("ROLLBACK")
 
     def _source_interpretation_snapshot(self, source_sha256, *, kind, preferences=None, cancelled=None):
-        """Project one source inside an already verified owning snapshot."""
+        from parsetrail.core.v2_journal_reads import journal_index
+        from parsetrail.core.v2_pending_transfers import read_history, states
+        from parsetrail.core.v2_review_decisions import zero_history
+        from parsetrail.core.v2_transaction_reads import ordinary_review_rows
+
         if cancelled is not None and cancelled():
             raise ProfileFormatError("source_interpretation_cancelled")
-        actions, _repairs = self._read_source_interpretation_history()
-        saved = self.load_import(source_sha256)
-        rows = (
-            self.cash_activity_review_rows(source_sha256)
-            if kind == "cash"
-            else self.register_activity_review_rows(source_sha256)
-            if kind == "register"
-            else self.card_purchase_review_rows(source_sha256, preferences=preferences)
+        header = source_facts.read_source_facts(self.connection, source_sha256)
+        projected, _excluded = ordinary_review_rows(
+            self, preferences=preferences or V2Preferences(), source_sha256=source_sha256, kind=kind
         )
-        from parsetrail.core.v2_review_decisions import zero_history, zero_source
-
-        zero_latest = {review.row_id: review for review in zero_history(self)}
-        qualified_rows = []
-        for row in rows:
-            if row.amount_minor == 0:
-                try:
-                    zero_source(self, row.row_id)
-                except ProfileFormatError:
-                    pass
-                else:
-                    decision = zero_latest.get(row.row_id)
-                    active_zero = decision is not None and decision.action == "reviewed"
-                    row = replace(
-                        row,
-                        status="Reviewed zero amount" if active_zero else "Ready for purpose review",
-                        allowed_purposes=tuple(CATEGORY_PURPOSE_KINDS),
-                        category_id=decision.category_id if active_zero else None,
-                        purpose=decision.purpose if active_zero else None,
-                    )
-            qualified_rows.append(row)
-        rows = tuple(qualified_rows)
-        keys = tuple(dict.fromkeys(row.entry_key for row in rows if row.entry_key is not None))
-        entries = tuple(self._ordinary_category_entry(key)[0] for key in keys)
-        row_ids = {row.row_id for row in _rows(saved.evidence)}
-        statement = isinstance(saved.evidence.payload, StatementPayload)
-        owners = self._source_interpretation_owners(row_ids - {r.row_id for r in rows if r.entry_key})
-        from parsetrail.core.v2_pending_transfers import read_history, states
-
-        pending = states(self, source_sha256=source_sha256)
-        # Reuse this source's already verified eligibility result. A
-        # second archive-wide movement scan would reread unrelated
-        # imports solely to populate a no-money editor choice.
-        transfer_bindings = {b.row_id: b.ledger_account_id for b in self.account_bindings(source_sha256)}
-        account_scopes = {a.id: a.tracking_scope for a in self.financial_accounts()}
-        eligible_transfers = tuple(
-            row.row_id
-            for row in rows
-            if (row.allowed_purposes or row.status == "Description needs review")
-            and row.entry_key is None
-            and row.amount_minor
-            and account_scopes.get(transfer_bindings.get(row.row_id)) == "account_total"
+        rows = tuple(item[2] for item in projected)
+        index = journal_index(self)
+        keys = tuple(dict.fromkeys(row.entry_key for row in rows if row.entry_key))
+        entries = tuple(index.entries[key] for key in keys)
+        actions = tuple(
+            SourceInterpretationAction(*record)
+            for record in self.connection.execute(
+                "SELECT a.action_id,a.row_id,a.entry_key,a.reversal_key,a.kind,a.reason,a.created_at,a.record_sha256 "
+                "FROM SourceInterpretationActions a JOIN SourceObservations o ON o.row_id=a.row_id "
+                "WHERE o.source_sha256=? ORDER BY a.action_id DESC",
+                (source_sha256,),
+            )
         )
         return SourceInterpretationSnapshot(
             source_sha256,
@@ -4454,16 +4437,20 @@ class V2ProfileStore:
             rows,
             self.category_accounts(),
             entries,
-            tuple(action for action in actions if action.row_id in row_ids),
+            actions,
             self._source_overlap_basis(),
             preferences,
-            statement,
-            self.overlapping_statement_sources(source_sha256) if statement else (),
-            owners,
-            pending,
-            tuple(r for r in read_history(self) if r.source_sha256 == source_sha256),
-            eligible_transfers,
-            tuple(review for review in zero_latest.values() if review.source_sha256 == source_sha256),
+            header.kind == "statement",
+            self.overlapping_statement_sources(source_sha256) if header.kind == "statement" else (),
+            tuple(item[5] for item in projected if item[5] is not None),
+            states(self, source_sha256=source_sha256),
+            tuple(record for record in read_history(self) if record.source_sha256 == source_sha256),
+            tuple(item[2].row_id for item in projected if item[4]),
+            tuple(
+                review
+                for review in {r.row_id: r for r in zero_history(self)}.values()
+                if review.source_sha256 == source_sha256
+            ),
         )
 
     def _source_interpretation_owners(self, row_ids: set[str]) -> tuple[SourceInterpretationOwner, ...]:
@@ -4692,107 +4679,12 @@ class V2ProfileStore:
         self, source_sha256: str, *, _bindings=None, _overlap_blocks=None
     ) -> tuple[CashActivityReviewRow, ...]:
         """Describe source rows for explicit asset cash expense or income review."""
-        saved = self.load_import(source_sha256)
-        scopes = _cash_review_scopes(saved.evidence)
-        bindings = (
-            _bindings
-            if _bindings is not None
-            else {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
-        )
-        accounts = {
-            account_id: (name, kind, role)
-            for account_id, name, kind, role in self.connection.execute("SELECT id,name,kind,role FROM Accounts")
-        }
-        tracking_scopes = dict(self.connection.execute("SELECT id,tracking_scope FROM Accounts"))
-        active = self._active_reviewed_entries(source_sha256)
-        overlap_blocks = (
-            _overlap_blocks
-            if _overlap_blocks is not None
-            else self.source_overlap_posting_blocks(tuple(row.row_id for row in _rows(saved.evidence)))
-        )
-        result = []
-        for row in _rows(saved.evidence):
-            account_id = bindings.get(row.row_id)
-            financial = accounts.get(account_id) if account_id is not None else None
-            account_name = financial[0] if financial is not None else None
-            entries = active.get(row.row_id, [])
-            entry_key = None
-            category_id = None
-            purpose = None
-            allowed_purposes = ()
-            accounting_description = cash_accounting_description(
-                saved.evidence.parser_id, cash_tracking_scope(saved.evidence.parser_id), row.description.text
-            )
-            if entries:
-                status = "Already posted to the ledger"
-                if len(entries) == 1:
-                    entry = entries[0]
-                    if (
-                        entry.origin == "imported"
-                        and entry.reviewed
-                        and len(entry.postings) == 2
-                        and entry.postings[0].account_id == account_id
-                        and entry.postings[0].allocations == (Allocation(row.row_id, row.amount.minor),)
-                        and accounts.get(entry.postings[1].account_id, (None, None, None))[1:]
-                        in {("expense", "category"), ("income", "category")}
-                    ):
-                        entry_key = entry.key
-                        category_id = entry.postings[1].account_id
-                        purpose = _category_purpose(row.amount.minor, accounts[category_id][1])
-                        allowed_purposes = (purpose,)
-                        status = "Posted: " + accounts[category_id][0]
-            elif row.row_id in overlap_blocks:
-                status = overlap_blocks[row.row_id]
-            elif not scopes.get(row.row_id, False):
-                status = "Outside supported asset cash statement scope"
-            elif row.row_role != "activity" or row.amount.minor is None or row.amount.minor == 0 or row.components:
-                status = "Outside cash activity scope"
-            elif row.amount.provenance != "observed":
-                status = "Source amount not observed"
-            elif row.date_role != "posting_date" or row.date.iso is None:
-                status = "Posting date needs review"
-            elif account_id is None:
-                status = "Assign a financial account first"
-            elif tracking_scopes.get(account_id) != cash_tracking_scope(saved.evidence.parser_id):
-                status = "Tracking scope needs a supported source interpretation"
-            elif financial is None or financial[1:] != ("asset", "financial"):
-                status = "Requires a bound asset account"
-            elif accounting_description is None:
-                status = "Description needs review"
-            else:
-                status = "Ready for purpose review"
-                allowed_purposes = _category_purposes(row.amount.minor)
-            result.append(
-                CashActivityReviewRow(
-                    row.row_id,
-                    row.date.iso,
-                    row.description.text,
-                    row.amount.minor,
-                    account_name,
-                    status,
-                    entry_key,
-                    category_id,
-                    purpose,
-                    allowed_purposes,
-                    tracking_scopes.get(account_id),
-                    accounting_description,
-                    bool(row.description.text),
-                    row.date.provenance,
-                )
-            )
-        return tuple(result)
+        from parsetrail.core.v2_transaction_reads import ordinary_review_rows
 
-    def _active_reviewed_entries(self, source_sha256: str) -> dict[str, list[JournalEntry]]:
-        self._validate_journal_retirements()
-        active: dict[str, list[JournalEntry]] = {}
-        for row_id, payload in self.connection.execute(
-            "SELECT a.row_id,e.payload FROM JournalAllocations a JOIN JournalEntries e ON e.key=a.entry_key "
-            "JOIN SourceObservations o ON o.row_id=a.row_id "
-            f"WHERE o.source_sha256=? AND a.entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})",
-            (source_sha256,),
-        ):
-            active.setdefault(row_id, []).append(_decode_journal(payload))
-        return active
+        rows, _excluded = ordinary_review_rows(
+            self, preferences=V2Preferences(), source_sha256=source_sha256, overlap_blocks=_overlap_blocks, kind="cash"
+        )
+        return tuple(item[2] for item in rows)
 
     def card_purchase_review_rows(
         self, source_sha256: str, *, preferences: V2Preferences, _bindings=None, _overlap_blocks=None
@@ -4821,127 +4713,18 @@ class V2ProfileStore:
         _bindings=None,
         _overlap_blocks=None,
     ) -> tuple[CardPurchaseReviewRow | RegisterActivityReviewRow, ...]:
-        """List card source rows without interpreting positive movements as income."""
-        if type(preferences) is not V2Preferences or type(preferences.allow_assumed_posting_dates) is not bool:
-            raise ProfileFormatError("card_purchase_preferences_invalid")
-        saved = self.load_import(source_sha256)
-        scopes = register_review_scopes(saved.evidence) if _register else _card_review_scopes(saved.evidence)
-        bindings = (
-            _bindings
-            if _bindings is not None
-            else {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
+        from parsetrail.core.v2_transaction_reads import ordinary_review_rows
+
+        if type(preferences) is not V2Preferences:
+            raise ProfileFormatError("card_preferences_invalid")
+        rows, _excluded = ordinary_review_rows(
+            self,
+            preferences=preferences,
+            source_sha256=source_sha256,
+            overlap_blocks=_overlap_blocks,
+            kind="register" if _register else "card",
         )
-        accounts = {
-            account_id: (name, kind, role)
-            for account_id, name, kind, role in self.connection.execute("SELECT id,name,kind,role FROM Accounts")
-        }
-        tracking_scopes = dict(self.connection.execute("SELECT id,tracking_scope FROM Accounts"))
-        active = self._active_reviewed_entries(source_sha256)
-        overlap_blocks = (
-            _overlap_blocks
-            if _overlap_blocks is not None
-            else self.source_overlap_posting_blocks(tuple(row.row_id for row in _rows(saved.evidence)))
-        )
-        result = []
-        for row in _rows(saved.evidence):
-            account_id = bindings.get(row.row_id)
-            financial = accounts.get(account_id) if account_id is not None else None
-            candidate = register_posting_date(row) if _register else posting_date_candidate(row)
-            entries = active.get(row.row_id, ())
-            entry_key = None
-            category_id = None
-            effective_date = None
-            purpose = None
-            allowed_purposes = ()
-            if entries:
-                status = "Already posted to the ledger"
-                if len(entries) == 1:
-                    entry = entries[0]
-                    if (
-                        scopes.get(row.row_id, False)
-                        and entry.key.startswith("review:register:" if _register else "review:card:")
-                        and entry.origin == "imported"
-                        and entry.reviewed
-                        and len(entry.postings) == 2
-                        and entry.postings[0].account_id == account_id
-                        and entry.postings[0].allocations == (Allocation(row.row_id, row.amount.minor),)
-                        and accounts.get(entry.postings[1].account_id, (None, None, None))[1:]
-                        in {("expense", "category"), ("income", "category")}
-                    ):
-                        entry_key = entry.key
-                        category_id = entry.postings[1].account_id
-                        purpose = _category_purpose(row.amount.minor, accounts[category_id][1])
-                        allowed_purposes = (purpose,)
-                        effective_date = entry.posting_date.isoformat()
-                        status = "Posted: " + accounts[category_id][0]
-            elif row.row_id in overlap_blocks:
-                status = overlap_blocks[row.row_id]
-            elif not scopes.get(row.row_id, False):
-                status = (
-                    "Outside supported liability register scope"
-                    if _register
-                    else "Outside supported card statement scope"
-                )
-            elif row.row_role != "activity" or row.components:
-                status = "Header or summary charge needs separate review"
-            elif row.amount.minor is None or row.amount.minor == 0:
-                status = "Amount unavailable or zero"
-            elif row.amount.provenance != "observed":
-                status = "Source amount not observed"
-            elif candidate is None:
-                status = "Posting date unavailable"
-            elif account_id is None:
-                status = "Assign a financial account first"
-            elif tracking_scopes.get(account_id) != "account_total":
-                status = "Tracking scope needs a supported source interpretation"
-            elif financial is None or financial[1:] != ("liability", "financial"):
-                status = (
-                    "Requires a bound account-total liability register"
-                    if _register
-                    else "Requires a bound card liability account"
-                )
-            elif not row.description.text:
-                status = "Description needs review"
-            elif not _register and permitted_posting_date(row, preferences) is None:
-                status = "Enable assumed dates or enter a corrected date"
-                allowed_purposes = _category_purposes(row.amount.minor)
-            else:
-                status = "Ready for purpose review"
-                allowed_purposes = _category_purposes(row.amount.minor)
-            source_date = row.transaction_date or row.date
-            result.append(
-                (RegisterActivityReviewRow if _register else CardPurchaseReviewRow)(
-                    row.row_id,
-                    source_date.iso,
-                    candidate.iso if candidate is not None else None,
-                    candidate.provenance if candidate is not None else None,
-                    effective_date,
-                    row.description.text,
-                    row.amount.minor,
-                    financial[0] if financial is not None else None,
-                    status,
-                    entry_key,
-                    category_id,
-                    purpose,
-                    allowed_purposes,
-                    **(
-                        {
-                            "transaction_date": date.fromisoformat(row.transaction_date.iso)
-                            if row.transaction_date is not None and row.transaction_date.iso is not None
-                            else None,
-                            "transaction_date_provenance": row.transaction_date.provenance
-                            if row.transaction_date is not None
-                            else None,
-                            "financial_account_id": account_id,
-                            "financial_account_kind": financial[1] if financial else None,
-                            "tracking_scope": tracking_scopes.get(account_id),
-                        }
-                        if _register
-                        else {}
-                    ),
-                )
-            )
-        return tuple(result)
+        return tuple(item[2] for item in rows)
 
     def pending_transfer_snapshot(self, source_sha256: str | None = None):
         from parsetrail.core.v2_pending_transfers import PendingTransferSnapshot, read_history, states
@@ -5079,68 +4862,71 @@ class V2ProfileStore:
                 consumed[row_id] = consumed.get(row_id, 0) - amount
         movements = []
 
-        def collect(source_sha256, evidence, effective_bindings):
-            cash_scope = _cash_review_scopes(evidence)
-            card_scope = {**_card_review_scopes(evidence), **register_review_scopes(evidence)}
-            if not cash_scope and not card_scope:
-                return
-            bindings = {binding.row_id: binding.ledger_account_id for binding in effective_bindings}
-            for row in _rows(evidence):
-                account_id = bindings.get(row.row_id)
-                account = accounts.get(account_id)
-                amount = row.amount.minor
-                if (
-                    account is None
-                    or account.product_type == "tangible_asset"
-                    or row.row_role != "activity"
-                    or row.components
-                    or type(amount) is not int
-                    or amount == 0
-                    or row.amount.provenance != "observed"
-                    or consumed.get(row.row_id, 0)
-                ):
+        bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
+        headers = {
+            source: (kind, parser)
+            for source, kind, parser in self.connection.execute("SELECT source_sha256,kind,parser_id FROM SourceFacts")
+        }
+        sections = dict(self.connection.execute("SELECT section_id,balance_scope FROM SourceSections"))
+        for row in source_facts.read_source_observations(self.connection):
+            source_sha256 = row.source_sha256
+            source_kind, parser_id = headers[source_sha256]
+            scope = sections[row.section_id]
+            cash_allowed = source_kind == "activity_export" or (
+                parser_id in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER} and scope == cash_tracking_scope(parser_id)
+            )
+            card_allowed = (
+                source_kind == "statement"
+                and parser_id in CARD_STATEMENT_PARSERS | {REGISTER_PARSER}
+                and scope == "account_total"
+            )
+            account_id = bindings.get(row.row_id)
+            account = accounts.get(account_id)
+            amount = row.amount.minor
+            if (
+                account is None
+                or account.product_type == "tangible_asset"
+                or row.row_role != "activity"
+                or row.components
+                or type(amount) is not int
+                or amount == 0
+                or row.amount.provenance != "observed"
+                or consumed.get(row.row_id, 0)
+            ):
+                continue
+            if account.kind == "asset" and account.tracking_scope == cash_tracking_scope(parser_id) and cash_allowed:
+                if row.date_role != "posting_date" or row.date.iso is None:
                     continue
-                if (
-                    account.kind == "asset"
-                    and account.tracking_scope == cash_tracking_scope(evidence.parser_id)
-                    and cash_scope.get(row.row_id, False)
-                ):
-                    if row.date_role != "posting_date" or row.date.iso is None:
-                        continue
-                    candidate = row.date
-                elif (
-                    account.kind == "liability"
-                    and account.tracking_scope == "account_total"
-                    and (_resolution or amount > 0)
-                    and card_scope.get(row.row_id, False)
-                ):
-                    candidate = (
-                        register_posting_date(row)
-                        if evidence.parser_id == REGISTER_PARSER
-                        else posting_date_candidate(row)
-                    )
-                    if candidate is None:
-                        continue
-                else:
+                candidate = row.date
+            elif (
+                account.kind == "liability"
+                and account.tracking_scope == "account_total"
+                and (_resolution or amount > 0)
+                and card_allowed
+            ):
+                candidate = register_posting_date(row) if parser_id == REGISTER_PARSER else posting_date_candidate(row)
+                if candidate is None:
                     continue
-                movements.append(
-                    TransferMovement(
-                        row.row_id,
-                        source_sha256,
-                        account.id,
-                        account.name,
-                        account.kind,
-                        candidate.iso,
-                        candidate.provenance,
-                        candidate.provenance != "assumed" or preferences.allow_assumed_posting_dates,
-                        amount,
-                        row.description.text or "Description not printed",
-                        account.tracking_scope,
-                        bool(row.description.text),
-                    )
+            else:
+                continue
+            movements.append(
+                TransferMovement(
+                    row.row_id,
+                    source_sha256,
+                    account.id,
+                    account.name,
+                    account.kind,
+                    candidate.iso,
+                    candidate.provenance,
+                    candidate.provenance != "assumed" or preferences.allow_assumed_posting_dates,
+                    amount,
+                    row.description.text or "Description not printed",
+                    account.tracking_scope,
+                    bool(row.description.text),
                 )
+            )
 
-        verified_index = self._source_overlap_index(_source_consumer=collect)
+        verified_index = self._source_overlap_index()
         overlap_rows = verified_index[0]
         overlap_blocks = self._source_overlap_posting_blocks(tuple(overlap_rows), _verified_index=verified_index)
         if _overlap_blocks_out is not None:
@@ -5420,40 +5206,65 @@ class V2ProfileStore:
             },
         }
 
+    def source_fact_context(self, source_sha256):
+        """Distilled facts/current bindings and finite existing posting-scope rules."""
+        header = source_facts.read_source_facts(self.connection, source_sha256)
+        rows = {row.row_id: row for row in source_facts.read_source_observations(self.connection, source_sha256)}
+        sections = {
+            section.section_id: section for section in source_facts.read_source_sections(self.connection, source_sha256)
+        }
+        bindings = {
+            binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings(source_sha256)
+        }
+        cash, card, register = {}, {}, {}
+        if header.kind == "activity_export":
+            cash = dict.fromkeys(rows, True)
+        elif header.kind == "statement":
+            for row_id, row in rows.items():
+                scope = sections[row.section_id].balance_scope
+                if header.parser_id in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER}:
+                    cash[row_id] = scope == cash_tracking_scope(header.parser_id)
+                if header.parser_id in CARD_STATEMENT_PARSERS:
+                    card[row_id] = scope == "account_total"
+                if header.parser_id == REGISTER_PARSER:
+                    register[row_id] = scope == "account_total"
+        return header, rows, bindings, cash, card, register
+
+    def _financial_source_facts(self):
+        """One bulk distilled inventory per unchanged transaction epoch."""
+        key = (self.connection.total_changes, self.profile_revision())
+        cached = getattr(self, "_normal_fact_inventory", None)
+        if self.connection.in_transaction and cached is not None and cached[0] == key:
+            return cached[1]
+        headers = {header.source_sha256: header for header in source_facts.read_source_headers(self.connection)}
+        sections, rows, bindings = {}, {}, {}
+        for section in source_facts.read_source_sections(self.connection):
+            sections.setdefault(section.source_sha256, []).append(section)
+        for row in source_facts.read_source_observations(self.connection):
+            rows.setdefault(row.source_sha256, []).append(row)
+        row_sources = dict(self.connection.execute("SELECT row_id,source_sha256 FROM SourceObservations"))
+        for binding in self.current_account_bindings():
+            bindings.setdefault(row_sources[binding.row_id], []).append(binding)
+        result = headers, sections, rows, bindings
+        if self.connection.in_transaction:
+            self._normal_fact_inventory = key, result
+        return result
+
     def _transfer_source_context(self, source_sha256, context):
         sources = context["sources"]
         if source_sha256 not in sources:
-            evidence = (
-                self._transfer_verified_sources[source_sha256][0]
-                if self._transfer_verified_sources is not None and source_sha256 in self._transfer_verified_sources
-                else self.load_import(source_sha256).evidence
-            )
+            header, rows, bindings, cash, card, register = self.source_fact_context(source_sha256)
             sources[source_sha256] = {
-                "evidence": evidence,
-                "rows": {row.row_id: row for row in _rows(evidence)},
-                "asset_scope": _cash_review_scopes(evidence),
-                "liability_scope": {**_card_review_scopes(evidence), **register_review_scopes(evidence)},
-                "bindings": None,
+                "evidence": header,
+                "rows": rows,
+                "asset_scope": cash,
+                "liability_scope": {**card, **register},
+                "bindings": bindings,
             }
         return sources[source_sha256]
 
     def _transfer_current_bindings(self, source_sha256, context):
-        source = self._transfer_source_context(source_sha256, context)
-        if source["bindings"] is None:
-            # The caller has validated all correction records once for this pass.
-            source["bindings"] = {
-                binding.row_id: binding.ledger_account_id
-                for binding in self._account_bindings_for_evidence(
-                    source_sha256,
-                    source["evidence"],
-                    _decisions=(
-                        context["file_assignments"].get(source_sha256),
-                        context["row_assignments"].get(source_sha256, {}),
-                        context["source_assignments"].get(source_sha256, {}),
-                    ),
-                )
-            }
-        return source["bindings"]
+        return self._transfer_source_context(source_sha256, context)["bindings"]
 
     def _validate_transfer_movements_source(
         self,
@@ -5464,8 +5275,8 @@ class V2ProfileStore:
     ) -> None:
         for movement in movements:
             if _context is None:
-                evidence = self.load_import(movement.source_sha256).evidence
-                row = next((row for row in _rows(evidence) if row.row_id == movement.row_id), None)
+                evidence, rows, _bindings, cash, card, register = self.source_fact_context(movement.source_sha256)
+                row = rows.get(movement.row_id)
                 account = self.connection.execute(
                     "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (movement.account_id,)
                 ).fetchone()
@@ -5486,9 +5297,9 @@ class V2ProfileStore:
             scope = (
                 source["asset_scope" if movement.account_kind == "asset" else "liability_scope"]
                 if _context is not None
-                else _cash_review_scopes(evidence)
+                else cash
                 if movement.account_kind == "asset"
-                else {**_card_review_scopes(evidence), **register_review_scopes(evidence)}
+                else {**card, **register}
             )
             if (
                 not scope.get(row.row_id, False)
@@ -5563,8 +5374,8 @@ class V2ProfileStore:
         # In particular never cache a transient, partially mutated history.
         epoch = self.connection.total_changes
         scoped = self.connection.in_transaction and (
-            (self._transfer_verified_sources is not None and epoch == self._transfer_history_epoch)
-            or (self._source_read_evidence is not None and epoch == self._source_read_epoch)
+            (self._transfer_history_epoch is not None and epoch == self._transfer_history_epoch)
+            or (self._source_scope_active and epoch == self._source_read_epoch)
         )
         if scoped and self._transfer_history_cache is not None:
             cached_epoch, result = self._transfer_history_cache
@@ -6703,48 +6514,43 @@ class V2ProfileStore:
             self._read_loan_history()
 
     def _loan_validate_source(self, manifest: LoanPaymentManifest, *, active: bool) -> None:
-        # Keep only this manifest's admitted imports, never a decoded archive.
-        # The binding check below still validates correction history and current
-        # decisions, but need not decode the same immutable source a second time.
-        saved_sources = {}
-
-        def admitted_source(source_id):
-            if source_id not in saved_sources:
-                saved_sources[source_id] = self.load_import(source_id)
-            return saved_sources[source_id]
-
         if manifest.bank is not None:
             self._validate_transfer_movements_source((manifest.bank,))
+        rows_by_source = {}
         for proof in manifest.components:
-            saved = admitted_source(proof.source_sha256)
-            row = next((r for r in _rows(saved.evidence) if r.row_id == proof.row_id), None)
-            if (
-                saved.evidence.parser_id != proof.parser_id
-                or row is None
-                or row.model_dump_json() != proof.row_evidence
-                or self.connection.execute(
-                    "SELECT kind,role,tracking_scope,currency FROM Accounts WHERE id=?", (proof.account_id,)
-                ).fetchone()
-                != ("liability", "financial", "principal_component", "USD")
-            ):
+            header = source_facts.read_source_facts(self.connection, proof.source_sha256)
+            rows = rows_by_source.setdefault(
+                proof.source_sha256,
+                {r.row_id: r for r in source_facts.read_source_observations(self.connection, proof.source_sha256)},
+            )
+            row = rows.get(proof.row_id)
+            try:
+                current = component_proof(
+                    row,
+                    source_sha256=proof.source_sha256,
+                    parser_id=header.parser_id,
+                    account_id=proof.account_id,
+                    account_name=proof.account_name,
+                    evidence_sha256=header.evidence_sha256,
+                )
+            except (TypeError, ValueError, AttributeError):
+                raise ProfileFormatError("loan_history_integrity") from None
+            if current != proof or self.connection.execute(
+                "SELECT kind,role,tracking_scope,currency FROM Accounts WHERE id=?", (proof.account_id,)
+            ).fetchone() != ("liability", "financial", "principal_component", "USD"):
                 raise ProfileFormatError("loan_history_integrity")
-            if isinstance(saved.evidence.payload, StatementPayload) and not any(
-                a.balance_scope == "principal_component" and row in a.rows for a in saved.evidence.payload.accounts
+            if header.kind == "statement" and not any(
+                section.section_id == row.section_id and section.balance_scope == "principal_component"
+                for section in source_facts.read_source_sections(self.connection, proof.source_sha256)
             ):
                 raise ProfileFormatError("loan_history_integrity")
         if active:
-            for source_id, row_id, account_id in (
-                *(
-                    ((manifest.bank.source_sha256, manifest.bank.row_id, manifest.bank.account_id),)
-                    if manifest.bank
-                    else ()
-                ),
-                *((p.source_sha256, p.row_id, p.account_id) for p in manifest.components),
+            bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
+            for row_id, account_id in (
+                *(((manifest.bank.row_id, manifest.bank.account_id),) if manifest.bank else ()),
+                *((p.row_id, p.account_id) for p in manifest.components),
             ):
-                evidence = admitted_source(source_id).evidence
-                self._read_binding_corrections()
-                bindings = self._account_bindings_for_evidence(source_id, evidence)
-                if {b.row_id: b.ledger_account_id for b in bindings}.get(row_id) != account_id:
+                if bindings.get(row_id) != account_id:
                     raise ProfileFormatError("loan_history_integrity")
 
     def _read_loan_history(self) -> tuple[tuple[LoanEvent, ...], tuple[LoanEventAction, ...]]:
@@ -7018,11 +6824,11 @@ class V2ProfileStore:
         else:
             source_ids = (source_sha256,) if source_sha256 is not None else self.source_ids()
         for source_id in source_ids:
-            evidence = self.load_import(source_id).evidence
+            evidence = source_facts.read_source_facts(self.connection, source_id)
             if evidence.parser_id not in LOAN_PARSERS:
                 continue
             bindings = {b.row_id: b.ledger_account_id for b in self.account_bindings(source_id)}
-            for row in _rows(evidence):
+            for row in source_facts.read_source_observations(self.connection, source_id):
                 if row_ids is not None and row.row_id not in row_ids:
                     continue
                 blockers, proof = [], None
@@ -7039,6 +6845,7 @@ class V2ProfileStore:
                             parser_id=evidence.parser_id,
                             account_id=account.id,
                             account_name=account.name,
+                            evidence_sha256=evidence.evidence_sha256,
                         )
                     except (TypeError, ValueError):
                         blockers.append("loan_component_unsupported")
@@ -7059,7 +6866,7 @@ class V2ProfileStore:
                         account.id if account else None,
                         account.name if account else None,
                         account.tracking_scope if account else None,
-                        row.model_dump_json(),
+                        row,
                     )
                 )
         # One exact overlap pass for the whole unchanged read/write snapshot.
@@ -7460,17 +7267,11 @@ class V2ProfileStore:
             self._loan_mutating = False
 
     def _journal_entries_in_period(self, start: date, end: date):
-        self._validate_journal_retirements()
-        self._validate_opening_decision_histories()
-        self._validate_transfer_history()
-        self._validate_source_interpretation_history()
-        self._validate_common_journal_read()
+        from parsetrail.core.v2_journal_reads import journal_index
+
         if type(start) is not date or type(end) is not date or start >= end:
             raise ProfileFormatError("report_period_invalid")
-        for (payload,) in self.connection.execute("SELECT payload FROM JournalEntries"):
-            entry = _decode_journal(payload)
-            if start <= entry.posting_date < end:
-                yield entry
+        yield from (entry for entry in journal_index(self).entries.values() if start <= entry.posting_date < end)
 
     def _unallocated_activity_counts(self) -> tuple[int, int]:
         consumed = self._active_consumed()
@@ -7619,19 +7420,10 @@ class V2ProfileStore:
             self.connection.execute("ROLLBACK")
 
     def _account_positions(self, as_of: date) -> AccountPositionsSummary:
-        self._validate_journal_retirements()
-        self._validate_opening_decision_histories()
-        self._validate_common_journal_read()
+        from parsetrail.core.v2_journal_reads import journal_index
+
         accounts = self.active_financial_accounts()
-        entries = tuple(
-            sorted(
-                (
-                    _decode_journal(payload)
-                    for (payload,) in self.connection.execute("SELECT payload FROM JournalEntries")
-                ),
-                key=lambda entry: (entry.posting_date, entry.key),
-            )
-        )
+        entries = tuple(sorted(journal_index(self).entries.values(), key=lambda entry: (entry.posting_date, entry.key)))
         originals, reversals, replacements = set(), set(), set()
         for original, reversal, replacement in self.connection.execute(
             "SELECT original_key,reversal_key,replacement_key FROM JournalCorrections"
@@ -7646,33 +7438,22 @@ class V2ProfileStore:
         pending = dict.fromkeys((account.id for account in accounts), 0)
         latest_activity: dict[str, date] = {}
         unbound = 0
-        counted_sources = set()
-
-        def collect_pending(source_id, evidence, effective_bindings):
-            nonlocal unbound
-            counted_sources.add(source_id)
-            bindings = {binding.row_id: binding.ledger_account_id for binding in effective_bindings}
-            for row in _rows(evidence):
-                if row.row_role != "activity":
-                    continue
-                account_id = self.canonical_account_id(bindings.get(row.row_id))
-                if account_id not in pending:
-                    unbound += 1
-                    continue
-                if row.date.iso is not None:
-                    observed = date.fromisoformat(row.date.iso)
-                    latest_activity[account_id] = max(latest_activity.get(account_id, observed), observed)
-                if row.row_id not in consumed or consumed[row.row_id] != row.amount.minor:
-                    pending[account_id] += 1
-
+        bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
+        canonical = consolidation.identity_map(self)
+        for row in source_facts.read_source_observations(self.connection):
+            if row.row_role != "activity":
+                continue
+            account_id = canonical.get(bindings.get(row.row_id))
+            if account_id not in pending:
+                unbound += 1
+                continue
+            if row.date.iso is not None:
+                observed = date.fromisoformat(row.date.iso)
+                latest_activity[account_id] = max(latest_activity.get(account_id, observed), observed)
+            if row.row_id not in consumed or consumed[row.row_id] != row.amount.minor:
+                pending[account_id] += 1
         coverage = self.statement_coverage()
-        checks, reconciliation_unavailable = self._available_reconciliation_checks(_source_consumer=collect_pending)
-        # An unavailable multi-section reconciliation can return before building
-        # its overlap inventory. Pending evidence must still cover every source.
-        if len(counted_sources) != len(self.source_ids()):
-            for source_id, saved, bindings in self._iter_verified_bound_imports():
-                if source_id not in counted_sources:
-                    collect_pending(source_id, saved.evidence, bindings)
+        checks, reconciliation_unavailable = self._available_reconciliation_checks()
         saved_checks = self._reconciliation_history(checks)
         result = []
         for account in accounts:
@@ -8198,14 +7979,8 @@ class V2ProfileStore:
             else _source_context.pending_reviews(self)
         )
         pending, withdrawals = [], []
-        evidence = self.load_import(source_sha256).evidence
-        scopes = (
-            _cash_review_scopes(evidence)
-            if kind == "cash"
-            else register_review_scopes(evidence)
-            if kind == "register"
-            else _card_review_scopes(evidence)
-        )
+        _header, _rows_by_id, _bindings, cash, card, register = self.source_fact_context(source_sha256)
+        scopes = cash if kind == "cash" else register if kind == "register" else card
         for item in selections:
             prior = latest.get(item.row_id)
             if type(item) is OrdinaryTransferSelection:
@@ -8320,40 +8095,39 @@ class V2ProfileStore:
         from parsetrail.core.v2_transfer_batch import profile_identity
 
         self._ordinary_batch_request(source_sha256, kind, selections, reason, preferences)
-        if self.connection.in_transaction:
-            raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
-        self.connection.execute("BEGIN")
-        try:
-            with self._verified_source_operation(cancelled):
-                self._require_source_interpretation_basis(expected_basis_sha256, required=True)
-                entries = self._ordinary_batch_entries(
-                    source_sha256, kind, selections, reason.strip(), preferences, cancelled
-                )
-                pending, withdrawals = self._ordinary_pending_effects(source_sha256, kind, selections, reason.strip())
-                transfers = self._ordinary_transfer_entries(
-                    pending, preferences=preferences, reason=reason.strip(), basis=expected_basis_sha256
-                )
-                zeros = self._ordinary_zero_effects(source_sha256, selections)
-                preview = OrdinaryBatchPreview(
-                    source_sha256,
-                    kind,
-                    selections,
-                    entries,
-                    expected_basis_sha256,
-                    profile_identity(self),
-                    preferences,
-                    reason.strip(),
-                    "",
-                    pending,
-                    withdrawals,
-                    transfers,
-                    zeros,
-                )
-                return replace(preview, preview_sha256=preview_digest(preview))
-        except LedgerError:
-            raise ProfileFormatError("ordinary_batch_refused") from None
-        finally:
-            self.connection.execute("ROLLBACK")
+        require_transaction_start(self, "source_interpretation_requires_committed_snapshot")
+        with transaction_scope(self, write=False):
+            try:
+                with self._verified_source_operation(cancelled):
+                    self._require_source_interpretation_basis(expected_basis_sha256, required=True)
+                    entries = self._ordinary_batch_entries(
+                        source_sha256, kind, selections, reason.strip(), preferences, cancelled
+                    )
+                    pending, withdrawals = self._ordinary_pending_effects(
+                        source_sha256, kind, selections, reason.strip()
+                    )
+                    transfers = self._ordinary_transfer_entries(
+                        pending, preferences=preferences, reason=reason.strip(), basis=expected_basis_sha256
+                    )
+                    zeros = self._ordinary_zero_effects(source_sha256, selections)
+                    preview = OrdinaryBatchPreview(
+                        source_sha256,
+                        kind,
+                        selections,
+                        entries,
+                        expected_basis_sha256,
+                        profile_identity(self),
+                        preferences,
+                        reason.strip(),
+                        "",
+                        pending,
+                        withdrawals,
+                        transfers,
+                        zeros,
+                    )
+                    return replace(preview, preview_sha256=preview_digest(preview))
+            except LedgerError:
+                raise ProfileFormatError("ordinary_batch_refused") from None
 
     def profile_review_snapshot(self, *, preferences, cancelled=None):
         from parsetrail.core.v2_profile_review import snapshot
@@ -8569,20 +8343,17 @@ class V2ProfileStore:
     def post_reviewed_ordinary_batch(self, preview, *, cancelled=None):
         """Revalidate the exact preview and commit every selected entry atomically."""
         self._require_writable()
-        if self.connection.in_transaction:
-            raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
-        self.connection.execute("BEGIN IMMEDIATE")
-        try:
-            with self._verified_source_operation(cancelled):
-                prepared = self._prepare_ordinary_batch(preview, cancelled=cancelled)
-                result = self._apply_ordinary_batch(preview, prepared, cancelled=cancelled)
-                self.connection.execute("COMMIT")
-                return result
-        except BaseException as exc:
-            self.connection.execute("ROLLBACK")
-            if isinstance(exc, LedgerError):
-                raise ProfileFormatError("ordinary_batch_refused") from None
-            raise
+        require_transaction_start(self, "source_interpretation_requires_committed_snapshot")
+        with transaction_scope(self, write=True):
+            try:
+                with self._verified_source_operation(cancelled):
+                    prepared = self._prepare_ordinary_batch(preview, cancelled=cancelled)
+                    result = self._apply_ordinary_batch(preview, prepared, cancelled=cancelled)
+                    return result
+            except BaseException as exc:
+                if isinstance(exc, LedgerError):
+                    raise ProfileFormatError("ordinary_batch_refused") from None
+                raise
 
     def post_reviewed_cash_category(
         self,
@@ -8597,49 +8368,47 @@ class V2ProfileStore:
         self._require_writable()
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
             raise ProfileFormatError("cash_review_reason_required")
-        self.connection.execute("BEGIN IMMEDIATE")
-        try:
-            expected_basis_sha256 = self._basis_before_builtin_materialization(category_id, expected_basis_sha256)
-            category = self._category_for_posting(category_id)
-            if category not in {("expense", "category"), ("income", "category")}:
-                raise ProfileFormatError("cash_category_invalid")
-            kind = category[0]
-            row, financial_id, accounts, accounting_description = self._cash_category_source(row_id)
-            amount = row.amount.minor
-            if purpose is None:
-                # Existing narrow callers explicitly review an ordinary category.
-                # New adapters supply the complete purpose instead of inferring it.
-                purpose = "expense" if kind == "expense" else "income"
-            if purpose not in _category_purposes(amount) or CATEGORY_PURPOSE_KINDS.get(purpose) != kind:
-                raise ProfileFormatError("cash_category_purpose_invalid")
-            entry = JournalEntry(
-                key=f"review:cash:{purpose}:{row_id}",
-                event_id=f"source:{row_id}",
-                posting_date=date.fromisoformat(row.date.iso),
-                description=accounting_description,
-                postings=(
-                    Posting(financial_id, amount, (Allocation(row_id, amount),)),
-                    Posting(category_id, -amount),
-                ),
-                reviewed=True,
-                reason=reason.strip(),
-            )
-            key = self._insert_reviewed_category(
-                entry,
-                row_id,
-                financial_id,
-                amount,
-                accounts,
-                refusal_prefix="cash_review",
-                expected_basis_sha256=expected_basis_sha256,
-            )
-            self.connection.execute("COMMIT")
-            return key
-        except BaseException as exc:
-            self.connection.execute("ROLLBACK")
-            if isinstance(exc, LedgerError):
-                raise ProfileFormatError("cash_review_refused") from None
-            raise
+        with transaction_scope(self, write=True):
+            try:
+                expected_basis_sha256 = self._basis_before_builtin_materialization(category_id, expected_basis_sha256)
+                category = self._category_for_posting(category_id)
+                if category not in {("expense", "category"), ("income", "category")}:
+                    raise ProfileFormatError("cash_category_invalid")
+                kind = category[0]
+                row, financial_id, accounts, accounting_description = self._cash_category_source(row_id)
+                amount = row.amount.minor
+                if purpose is None:
+                    # Existing narrow callers explicitly review an ordinary category.
+                    # New adapters supply the complete purpose instead of inferring it.
+                    purpose = "expense" if kind == "expense" else "income"
+                if purpose not in _category_purposes(amount) or CATEGORY_PURPOSE_KINDS.get(purpose) != kind:
+                    raise ProfileFormatError("cash_category_purpose_invalid")
+                entry = JournalEntry(
+                    key=f"review:cash:{purpose}:{row_id}",
+                    event_id=f"source:{row_id}",
+                    posting_date=date.fromisoformat(row.date.iso),
+                    description=accounting_description,
+                    postings=(
+                        Posting(financial_id, amount, (Allocation(row_id, amount),)),
+                        Posting(category_id, -amount),
+                    ),
+                    reviewed=True,
+                    reason=reason.strip(),
+                )
+                key = self._insert_reviewed_category(
+                    entry,
+                    row_id,
+                    financial_id,
+                    amount,
+                    accounts,
+                    refusal_prefix="cash_review",
+                    expected_basis_sha256=expected_basis_sha256,
+                )
+                return key
+            except BaseException as exc:
+                if isinstance(exc, LedgerError):
+                    raise ProfileFormatError("cash_review_refused") from None
+                raise
 
     def post_reviewed_card_purchase(
         self,
@@ -8703,56 +8472,54 @@ class V2ProfileStore:
             or (accounting_date is not None and type(accounting_date) is not date)
         ):
             raise ProfileFormatError("card_purchase_date_decision_invalid")
-        self.connection.execute("BEGIN IMMEDIATE")
-        try:
-            expected_basis_sha256 = self._basis_before_builtin_materialization(category_id, expected_basis_sha256)
-            category = self._category_for_posting(category_id)
-            if category not in {("expense", "category"), ("income", "category")}:
-                raise ProfileFormatError("card_category_invalid")
-            row, financial_id, accounts, candidate = self._card_purchase_source(row_id, _register=_register)
-            if (
-                purpose not in _category_purposes(row.amount.minor)
-                or CATEGORY_PURPOSE_KINDS.get(purpose) != category[0]
-            ):
-                raise ProfileFormatError("card_category_purpose_invalid")
-            permitted = register_posting_date(row) if _register else permitted_posting_date(row, preferences)
-            if accounting_date is None:
-                if permitted is None:
-                    raise ProfileFormatError("card_purchase_assumed_date_disabled")
-                posting_date = date.fromisoformat(permitted.iso)
-            else:
-                if permitted is None and accounting_date.isoformat() == candidate.iso:
-                    raise ProfileFormatError("card_purchase_assumed_date_disabled")
-                posting_date = accounting_date
-            amount = row.amount.minor
-            entry = JournalEntry(
-                key=f"review:{'register' if _register else 'card'}:{purpose}:{row_id}",
-                event_id=f"source:{row_id}",
-                posting_date=posting_date,
-                description=row.description.text,
-                postings=(
-                    Posting(financial_id, amount, (Allocation(row_id, amount),)),
-                    Posting(category_id, -amount),
-                ),
-                reviewed=True,
-                reason=reason.strip(),
-            )
-            key = self._insert_reviewed_category(
-                entry,
-                row_id,
-                financial_id,
-                amount,
-                accounts,
-                refusal_prefix="card_purchase",
-                expected_basis_sha256=expected_basis_sha256,
-            )
-            self.connection.execute("COMMIT")
-            return key
-        except BaseException as exc:
-            self.connection.execute("ROLLBACK")
-            if isinstance(exc, LedgerError):
-                raise ProfileFormatError("card_purchase_refused") from None
-            raise
+        with transaction_scope(self, write=True):
+            try:
+                expected_basis_sha256 = self._basis_before_builtin_materialization(category_id, expected_basis_sha256)
+                category = self._category_for_posting(category_id)
+                if category not in {("expense", "category"), ("income", "category")}:
+                    raise ProfileFormatError("card_category_invalid")
+                row, financial_id, accounts, candidate = self._card_purchase_source(row_id, _register=_register)
+                if (
+                    purpose not in _category_purposes(row.amount.minor)
+                    or CATEGORY_PURPOSE_KINDS.get(purpose) != category[0]
+                ):
+                    raise ProfileFormatError("card_category_purpose_invalid")
+                permitted = register_posting_date(row) if _register else permitted_posting_date(row, preferences)
+                if accounting_date is None:
+                    if permitted is None:
+                        raise ProfileFormatError("card_purchase_assumed_date_disabled")
+                    posting_date = date.fromisoformat(permitted.iso)
+                else:
+                    if permitted is None and accounting_date.isoformat() == candidate.iso:
+                        raise ProfileFormatError("card_purchase_assumed_date_disabled")
+                    posting_date = accounting_date
+                amount = row.amount.minor
+                entry = JournalEntry(
+                    key=f"review:{'register' if _register else 'card'}:{purpose}:{row_id}",
+                    event_id=f"source:{row_id}",
+                    posting_date=posting_date,
+                    description=row.description.text,
+                    postings=(
+                        Posting(financial_id, amount, (Allocation(row_id, amount),)),
+                        Posting(category_id, -amount),
+                    ),
+                    reviewed=True,
+                    reason=reason.strip(),
+                )
+                key = self._insert_reviewed_category(
+                    entry,
+                    row_id,
+                    financial_id,
+                    amount,
+                    accounts,
+                    refusal_prefix="card_purchase",
+                    expected_basis_sha256=expected_basis_sha256,
+                )
+                return key
+            except BaseException as exc:
+                if isinstance(exc, LedgerError):
+                    raise ProfileFormatError("card_purchase_refused") from None
+                raise
 
     def _category_for_posting(self, category_id: str):
         if type(category_id) is str and is_builtin_id_reserved(category_id):
@@ -8831,87 +8598,84 @@ class V2ProfileStore:
         replacement_key = (
             "review:cash:correction:" + hashlib.sha256(f"{original_key}\0{category_id}\0{reason}".encode()).hexdigest()
         )
-        self.connection.execute("BEGIN IMMEDIATE")
-        try:
-            prior = self.connection.execute(
-                "SELECT replacement_key,reason FROM JournalCorrections WHERE original_key=?", (original_key,)
-            ).fetchone()
-            if prior is not None:
-                if prior == (replacement_key, reason) and replacement_key not in self._inactive_journal_keys():
-                    self.connection.execute("COMMIT")
-                    return replacement_key
-                raise ProfileFormatError("cash_correction_conflicts_with_prior_decision")
-            self._require_source_interpretation_basis(expected_basis_sha256)
-            if original_key in self._inactive_journal_keys():
-                raise ProfileFormatError("cash_correction_original_inactive")
-            original_row = self.connection.execute(
-                "SELECT payload FROM JournalEntries WHERE key=?", (original_key,)
-            ).fetchone()
-            if original_row is None:
-                raise ProfileFormatError("cash_correction_original_missing")
-            original = _decode_journal(original_row[0])
-            allocations = self.connection.execute(
-                "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (original_key,)
-            ).fetchall()
-            if (
-                original.key != original_key
-                or original.origin != "imported"
-                or not original.reviewed
-                or len(original.postings) != 2
-                or len(allocations) != 1
-                or original.postings[0].amount_minor != allocations[0][1]
-                or original.postings[0].amount_minor == 0
-                or original.postings[0].allocations != (Allocation(*allocations[0]),)
-                or original.postings[1].amount_minor != -allocations[0][1]
-            ):
-                raise ProfileFormatError("cash_correction_original_invalid")
-            row_id, amount = allocations[0]
-            old_category_id = original.postings[1].account_id
-            old_category = self.connection.execute(
-                "SELECT kind,role FROM Accounts WHERE id=?", (old_category_id,)
-            ).fetchone()
-            new_category = self._category_for_posting(category_id)
-            kind = old_category[0] if old_category is not None else None
-            row, financial_id, accounts, accounting_description = self._cash_category_source(row_id)
-            if (
-                original.postings[0].account_id != financial_id
-                or original.event_id != f"source:{row_id}"
-                or original.posting_date.isoformat() != row.date.iso
-                or original.description != accounting_description
-                or old_category != (kind, "category")
-                or new_category != (kind, "category")
-                or category_id == old_category_id
-            ):
-                raise ProfileFormatError("cash_correction_requires_new_same_kind_category")
-            replacement = JournalEntry(
-                key=replacement_key,
-                event_id=original.event_id,
-                posting_date=original.posting_date,
-                description=original.description,
-                postings=(
-                    Posting(financial_id, amount, (Allocation(row_id, amount),)),
-                    Posting(category_id, -amount),
-                ),
-                reviewed=True,
-                reason=reason,
-            )
-            key = self._insert_reviewed_correction(
-                original,
-                replacement,
-                row_id,
-                financial_id,
-                amount,
-                accounts,
-                reason=reason,
-                refusal_prefix="cash_correction",
-            )
-            self.connection.execute("COMMIT")
-            return key
-        except BaseException as exc:
-            self.connection.execute("ROLLBACK")
-            if isinstance(exc, LedgerError):
-                raise ProfileFormatError("cash_correction_refused") from None
-            raise
+        with transaction_scope(self, write=True):
+            try:
+                prior = self.connection.execute(
+                    "SELECT replacement_key,reason FROM JournalCorrections WHERE original_key=?", (original_key,)
+                ).fetchone()
+                if prior is not None:
+                    if prior == (replacement_key, reason) and replacement_key not in self._inactive_journal_keys():
+                        return replacement_key
+                    raise ProfileFormatError("cash_correction_conflicts_with_prior_decision")
+                self._require_source_interpretation_basis(expected_basis_sha256)
+                if original_key in self._inactive_journal_keys():
+                    raise ProfileFormatError("cash_correction_original_inactive")
+                original_row = self.connection.execute(
+                    "SELECT payload FROM JournalEntries WHERE key=?", (original_key,)
+                ).fetchone()
+                if original_row is None:
+                    raise ProfileFormatError("cash_correction_original_missing")
+                original = _decode_journal(original_row[0])
+                allocations = self.connection.execute(
+                    "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (original_key,)
+                ).fetchall()
+                if (
+                    original.key != original_key
+                    or original.origin != "imported"
+                    or not original.reviewed
+                    or len(original.postings) != 2
+                    or len(allocations) != 1
+                    or original.postings[0].amount_minor != allocations[0][1]
+                    or original.postings[0].amount_minor == 0
+                    or original.postings[0].allocations != (Allocation(*allocations[0]),)
+                    or original.postings[1].amount_minor != -allocations[0][1]
+                ):
+                    raise ProfileFormatError("cash_correction_original_invalid")
+                row_id, amount = allocations[0]
+                old_category_id = original.postings[1].account_id
+                old_category = self.connection.execute(
+                    "SELECT kind,role FROM Accounts WHERE id=?", (old_category_id,)
+                ).fetchone()
+                new_category = self._category_for_posting(category_id)
+                kind = old_category[0] if old_category is not None else None
+                row, financial_id, accounts, accounting_description = self._cash_category_source(row_id)
+                if (
+                    original.postings[0].account_id != financial_id
+                    or original.event_id != f"source:{row_id}"
+                    or original.posting_date.isoformat() != row.date.iso
+                    or original.description != accounting_description
+                    or old_category != (kind, "category")
+                    or new_category != (kind, "category")
+                    or category_id == old_category_id
+                ):
+                    raise ProfileFormatError("cash_correction_requires_new_same_kind_category")
+                replacement = JournalEntry(
+                    key=replacement_key,
+                    event_id=original.event_id,
+                    posting_date=original.posting_date,
+                    description=original.description,
+                    postings=(
+                        Posting(financial_id, amount, (Allocation(row_id, amount),)),
+                        Posting(category_id, -amount),
+                    ),
+                    reviewed=True,
+                    reason=reason,
+                )
+                key = self._insert_reviewed_correction(
+                    original,
+                    replacement,
+                    row_id,
+                    financial_id,
+                    amount,
+                    accounts,
+                    reason=reason,
+                    refusal_prefix="cash_correction",
+                )
+                return key
+            except BaseException as exc:
+                if isinstance(exc, LedgerError):
+                    raise ProfileFormatError("cash_correction_refused") from None
+                raise
 
     def correct_reviewed_card_purchase(
         self,
@@ -8960,91 +8724,88 @@ class V2ProfileStore:
         if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
             raise ProfileFormatError("card_correction_reason_required")
         reason = reason.strip()
-        self.connection.execute("BEGIN IMMEDIATE")
-        try:
-            original_row = self.connection.execute(
-                "SELECT payload FROM JournalEntries WHERE key=?", (original_key,)
-            ).fetchone()
-            if original_row is None:
-                raise ProfileFormatError("card_correction_original_missing")
-            original = _decode_journal(original_row[0])
-            chosen_date = accounting_date or original.posting_date
-            replacement_key = (
-                "review:register:correction:" if _register else "review:card:correction:"
-            ) + hashlib.sha256(
-                f"{original_key}\0{category_id}\0{chosen_date.isoformat()}\0{reason}".encode()
-            ).hexdigest()
-            prior = self.connection.execute(
-                "SELECT replacement_key,reason FROM JournalCorrections WHERE original_key=?", (original_key,)
-            ).fetchone()
-            if prior is not None:
-                if prior == (replacement_key, reason) and replacement_key not in self._inactive_journal_keys():
-                    self.connection.execute("COMMIT")
-                    return replacement_key
-                raise ProfileFormatError("card_correction_conflicts_with_prior_decision")
-            self._require_source_interpretation_basis(expected_basis_sha256)
-            if original_key in self._inactive_journal_keys():
-                raise ProfileFormatError("card_correction_original_inactive")
-            allocations = self.connection.execute(
-                "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (original_key,)
-            ).fetchall()
-            if (
-                original.key != original_key
-                or original.origin != "imported"
-                or not original.reviewed
-                or len(original.postings) != 2
-                or len(allocations) != 1
-                or original.postings[0].amount_minor != allocations[0][1]
-                or original.postings[0].amount_minor == 0
-                or original.postings[0].allocations != (Allocation(*allocations[0]),)
-                or original.postings[1].amount_minor != -allocations[0][1]
-            ):
-                raise ProfileFormatError("card_correction_original_invalid")
-            row_id, amount = allocations[0]
-            old_category_id = original.postings[1].account_id
-            old_category = self.connection.execute(
-                "SELECT kind,role FROM Accounts WHERE id=?", (old_category_id,)
-            ).fetchone()
-            new_category = self._category_for_posting(category_id)
-            row, financial_id, accounts, _candidate = self._card_purchase_source(row_id, _register=_register)
-            if (
-                original.postings[0].account_id != financial_id
-                or original.event_id != f"source:{row_id}"
-                or original.description != row.description.text
-                or old_category not in {("expense", "category"), ("income", "category")}
-                or new_category != old_category
-                or (category_id == old_category_id and chosen_date == original.posting_date)
-            ):
-                raise ProfileFormatError("card_correction_requires_changed_category_or_date")
-            replacement = JournalEntry(
-                key=replacement_key,
-                event_id=original.event_id,
-                posting_date=chosen_date,
-                description=original.description,
-                postings=(
-                    Posting(financial_id, amount, (Allocation(row_id, amount),)),
-                    Posting(category_id, -amount),
-                ),
-                reviewed=True,
-                reason=reason,
-            )
-            key = self._insert_reviewed_correction(
-                original,
-                replacement,
-                row_id,
-                financial_id,
-                amount,
-                accounts,
-                reason=reason,
-                refusal_prefix="card_correction",
-            )
-            self.connection.execute("COMMIT")
-            return key
-        except BaseException as exc:
-            self.connection.execute("ROLLBACK")
-            if isinstance(exc, LedgerError):
-                raise ProfileFormatError("card_correction_refused") from None
-            raise
+        with transaction_scope(self, write=True):
+            try:
+                original_row = self.connection.execute(
+                    "SELECT payload FROM JournalEntries WHERE key=?", (original_key,)
+                ).fetchone()
+                if original_row is None:
+                    raise ProfileFormatError("card_correction_original_missing")
+                original = _decode_journal(original_row[0])
+                chosen_date = accounting_date or original.posting_date
+                replacement_key = (
+                    "review:register:correction:" if _register else "review:card:correction:"
+                ) + hashlib.sha256(
+                    f"{original_key}\0{category_id}\0{chosen_date.isoformat()}\0{reason}".encode()
+                ).hexdigest()
+                prior = self.connection.execute(
+                    "SELECT replacement_key,reason FROM JournalCorrections WHERE original_key=?", (original_key,)
+                ).fetchone()
+                if prior is not None:
+                    if prior == (replacement_key, reason) and replacement_key not in self._inactive_journal_keys():
+                        return replacement_key
+                    raise ProfileFormatError("card_correction_conflicts_with_prior_decision")
+                self._require_source_interpretation_basis(expected_basis_sha256)
+                if original_key in self._inactive_journal_keys():
+                    raise ProfileFormatError("card_correction_original_inactive")
+                allocations = self.connection.execute(
+                    "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (original_key,)
+                ).fetchall()
+                if (
+                    original.key != original_key
+                    or original.origin != "imported"
+                    or not original.reviewed
+                    or len(original.postings) != 2
+                    or len(allocations) != 1
+                    or original.postings[0].amount_minor != allocations[0][1]
+                    or original.postings[0].amount_minor == 0
+                    or original.postings[0].allocations != (Allocation(*allocations[0]),)
+                    or original.postings[1].amount_minor != -allocations[0][1]
+                ):
+                    raise ProfileFormatError("card_correction_original_invalid")
+                row_id, amount = allocations[0]
+                old_category_id = original.postings[1].account_id
+                old_category = self.connection.execute(
+                    "SELECT kind,role FROM Accounts WHERE id=?", (old_category_id,)
+                ).fetchone()
+                new_category = self._category_for_posting(category_id)
+                row, financial_id, accounts, _candidate = self._card_purchase_source(row_id, _register=_register)
+                if (
+                    original.postings[0].account_id != financial_id
+                    or original.event_id != f"source:{row_id}"
+                    or original.description != row.description.text
+                    or old_category not in {("expense", "category"), ("income", "category")}
+                    or new_category != old_category
+                    or (category_id == old_category_id and chosen_date == original.posting_date)
+                ):
+                    raise ProfileFormatError("card_correction_requires_changed_category_or_date")
+                replacement = JournalEntry(
+                    key=replacement_key,
+                    event_id=original.event_id,
+                    posting_date=chosen_date,
+                    description=original.description,
+                    postings=(
+                        Posting(financial_id, amount, (Allocation(row_id, amount),)),
+                        Posting(category_id, -amount),
+                    ),
+                    reviewed=True,
+                    reason=reason,
+                )
+                key = self._insert_reviewed_correction(
+                    original,
+                    replacement,
+                    row_id,
+                    financial_id,
+                    amount,
+                    accounts,
+                    reason=reason,
+                    refusal_prefix="card_correction",
+                )
+                return key
+            except BaseException as exc:
+                if isinstance(exc, LedgerError):
+                    raise ProfileFormatError("card_correction_refused") from None
+                raise
 
     def _binding_target_rows(self, target: BindingCorrectionTarget) -> tuple[SourceEvidence, tuple[str, ...]]:
         if (
@@ -9571,10 +9332,28 @@ class V2ProfileStore:
             raise
 
     def source_account_bindings(self, source_sha256: str) -> tuple[SourceAccountBinding, ...]:
-        """Show each identity printed by a source and its explicit ledger decision."""
-        self._read_binding_corrections()
-        evidence = self.load_import(source_sha256).evidence
-        return self._source_account_bindings_for_evidence(source_sha256, evidence)
+        header = source_facts.read_source_facts(self.connection, source_sha256)
+        if header.kind == "statement":
+            identities = tuple(
+                (section.source_identity, section.source_identity_form)
+                for section in source_facts.read_source_sections(self.connection, source_sha256)
+            )
+        else:
+            identities = tuple(
+                dict.fromkeys(
+                    (row.source_account, row.source_account_form)
+                    for row in source_facts.read_source_observations(self.connection, source_sha256)
+                    if row.source_account is not None
+                )
+            )
+        saved = {
+            (identity, form): account
+            for identity, form, account in self.connection.execute(
+                "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings WHERE source_sha256=?",
+                (source_sha256,),
+            )
+        }
+        return tuple(SourceAccountBinding(identity, form, saved.get((identity, form))) for identity, form in identities)
 
     def _source_account_bindings_for_evidence(
         self, source_sha256: str, evidence: SourceEvidence, *, _assignments=None
@@ -9779,9 +9558,33 @@ class V2ProfileStore:
 
     def account_bindings(self, source_sha256: str) -> tuple[AccountBinding, ...]:
         """Show effective user decisions; unassigned rows remain unresolved."""
-        evidence = self.load_import(source_sha256).evidence
-        self._read_binding_corrections()
-        return self._account_bindings_for_evidence(source_sha256, evidence)
+        return self.current_account_bindings(source_sha256)
+
+    def current_account_bindings(self, source_sha256: str | None = None) -> tuple[AccountBinding, ...]:
+        """Resolve admitted current decisions using SQL; preserve row/source/file priority."""
+        where, args = ("", ()) if source_sha256 is None else (" WHERE o.source_sha256=?", (source_sha256,))
+        if (
+            source_sha256 is not None
+            and self.connection.execute("SELECT 1 FROM SourceFacts WHERE source_sha256=?", args).fetchone() is None
+        ):
+            raise ProfileFormatError("source_missing")
+        return tuple(
+            AccountBinding(*row)
+            for row in self.connection.execute(
+                "SELECT o.row_id,COALESCE(r.ledger_account_id,s.ledger_account_id,"
+                "CASE WHEN o.source_account IS NULL THEN f.ledger_account_id END),"
+                "CASE WHEN r.ledger_account_id IS NOT NULL THEN 'row' WHEN s.ledger_account_id IS NOT NULL THEN 'source' "
+                "WHEN o.source_account IS NULL AND f.ledger_account_id IS NOT NULL THEN 'file' END "
+                "FROM SourceObservations o LEFT JOIN RowAccountAssignments r ON r.row_id=o.row_id "
+                "LEFT JOIN SourceAccountBindings s ON s.source_sha256=o.source_sha256 "
+                "AND s.source_identity=o.source_account AND s.source_identity_form=o.source_account_form "
+                "LEFT JOIN FileAccountAssertions f ON f.source_sha256=o.source_sha256 "
+                "JOIN SourceSections section ON section.section_id=o.section_id"
+                + where
+                + " ORDER BY o.source_sha256,section.ordinal,o.ordinal",
+                args,
+            )
+        )
 
     def accountless_binding_review_snapshot(self, source_sha256: str) -> AccountlessBindingReviewSnapshot:
         """Read accountless evidence, assignments and selection guards together.
@@ -9993,11 +9796,19 @@ class V2ProfileStore:
         )
 
     def _statement_summary_proof(self, evidence, section, account_id, accounts, assigned, digest):
-        blockers = list(summary_shape_blockers(evidence))
+        blockers = [
+            item.code
+            for item in source_facts.read_source_qualifications(self.connection, evidence.source_sha256)
+            if item.kind == "summary_shape"
+        ]
         account = accounts.get(account_id)
         if account is None:
             blockers.append("statement_summary_account_required")
-        elif any(assigned.get(row.row_id) != account_id for row in section.rows):
+        elif any(
+            assigned.get(row.row_id) != account_id
+            for row in source_facts.read_source_observations(self.connection, evidence.source_sha256)
+            if row.section_id == section.section_id
+        ):
             blockers.append("statement_summary_binding_mixed")
         proof = None
         if not blockers:
@@ -10007,7 +9818,6 @@ class V2ProfileStore:
                     section,
                     financial_kind=account.kind,
                     tracking_scope=account.tracking_scope,
-                    evidence_sha256=digest,
                     review_annotation=self._source_value_annotation(
                         account_id,
                         evidence.source_sha256,
@@ -10044,11 +9854,11 @@ class V2ProfileStore:
                 self._deferred_dated_proof_validation(),
             ):
                 profile_identity = _profile_identity(self)
-                evidence = self.load_import(source_sha256).evidence
+                evidence = source_facts.read_source_facts(self.connection, source_sha256)
                 if evidence.parser_id not in SUMMARY_VALUE_PARSERS:
                     raise ProfileFormatError("statement_summary_family_unsupported")
-                payload = evidence.payload
-                if not isinstance(payload, StatementPayload):
+                payload = evidence
+                if payload.kind != "statement":
                     raise ProfileFormatError("statement_summary_shape_unsupported")
                 accounts = {account.id: account for account in self.financial_accounts()}
                 assignments = {
@@ -10067,7 +9877,10 @@ class V2ProfileStore:
                 indexes = self._summary_value_indexes()
                 basis = self._account_anchor_basis()
                 reviews, sections = {}, []
-                for section in payload.accounts:
+                section_rows = {}
+                for row in source_facts.read_source_observations(self.connection, source_sha256):
+                    section_rows.setdefault(row.section_id, []).append(row)
+                for section in source_facts.read_source_sections(self.connection, source_sha256):
                     account_id = assignments.get((section.source_identity, section.source_identity_form))
                     account = accounts.get(account_id)
                     proof, blockers = self._statement_summary_proof(
@@ -10094,7 +9907,7 @@ class V2ProfileStore:
                             account.name if account is not None else None,
                             section.opening,
                             section.closing,
-                            section.rows,
+                            tuple(section_rows.get(section.section_id, ())),
                             candidate,
                             basis if candidate is not None else None,
                             active,
@@ -10115,7 +9928,11 @@ class V2ProfileStore:
                     payload.capture_verified,
                     payload.independent_balance_verified,
                     tuple(sections),
-                    summary_shape_blockers(evidence),
+                    tuple(
+                        item.code
+                        for item in source_facts.read_source_qualifications(self.connection, source_sha256)
+                        if item.kind == "summary_shape"
+                    ),
                     profile_identity,
                 )
         finally:
@@ -10160,14 +9977,19 @@ class V2ProfileStore:
         periods = {}
         summary_indexes = None
         summary_digests = dict(self.connection.execute("SELECT source_sha256,sha256 FROM EvidenceSnapshots"))
-        for source_id, saved, bindings in self._iter_verified_bound_imports():
-            evidence = saved.evidence
-            payload = evidence.payload
-            rows = _rows(evidence)
+        headers, fact_sections, fact_rows, fact_bindings = self._financial_source_facts()
+        for source_id in self.source_ids():
+            evidence = headers[source_id]
+            payload = evidence
+            rows = tuple(fact_rows.get(source_id, ()))
+            bindings = tuple(fact_bindings.get(source_id, ()))
             assigned = {binding.row_id: binding.ledger_account_id for binding in bindings}
             identities = (
-                tuple((section.source_identity, section.source_identity_form) for section in payload.accounts)
-                if isinstance(payload, StatementPayload)
+                tuple(
+                    (section.source_identity, section.source_identity_form)
+                    for section in fact_sections.get(source_id, ())
+                )
+                if payload.kind == "statement"
                 else tuple(dict.fromkeys((row.source_account, row.source_account_form) for row in rows))
             )
             source_account_ids = tuple(
@@ -10187,9 +10009,9 @@ class V2ProfileStore:
                 for identity, form in identities
                 if identity is not None
             )
-            start = payload.start if isinstance(payload, StatementPayload) else payload.activity_start
-            end = payload.end if isinstance(payload, StatementPayload) else payload.activity_end
-            if isinstance(payload, StatementPayload) and start.iso is not None:
+            start = payload.start if payload.kind == "statement" else payload.activity_start
+            end = payload.end if payload.kind == "statement" else payload.activity_end
+            if payload.kind == "statement" and start.iso is not None:
                 for account_id in set(source_account_ids):
                     periods.setdefault(self.canonical_account_id(account_id), []).append(
                         (start.iso, end.iso, source_id)
@@ -10223,7 +10045,7 @@ class V2ProfileStore:
             if evidence.parser_id in SUMMARY_VALUE_PARSERS:
                 if summary_indexes is None:
                     summary_indexes = self._summary_value_indexes()
-                summary_sections = payload.accounts if isinstance(payload, StatementPayload) else ()
+                summary_sections = fact_sections.get(source_id, ()) if payload.kind == "statement" else ()
                 for section in summary_sections:
                     account_id = source_accounts.get(source_id, {}).get(
                         (section.source_identity, section.source_identity_form)
@@ -10256,7 +10078,7 @@ class V2ProfileStore:
                 ),
                 sum(assigned.get(row.row_id) is None for row in activity),
                 any(row.source_account is None for row in activity),
-                isinstance(payload, StatementPayload) or any(row.source_account is not None for row in rows),
+                payload.kind == "statement" or any(row.source_account is not None for row in rows),
                 unassigned_source_accounts=unassigned_identities,
                 associated_account_ids=tuple(
                     dict.fromkeys(self.canonical_account_id(account.id) for account in bound_accounts)
@@ -10287,22 +10109,19 @@ class V2ProfileStore:
     def statement_coverage(self) -> tuple[StatementCoverageRow, ...]:
         """Compare printed periods on explicitly bound statements, without certifying coverage."""
         sections: dict[str, list[tuple[str, SourceEvidence, StatementPayload, StatementAccount]]] = {}
-        saved: dict[str, SourceEvidence] = {}
+        saved, fact_sections, _fact_rows, _fact_bindings = self._financial_source_facts()
         for source_id, identity, form, account_id in self.connection.execute(
             "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id "
             "FROM SourceAccountBindings ORDER BY source_sha256,source_identity"
         ):
-            evidence = saved.get(source_id)
-            if evidence is None:
-                evidence = self.load_import(source_id).evidence
-                saved[source_id] = evidence
-            payload = evidence.payload
-            if not isinstance(payload, StatementPayload):
+            evidence = saved[source_id]
+            payload = evidence
+            if payload.kind != "statement":
                 continue
             account = next(
                 (
                     item
-                    for item in payload.accounts
+                    for item in fact_sections.get(source_id, ())
                     if (item.source_identity, item.source_identity_form) == (identity, form)
                 ),
                 None,
@@ -10396,9 +10215,10 @@ class V2ProfileStore:
         """Compare printed period movement with journal movement without certifying reconciliation."""
         coverage = self.statement_coverage()
         consumed = self._active_consumed()
-        journal = tuple(
-            _decode_journal(payload) for (payload,) in self.connection.execute("SELECT payload FROM JournalEntries")
-        )
+        from parsetrail.core.v2_journal_reads import journal_index
+
+        journal = tuple(journal_index(self).entries.values())
+        headers, fact_sections, fact_rows, _fact_bindings = self._financial_source_facts()
         inactive_keys = self._inactive_journal_keys()
         derived_parents = dict(
             self.connection.execute("SELECT observation_id,row_id FROM DerivedFinancialObservations")
@@ -10419,8 +10239,8 @@ class V2ProfileStore:
         account_kinds = {account.id: account.kind for account in financial_accounts.values()}
         result = []
         for section in coverage:
-            payload = self.load_import(section.source_sha256).evidence.payload
-            if not isinstance(payload, StatementPayload):
+            payload = headers[section.source_sha256]
+            if payload.kind != "statement":
                 raise ProfileFormatError("statement_comparison_source_invalid")
             identities = {
                 (identity, form)
@@ -10432,11 +10252,19 @@ class V2ProfileStore:
             }
             matched = [
                 account
-                for account in payload.accounts
+                for account in fact_sections.get(section.source_sha256, ())
                 if (account.source_identity, account.source_identity_form) in identities
             ]
             account = matched[0] if len(matched) == 1 else None
-            activity = tuple(row for row in account.rows if row.row_role == "activity") if account else ()
+            activity = (
+                tuple(
+                    row
+                    for row in fact_rows.get(section.source_sha256, ())
+                    if row.section_id == account.section_id and row.row_role == "activity"
+                )
+                if account
+                else ()
+            )
             row_ids = {row.row_id for row in activity}
             remaining = tuple(
                 row.amount.minor - consumed.get(row.row_id, 0) for row in activity if row.amount.minor is not None
@@ -10463,11 +10291,9 @@ class V2ProfileStore:
             if (
                 account is not None
                 and account.balance_scope == "principal_component"
-                and self.load_import(section.source_sha256).evidence.parser_id in LOAN_PARSERS
+                and headers[section.source_sha256].parser_id in LOAN_PARSERS
             ):
-                factor = (
-                    1 if self.load_import(section.source_sha256).evidence.parser_id == "pdf_wfloanper_202306" else -1
-                )
+                factor = 1 if headers[section.source_sha256].parser_id == "pdf_wfloanper_202306" else -1
                 source_change = factor * sum(
                     p.amount.minor for row in activity for p in row.components if p.role == "principal"
                 )
@@ -10621,9 +10447,10 @@ class V2ProfileStore:
         rule, version = self._reconciliation_rule_and_version()
         coverage = self.statement_coverage()
         comparisons = {(row.account_id, row.source_sha256): row for row in self.statement_journal_comparisons()}
-        entries = tuple(
-            _decode_journal(payload) for (payload,) in self.connection.execute("SELECT payload FROM JournalEntries")
-        )
+        from parsetrail.core.v2_journal_reads import journal_index
+
+        entries = tuple(journal_index(self).entries.values())
+        _headers, _sections, fact_rows, _bindings = self._financial_source_facts()
         inactive = self._inactive_journal_keys()
         reviews = {
             account.id: {review.source_sha256: review for review in self.statement_source_reviews(account.id)}
@@ -10644,7 +10471,7 @@ class V2ProfileStore:
         derived_parents = dict(
             self.connection.execute("SELECT observation_id,row_id FROM DerivedFinancialObservations")
         )
-        verified_overlap_index = self._source_overlap_index(_source_consumer=_source_consumer)
+        verified_overlap_index = self._source_overlap_index()
         overlap_rows, _buckets, _reviews, overlap_aliases = verified_overlap_index
         overlap_blocks = self._source_overlap_posting_blocks(
             tuple(overlap_rows), _verified_index=verified_overlap_index
@@ -10653,7 +10480,11 @@ class V2ProfileStore:
         for section in coverage:
             comparison = comparisons[(section.account_id, section.source_sha256)]
             _payload, source_section = self._bound_statement_section(section.account_id, section.source_sha256)
-            source_row_ids = {row.row_id for row in source_section.rows if row.row_role == "activity"}
+            source_row_ids = {
+                row.row_id
+                for row in fact_rows.get(section.source_sha256, ())
+                if row.section_id == source_section.section_id and row.row_role == "activity"
+            }
             review = reviews[section.account_id].get(section.source_sha256)
             opening_decision = decisions[self.canonical_account_id(section.account_id)]
             printed_opening = (
@@ -11115,12 +10946,10 @@ class V2ProfileStore:
                 raise ProfileFormatError("statement_source_review_history_integrity") from None
         return tuple(result)
 
-    def _bound_statement_section(
-        self, account_id: str, source_sha256: str
-    ) -> tuple[StatementPayload, StatementAccount]:
+    def _bound_statement_section(self, account_id: str, source_sha256: str):
         self._require_financial_account(account_id)
-        payload = self.load_import(source_sha256).evidence.payload
-        if not isinstance(payload, StatementPayload):
+        payload = source_facts.read_source_facts(self.connection, source_sha256)
+        if payload.kind != "statement":
             raise ProfileFormatError("statement_review_requires_bound_statement")
         identities = {
             (identity, form)
@@ -11132,7 +10961,7 @@ class V2ProfileStore:
         }
         sections = [
             section
-            for section in payload.accounts
+            for section in source_facts.read_source_sections(self.connection, source_sha256)
             if (section.source_identity, section.source_identity_form) in identities
         ]
         if len(sections) != 1:
@@ -11146,11 +10975,14 @@ class V2ProfileStore:
         if (
             financial == ("liability", "principal_component")
             and section.balance_scope == "principal_component"
-            and self.load_import(source_id).evidence.parser_id == "pdf_wfloanper_202306"
+            and source_facts.read_source_facts(self.connection, source_id).parser_id == "pdf_wfloanper_202306"
         ):
             return True
         return financial is not None and admitted_statement_scope(
-            self.load_import(source_id).evidence.parser_id, section.balance_scope, financial[0], financial[1]
+            source_facts.read_source_facts(self.connection, source_id).parser_id,
+            section.balance_scope,
+            financial[0],
+            financial[1],
         )
 
     def _admitted_source_opening_history(self, account: FinancialAccount, amount: int, cutoff: date) -> bool:
@@ -11708,23 +11540,20 @@ class V2ProfileStore:
         )
 
     def _validate_dated_source_proof(self, account: FinancialAccount, proof: SourceValueProof) -> None:
-        self._prime_dated_source_inventory()
-        saved = self.load_import(proof.source_sha256)
-        digest = self.connection.execute(
-            "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (proof.source_sha256,)
-        ).fetchone()[0]
-        self._validate_dated_source_proof_evidence(account, proof, saved.evidence, digest)
+        header = source_facts.read_source_facts(self.connection, proof.source_sha256)
+        self._validate_dated_source_proof_evidence(account, proof, header, header.evidence_sha256)
 
     def _validate_dated_source_proof_evidence(self, account, proof, evidence, digest):
-        if evidence.source_sha256 != proof.source_sha256:
-            raise ProfileFormatError("account_dated_value_source_proof_invalid")
-        payload = evidence.payload
-        if not isinstance(payload, StatementPayload):
+        # The audit independently binds these complete facts to retained evidence.
+        evidence = source_facts.read_source_facts(self.connection, proof.source_sha256)
+        if evidence.kind != "statement" or digest != evidence.evidence_sha256:
             raise ProfileFormatError("account_dated_value_source_proof_invalid")
         sections = [
-            s
-            for s in payload.accounts
-            if (s.source_identity, s.source_identity_form) == (proof.source_identity, proof.source_identity_form)
+            section
+            for section in source_facts.read_source_sections(self.connection, proof.source_sha256)
+            if section.section_id == proof.section_id
+            and (section.source_identity, section.source_identity_form)
+            == (proof.source_identity, proof.source_identity_form)
         ]
         if len(sections) != 1:
             raise ProfileFormatError("account_dated_value_source_proof_invalid")
@@ -11738,7 +11567,6 @@ class V2ProfileStore:
             sections[0],
             financial_kind=account.kind,
             tracking_scope=account.tracking_scope,
-            evidence_sha256=digest,
             review_annotation=annotation,
         )
         if proof != expected:
@@ -11767,7 +11595,7 @@ class V2ProfileStore:
 
     def _dated_value_read_key(self):
         if (
-            self._source_read_evidence is None
+            not self._source_scope_active
             or not self.connection.in_transaction
             or self.connection.total_changes != self._source_read_epoch
             or any(
@@ -12082,11 +11910,13 @@ class V2ProfileStore:
             (account_id,),
         ).fetchall()
         for source_id, identity, form in bindings:
-            evidence = self.load_import(source_id).evidence
-            if not isinstance(evidence.payload, StatementPayload):
+            evidence = source_facts.read_source_facts(self.connection, source_id)
+            if evidence.kind != "statement":
                 continue
             sections = [
-                s for s in evidence.payload.accounts if (s.source_identity, s.source_identity_form) == (identity, form)
+                s
+                for s in source_facts.read_source_sections(self.connection, source_id)
+                if (s.source_identity, s.source_identity_form) == (identity, form)
             ]
             if len(sections) != 1:
                 raise ProfileFormatError("source_value_bound_section_unavailable")
@@ -12117,7 +11947,6 @@ class V2ProfileStore:
                 section,
                 financial_kind=account.kind,
                 tracking_scope=account.tracking_scope,
-                evidence_sha256=digest,
                 review_annotation=annotation,
             )
         except ValueError as exc:
@@ -12147,9 +11976,9 @@ class V2ProfileStore:
             proof,
             blockers,
             review,
-            evidence.payload.capture_verified,
+            evidence.capture_verified,
             section.closing,
-            evidence.payload.end,
+            evidence.end,
             evidence.parser_id,
             evidence.definition_revision,
             rule.sign_rule if rule else None,
@@ -12750,23 +12579,23 @@ class V2ProfileStore:
         return tuple(result)
 
     def _account_activity_boundaries(self, account_id: str) -> tuple[AccountOpeningBoundary, ...]:
+        from parsetrail.core.v2_journal_reads import journal_index
+
         bounds = []
-        for source_id in self.source_ids():
-            bound = {b.row_id for b in self.account_bindings(source_id) if b.ledger_account_id == account_id}
-            for row in _rows(self.load_import(source_id).evidence):
-                if row.row_id not in bound or row.row_role != "activity":
-                    continue
-                for actual in (row.transaction_date, row.date):
-                    if actual is not None and actual.iso is not None and actual.provenance in {"observed", "derived"}:
-                        bounds.append(
-                            AccountOpeningBoundary(
-                                date.fromisoformat(actual.iso), "activity", False, source_id, row.row_id
-                            )
-                        )
-        entries = {
-            key: _decode_journal(payload)
-            for key, payload in self.connection.execute("SELECT key,payload FROM JournalEntries")
+        bound = {
+            binding.row_id for binding in self.current_account_bindings() if binding.ledger_account_id == account_id
         }
+        for row in source_facts.read_source_observations(self.connection):
+            if row.row_id not in bound or row.row_role != "activity":
+                continue
+            for actual in (row.transaction_date, row.date):
+                if actual is not None and actual.iso is not None and actual.provenance in {"observed", "derived"}:
+                    bounds.append(
+                        AccountOpeningBoundary(
+                            date.fromisoformat(actual.iso), "activity", False, row.source_sha256, row.row_id
+                        )
+                    )
+        entries = journal_index(self).entries
         openings = {key for key, entry in entries.items() if entry.origin == "opening"}
         openings.update(
             inverse
@@ -12793,8 +12622,8 @@ class V2ProfileStore:
             )
         }
         for source_id in associated:
-            payload = self.load_import(source_id).evidence.payload
-            if not isinstance(payload, StatementPayload):
+            payload = source_facts.read_source_facts(self.connection, source_id)
+            if payload.kind != "statement":
                 continue
             if payload.start.iso is not None and payload.start.provenance in {"observed", "derived"}:
                 bounds.append(
@@ -13284,58 +13113,36 @@ class V2ProfileStore:
             raise
 
     def overlapping_statement_sources(self, source_sha256: str) -> tuple[str, ...]:
-        """Find period overlaps only for explicitly linked ledger accounts."""
-        payload = self.load_import(source_sha256).evidence.payload
-        if not isinstance(payload, StatementPayload) or payload.start.iso is None:
-            return ()
-        account_ids = tuple(
-            sorted(
-                {
-                    binding.ledger_account_id
-                    for binding in self.source_account_bindings(source_sha256)
-                    if binding.ledger_account_id is not None
-                }
+        return tuple(
+            source
+            for (source,) in self.connection.execute(
+                "SELECT DISTINCT other.source_sha256 FROM SourceFacts current JOIN SourceAccountBindings a ON a.source_sha256=current.source_sha256 "
+                "JOIN SourceAccountBindings b ON b.ledger_account_id=a.ledger_account_id AND b.source_sha256<>current.source_sha256 "
+                "JOIN SourceFacts other ON other.source_sha256=b.source_sha256 "
+                "WHERE current.source_sha256=? AND current.kind='statement' AND other.kind='statement' "
+                "AND current.start_iso IS NOT NULL AND other.start_iso IS NOT NULL "
+                "AND current.start_iso<=other.end_iso AND other.start_iso<=current.end_iso ORDER BY other.source_sha256",
+                (source_sha256,),
             )
         )
-        if not account_ids:
-            return ()
-        placeholders = ",".join("?" for _ in account_ids)
-        candidates = self.connection.execute(
-            "SELECT DISTINCT source_sha256 FROM SourceAccountBindings "
-            f"WHERE ledger_account_id IN ({placeholders}) AND source_sha256<>? ORDER BY source_sha256",
-            (*account_ids, source_sha256),
-        )
-        overlaps = []
-        for (candidate_id,) in candidates:
-            if (
-                self._source_read_periods is not None
-                and self.connection.total_changes == self._source_read_epoch
-                and candidate_id in self._source_read_periods
-            ):
-                period = self._source_read_periods[candidate_id]
-                if (
-                    period is not None
-                    and period[0] is not None
-                    and payload.start.iso <= period[1]
-                    and period[0] <= payload.end.iso
-                ):
-                    overlaps.append(candidate_id)
-                continue
-            other = self.load_import(candidate_id).evidence.payload
-            if (
-                isinstance(other, StatementPayload)
-                and other.start.iso is not None
-                and payload.start.iso <= other.end.iso
-                and other.start.iso <= payload.end.iso
-            ):
-                overlaps.append(candidate_id)
-        return tuple(overlaps)
 
     def import_source(
-        self, source: bytes, definition: bytes, evidence: SourceEvidence, *, suffix: Literal[".csv", ".pdf"]
+        self,
+        source: bytes,
+        definition: bytes,
+        evidence: SourceEvidence,
+        *,
+        suffix: Literal[".csv", ".pdf"],
+        cancelled=None,
     ) -> bool:
         """Atomically save one admitted snapshot. False means exact-source retry."""
         self._require_writable()
+
+        def check_cancelled():
+            if cancelled is not None and cancelled():
+                raise ProfileFormatError("import_cancelled")
+
+        check_cancelled()
         if (
             type(source) is not bytes
             or not 0 < len(source) <= MAX_SOURCE_BYTES
@@ -13349,6 +13156,8 @@ class V2ProfileStore:
             if not 0 < len(saved) <= MAX_EVIDENCE_BYTES:
                 raise ProfileFormatError("evidence_size")
             evidence = SourceEvidence.model_validate_json(saved)
+            if evidence.schema_version != 3:
+                raise ProfileFormatError("unsupported_evidence_format")
         except (AttributeError, ValidationError, ValueError):
             raise ProfileFormatError("invalid_evidence") from None
         source_hash, definition_hash = _digest(source), _digest(definition)
@@ -13356,7 +13165,17 @@ class V2ProfileStore:
             raise ProfileFormatError("evidence_hash_mismatch")
         c = self.connection
         with self._atomic_write("import_source"):
-            if c.execute("SELECT 1 FROM Sources WHERE sha256=?", (source_hash,)).fetchone():
+            check_cancelled()
+            prior = c.execute(
+                "SELECT e.definition_sha256,e.sha256,s.suffix FROM Sources s "
+                "JOIN EvidenceSnapshots e ON e.source_sha256=s.sha256 WHERE s.sha256=?",
+                (source_hash,),
+            ).fetchone()
+            if prior is not None:
+                if prior != (definition_hash, _digest(saved), suffix):
+                    raise ProfileFormatError("source_import_conflict")
+                self.load_import(source_hash)
+                check_cancelled()
                 return False
             c.execute(
                 "INSERT OR IGNORE INTO Definitions VALUES (?,?,?)", (definition_hash, len(definition), definition)
@@ -13366,25 +13185,19 @@ class V2ProfileStore:
                 "INSERT INTO EvidenceSnapshots VALUES (?,?,?,?,?)",
                 (source_hash, definition_hash, len(saved), _digest(saved), saved),
             )
-            c.executemany(
-                "INSERT INTO SourceObservations VALUES (?,?,?,?,?,?,?,?)",
-                (
-                    (
-                        row.row_id,
-                        source_hash,
-                        row.source_account,
-                        row.source_account_form,
-                        row.row_role,
-                        row.date_role,
-                        row.date.iso,
-                        row.amount.minor,
-                    )
-                    for row in _rows(evidence)
-                ),
-            )
+            check_cancelled()
+            try:
+                source_facts.insert_source_facts(c, evidence, suffix)
+                check_cancelled()
+                transaction_drafts.insert_import_candidates(c, evidence)
+            except source_facts.SourceFactError as exc:
+                raise ProfileFormatError(str(exc)) from None
+            check_cancelled()
             return True
 
     def load_import(self, source_sha256: str, *, _retain_in_operation: bool = True) -> SavedImport:
+        if self._source_scope_active and not self._audit_in_progress:
+            raise ProfileFormatError("normal_operation_requires_relational_facts")
         if self._transfer_verified_sources is not None:
             verified = self._transfer_verified_sources.get(source_sha256)
             if verified is None:
@@ -13435,6 +13248,7 @@ class V2ProfileStore:
                 )
             )
         saved = self._verified_saved_import(source_sha256, row, actual)
+        self._audit_saved_facts(saved.evidence)
         if (
             scoped
             and _retain_in_operation
@@ -13450,6 +13264,8 @@ class V2ProfileStore:
         time. Nothing is cached across calls or transactions. Callers retain their
         existing read-snapshot ownership and every unbound source is still checked.
         """
+        if self._source_scope_active and not self._audit_in_progress:
+            raise ProfileFormatError("normal_operation_requires_relational_facts")
         observations = iter(
             self.connection.execute(
                 "SELECT source_sha256,row_id,source_account,source_account_form,row_role,date_role,"
@@ -13481,6 +13297,7 @@ class V2ProfileStore:
                 else None
             )
             saved = cached or self._verified_saved_import(source_sha256, row, actual)
+            self._audit_saved_facts(saved.evidence)
             if self._source_read_periods is not None and self.connection.total_changes == self._source_read_epoch:
                 payload = saved.evidence.payload
                 self._source_read_periods[source_sha256] = (

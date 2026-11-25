@@ -255,7 +255,7 @@ def from_anchored_bank(definition_bytes: bytes, table: AnchoredTableEvidence, te
     if not saw_forward or not rows or running != closing:
         raise TableBankError("printed_balance_chain")
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=table.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

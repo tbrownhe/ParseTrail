@@ -44,6 +44,7 @@ def test_landing_matches_full_component_proofs_history_and_statuses_without_cand
     monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(checked))
     monkeypatch.setattr(V2ProfileStore, "_transfer_movements", unused)
     with V2ProfileStore.open(path, read_only=True) as store:
+        calls.clear()  # Opening independently audits the archive; ordinary reads do not.
         landing = store.loan_document_snapshot(PREFERENCES, source_sha256=source)
         assert landing.loan == replace(full, bank_movements=(), candidates_prepared=False)
         assert landing.origination == replace(origination, bank_movements=(), candidates_prepared=False)
@@ -52,7 +53,7 @@ def test_landing_matches_full_component_proofs_history_and_statuses_without_cand
             item.id: item.status for item in resolution.items if item.kind != "source"
         }
         assert landing.source_sha256 == source
-        assert len(calls) == len(set(calls)) == 2
+        assert calls == []
         assert (
             store._transfer_verified_sources is None
             and store._source_read_evidence is None
@@ -124,17 +125,12 @@ def test_unselected_source_corruption_still_refuses_and_clears_operation(tmp_pat
             "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (bank,)
         ).fetchone()[0]
     _tamper(path, other, "Sources", "UPDATE Sources SET content=? WHERE sha256=?", lambda source: (b"changed", source))
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        with V2ProfileStore.open(path, read_only=True) as store:
             if operation == "landing":
                 store.loan_document_snapshot(PREFERENCES, source_sha256=selected)
             else:
                 store.loan_review_snapshot(PREFERENCES, source_sha256=selected)
-        assert (
-            store._source_read_evidence is None
-            and store._transfer_verified_sources is None
-            and not store.connection.in_transaction
-        )
 
 
 def test_wrong_source_missing_source_and_cancelled_read_never_return_partial_landing(tmp_path):
@@ -167,7 +163,7 @@ def test_wrong_source_missing_source_and_cancelled_read_never_return_partial_lan
         )
 
 
-def test_full_manual_payment_read_verifies_archive_once_and_retains_complete_bank_candidates(tmp_path, monkeypatch):
+def test_full_manual_payment_read_uses_facts_and_retains_complete_bank_candidates(tmp_path, monkeypatch):
     path = tmp_path / "full.db"
     _bank, rows = _profile(path)
     calls = []
@@ -179,9 +175,10 @@ def test_full_manual_payment_read_verifies_archive_once_and_retains_complete_ban
 
     monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(verified))
     with V2ProfileStore.open(path, read_only=True) as store:
+        calls.clear()
         source = store.connection.execute(
             "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
         ).fetchone()[0]
         full = store.loan_review_snapshot(PREFERENCES, source_sha256=source)
         assert full.candidates_prepared and len(full.bank_movements) == 1 and len(full.components) == 1
-        assert len(calls) == len(set(calls)) == 2
+        assert calls == []

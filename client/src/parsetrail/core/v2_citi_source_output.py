@@ -265,7 +265,7 @@ def from_citi(evidence: CitiEvidence, definition_bytes: bytes) -> SourceEvidence
         independent_balance_verified=evidence.resolution.balance_reconciled,
     )
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=evidence.source_sha256,
         definition_sha256=evidence.definition_sha256,
         parser_id=definition.parser_id,

@@ -1,0 +1,258 @@
+"""Set-based ordinary transaction read model over admitted current SQL records."""
+
+from datetime import date
+
+from parsetrail.core.ledger import Allocation
+from parsetrail.core.v2_cash_source_policy import HSA_CASH_PARSER, cash_accounting_description, cash_tracking_scope
+from parsetrail.core.v2_journal_reads import journal_index
+from parsetrail.core.v2_liability_register import REGISTER_PARSER, RegisterActivityReviewRow
+
+
+def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_blocks=None, kind=None):
+    from parsetrail.core.v2_profile_store import (
+        BANK_CASH_STATEMENT_PARSERS,
+        CARD_STATEMENT_PARSERS,
+        CardPurchaseReviewRow,
+        CashActivityReviewRow,
+        SourceInterpretationOwner,
+        _category_purpose,
+        _category_purposes,
+    )
+
+    connection = store.connection
+    accounts = {row[0]: row[1:] for row in connection.execute("SELECT id,name,kind,role,tracking_scope FROM Accounts")}
+    bindings = {binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings(source_sha256)}
+    index = journal_index(store)
+    where, args = ("", ()) if source_sha256 is None else (" WHERE o.source_sha256=?", (source_sha256,))
+    rows = connection.execute(
+        "SELECT o.row_id,o.source_sha256,s.kind,s.parser_id,z.balance_scope,o.row_role,"
+        "o.date_role,o.observed_date,o.date_provenance,o.amount_minor,o.amount_provenance,"
+        "o.description_text,o.transaction_date_present,o.transaction_date_iso,o.transaction_date_provenance,"
+        "o.posting_date_guess_present,o.posting_date_guess_iso,o.posting_date_guess_provenance,"
+        "(SELECT count(*) FROM SourceObservationComponents c WHERE c.row_id=o.row_id) "
+        "FROM SourceObservations o JOIN SourceFacts s ON s.source_sha256=o.source_sha256 "
+        "JOIN SourceSections z ON z.section_id=o.section_id"
+        + where
+        + " ORDER BY o.source_sha256,o.section_id,o.ordinal",
+        args,
+    ).fetchall()
+    row_ids = {row[0] for row in rows}
+    blocks = (
+        overlap_blocks if overlap_blocks is not None else store.source_overlap_posting_blocks(tuple(sorted(row_ids)))
+    )
+    zeros = {
+        row[0]: row[1:]
+        for row in connection.execute(
+            "SELECT z.row_id,z.action,z.category_id,z.purpose FROM ZeroAmountReviews z "
+            "JOIN (SELECT row_id,max(revision_id) revision_id FROM ZeroAmountReviews GROUP BY row_id) h "
+            "ON h.revision_id=z.revision_id"
+        )
+    }
+    pending = dict(
+        connection.execute(
+            "SELECT p.row_id,p.revision_id FROM PendingTransferReviews p "
+            "JOIN (SELECT row_id,max(revision_id) revision_id FROM PendingTransferReviews GROUP BY row_id) h "
+            "ON h.revision_id=p.revision_id WHERE p.action='pending'"
+        )
+    )
+    origination_rows = dict(connection.execute("SELECT row_id,event_id FROM LoanOriginationSourceUses"))
+    loan_rows = dict(connection.execute("SELECT row_id,event_id FROM LoanSourceUses"))
+    leg_rows = dict(connection.execute("SELECT row_id,event_id FROM UnresolvedTransferLegs"))
+    matched = {
+        identity
+        for pair in connection.execute(
+            "SELECT outgoing_id,incoming_id FROM TransferResolutionLinks l "
+            "WHERE NOT EXISTS(SELECT 1 FROM TransferResolutionActions a WHERE a.link_id=l.link_id)"
+        )
+        for identity in pair
+    }
+    result = []
+    excluded = 0
+    for raw in rows:
+        (
+            row_id,
+            source,
+            source_kind,
+            parser,
+            scope,
+            role,
+            date_role,
+            source_day,
+            source_provenance,
+            amount,
+            amount_provenance,
+            description,
+            has_transaction_day,
+            transaction_day,
+            transaction_provenance,
+            has_guess,
+            guessed_day,
+            guessed_provenance,
+            components,
+        ) = raw
+        row_kind = (
+            "cash"
+            if source_kind == "activity_export" or parser in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER}
+            else "card"
+            if parser in CARD_STATEMENT_PARSERS
+            else "register"
+            if parser == REGISTER_PARSER
+            else None
+        )
+        supported_scope = source_kind == "activity_export" or scope == (
+            cash_tracking_scope(parser) if row_kind == "cash" else "account_total"
+        )
+        if role != "activity" or row_kind is None or not supported_scope or kind is not None and row_kind != kind:
+            excluded += int(role == "activity")
+            continue
+        account_id = bindings.get(row_id)
+        financial = accounts.get(account_id)
+        account_name, financial_kind, account_role, tracking_scope = financial or (None, None, None, None)
+        entries = index.by_row.get(row_id, ())
+        entry_key = category_id = purpose = effective_day = None
+        allowed = ()
+        candidate_day = source_day if date_role == "posting_date" else guessed_day if has_guess else None
+        candidate_provenance = (
+            source_provenance if date_role == "posting_date" else guessed_provenance if has_guess else None
+        )
+        if candidate_provenance == "unknown":
+            candidate_day = None
+        if row_kind == "register" and (
+            date_role != "posting_date" or source_provenance not in {"observed", "derived"} or components
+        ):
+            candidate_day = None
+        accounting_description = (
+            cash_accounting_description(parser, cash_tracking_scope(parser), description)
+            if row_kind == "cash"
+            else description
+        )
+        if entries:
+            status = "Already posted to the ledger"
+            if len(entries) == 1:
+                entry = entries[0]
+                category = accounts.get(entry.postings[1].account_id) if len(entry.postings) == 2 else None
+                if (
+                    entry.origin == "imported"
+                    and entry.reviewed
+                    and len(entry.postings) == 2
+                    and entry.postings[0].account_id == account_id
+                    and entry.postings[0].allocations == (Allocation(row_id, amount),)
+                    and category is not None
+                    and category[1:3] in {("expense", "category"), ("income", "category")}
+                    and (
+                        row_kind == "cash"
+                        or entry.key.startswith("review:register:" if row_kind == "register" else "review:card:")
+                    )
+                ):
+                    entry_key, category_id = entry.key, entry.postings[1].account_id
+                    purpose = _category_purpose(amount, category[1])
+                    allowed, effective_day = (purpose,), entry.posting_date.isoformat()
+                    status = "Posted: " + category[0]
+        elif row_id in blocks:
+            status = blocks[row_id]
+        elif components:
+            status = (
+                "Outside cash activity scope"
+                if row_kind == "cash"
+                else "Header or summary charge needs separate review"
+            )
+        elif not amount:
+            status = "Amount unavailable or zero"
+        elif amount_provenance != "observed":
+            status = "Source amount not observed"
+        elif row_kind == "cash" and (date_role != "posting_date" or source_day is None):
+            status = "Posting date needs review"
+        elif row_kind != "cash" and candidate_day is None:
+            status = "Posting date unavailable"
+        elif account_id is None:
+            status = "Assign a financial account first"
+        elif tracking_scope != (cash_tracking_scope(parser) if row_kind == "cash" else "account_total"):
+            status = "Tracking scope needs a supported source interpretation"
+        elif account_role != "financial" or financial_kind != ("asset" if row_kind == "cash" else "liability"):
+            status = (
+                "Requires a bound asset account"
+                if row_kind == "cash"
+                else "Requires a bound account-total liability register"
+                if row_kind == "register"
+                else "Requires a bound card liability account"
+            )
+        elif accounting_description is None or row_kind != "cash" and not description:
+            status = "Description needs review"
+        elif row_kind == "card" and candidate_provenance == "assumed" and not preferences.allow_assumed_posting_dates:
+            status, allowed = "Enable assumed dates or enter a corrected date", _category_purposes(amount)
+        else:
+            status, allowed = "Ready for purpose review", _category_purposes(amount)
+        if amount == 0 and not components and amount_provenance == "observed":
+            saved = zeros.get(row_id)
+            if saved is not None and saved[0] == "reviewed":
+                status, category_id, purpose = "Reviewed zero amount", saved[1], saved[2]
+            else:
+                status = "Ready for purpose review"
+            allowed = ("expense", "expense_refund", "income", "income_adjustment")
+        owner = None
+        if entry_key is None and entries:
+            entry = entries[0]
+            owner_kind, owner_event, label = "other", entry.event_id, "Reviewed in another activity workflow"
+            if row_id in origination_rows:
+                owner_kind, owner_event, label = "origination", origination_rows[row_id], "Reviewed loan origination"
+            elif row_id in leg_rows:
+                owner_kind, owner_event = "resolution", leg_rows[row_id]
+                label = "Posted transfer · matched" if owner_event in matched else "Posted transfer · awaiting match"
+            elif row_id in loan_rows:
+                owner_kind, owner_event, label = "loan", loan_rows[row_id], "Reviewed loan payment"
+            owner = SourceInterpretationOwner(row_id, owner_kind, owner_event, label)
+        if row_kind == "cash":
+            row = CashActivityReviewRow(
+                row_id,
+                source_day,
+                description,
+                amount,
+                account_name,
+                status,
+                entry_key,
+                category_id,
+                purpose,
+                allowed,
+                tracking_scope,
+                accounting_description,
+                bool(description),
+                source_provenance,
+            )
+        else:
+            kwargs = (
+                {
+                    "transaction_date": date.fromisoformat(transaction_day) if transaction_day else None,
+                    "transaction_date_provenance": transaction_provenance if has_transaction_day else None,
+                    "financial_account_id": account_id,
+                    "financial_account_kind": financial_kind,
+                    "tracking_scope": tracking_scope,
+                }
+                if row_kind == "register"
+                else {}
+            )
+            cls = RegisterActivityReviewRow if row_kind == "register" else CardPurchaseReviewRow
+            row = cls(
+                row_id,
+                transaction_day if has_transaction_day else source_day,
+                candidate_day,
+                candidate_provenance if candidate_day else None,
+                effective_day,
+                description,
+                amount,
+                account_name,
+                status,
+                entry_key,
+                category_id,
+                purpose,
+                allowed,
+                **kwargs,
+            )
+        transfer = bool(
+            (allowed or status == "Description needs review")
+            and entry_key is None
+            and amount
+            and tracking_scope == "account_total"
+            and owner is None
+        )
+        result.append((source, row_kind, row, account_id, transfer, owner, pending.get(row_id)))
+    return tuple(result), excluded

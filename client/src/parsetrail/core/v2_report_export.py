@@ -10,7 +10,6 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
 
-from parsetrail.core.source_evidence import ObservationEvidence
 from parsetrail.core.v2_profile_store import ReviewedJournalExport
 
 
@@ -202,15 +201,13 @@ def _loan_metadata(workbook: Workbook, report: ReviewedJournalExport, derived_al
     )
     component_rows, locations = [], []
     for link in report.loan_source_links:
-        row = ObservationEvidence.model_validate_json(link.proof.row_evidence)
-        fields = (("raw payment", row.amount), *((part.role, part.amount) for part in row.components))
-        for field, money in fields:
-            component_rows.append(
-                (link.event_id, link.row_id, field, str(money.minor), money.raw, money.provenance, "USD")
-            )
-        for field, value in (*fields, ("activity date", row.date), ("description", row.description)):
-            for ordinal, location in enumerate(value.locations, start=1):
-                locations.append((link.event_id, link.row_id, field, ordinal, location.model_dump_json()))
+        for field in link.proof.printed_fields:
+            if field.name not in {"activity date", "description"}:
+                component_rows.append(
+                    (link.event_id, link.row_id, field.name, str(field.minor), field.raw, field.provenance, "USD")
+                )
+            for ordinal, location in enumerate(field.locations, start=1):
+                locations.append((link.event_id, link.row_id, field.name, ordinal, location))
     _sheet(
         workbook,
         "Loan Components",
@@ -334,6 +331,7 @@ def _value_metadata(workbook: Workbook, report: ReviewedJournalExport, accounts:
                 "Source SHA-256",
                 "Evidence SHA-256",
                 "Definition SHA-256",
+                "Source section ID",
                 "Parser ID",
                 "Definition revision",
                 "Source section identity",
@@ -355,6 +353,7 @@ def _value_metadata(workbook: Workbook, report: ReviewedJournalExport, accounts:
                     proof.source_sha256,
                     proof.evidence_sha256,
                     proof.definition_sha256,
+                    proof.section_id,
                     proof.parser_id,
                     proof.definition_revision,
                     proof.source_identity,

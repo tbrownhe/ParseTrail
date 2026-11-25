@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 from parsetrail.core.v2_loan_payments import digest
 from parsetrail.core.v2_resolution import error, now, reason_text
+from parsetrail.core.v2_source_facts import read_source_facts
+from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
 
 
 @dataclass(frozen=True)
@@ -49,7 +51,7 @@ def identity_locks(store):
         account, source, institution, product, checksum = saved
         if checksum != digest(list(saved[:-1])):
             raise error("account_identity_origin_integrity")
-        imported = store.load_import(source)
+        imported = read_source_facts(store.connection, source)
         if imported.suffix != ".pdf" or store.connection.execute(
             "SELECT institution_key,product_type FROM Accounts WHERE id=? AND role='financial'", (account,)
         ).fetchone() != (institution, product):
@@ -69,7 +71,7 @@ def identity_locks(store):
 
 def lock_pdf_account(store, account_id, source_sha256):
     store._require_writable()
-    imported = store.load_import(source_sha256)
+    imported = read_source_facts(store.connection, source_sha256)
     values = store.connection.execute(
         "SELECT institution_key,product_type FROM Accounts WHERE id=? AND role='financial'", (account_id,)
     ).fetchone()
@@ -97,8 +99,6 @@ def lock_pdf_account(store, account_id, source_sha256):
 
 def zero_source(store, row_id, *, active=True):
     from parsetrail.core.v2_cash_source_policy import cash_tracking_scope
-    from parsetrail.core.v2_liability_register import register_review_scopes
-    from parsetrail.core.v2_profile_store import _card_review_scopes, _cash_review_scopes, _rows
 
     source = store.connection.execute(
         "SELECT source_sha256,row_role,date_role,observed_date,amount_minor FROM SourceObservations WHERE row_id=?",
@@ -106,12 +106,9 @@ def zero_source(store, row_id, *, active=True):
     ).fetchone()
     if source is None:
         raise error("zero_review_source_unavailable")
-    saved = store.load_import(source[0])
-    row = next((row for row in _rows(saved.evidence) if row.row_id == row_id), None)
-    cash, card = (
-        _cash_review_scopes(saved.evidence),
-        {**_card_review_scopes(saved.evidence), **register_review_scopes(saved.evidence)},
-    )
+    header, rows, bindings, cash, card, register = store.source_fact_context(source[0])
+    row = rows.get(row_id)
+    card = {**card, **register}
     if (
         row is None
         or row.row_role != "activity"
@@ -122,7 +119,6 @@ def zero_source(store, row_id, *, active=True):
         or source[1:] != (row.row_role, row.date_role, row.date.iso, 0)
     ):
         raise error("zero_review_source_unavailable")
-    bindings = {binding.row_id: binding.ledger_account_id for binding in store.account_bindings(source[0])}
     account = bindings.get(row_id)
     if active and account is None:
         raise error("zero_review_account_required")
@@ -131,7 +127,7 @@ def zero_source(store, row_id, *, active=True):
             "SELECT kind,role,tracking_scope,product_type FROM Accounts WHERE id=?", (account,)
         ).fetchone()
         expected = (
-            ("asset", "financial", cash_tracking_scope(saved.evidence.parser_id))
+            ("asset", "financial", cash_tracking_scope(header.parser_id))
             if cash.get(row_id, False)
             else ("liability", "financial", "account_total")
         )
@@ -236,10 +232,9 @@ def write_zero(
 ):
     reason = reason_text(reason)
     store._require_writable()
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise error("zero_review_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
+    with transaction_scope(store, write=True):
         history = zero_history(store, row_id)
         latest = history[-1] if history else None
         if (
@@ -250,7 +245,6 @@ def write_zero(
             and latest.action == action
             and (action == "withdrawn" or (latest.category_id, latest.purpose) == (category_id, purpose))
         ):
-            store.connection.execute("COMMIT")
             return latest
         store._require_source_interpretation_basis(expected_basis_sha256, required=True)
         draft = zero_draft(
@@ -258,8 +252,4 @@ def write_zero(
         )
         insert_zero(store, draft, reason=reason, basis=expected_basis_sha256)
         result = zero_history(store, row_id)[-1]
-        store.connection.execute("COMMIT")
         return result
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise

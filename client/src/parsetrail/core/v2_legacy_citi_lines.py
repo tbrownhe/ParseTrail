@@ -316,9 +316,8 @@ def parse_legacy_citi(definition_bytes: bytes, lines: PDFLineEvidence, *, benefi
     )
     monetary_dispositions = classify_benefit_dispositions(monetary_dispositions, lines, benefits)
     graphical = any(item.supporting_locations for item in monetary_dispositions)
-    supported_context = any(item.supporting_locations for item in classified_dispositions)
     return SourceEvidence(
-        schema_version=3 if graphical or supported_context else 2,
+        schema_version=3,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

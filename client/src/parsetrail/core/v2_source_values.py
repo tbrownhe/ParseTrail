@@ -14,10 +14,8 @@ from parsetrail.core.source_evidence import (
     DateValue,
     EvidenceModel,
     MoneyValue,
-    SourceEvidence,
-    StatementAccount,
-    StatementPayload,
 )
+from parsetrail.core.v2_source_facts import SourceFacts, SourceSectionFacts
 
 
 @dataclass(frozen=True)
@@ -94,6 +92,7 @@ class SourceValueProof(EvidenceModel):
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     evidence_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     definition_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    section_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     parser_id: str = Field(min_length=1, max_length=80)
     definition_revision: str = Field(min_length=1, max_length=80)
     source_identity: str = Field(min_length=1, max_length=4096)
@@ -110,7 +109,7 @@ class SourceValueProof(EvidenceModel):
         return self.closing.minor * (-1 if self.sign_rule == "positive-owed-negate-1" else 1)
 
 
-def source_value_candidate_id(source_sha256: str, section: StatementAccount) -> str:
+def source_value_candidate_id(source_sha256: str, section: SourceSectionFacts) -> str:
     return hashlib.sha256(
         json.dumps(
             (source_sha256, section.source_identity, section.source_identity_form), separators=(",", ":")
@@ -119,19 +118,21 @@ def source_value_candidate_id(source_sha256: str, section: StatementAccount) -> 
 
 
 def make_source_value_proof(
-    evidence: SourceEvidence,
-    section: StatementAccount,
+    facts: SourceFacts,
+    section: SourceSectionFacts,
     *,
     financial_kind: str,
     tracking_scope: str,
-    evidence_sha256: str,
     review_annotation: SourceValueReviewAnnotation | None = None,
 ) -> SourceValueProof:
-    rule = SOURCE_VALUE_RULES.get(evidence.parser_id)
-    if not isinstance(evidence.payload, StatementPayload) or rule is None:
+    if type(facts) is not SourceFacts or type(section) is not SourceSectionFacts:
+        raise ValueError("source_value_fact_type_required")
+    rule = SOURCE_VALUE_RULES.get(facts.parser_id)
+    if facts.kind != "statement" or rule is None:
         raise ValueError("source_value_family_unsupported")
     if (
-        section.balance_scope != rule.tracking_scope
+        section.source_sha256 != facts.source_sha256
+        or section.balance_scope != rule.tracking_scope
         or tracking_scope != rule.tracking_scope
         or financial_kind != rule.financial_kind
     ):
@@ -141,7 +142,7 @@ def make_source_value_proof(
         review_annotation.source_identity_form,
     ) != (section.source_identity, section.source_identity_form):
         raise ValueError("source_value_review_section_mismatch")
-    closing, endpoint = section.closing, evidence.payload.end
+    closing, endpoint = section.closing, facts.end
     if (
         closing is None
         or closing.minor is None
@@ -152,11 +153,12 @@ def make_source_value_proof(
     if endpoint.iso is None or endpoint.provenance not in {"observed", "derived"} or not endpoint.locations:
         raise ValueError("source_value_date_unavailable")
     return SourceValueProof(
-        source_sha256=evidence.source_sha256,
-        evidence_sha256=evidence_sha256,
-        definition_sha256=evidence.definition_sha256,
-        parser_id=evidence.parser_id,
-        definition_revision=evidence.definition_revision,
+        source_sha256=facts.source_sha256,
+        evidence_sha256=facts.evidence_sha256,
+        definition_sha256=facts.definition_sha256,
+        section_id=section.section_id,
+        parser_id=facts.parser_id,
+        definition_revision=facts.definition_revision,
         source_identity=section.source_identity,
         source_identity_form=section.source_identity_form,
         financial_kind=rule.financial_kind,

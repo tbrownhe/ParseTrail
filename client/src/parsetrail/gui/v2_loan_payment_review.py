@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from pydantic import TypeAdapter
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -28,11 +29,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parsetrail.core.source_evidence import ObservationEvidence
+from parsetrail.core.source_evidence import SourceLocation
 from parsetrail.core.v2_cash_movement import cash_account_labels
 from parsetrail.core.v2_loan_automation import AUTOMATIC_REASON
 from parsetrail.core.v2_loan_payments import CLEARING, INTEREST
 from parsetrail.core.v2_profile_store import ProfileFormatError
+from parsetrail.core.v2_source_facts import read_source_facts
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _location, preview_saved_source
@@ -95,38 +97,39 @@ def _identity(account_id, name, kind, scope):
 
 def component_details(proof):
     """Display already validated source facts; normalization belongs to the proof."""
-    row = ObservationEvidence.model_validate_json(proof.row_evidence)
+    fields = {field.name: field for field in proof.printed_fields}
     parts = "; ".join(
-        f"{part.role}: {part.amount.raw or 'not printed'} / signed {_money(part.amount.minor)} ({part.amount.provenance}); "
-        f"{', '.join(_location(location) for location in part.amount.locations)}"
-        for part in row.components
+        f"{part.name}: {part.raw or 'not printed'} / signed {_money(part.minor)} ({part.provenance}); "
+        f"{', '.join(_location(TypeAdapter(SourceLocation).validate_json(location)) for location in part.locations)}"
+        for part in proof.printed_fields
+        if part.name in {"principal", "interest", "fee"}
     )
     return (
         f"Loan: {_identity(proof.account_id, proof.account_name, proof.account_kind, proof.tracking_scope)}\n"
         f"Source activity date: {proof.activity_date} (observed activity date). "
         f"Accounting date: {proof.effective_date} (assumed from activity date; NOT a reported posting date).\n"
-        f"Printed gross: {row.amount.raw}; signed raw gross {_money(proof.raw_amount_minor)}. "
+        f"Printed gross: {fields['raw payment'].raw}; signed raw gross {_money(proof.raw_amount_minor)}. "
         f"Raw principal {_money(proof.raw_principal_minor) if proof.raw_principal_minor is not None else 'not a separate component in this admitted shape'}; "
         f"raw interest {_money(proof.raw_interest_minor) if proof.raw_interest_minor is not None else 'not a separate component in this admitted shape'}; "
         f"raw fee {_money(proof.raw_fee_minor) if proof.raw_fee_minor is not None else 'not a separate component in this admitted shape'}.\n"
         f"Normalized financial principal debit {_money(proof.principal_minor)}; liability owed change {_money(-proof.principal_minor)}; "
         f"interest expense {_money(proof.interest_minor)}; gross clearing credit {_money(-proof.gross_minor)}.\n"
         f"Full raw source use {_money(proof.raw_amount_minor)} is retained separately from derived principal allocation.\n"
-        f"Printed components: {parts}\nDescription: {row.description.text or 'unavailable / unknown'}. "
+        f"Printed components: {parts}\nDescription: {fields['description'].text or 'unavailable / unknown'}. "
         f"Source {proof.source_sha256}; row {proof.row_id}; parser {proof.parser_id}. "
         "Principal-component movement does not establish the total obligation or supply an unknown opening."
     )
 
 
 def pending_component_details(row):
-    evidence = ObservationEvidence.model_validate_json(row.row_evidence)
+    fact = row.fact
     facts = "; ".join(
         f"{part.role}: {part.amount.raw or 'not printed'} / {_money(part.amount.minor)} ({part.amount.provenance})"
-        for part in evidence.components
+        for part in fact.components
     )
     return (
         f"Pending loan source {row.source_sha256}; row {row.row_id}.\n"
-        f"Source activity date: {row.activity_date or 'unknown'} ({evidence.date.provenance} {evidence.date_role}); "
+        f"Source activity date: {row.activity_date or 'unknown'} ({fact.date.provenance} {fact.date_role}); "
         "accounting date unavailable for new posting.\n"
         f"Signed raw gross: {_money(row.amount_minor)}; description {row.description or 'unavailable / unknown'}.\n"
         f"Printed component facts: {facts or 'unavailable'}.\n"
@@ -419,9 +422,8 @@ class V2LoanPaymentReview(QDialog):
             resolution = store.resolution_snapshot(preferences=preferences)
             context = "All loan statements · principal-component scope"
             if source is not None:
-                payload = store.load_import(source).evidence.payload
-                start = getattr(payload, "start", None) or getattr(payload, "activity_start", None)
-                end = getattr(payload, "end", None) or getattr(payload, "activity_end", None)
+                facts = read_source_facts(store.connection, source)
+                start, end = facts.start, facts.end
                 names = tuple(dict.fromkeys(row.account_name or "Account not assigned" for row in snapshot.components))
                 context = " / ".join(names) + " · principal component · "
                 context += f"{start.iso if start and start.iso else 'Unknown start'} to {end.iso if end and end.iso else 'unknown end'}"

@@ -368,7 +368,7 @@ SourcePayload = Annotated[StatementPayload | ActivityExportPayload, Field(discri
 
 
 class SourceEvidence(EvidenceModel):
-    schema_version: Literal[2, 3]
+    schema_version: Literal[3]
     source_sha256: str = Field(pattern=SHA256)
     definition_sha256: str = Field(pattern=SHA256)
     parser_id: str = Field(pattern=IDENTIFIER)
@@ -379,20 +379,6 @@ class SourceEvidence(EvidenceModel):
 
     @model_validator(mode="after")
     def unique_rows(self) -> SourceEvidence:
-        if self.schema_version == 2:
-            # Old snapshots keep their original shape and cannot silently acquire
-            # provenance that an envelope-v2 reader could not understand.
-            pending = [self.payload]
-            while pending:
-                value = pending.pop()
-                if isinstance(value, (PdfImage, PdfRegion)) or (
-                    isinstance(value, SourceDisposition) and value.supporting_locations
-                ):
-                    raise ValueError("graphic provenance requires evidence version 3")
-                if isinstance(value, EvidenceModel):
-                    pending.extend(value.__dict__.values())
-                elif isinstance(value, tuple):
-                    pending.extend(value)
         if isinstance(self.payload, StatementPayload):
             rows = (row for account in self.payload.accounts for row in account.rows)
         else:

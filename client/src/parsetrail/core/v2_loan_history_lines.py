@@ -295,7 +295,7 @@ def parse_loan_history(definition_bytes: bytes, lines: PDFLineEvidence) -> Sourc
     )
     closing_raw = balance_match["amount"]
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

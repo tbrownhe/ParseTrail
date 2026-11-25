@@ -243,7 +243,7 @@ def parse_investment_summary(definition_bytes: bytes, lines: PDFLineEvidence) ->
     if not rows or opening + sum(row.amount.minor for row in rows) != closing_minor:
         raise InvestmentSummaryError("printed_summary_equation")
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

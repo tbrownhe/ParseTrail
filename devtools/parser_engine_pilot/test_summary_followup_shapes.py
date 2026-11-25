@@ -369,13 +369,13 @@ def test_paired_summary_and_exact_merged_note_have_only_informational_warnings()
 @pytest.mark.parametrize(
     "variant,digest",
     [
-        ("printed", "cdc14c8509b4c1a27f969dc5ee040048cdb683a9cdd1d6aab36557414c3f2f1f"),
-        ("headerless", "80be08336bfa52f403b505ad844fec0787826d1dc56347f1f7a171d586cf1c58"),
-        ("browser", "cdc14c8509b4c1a27f969dc5ee040048cdb683a9cdd1d6aab36557414c3f2f1f"),
+        ("printed", "78183127301aa5fda705c94ace3e030b667db70fc6a361e526ed93a3610c3522"),
+        ("headerless", "5cf749a9c3fb3392e8bac62bed6c21cc2b4af078a83bec294219aaa4589da7c2"),
+        ("browser", "78183127301aa5fda705c94ace3e030b667db70fc6a361e526ed93a3610c3522"),
     ],
 )
 def test_plan_summary_entire_synthetic_envelope_matches_baseline(variant, digest):
-    # Captured from baseline 32e365c using these existing public synthetic cases.
+    # Current envelope-3 digests for these existing public synthetic cases.
     # The shared module's Vanguard policy revision must not rewrite plan IDs or
     # any other retained plan-label evidence field.
     output = parse_plan_label_summary(PLAN, plan_lines(variant=variant))

@@ -91,8 +91,6 @@ class OrdinarySourceContext:
             or store.connection is not self.connection
             or not self.connection.in_transaction
             or self.connection.total_changes != self.epoch
-            or store._source_read_evidence is None
-            or store._source_read_epoch != self.epoch
             or any(
                 (
                     store._source_interpretation_mutating,
@@ -108,18 +106,7 @@ class OrdinarySourceContext:
     def source(self, store, source_id):
         self.check(store)
         if source_id not in self.sources:
-            from parsetrail.core.v2_liability_register import register_review_scopes
-            from parsetrail.core.v2_profile_store import _card_review_scopes, _cash_review_scopes, _rows
-
-            evidence = store.load_import(source_id).evidence
-            self.sources[source_id] = (
-                evidence,
-                {row.row_id: row for row in _rows(evidence)},
-                {binding.row_id: binding.ledger_account_id for binding in store.account_bindings(source_id)},
-                _cash_review_scopes(evidence),
-                _card_review_scopes(evidence),
-                register_review_scopes(evidence),
-            )
+            self.sources[source_id] = store.source_fact_context(source_id)
         return self.sources[source_id]
 
     def ledger_accounts(self, store):

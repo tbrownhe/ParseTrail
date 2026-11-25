@@ -12,6 +12,8 @@ from parsetrail.core.v2_loan_payments import CLEARING, digest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_resolution import error, now, reason_text
 from parsetrail.core.v2_settlements import TransferMovement
+from parsetrail.core.v2_source_facts import read_source_facts, read_source_headers, read_source_observations
+from parsetrail.core.v2_transactions import require_transaction_start, transaction_scope
 
 
 @dataclass(frozen=True)
@@ -277,22 +279,44 @@ def create_asset(store, account, *, value_date, amount_minor, annual_rate_basis_
         )
 
 
-def _source_proof(store, row_id, *, account_id=None, active=True):
-    from parsetrail.core.v2_profile_store import _rows
+def _source_proof_context(store, source_sha256=None):
+    headers = (
+        read_source_headers(store.connection)
+        if source_sha256 is None
+        else (read_source_facts(store.connection, source_sha256),)
+    )
+    bindings = store.current_account_bindings() if source_sha256 is None else store.account_bindings(source_sha256)
+    return (
+        {header.source_sha256: header for header in headers},
+        {row.row_id: row for row in read_source_observations(store.connection, source_sha256)},
+        {binding.row_id: binding.ledger_account_id for binding in bindings},
+        {
+            account: (kind, role, scope)
+            for account, kind, role, scope in store.connection.execute(
+                "SELECT id,kind,role,tracking_scope FROM Accounts"
+            )
+        },
+    )
 
-    source = store.connection.execute(
-        "SELECT source_sha256,row_role,date_role,observed_date,amount_minor FROM SourceObservations WHERE row_id=?",
-        (row_id,),
-    ).fetchone()
-    if source is None:
+
+def _source_proof(store, row_id, *, account_id=None, active=True, _context=None):
+    if _context is None:
+        source = store.connection.execute(
+            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
+        ).fetchone()
+        if source is None:
+            raise error("origination_source_unavailable")
+        _context = _source_proof_context(store, source[0])
+    headers, rows, bindings, accounts = _context
+    row = rows.get(row_id)
+    if row is None:
         raise error("origination_source_unavailable")
-    saved = store.load_import(source[0])
-    row = next((row for row in _rows(saved.evidence) if row.row_id == row_id), None)
-    binding = next((b.ledger_account_id for b in store.account_bindings(source[0]) if b.row_id == row_id), None)
+    facts = headers[row.source_sha256]
+    binding = bindings.get(row_id)
     account = binding if account_id is None else account_id
     parts = {} if row is None else {part.role: part.amount for part in row.components}
     if (
-        saved.evidence.parser_id != "pdf_capitaloneauto_202402"
+        facts.parser_id != "pdf_capitaloneauto_202402"
         or row is None
         or (row.description.text or "").casefold() != "amount financed"
         or row.row_role != "activity"
@@ -304,35 +328,34 @@ def _source_proof(store, row_id, *, account_id=None, active=True):
         or set(parts) != {"principal"}
         or parts["principal"].provenance != "observed"
         or parts["principal"].minor != row.amount.minor
-        or source[1:] != (row.row_role, row.date_role, row.date.iso, row.amount.minor)
-        or store.connection.execute("SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (account,)).fetchone()
-        != ("liability", "financial", "principal_component")
+        or accounts.get(account) != ("liability", "financial", "principal_component")
         or (active and binding != account)
     ):
         raise error("origination_source_or_account_unsupported")
     proof = {
-        "source_sha256": source[0],
-        "parser_id": saved.evidence.parser_id,
+        "source_sha256": row.source_sha256,
+        "parser_id": facts.parser_id,
         "account_id": account,
-        "row_evidence": row.model_dump_json(),
+        "row_id": row.row_id,
+        "section_id": row.section_id,
+        "evidence_sha256": facts.evidence_sha256,
+        "activity_date": row.date.iso,
+        "principal_minor": row.amount.minor,
     }
     return proof, row
 
 
 def _entries(data, event_id, reason):
-    from parsetrail.core.source_evidence import ObservationEvidence
-
     if data.get("mode") == "bank_funding":
         from parsetrail.core.v2_loan_setup import entries
 
         return entries(data, event_id, reason)
-    row = ObservationEvidence.model_validate_json(data["proof"]["row_evidence"])
-    principal, value = row.amount.minor, data["acquisition_value_minor"]
+    principal, value = data["proof"]["principal_minor"], data["acquisition_value_minor"]
     result = [
         JournalEntry(
             event_id + ":financing",
             event_id,
-            date.fromisoformat(row.date.iso),
+            date.fromisoformat(data["proof"]["activity_date"]),
             "Reviewed loan origination financing",
             (Posting(data["proof"]["account_id"], -principal), Posting(CLEARING, principal)),
             origin="manual",
@@ -394,6 +417,8 @@ def history(store):
     inactive = {key for (key,) in store.connection.execute(_INACTIVE_JOURNAL_SQL)}
     result, expected_uses, expected_keys, active_rows = [], set(), set(), set()
     receipt_legs = None
+    proof_context = None
+    setup_context = None
     for saved in store.connection.execute("SELECT * FROM LoanOriginationEvents ORDER BY created_at,event_id"):
         (
             event_id,
@@ -413,12 +438,14 @@ def history(store):
             data = json.loads(manifest)
             active = event_id not in actions
             if data.get("mode") == "bank_funding":
-                from parsetrail.core.v2_loan_setup import validate_saved
+                from parsetrail.core.v2_loan_setup import _setup_proof_context, validate_saved
                 from parsetrail.core.v2_resolution import transfer_legs
 
                 if receipt_legs is None:
                     receipt_legs = transfer_legs(store)
-                event = validate_saved(store, saved, active=active, receipt_legs=receipt_legs)
+                if setup_context is None:
+                    setup_context = _setup_proof_context(store)
+                event = validate_saved(store, saved, active=active, receipt_legs=receipt_legs, _context=setup_context)
                 if active:
                     if row_id in active_rows or any(
                         other.status == "active" and other.account_id == account for other in result
@@ -438,7 +465,9 @@ def history(store):
                 expected_keys.update(event.entry_keys)
                 result.append(event)
                 continue
-            proof, row = _source_proof(store, row_id, account_id=account, active=active)
+            if proof_context is None:
+                proof_context = _source_proof_context(store)
+            proof, row = _source_proof(store, row_id, account_id=account, active=active, _context=proof_context)
             _validate_manifest(store, data, row.amount.minor)
             bank = TransferMovement(**data["bank"]) if data["bank"] is not None else None
             if (
@@ -560,47 +589,42 @@ def history(store):
 
 
 def snapshot(store, source_sha256=None, *, include_bank=True, _basis_sha256=None):
-    from parsetrail.core.v2_profile_store import _rows
-
     events = history(store)
     active = {event.row_id: event for event in events if event.status == "active"}
     rows = []
-    for source in store.source_ids():
-        if source_sha256 is not None and source != source_sha256:
+    context = _source_proof_context(store, source_sha256)
+    headers, facts, bindings, _accounts = context
+    names = dict(store.connection.execute("SELECT id,name FROM Accounts"))
+    for row in facts.values():
+        source = row.source_sha256
+        if headers[source].parser_id != "pdf_capitaloneauto_202402":
             continue
-        evidence = store.load_import(source).evidence
-        if evidence.parser_id != "pdf_capitaloneauto_202402":
+        if (row.description.text or "").casefold() != "amount financed":
             continue
-        for row in _rows(evidence):
-            if (row.description.text or "").casefold() != "amount financed":
-                continue
-            account_id = next(
-                (b.ledger_account_id for b in store.account_bindings(source) if b.row_id == row.row_id), None
-            )
-            account_name = store.connection.execute("SELECT name FROM Accounts WHERE id=?", (account_id,)).fetchone()
-            blockers = []
-            try:
-                _source_proof(store, row.row_id)
-            except Exception as exc:
-                from parsetrail.core.v2_profile_store import ProfileFormatError
+        account_id = bindings.get(row.row_id)
+        blockers = []
+        try:
+            _source_proof(store, row.row_id, _context=context)
+        except Exception as exc:
+            from parsetrail.core.v2_profile_store import ProfileFormatError
 
-                if not isinstance(exc, ProfileFormatError):
-                    raise
-                blockers.append(str(exc))
-            event = active.get(row.row_id)
-            rows.append(
-                OriginationRow(
-                    row.row_id,
-                    source,
-                    account_id,
-                    account_name[0] if account_name else None,
-                    row.date.iso,
-                    row.amount.minor,
-                    "Reviewed origination" if event else "Review borrowing and optional destination",
-                    tuple(blockers),
-                    event.event_id if event else None,
-                )
+            if not isinstance(exc, ProfileFormatError):
+                raise
+            blockers.append(str(exc))
+        event = active.get(row.row_id)
+        rows.append(
+            OriginationRow(
+                row.row_id,
+                source,
+                account_id,
+                names.get(account_id),
+                row.date.iso,
+                row.amount.minor,
+                "Reviewed origination" if event else "Review borrowing and optional destination",
+                tuple(blockers),
+                event.event_id if event else None,
             )
+        )
     bank = (
         tuple(
             m
@@ -786,10 +810,7 @@ def post(store, preview):
     if preview.profile_sha256 != profile_identity(store):
         raise error("origination_profile_changed")
     try:
-        from parsetrail.core.source_evidence import ObservationEvidence
-
         data = json.loads(preview.proof)
-        row = ObservationEvidence.model_validate_json(data["proof"]["row_evidence"])
         identity = "review:origination:" + digest([preview.proof, preview.basis_sha256, preview.reason])
         if (
             preview.preview_sha256
@@ -803,7 +824,12 @@ def post(store, preview):
                 ]
             )
             or (preview.row_id, preview.source_sha256, preview.account_id, preview.principal_minor)
-            != (row.row_id, data["proof"]["source_sha256"], data["proof"]["account_id"], row.amount.minor)
+            != (
+                data["proof"]["row_id"],
+                data["proof"]["source_sha256"],
+                data["proof"]["account_id"],
+                data["proof"]["principal_minor"],
+            )
             or (
                 preview.destination_account_id,
                 preview.acquisition_value_minor,
@@ -818,10 +844,8 @@ def post(store, preview):
     except (ValueError, KeyError, TypeError, AttributeError):
         raise error("origination_preview_invalid") from None
     store._require_writable()
-    if store.connection.in_transaction:
-        raise error("origination_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
+    require_transaction_start(store, "origination_requires_committed_snapshot")
+    with transaction_scope(store, write=True):
         for event in history(store):
             record = store.connection.execute(
                 "SELECT manifest,request_basis FROM LoanOriginationEvents WHERE event_id=?", (event.event_id,)
@@ -829,7 +853,6 @@ def post(store, preview):
             if record == (preview.proof, preview.basis_sha256) and event.reason == preview.reason:
                 if event.status != "active":
                     raise error("origination_event_retired")
-                store.connection.execute("COMMIT")
                 return event
         preview_builder = build_funding_preview if preview.mode == "funding" else build_preview
         selection = (
@@ -892,11 +915,7 @@ def post(store, preview):
             (event_id, preview.entries[0].key, preview.row_id, preview.principal_minor),
         )
         result = next(event for event in history(store) if event.event_id == event_id)
-        store.connection.execute("COMMIT")
         return result
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
 
 
 def withdraw(store, event_id, *, expected_version, reason):
@@ -904,48 +923,43 @@ def withdraw(store, event_id, *, expected_version, reason):
 
     reason = reason_text(reason)
     store._require_writable()
-    if store.connection.in_transaction:
-        raise error("origination_requires_committed_snapshot")
+    require_transaction_start(store, "origination_requires_committed_snapshot")
     if any(event.event_id == event_id and event.mode == "bank_funding" for event in history(store)):
         from parsetrail.core.v2_loan_setup import withdraw as withdraw_setup
 
         return withdraw_setup(store, event_id, expected_version=expected_version, reason=reason)
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        event = next((item for item in history(store) if item.event_id == event_id), None)
-        if event is None or event.version != expected_version:
-            raise error("origination_event_changed")
-        prior = store.connection.execute(
-            "SELECT reason FROM LoanOriginationActions WHERE event_id=?", (event_id,)
-        ).fetchone()
-        if prior:
-            if prior != (reason,):
+    with transaction_scope(store, write=True):
+        try:
+            event = next((item for item in history(store) if item.event_id == event_id), None)
+            if event is None or event.version != expected_version:
                 raise error("origination_event_changed")
-        else:
-            from parsetrail.core.v2_resolution import require_unmatched
+            prior = store.connection.execute(
+                "SELECT reason FROM LoanOriginationActions WHERE event_id=?", (event_id,)
+            ).fetchone()
+            if prior:
+                if prior != (reason,):
+                    raise error("origination_event_changed")
+            else:
+                from parsetrail.core.v2_resolution import require_unmatched
 
-            require_unmatched(store, event_id)
-            basis = store._source_overlap_basis()
-            store._origination_mutating = True
-            for key in event.entry_keys:
-                entry = _decode_journal(
-                    store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
+                require_unmatched(store, event_id)
+                basis = store._source_overlap_basis()
+                store._origination_mutating = True
+                for key in event.entry_keys:
+                    entry = _decode_journal(
+                        store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
+                    )
+                    store._retire_journal_entry(entry, reason=reason)
+                number = store.connection.execute(
+                    "SELECT COALESCE(MAX(action_id),0)+1 FROM LoanOriginationActions"
+                ).fetchone()[0]
+                created = now(store)
+                record = (number, event_id, expected_version, reason, basis)
+                store.connection.execute(
+                    "INSERT INTO LoanOriginationActions VALUES (?,?,?,?,?,?,?)",
+                    (*record, digest([*record, created]), created),
                 )
-                store._retire_journal_entry(entry, reason=reason)
-            number = store.connection.execute(
-                "SELECT COALESCE(MAX(action_id),0)+1 FROM LoanOriginationActions"
-            ).fetchone()[0]
-            created = now(store)
-            record = (number, event_id, expected_version, reason, basis)
-            store.connection.execute(
-                "INSERT INTO LoanOriginationActions VALUES (?,?,?,?,?,?,?)",
-                (*record, digest([*record, created]), created),
-            )
+                store._origination_mutating = False
+            history(store)
+        finally:
             store._origination_mutating = False
-        history(store)
-        store.connection.execute("COMMIT")
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
-    finally:
-        store._origination_mutating = False

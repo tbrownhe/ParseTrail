@@ -7,8 +7,9 @@ import json
 import re
 from dataclasses import asdict, dataclass, replace
 
-from parsetrail.core.v2_profile_store import ProfileFormatError, _rows
+from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_source_overlap import OVERLAP_RULE, nearby_source_pair, pairwise_source_group
+from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
 from parsetrail.core.v2_transfer_batch import profile_identity
 
 
@@ -128,8 +129,10 @@ def _shadow(store, selections, rows, reviews, revision_ids, cancelled):
             components = []
             for row in (left, right):
                 if row.source_sha256 not in raw_sources:
+                    from parsetrail.core.v2_source_facts import read_source_observations
+
                     raw_sources[row.source_sha256] = {
-                        raw.row_id: raw for raw in _rows(store.load_import(row.source_sha256).evidence)
+                        raw.row_id: raw for raw in read_source_observations(store.connection, row.source_sha256)
                     }
                 components.append(
                     tuple(
@@ -206,17 +209,14 @@ def _build(store, selections, reason, expected_basis, expected_profile, cancelle
 
 def preview(store, selections, *, reason, expected_basis_sha256, expected_profile_sha256, cancelled=None):
     selections, reason = _selections(selections), _reason(reason)
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise ProfileFormatError("source_overlap_requires_committed_snapshot")
-    store.connection.execute("BEGIN")
-    try:
+    with transaction_scope(store, write=False):
         with (
             store._verified_transfer_operation(cancelled),
             store._verified_source_operation(cancelled, retained_sources=frozenset()),
         ):
             return _build(store, selections, reason, expected_basis_sha256, expected_profile_sha256, cancelled)
-    finally:
-        store.connection.execute("ROLLBACK")
 
 
 def _apply(store, preview, cancelled):
@@ -238,7 +238,9 @@ def _apply(store, preview, cancelled):
                 reason,
             ),
         )
-        if store.connection.total_changes != epoch + 1:
+        # The mandatory current-format revision trigger records this decision
+        # in the same transaction. No other side effects are admitted here.
+        if store.connection.total_changes != epoch + 2:
             raise ProfileFormatError("source_overlap_unexpected_write")
         epoch = store.connection.total_changes
     _check(cancelled)
@@ -267,55 +269,53 @@ def post(store, preview, *, cancelled=None):
         or preview.preview_sha256 != preview_digest(preview)
     ):
         raise ProfileFormatError("source_overlap_batch_preview_invalid")
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise ProfileFormatError("source_overlap_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        with (
-            store._verified_transfer_operation(cancelled),
-            store._verified_source_operation(cancelled, retained_sources=frozenset()),
-        ):
-            if profile_identity(store) != preview.profile_sha256:
-                raise ProfileFormatError("source_overlap_profile_changed")
-            index = store._source_overlap_index()
-            rows, _nearby, reviews, aliases = index
-            reason = _saved_reason(preview)
-            retry = len(preview.revision_ids) == len(preview.selections) and all(
-                reviews.get((item.left_row_id, item.right_row_id)) == (revision, item.decision, item.retained_row_id)
-                and store.connection.execute(
-                    "SELECT basis_sha256,reason FROM SourceOverlapReviews WHERE revision_id=?", (revision,)
-                ).fetchone()
-                == (preview.basis_sha256, reason)
-                for item, revision in zip(preview.selections, preview.revision_ids, strict=True)
-            )
-            if retry:
-                basis = store._source_overlap_basis()
-                candidates = tuple(
-                    store._source_overlap_candidate(
-                        rows[item.left_row_id], rows[item.right_row_id], reviews, aliases, basis
-                    )
-                    for item in preview.selections
+    with transaction_scope(store, write=True):
+        try:
+            with (
+                store._verified_transfer_operation(cancelled),
+                store._verified_source_operation(cancelled, retained_sources=frozenset()),
+            ):
+                if profile_identity(store) != preview.profile_sha256:
+                    raise ProfileFormatError("source_overlap_profile_changed")
+                index = store._source_overlap_index()
+                rows, _nearby, reviews, aliases = index
+                reason = _saved_reason(preview)
+                retry = len(preview.revision_ids) == len(preview.selections) and all(
+                    reviews.get((item.left_row_id, item.right_row_id))
+                    == (revision, item.decision, item.retained_row_id)
+                    and store.connection.execute(
+                        "SELECT basis_sha256,reason FROM SourceOverlapReviews WHERE revision_id=?", (revision,)
+                    ).fetchone()
+                    == (preview.basis_sha256, reason)
+                    for item, revision in zip(preview.selections, preview.revision_ids, strict=True)
                 )
-                _check(cancelled)
-                store.connection.execute("COMMIT")
-                return SourceOverlapBatchResult(candidates, preview.revision_ids, True)
-            current = _build(
-                store,
-                preview.selections,
-                preview.reason,
-                preview.basis_sha256,
-                preview.profile_sha256,
-                cancelled,
-                index=index,
-            )
-            if current != preview:
-                raise ProfileFormatError("source_overlap_batch_preview_changed")
-            result = _apply(store, preview, cancelled)
-            store.connection.execute("COMMIT")
-            return result
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
+                if retry:
+                    basis = store._source_overlap_basis()
+                    candidates = tuple(
+                        store._source_overlap_candidate(
+                            rows[item.left_row_id], rows[item.right_row_id], reviews, aliases, basis
+                        )
+                        for item in preview.selections
+                    )
+                    _check(cancelled)
+                    return SourceOverlapBatchResult(candidates, preview.revision_ids, True)
+                current = _build(
+                    store,
+                    preview.selections,
+                    preview.reason,
+                    preview.basis_sha256,
+                    preview.profile_sha256,
+                    cancelled,
+                    index=index,
+                )
+                if current != preview:
+                    raise ProfileFormatError("source_overlap_batch_preview_changed")
+                result = _apply(store, preview, cancelled)
+                return result
+        except BaseException:
+            raise
 
 
 def record_one(store, left, right, *, decision, retained_row_id, reason, expected_basis_sha256):
@@ -324,61 +324,60 @@ def record_one(store, left, right, *, decision, retained_row_id, reason, expecte
     selections = _selections((SourceOverlapSelection(left, right, decision, retained_row_id),))
     if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
         raise ProfileFormatError("source_overlap_review_invalid")
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise ProfileFormatError("source_overlap_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        with store._verified_transfer_operation(), store._verified_source_operation(retained_sources=frozenset()):
-            if len(reason.strip()) > 410:
-                result = store._record_source_overlap_review(
-                    left,
-                    right,
-                    decision=decision,
-                    retained_row_id=retained_row_id,
-                    reason=reason,
-                    expected_basis_sha256=expected_basis_sha256,
-                    _owns_transaction=False,
-                )
-            else:
-                index = store._source_overlap_index()
-                basis = store._source_overlap_basis()
-                if basis != expected_basis_sha256:
-                    raise ProfileFormatError("source_overlap_changed_since_selection")
-                rows, _nearby, reviews, aliases = index
-                item = selections[0]
-                pair = item.left_row_id, item.right_row_id
-                old = reviews.get(pair)
-                saved = (
-                    store.connection.execute(
-                        "SELECT reason FROM SourceOverlapReviews WHERE revision_id=?", (old[0],)
-                    ).fetchone()
-                    if old
-                    else None
-                )
-                if (
-                    old
-                    and all(row_id in rows for row_id in pair)
-                    and old[1:] == (decision, retained_row_id)
-                    and saved
-                    and _display_reason(saved[0]) == reason.strip()
-                ):
-                    candidate = store._source_overlap_candidate(rows[pair[0]], rows[pair[1]], reviews, aliases, basis)
-                    if candidate.state == decision and candidate.retained_row_id == retained_row_id:
-                        store.connection.execute("COMMIT")
-                        return candidate
-                prepared = _build(
-                    store,
-                    selections,
-                    _reason(reason),
-                    expected_basis_sha256,
-                    profile_identity(store),
-                    None,
-                    index=index,
-                    basis=basis,
-                )
-                result = _apply(store, prepared, None).candidates[0]
-            store.connection.execute("COMMIT")
-            return result
-    except BaseException:
-        store.connection.execute("ROLLBACK")
-        raise
+    with transaction_scope(store, write=True):
+        try:
+            with store._verified_transfer_operation(), store._verified_source_operation(retained_sources=frozenset()):
+                if len(reason.strip()) > 410:
+                    result = store._record_source_overlap_review(
+                        left,
+                        right,
+                        decision=decision,
+                        retained_row_id=retained_row_id,
+                        reason=reason,
+                        expected_basis_sha256=expected_basis_sha256,
+                        _owns_transaction=False,
+                    )
+                else:
+                    index = store._source_overlap_index()
+                    basis = store._source_overlap_basis()
+                    if basis != expected_basis_sha256:
+                        raise ProfileFormatError("source_overlap_changed_since_selection")
+                    rows, _nearby, reviews, aliases = index
+                    item = selections[0]
+                    pair = item.left_row_id, item.right_row_id
+                    old = reviews.get(pair)
+                    saved = (
+                        store.connection.execute(
+                            "SELECT reason FROM SourceOverlapReviews WHERE revision_id=?", (old[0],)
+                        ).fetchone()
+                        if old
+                        else None
+                    )
+                    if (
+                        old
+                        and all(row_id in rows for row_id in pair)
+                        and old[1:] == (decision, retained_row_id)
+                        and saved
+                        and _display_reason(saved[0]) == reason.strip()
+                    ):
+                        candidate = store._source_overlap_candidate(
+                            rows[pair[0]], rows[pair[1]], reviews, aliases, basis
+                        )
+                        if candidate.state == decision and candidate.retained_row_id == retained_row_id:
+                            return candidate
+                    prepared = _build(
+                        store,
+                        selections,
+                        _reason(reason),
+                        expected_basis_sha256,
+                        profile_identity(store),
+                        None,
+                        index=index,
+                        basis=basis,
+                    )
+                    result = _apply(store, prepared, None).candidates[0]
+                return result
+        except BaseException:
+            raise

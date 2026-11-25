@@ -342,7 +342,7 @@ def test_earlier_import_changes_pending_source_but_preserves_reviewed_source_and
             assert store._active_consumed() == {}
 
 
-def test_discovery_verifies_selected_wells_source_once_and_skips_unrelated_evidence(tmp_path, monkeypatch):
+def test_discovery_uses_admitted_facts_without_loading_evidence(tmp_path, monkeypatch):
     from parsetrail.core.v2_loan_setup import discover
 
     path = tmp_path / "discovery.db"
@@ -358,4 +358,4 @@ def test_discovery_verifies_selected_wells_source_once_and_skips_unrelated_evide
         monkeypatch.setattr(store, "load_import", tracked)
         rows = discover(store)
         assert len(rows) == 1 and rows[0].source_sha256 == loan_source
-        assert loaded == [loan_source]
+        assert loaded == []

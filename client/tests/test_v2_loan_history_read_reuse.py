@@ -65,8 +65,8 @@ def test_one_manifest_reuses_admitted_source_but_rechecks_bindings_and_correctio
         monkeypatch.setattr(store, "load_import", load)
         monkeypatch.setattr(store, "_read_binding_corrections", correction_history)
         store._loan_validate_source(event.manifest, active=True)
-        assert loads == [event.manifest.components[0].source_sha256]
-        assert corrections == [1]
+        assert loads == []
+        assert corrections == []  # Current relational bindings do not replay correction history.
         store.connection.execute("DELETE FROM SourceAccountBindings WHERE ledger_account_id='loan'")
         with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
             store._loan_validate_source(event.manifest, active=True)
@@ -181,15 +181,20 @@ def test_failed_validation_and_outer_exception_clear_cached_history(tmp_path, mo
 def test_unselected_corrupt_loan_evidence_still_refuses_summary(tmp_path):
     path = tmp_path / "unselected.db"
     event, summary = posted_profile(path)
-    with V2ProfileStore.open(path) as store:
-        store.connection.execute(
-            "INSERT INTO SourceObservations VALUES (?,?,NULL,NULL,'activity','posting_date','2026-01-01',1)",
-            ("f" * 64, event.manifest.components[0].source_sha256),
+    import sqlite3
+
+    with sqlite3.connect(path) as connection:
+        trigger = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name='immutable_SourceObservations_update'"
+        ).fetchone()[0]
+        connection.execute("DROP TRIGGER immutable_SourceObservations_update")
+        connection.execute(
+            "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE row_id=?",
+            (event.manifest.components[0].row_id,),
         )
-        with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
-            store.statement_summary_snapshot(summary.source_sha256)
-        assert store._source_read_loan_history is None
-        assert store.connection.execute("SELECT COUNT(*) FROM AccountDatedValues").fetchone() == (0,)
+        connection.execute(trigger)
+    with pytest.raises(ProfileFormatError):
+        V2ProfileStore.open(path)
 
 
 def test_wal_commit_is_seen_in_next_scope_and_retirement_history_survives(tmp_path):

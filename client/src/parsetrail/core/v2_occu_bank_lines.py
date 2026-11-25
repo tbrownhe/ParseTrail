@@ -295,7 +295,7 @@ def parse_occu_bank(
             SourceDisposition(code="other_account_section", location=_location(tail_line), raw_values=(tail_line.raw,))
         )
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=lines.source_sha256,
         definition_sha256=definition_hash,
         parser_id=definition.parser_id,

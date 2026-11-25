@@ -7,7 +7,6 @@ import json
 from dataclasses import asdict, dataclass, replace
 
 from parsetrail.core.ledger import AccountKind, LedgerAccount, LedgerError, Observation, validate_entry
-from parsetrail.core.v2_liability_register import register_review_scopes
 from parsetrail.core.v2_ordinary_batch import (
     OrdinaryBatchPreview,
     OrdinaryBatchResult,
@@ -18,10 +17,8 @@ from parsetrail.core.v2_ordinary_batch import (
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import (
     ProfileFormatError,
-    _card_review_scopes,
-    _cash_review_scopes,
-    _rows,
 )
+from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
 from parsetrail.core.v2_transfer_batch import profile_identity
 
 
@@ -142,103 +139,21 @@ def _saved_reason(reason, request):
 def snapshot(store, *, preferences, cancelled=None):
     if type(preferences) is not V2Preferences:
         raise ProfileFormatError("profile_review_preferences_invalid")
-    if store.connection.in_transaction:
-        raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
-    store.connection.execute("BEGIN")
-    try:
-        # This existing context retains decoded evidence, never original bytes,
-        # only until the owning operation exits. The result holds row projections.
-        with store._verified_transfer_operation(cancelled), store._verified_source_operation(cancelled):
-            from parsetrail.core.v2_pending_transfers import read_history
-            from parsetrail.core.v2_review_decisions import zero_history, zero_source
+    from parsetrail.core.v2_transaction_reads import ordinary_review_rows
+    from parsetrail.core.v2_transactions import transaction_scope
 
-            store._validate_common_journal_read()
-            all_row_ids = {row[0] for row in store.connection.execute("SELECT row_id FROM SourceObservations")}
-            owners = {owner.row_id: owner for owner in store._source_interpretation_owners(all_row_ids)}
-            zeros = {review.row_id: review for review in zero_history(store)}
-            pending = {review.row_id: review for review in read_history(store)}
-            account_scopes = {account.id: account.tracking_scope for account in store.financial_accounts()}
-            overlap_blocks = store.source_overlap_posting_blocks(tuple(sorted(all_row_ids)))
-            bound_sources = {
-                source_id: {binding.row_id: binding.ledger_account_id for binding in bindings}
-                for source_id, _saved, bindings in store._iter_verified_bound_imports()
-            }
-            items, seen, excluded = [], set(), 0
-            for source_id in store.source_ids():
-                check_cancelled(cancelled)
-                evidence = store.load_import(source_id).evidence
-                bindings = bound_sources[source_id]
-                activity_ids = {row.row_id for row in _rows(evidence) if row.row_role == "activity"}
-                projected = set()
-                for kind, scopes in (
-                    ("cash", _cash_review_scopes(evidence)),
-                    ("card", _card_review_scopes(evidence)),
-                    ("register", register_review_scopes(evidence)),
-                ):
-                    eligible = {row_id for row_id, supported in scopes.items() if supported and row_id in activity_ids}
-                    if not eligible:
-                        continue
-                    rows = (
-                        store.cash_activity_review_rows(source_id, _bindings=bindings, _overlap_blocks=overlap_blocks)
-                        if kind == "cash"
-                        else store.register_activity_review_rows(
-                            source_id, _bindings=bindings, _overlap_blocks=overlap_blocks
-                        )
-                        if kind == "register"
-                        else store.card_purchase_review_rows(
-                            source_id, preferences=preferences, _bindings=bindings, _overlap_blocks=overlap_blocks
-                        )
-                    )
-                    for row in rows:
-                        if row.row_id not in eligible or row.row_id in seen:
-                            continue
-                        if row.amount_minor == 0:
-                            try:
-                                zero_source(store, row.row_id)
-                            except ProfileFormatError:
-                                pass
-                            else:
-                                decision = zeros.get(row.row_id)
-                                active = decision is not None and decision.action == "reviewed"
-                                row = replace(
-                                    row,
-                                    status="Reviewed zero amount" if active else "Ready for purpose review",
-                                    allowed_purposes=("expense", "expense_refund", "income", "income_adjustment"),
-                                    category_id=decision.category_id if active else None,
-                                    purpose=decision.purpose if active else None,
-                                )
-                        seen.add(row.row_id)
-                        projected.add(row.row_id)
-                        transfer = bool(
-                            (row.allowed_purposes or row.status == "Description needs review")
-                            and row.entry_key is None
-                            and row.amount_minor
-                            and account_scopes.get(bindings.get(row.row_id)) == "account_total"
-                            and row.row_id not in owners
-                        )
-                        prior = pending.get(row.row_id)
-                        items.append(
-                            ProfileReviewItem(
-                                source_id,
-                                kind,
-                                row,
-                                bindings.get(row.row_id),
-                                transfer,
-                                owners.get(row.row_id) if row.entry_key is None else None,
-                                prior.revision_id if prior is not None and prior.action == "pending" else None,
-                            )
-                        )
-                excluded += sum(row.row_role == "activity" and row.row_id not in projected for row in _rows(evidence))
-            return ProfileReviewSnapshot(
-                tuple(items),
-                store.category_accounts(),
-                store._source_overlap_basis(),
-                profile_identity(store),
-                preferences,
-                excluded,
-            )
-    finally:
-        store.connection.execute("ROLLBACK")
+    with transaction_scope(store):
+        check_cancelled(cancelled)
+        rows, excluded = ordinary_review_rows(store, preferences=preferences)
+        check_cancelled(cancelled)
+        return ProfileReviewSnapshot(
+            tuple(ProfileReviewItem(*row) for row in rows),
+            store.category_accounts(),
+            store._source_overlap_basis(),
+            profile_identity(store),
+            preferences,
+            excluded,
+        )
 
 
 def _validate_groups(store, groups, reason, preferences):
@@ -257,68 +172,66 @@ def _validate_groups(store, groups, reason, preferences):
 
 def preview(store, groups, *, reason, expected_basis_sha256, preferences, expected_profile_sha256, cancelled=None):
     _validate_groups(store, groups, reason, preferences)
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
-    store.connection.execute("BEGIN")
-    try:
-        with (
-            store._verified_transfer_operation(cancelled),
-            store._verified_source_operation(cancelled, retained_sources=frozenset()),
-            OrdinarySourceContext(store) as source_context,
-        ):
-            source_context.require_basis(store, expected_basis_sha256)
-            profile = profile_identity(store)
-            if profile != expected_profile_sha256:
-                raise ProfileFormatError("profile_review_profile_changed")
-            request = _request_digest(groups, expected_basis_sha256, profile, preferences, reason.strip())
-            saved_reason = _saved_reason(reason, request)
-            children = []
-            for group in groups:
-                check_cancelled(cancelled)
-                entries = store._ordinary_batch_entries(
-                    group.source_sha256,
-                    group.kind,
-                    group.selections,
-                    saved_reason,
-                    preferences,
-                    cancelled,
-                    _source_context=source_context,
+    with transaction_scope(store, write=False):
+        try:
+            with (
+                store._verified_transfer_operation(cancelled),
+                store._verified_source_operation(cancelled, retained_sources=frozenset()),
+                OrdinarySourceContext(store) as source_context,
+            ):
+                source_context.require_basis(store, expected_basis_sha256)
+                profile = profile_identity(store)
+                if profile != expected_profile_sha256:
+                    raise ProfileFormatError("profile_review_profile_changed")
+                request = _request_digest(groups, expected_basis_sha256, profile, preferences, reason.strip())
+                saved_reason = _saved_reason(reason, request)
+                children = []
+                for group in groups:
+                    check_cancelled(cancelled)
+                    entries = store._ordinary_batch_entries(
+                        group.source_sha256,
+                        group.kind,
+                        group.selections,
+                        saved_reason,
+                        preferences,
+                        cancelled,
+                        _source_context=source_context,
+                    )
+                    pending, withdrawals = store._ordinary_pending_effects(
+                        group.source_sha256, group.kind, group.selections, saved_reason, _source_context=source_context
+                    )
+                    transfers = store._ordinary_transfer_entries(
+                        pending,
+                        preferences=preferences,
+                        reason=saved_reason,
+                        basis=expected_basis_sha256,
+                        _source_context=source_context,
+                    )
+                    zeros = store._ordinary_zero_effects(group.source_sha256, group.selections)
+                    child = OrdinaryBatchPreview(
+                        group.source_sha256,
+                        group.kind,
+                        group.selections,
+                        entries,
+                        expected_basis_sha256,
+                        profile,
+                        preferences,
+                        saved_reason,
+                        "",
+                        pending,
+                        withdrawals,
+                        transfers,
+                        zeros,
+                    )
+                    children.append(replace(child, preview_sha256=preview_digest(child)))
+                result = ProfileReviewPreview(
+                    tuple(children), expected_basis_sha256, profile, preferences, reason.strip(), "", request
                 )
-                pending, withdrawals = store._ordinary_pending_effects(
-                    group.source_sha256, group.kind, group.selections, saved_reason, _source_context=source_context
-                )
-                transfers = store._ordinary_transfer_entries(
-                    pending,
-                    preferences=preferences,
-                    reason=saved_reason,
-                    basis=expected_basis_sha256,
-                    _source_context=source_context,
-                )
-                zeros = store._ordinary_zero_effects(group.source_sha256, group.selections)
-                child = OrdinaryBatchPreview(
-                    group.source_sha256,
-                    group.kind,
-                    group.selections,
-                    entries,
-                    expected_basis_sha256,
-                    profile,
-                    preferences,
-                    saved_reason,
-                    "",
-                    pending,
-                    withdrawals,
-                    transfers,
-                    zeros,
-                )
-                children.append(replace(child, preview_sha256=preview_digest(child)))
-            result = ProfileReviewPreview(
-                tuple(children), expected_basis_sha256, profile, preferences, reason.strip(), "", request
-            )
-            return replace(result, preview_sha256=digest(result))
-    except LedgerError:
-        raise ProfileFormatError("ordinary_batch_refused") from None
-    finally:
-        store.connection.execute("ROLLBACK")
+                return replace(result, preview_sha256=digest(result))
+        except LedgerError:
+            raise ProfileFormatError("ordinary_batch_refused") from None
 
 
 def post(store, preview, *, cancelled=None):
@@ -343,45 +256,43 @@ def post(store, preview, *, cancelled=None):
         for child in preview.children
     ):
         raise ProfileFormatError("profile_review_preview_invalid")
-    if store.connection.in_transaction:
+    if store.connection.in_transaction and not owns_transaction(store.connection):
         raise ProfileFormatError("source_interpretation_requires_committed_snapshot")
-    store.connection.execute("BEGIN IMMEDIATE")
-    try:
-        with (
-            store._verified_transfer_operation(cancelled),
-            store._verified_source_operation(cancelled, retained_sources=frozenset()),
-        ):
-            # Prepare EVERY child before the first write. Subsequent own writes
-            # cannot invalidate a sibling's already verified unchanged basis.
-            with OrdinarySourceContext(store) as source_context:
-                prepared = tuple(
-                    store._prepare_ordinary_batch(child, cancelled=cancelled, _source_context=source_context)
-                    for child in preview.children
+    with transaction_scope(store, write=True):
+        try:
+            with (
+                store._verified_transfer_operation(cancelled),
+                store._verified_source_operation(cancelled, retained_sources=frozenset()),
+            ):
+                # Prepare EVERY child before the first write. Subsequent own writes
+                # cannot invalidate a sibling's already verified unchanged basis.
+                with OrdinarySourceContext(store) as source_context:
+                    prepared = tuple(
+                        store._prepare_ordinary_batch(child, cancelled=cancelled, _source_context=source_context)
+                        for child in preview.children
+                    )
+                    legs = _prepare_transfer_leg_set(store, preview.children, prepared, source_context)
+                if len({item[0] for item in prepared}) != 1:
+                    raise ProfileFormatError("profile_review_partial_retry")
+                results = tuple(
+                    store._apply_ordinary_batch(child, ready, cancelled=cancelled, _defer_transfer_legs=bool(legs))
+                    for child, ready in zip(preview.children, prepared, strict=True)
                 )
-                legs = _prepare_transfer_leg_set(store, preview.children, prepared, source_context)
-            if len({item[0] for item in prepared}) != 1:
-                raise ProfileFormatError("profile_review_partial_retry")
-            results = tuple(
-                store._apply_ordinary_batch(child, ready, cancelled=cancelled, _defer_transfer_legs=bool(legs))
-                for child, ready in zip(preview.children, prepared, strict=True)
-            )
-            if legs:
-                _append_transfer_leg_set(store, legs, cancelled=cancelled)
-            check_cancelled(cancelled)
-            result = OrdinaryBatchResult(
-                tuple(key for child in results for key in child.entry_keys),
-                all(child.already_posted for child in results),
-                tuple(key for child in results for key in child.pending_transfer_revision_ids),
-                tuple(key for child in results for key in child.resolution_event_ids),
-                tuple(key for child in results for key in child.zero_review_revision_ids),
-            )
-            store.connection.execute("COMMIT")
-            return result
-    except BaseException as exc:
-        store.connection.execute("ROLLBACK")
-        if isinstance(exc, LedgerError):
-            raise ProfileFormatError("ordinary_batch_refused") from None
-        raise
+                if legs:
+                    _append_transfer_leg_set(store, legs, cancelled=cancelled)
+                check_cancelled(cancelled)
+                result = OrdinaryBatchResult(
+                    tuple(key for child in results for key in child.entry_keys),
+                    all(child.already_posted for child in results),
+                    tuple(key for child in results for key in child.pending_transfer_revision_ids),
+                    tuple(key for child in results for key in child.resolution_event_ids),
+                    tuple(key for child in results for key in child.zero_review_revision_ids),
+                )
+                return result
+        except BaseException as exc:
+            if isinstance(exc, LedgerError):
+                raise ProfileFormatError("ordinary_batch_refused") from None
+            raise
 
 
 def _prepare_transfer_leg_set(store, children, prepared, context):
@@ -427,6 +338,10 @@ def _prepare_transfer_leg_set(store, children, prepared, context):
 def _append_transfer_leg_set(store, legs, *, cancelled):
     """Append preflighted effects, then independently validate saved history."""
     from parsetrail.core.v2_resolution import _append_prepared_leg
+    from parsetrail.core.v2_transaction_posting import (
+        expected_journal_insert_changes,
+        expected_source_allocation_insert_changes,
+    )
 
     store._ensure_transfer_clearing()
     epoch = store.connection.total_changes
@@ -434,8 +349,13 @@ def _append_transfer_leg_set(store, legs, *, cancelled):
         check_cancelled(cancelled)
         if store.connection.total_changes != epoch:
             raise ProfileFormatError("ordinary_batch_unexpected_write")
+        expected = (
+            expected_journal_insert_changes(entry)
+            + expected_source_allocation_insert_changes(store.connection, entry, movement.row_id)
+            + 2  # Unresolved leg and its mandatory revision trigger.
+        )
         _append_prepared_leg(store, movement, entry, reason=reason, basis=basis)
-        if store.connection.total_changes != epoch + 3:
+        if store.connection.total_changes != epoch + expected:
             raise ProfileFormatError("ordinary_batch_unexpected_write")
         epoch = store.connection.total_changes
     check_cancelled(cancelled)

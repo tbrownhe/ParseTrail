@@ -190,7 +190,7 @@ def test_cross_source_transfer_and_zero_effects_are_atomic_and_owned(tmp_path):
         assert not row.pending and row.owner is not None
 
 
-def test_snapshot_verifies_each_source_once_and_next_read_detects_corruption(tmp_path, monkeypatch):
+def test_admission_verifies_sources_once_and_normal_reads_do_not_replay_evidence(tmp_path, monkeypatch):
     path = tmp_path / "global.db"
     _card, cash = prepared(path)
     calls = []
@@ -202,6 +202,8 @@ def test_snapshot_verifies_each_source_once_and_next_read_detects_corruption(tmp
 
     monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
     with V2ProfileStore.open(path, read_only=True) as store:
+        assert len(calls) == 3
+        store.profile_review_snapshot(preferences=V2Preferences())
         store.profile_review_snapshot(preferences=V2Preferences())
     assert len(calls) == 3 and len(set(calls)) == 3
     _tamper(
@@ -211,10 +213,8 @@ def test_snapshot_verifies_each_source_once_and_next_read_detects_corruption(tmp
         "UPDATE Sources SET content=? WHERE sha256=?",
         lambda source: (b"changed", source),
     )
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            store.profile_review_snapshot(preferences=V2Preferences())
-        assert store._transfer_verified_sources is None and not store.connection.in_transaction
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        V2ProfileStore.open(path, read_only=True)
 
 
 @pytest.mark.parametrize("mutation", ["subset", "reordered", "recombined"])
@@ -275,24 +275,20 @@ def test_register_and_cash_share_atomic_set_with_their_independent_printed_dates
         assert len(store.post_profile_review_batch(result).entry_keys) == 2
 
 
-def test_preview_and_writer_verify_whole_archive_once_without_retaining_original_bytes(tmp_path, monkeypatch):
+def test_preview_and_writer_use_only_admitted_sql_facts_without_archive_access(tmp_path, monkeypatch):
     path = tmp_path / "bounded-preview.db"
     _card, cash = prepared(path)
     with V2ProfileStore.open(path) as store:
         frame = store.profile_review_snapshot(preferences=V2Preferences())
         calls = []
         verify = V2ProfileStore._verified_saved_import
-        load = V2ProfileStore.load_import
 
         def record(source, row, observations):
             calls.append(source)
             return verify(source, row, observations)
 
-        def bounded(self, *args, **kwargs):
-            result = load(self, *args, **kwargs)
-            if self._transfer_verified_sources is not None and self._source_read_evidence is not None:
-                assert self._source_read_evidence == {}
-            return result
+        def bounded(_self, *_args, **_kwargs):
+            raise AssertionError("Normal preflight must not read a full import")
 
         monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
         monkeypatch.setattr(V2ProfileStore, "load_import", bounded)
@@ -315,10 +311,10 @@ def test_preview_and_writer_verify_whole_archive_once_without_retaining_original
             expected_profile_sha256=frame.profile_sha256,
             preferences=V2Preferences(),
         )
-        assert len(calls) == len(set(calls)) == 3
+        assert not calls
         calls.clear()
         store.post_profile_review_batch(result)
-        assert len(calls) == len(set(calls)) == 3
+        assert not calls
         assert store._source_read_evidence is None and store._transfer_verified_sources is None
 
 
@@ -349,8 +345,8 @@ def test_category_only_global_review_still_refuses_corrupt_unselected_sources(tm
         "UPDATE Sources SET content=? WHERE sha256=?",
         lambda source: (b"changed", source),
     )
-    with V2ProfileStore.open(path) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        with V2ProfileStore.open(path) as store:
             if operation == "preview":
                 store.preview_profile_review_batch(
                     groups,

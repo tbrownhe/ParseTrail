@@ -120,7 +120,7 @@ def from_table(evidence: Evidence) -> SourceEvidence:
         for item in evidence.ignored_rows
     )
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256=evidence.source_sha256,
         definition_sha256=evidence.definition_sha256,
         parser_id=evidence.parser_id,

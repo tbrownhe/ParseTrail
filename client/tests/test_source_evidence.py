@@ -35,7 +35,7 @@ def printed_date(raw: str, iso: str, number: int) -> DateValue:
 
 def statement(*, closing: int, verified: bool) -> SourceEvidence:
     return SourceEvidence(
-        schema_version=2,
+        schema_version=3,
         source_sha256="a" * 64,
         definition_sha256="b" * 64,
         parser_id="synthetic_statement",
@@ -182,7 +182,7 @@ def test_saved_schema_refuses_accounting_fields_and_unknown_versions() -> None:
         SourceEvidence.model_validate_json(json.dumps(raw))
 
 
-def test_graphic_proof_is_versioned_and_retains_exact_legacy_shape() -> None:
+def test_current_graphic_proof_and_prior_envelope_refusal() -> None:
     original = statement(closing=100, verified=True)
     legacy = SourceDisposition(code="source_context", location=line(3), raw_values=("Public context",))
     assert "supporting_locations" not in legacy.model_dump(mode="json")
@@ -204,19 +204,16 @@ def test_graphic_proof_is_versioned_and_retains_exact_legacy_shape() -> None:
             supporting_locations=(image, region),
         ).model_dump(mode="json")
     ]
-    with pytest.raises(ValidationError, match="graphic provenance requires"):
-        SourceEvidence.model_validate_json(json.dumps(raw))
-    raw["schema_version"] = 3
     saved = SourceEvidence.model_validate_json(json.dumps(raw))
     assert saved.payload.dispositions[0].supporting_locations == (image, region)
     assert saved.payload.accounts == original.payload.accounts
     assert saved.payload.capture_verified is False
     assert SourceEvidence.model_validate_json(saved.model_dump_json()) == saved
-    # New kinds are forbidden anywhere within a v2 envelope, even without support.
+    # Prior envelopes are refused even when they have only ordinary locations.
     raw["schema_version"] = 2
     raw["payload"]["dispositions"] = [legacy.model_dump(mode="json")]
     raw["payload"]["accounts"][0]["identity_locations"] = [image.model_dump(mode="json")]
-    with pytest.raises(ValidationError, match="graphic provenance requires"):
+    with pytest.raises(ValidationError, match="literal_error"):
         SourceEvidence.model_validate_json(json.dumps(raw))
 
 
