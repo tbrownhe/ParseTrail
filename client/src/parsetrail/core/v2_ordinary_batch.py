@@ -72,7 +72,12 @@ class OrdinarySourceContext:
     writer releases the context after preflight and before applying any child.
     """
 
-    def __init__(self, store):
+    def __init__(self, store, *, pending_row_ids=None):
+        if pending_row_ids is not None and (
+            type(pending_row_ids) is not frozenset
+            or any(type(row_id) is not str or not row_id for row_id in pending_row_ids)
+        ):
+            raise ProfileFormatError("pending_transfer_history_scope_invalid")
         self.store = store
         self.connection = store.connection
         self.epoch = self.connection.total_changes
@@ -83,6 +88,7 @@ class OrdinarySourceContext:
         self.basis = None
         self.movements = {}
         self.latest_pending = None
+        self.pending_row_ids = pending_row_ids
         self.consumed = self.inactive = self.saved_transfer_legs = None
         self.active = True
         self.check(store)
@@ -142,7 +148,9 @@ class OrdinarySourceContext:
         if self.latest_pending is None:
             from parsetrail.core.v2_pending_transfers import read_history
 
-            self.latest_pending = {review.row_id: review for review in read_history(store)}
+            self.latest_pending = {
+                review.row_id: review for review in read_history(store, row_ids=self.pending_row_ids)
+            }
         return self.latest_pending
 
     def active_consumed(self, store):
@@ -186,6 +194,7 @@ class OrdinarySourceContext:
             self.sources = self.movements = {}
             self.accounts = self.financial = self.basis = self.latest_pending = None
             self.consumed = self.inactive = self.saved_transfer_legs = None
+            self.pending_row_ids = None
             self.store = self.connection = self.snapshot_token = None
 
 

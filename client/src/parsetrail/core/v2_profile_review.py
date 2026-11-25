@@ -181,7 +181,9 @@ def preview(store, groups, *, reason, expected_basis_sha256, preferences, expect
             with (
                 store._verified_transfer_operation(cancelled),
                 store._verified_source_operation(cancelled, retained_sources=frozenset()),
-                OrdinarySourceContext(store) as source_context,
+                OrdinarySourceContext(
+                    store, pending_row_ids=frozenset(item.row_id for group in groups for item in group.selections)
+                ) as source_context,
             ):
                 source_context.require_basis(store, expected_basis_sha256)
                 profile = profile_identity(store)
@@ -279,7 +281,10 @@ def post(store, preview, *, cancelled=None):
             ):
                 # Prepare EVERY child before the first write. Subsequent own writes
                 # cannot invalidate a sibling's already verified unchanged basis.
-                with OrdinarySourceContext(store) as source_context:
+                with OrdinarySourceContext(
+                    store,
+                    pending_row_ids=frozenset(item.row_id for child in preview.children for item in child.selections),
+                ) as source_context:
                     prepared = tuple(
                         store._prepare_ordinary_batch(child, cancelled=cancelled, _source_context=source_context)
                         for child in preview.children

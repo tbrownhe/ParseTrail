@@ -1,0 +1,197 @@
+"""Selected ordinary reviews retain exact pending chains and global guards."""
+
+import json
+from datetime import date
+
+import pytest
+from parsetrail.core import v2_pending_transfers as pending
+from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection, OrdinaryTransferSelection
+from parsetrail.core.v2_preferences import V2Preferences
+from parsetrail.core.v2_profile_review import ProfileReviewGroup
+from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_source_pipeline import build_source_evidence
+
+from .test_v2_ordinary_batch import DEFINITION, _profile
+from .test_v2_pending_transfers import designate
+from .test_v2_profile_review import prepared
+from .test_v2_transaction_store import _tamper
+
+
+def _preview(store, groups):
+    frame = store.profile_review_snapshot(preferences=V2Preferences())
+    return store.preview_profile_review_batch(
+        groups,
+        reason="Explicit selected review",
+        expected_basis_sha256=frame.basis_sha256,
+        expected_profile_sha256=frame.profile_sha256,
+        preferences=V2Preferences(),
+    )
+
+
+def test_selected_history_reads_every_version_and_default_remains_complete(tmp_path):
+    path = tmp_path / "chains.db"
+    evidence = _profile(path)
+    selected, unrelated = (row.row_id for row in evidence.payload.rows[:2])
+    with V2ProfileStore.open(path) as store:
+        first = designate(store, selected)
+        store.withdraw_pending_transfer(
+            selected,
+            expected_revision_id=first.revision_id,
+            expected_basis_sha256=store.pending_transfer_snapshot().basis_sha256,
+            reason="Classify as an ordinary purchase",
+        )
+        designate(store, unrelated)
+        complete = pending.read_history(store)
+        statements = []
+        store.connection.set_trace_callback(statements.append)
+        try:
+            selected_history = pending.read_history(store, row_ids=frozenset((selected,)))
+        finally:
+            store.connection.set_trace_callback(None)
+        assert selected_history == tuple(item for item in complete if item.row_id == selected)
+        assert [item.action for item in selected_history] == ["pending", "withdrawn"]
+        queries = [sql for sql in statements if sql.startswith("SELECT * FROM PendingTransferReviews")]
+        assert len(queries) == 1 and "json_each(" in queries[0]
+        assert len(complete) == 3
+        assert pending.read_history(store, row_ids=frozenset()) == ()
+        store.audit_profile()
+
+
+@pytest.mark.parametrize("corrupted_selected", [True, False])
+@pytest.mark.parametrize("change", ["prior", "source_description"])
+def test_scoped_chain_checks_selected_corruption_and_admission_checks_unrelated(tmp_path, corrupted_selected, change):
+    path = tmp_path / "corrupt.db"
+    evidence = _profile(path)
+    selected, unrelated = (row.row_id for row in evidence.payload.rows[:2])
+    with V2ProfileStore.open(path) as store:
+        first = designate(store, selected)
+        other = designate(store, unrelated)
+        target = first if corrupted_selected else other
+        if change == "prior":
+            _tamper(
+                store.connection,
+                "PendingTransferReviews",
+                "UPDATE PendingTransferReviews SET prior_revision_id=revision_id WHERE revision_id=?",
+                (target.revision_id,),
+            )
+        else:
+            # A recomputed manifest checksum cannot authorize a different
+            # printed description for either the selected or global audit set.
+            saved = list(
+                store.connection.execute(
+                    "SELECT * FROM PendingTransferReviews WHERE revision_id=?", (target.revision_id,)
+                ).fetchone()
+            )
+            movement = json.loads(saved[4])
+            movement["description"] = "Forged source description"
+            saved[4] = json.dumps(movement, sort_keys=True, separators=(",", ":"))
+            version = pending._digest(["pending-transfer-1", *saved[:10], saved[-1]])
+            _tamper(
+                store.connection,
+                "PendingTransferReviews",
+                "UPDATE PendingTransferReviews SET movement_payload=?,record_sha256=? WHERE revision_id=?",
+                (saved[4], version, target.revision_id),
+            )
+        if corrupted_selected:
+            with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
+                pending.read_history(store, row_ids=frozenset((selected,)))
+        else:
+            assert pending.read_history(store, row_ids=frozenset((selected,))) == (first,)
+        with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
+            pending.read_history(store)
+        with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
+            store.audit_profile()
+    with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
+        V2ProfileStore.open(path, read_only=True)
+
+
+def test_global_scope_includes_transfer_zero_withdrawal_and_exact_retry(tmp_path, monkeypatch):
+    path = tmp_path / "mixed.db"
+    card, cash = prepared(path)
+    cash_row = cash[0].payload.rows[0].row_id
+    zero_row = cash[1].payload.rows[0].row_id
+    card_row, unrelated = (row.row_id for row in card.payload.accounts[0].rows)
+    with V2ProfileStore.open(path) as store:
+        cash_prior = designate(store, cash_row)
+        card_prior = designate(store, card_row)
+        designate(store, unrelated)
+        groups = (
+            ProfileReviewGroup(
+                cash[0].source_sha256, "cash", (OrdinaryTransferSelection(cash_row, cash_prior.revision_id),)
+            ),
+            ProfileReviewGroup(
+                card.source_sha256,
+                "card",
+                (
+                    OrdinaryCategorySelection(
+                        card_row, "expense:food", "expense", date(2026, 3, 17), card_prior.revision_id
+                    ),
+                ),
+            ),
+            ProfileReviewGroup(
+                cash[1].source_sha256, "cash", (OrdinaryCategorySelection(zero_row, "expense:food", "expense"),)
+            ),
+        )
+        captured = []
+        original = pending.read_history
+
+        def read_history(current, *, row_ids=None):
+            if row_ids is not None:
+                captured.append(row_ids)
+            return original(current, row_ids=row_ids)
+
+        monkeypatch.setattr(pending, "read_history", read_history)
+        preview = _preview(store, groups)
+        result = store.post_profile_review_batch(preview)
+        retry = store.post_profile_review_batch(preview)
+        assert retry.already_posted and retry.entry_keys == result.entry_keys
+        assert len(result.entry_keys) == 2 and len(result.zero_review_revision_ids) == 1
+        assert len(result.pending_transfer_revision_ids) == 2 and len(result.resolution_event_ids) == 1
+        assert len(captured) == 3
+        assert all(scope == frozenset((cash_row, card_row, zero_row)) for scope in captured)
+        assert all(unrelated not in scope for scope in captured)
+        monkeypatch.setattr(pending, "read_history", original)
+        assert len(original(store)) == 5
+        store.audit_profile()
+
+
+def test_selected_pending_cannot_be_omitted_for_category_classification(tmp_path):
+    path = tmp_path / "designation.db"
+    evidence = _profile(path)
+    row = evidence.payload.rows[0].row_id
+    with V2ProfileStore.open(path) as store:
+        designate(store, row)
+        groups = (
+            ProfileReviewGroup(
+                evidence.source_sha256, "cash", (OrdinaryCategorySelection(row, "expense:food", "expense"),)
+            ),
+        )
+        with pytest.raises(ProfileFormatError, match="pending_transfer_withdrawal_required"):
+            _preview(store, groups)
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0] == 0
+
+
+def test_unselected_pending_overlap_counterpart_remains_a_global_blocker(tmp_path):
+    path = tmp_path / "overlap.db"
+    evidence = _profile(path)
+    source = (
+        b"Date,Account,Description,Amount,ReportedBalance\n"
+        b"10/01/2026,Checking A,Coffee,-$4.01,Unavailable\n"
+        b"10/09/2026,Checking A,Other,-$8.02,Unavailable\n"
+    )
+    duplicate = build_source_evidence(source, DEFINITION, suffix=".csv")
+    with V2ProfileStore.open(path) as store:
+        # Designate before the new competing source makes the overlap unresolved.
+        designate(store, evidence.payload.rows[0].row_id)
+        store.import_source(source, DEFINITION, duplicate, suffix=".csv")
+        store.bind_source_account(duplicate.source_sha256, "Checking A", "opaque", "cash")
+        groups = (
+            ProfileReviewGroup(
+                duplicate.source_sha256,
+                "cash",
+                (OrdinaryCategorySelection(duplicate.payload.rows[0].row_id, "expense:food", "expense"),),
+            ),
+        )
+        with pytest.raises(ProfileFormatError, match="source_overlap_review_required"):
+            _preview(store, groups)
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0] == 0

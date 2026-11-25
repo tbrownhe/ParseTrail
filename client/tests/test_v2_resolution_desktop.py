@@ -1,5 +1,6 @@
 """Source review can finish before counterpart resolution without hidden prerequisites."""
 
+import gc
 from dataclasses import replace
 
 import pytest
@@ -36,6 +37,32 @@ from .v2_institution_helpers import add_test_financial_account
 from .v2_job_wait import wait_for_jobs
 
 
+@pytest.fixture(autouse=True)
+def normal_gc_remains_enabled():
+    assert gc.isenabled()
+    yield
+    assert gc.isenabled()
+
+
+@pytest.fixture
+def profile_host(qtbot):
+    """Standalone editors share the explicitly configured workspace owner."""
+    from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
+    from PySide6.QtWidgets import QWidget
+
+    owners = []
+
+    def create(path):
+        host = QWidget()
+        host.jobs = ProfileJobs(host, path, preferences_path=path.with_name("prefs.json"))
+        qtbot.addWidget(host)
+        owners.append(host)
+        return host
+
+    yield create
+    finish_profile_jobs()
+
+
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050", "1280"])
 def test_loan_posts_with_counterpart_unresolved_and_reference_explained(
     qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size
@@ -56,6 +83,12 @@ def test_loan_posts_with_counterpart_unresolved_and_reference_explained(
     assert view.rules.content.isVisible() and view.rules.button.text() == "Hide details"
     qtbot.mouseClick(view.rules.button, Qt.LeftButton)
     item = view.components.item(0, 0)
+    assert item.checkState() == Qt.Checked
+    assert view.preview is not None and view.preview.manifest.bank is None
+    qtbot.mouseClick(view.components.viewport(), Qt.LeftButton, pos=view.components.visualItemRect(item).center())
+    wait_for_jobs(view)
+    assert item.checkState() == Qt.Unchecked and view.preview is None
+    assert not view.confirm.isEnabled()
     qtbot.mouseClick(view.components.viewport(), Qt.LeftButton, pos=view.components.visualItemRect(item).center())
     wait_for_jobs(view)
     assert item.checkState() == Qt.Checked and view.preview.manifest.bank is None
@@ -134,7 +167,7 @@ def test_unique_account_assignment_goes_directly_to_required_preview(qtbot, know
     view.finish_queue()
 
 
-def test_pdf_import_identity_is_readonly_but_name_remains_editable(qtbot, tmp_path):
+def test_pdf_import_identity_is_readonly_but_name_remains_editable(qtbot, tmp_path, profile_host):
     path = tmp_path / "identity.db"
     _profile(path)
     with V2ProfileStore.open(path) as store:
@@ -145,7 +178,8 @@ def test_pdf_import_identity_is_readonly_but_name_remains_editable(qtbot, tmp_pa
             "SELECT source_sha256 FROM SourceAccountBindings WHERE ledger_account_id='loan'"
         ).fetchone()[0]
         store.lock_pdf_import_account(account.id, source)
-    view = V2FinancialAccountDialog(existing=account, profile=path)
+    host = profile_host(path)
+    view = V2FinancialAccountDialog(host, existing=account, profile=path)
     qtbot.addWidget(view)
     view.show()
     assert not view.product.isEnabled() and view.institution.isReadOnly()
@@ -327,14 +361,22 @@ def test_origination_landing_tracks_posted_and_withdrawn_acquisition(qtbot, tmp_
     view.refresh()
     wait_for_jobs(view)
     assert view.action_button.text() == "View loan origination"
-    assert view.table.item(0, 5).text() == "Posted origination" and "Posted origination" in view.status.text()
+    assert view.table.item(0, 5).text() == "Posted origination"
+    assert "Posted financing" in view.status.text() and "destination: My vehicle" in view.status.text()
+    assert "2026-01-16" in view.status.text() and "Reviewed acquisition cost $10,000.00" in view.status.text()
     with V2ProfileStore.open(path) as store:
         store.withdraw_loan_origination(
             event.event_id, expected_version=event.version, reason="Review destination again"
         )
     view.refresh()
     wait_for_jobs(view)
-    assert view.action_button.text() == "Review loan origination…" and "Review where" in view.status.text()
+    assert view.action_button.text() == "Review loan origination…"
+    assert (
+        "Review the financed principal" in view.status.text()
+        and "full acquisition cost remains unknown" in view.status.text()
+    )
+    with V2ProfileStore.open(path, read_only=True) as store:
+        assert store._active_journal_entries() == ()
     assert view.request_cancel()
     view.close()
 
@@ -366,12 +408,13 @@ def test_matched_lender_only_manifest_displays_current_resolution_and_protects_c
     view.close()
 
 
-def test_vehicle_product_is_fixed_by_value_history(qtbot, tmp_path):
+def test_vehicle_product_is_fixed_by_value_history(qtbot, tmp_path, profile_host):
     path = tmp_path / "vehicle-identity.db"
     origination_profile(path)
     with V2ProfileStore.open(path, read_only=True) as store:
         account = next(item for item in store.financial_accounts() if item.id == "vehicle")
-    view = V2FinancialAccountDialog(existing=account, profile=path)
+    host = profile_host(path)
+    view = V2FinancialAccountDialog(host, existing=account, profile=path)
     qtbot.addWidget(view)
     view.show()
     assert not view.product.isEnabled() and not view.name.isReadOnly()

@@ -1664,3 +1664,64 @@ ownership and C5 consent restoration committed as `0652c58`, with all hooks
 passing after line-ending normalization. Writers and tests were paused across
 hooks. Receipt-targeted reads, reconciliation admission and native selection
 optimizations are independently gated above; their latency target remains open.
+
+Receipt/native-selection hunk committed as `83d18c3`; current-format consumer
+regressions committed as `06da486`. All hooks pass. The actual selected/staged
+native case then exposed repeated Qt selection enumeration. A bounded current-
+selection cache invalidated by selection change and model reset passes 31 native
+checks and reduces the next roundtrip to 2.478 seconds: submission 0.017 and
+post-completion GUI work 0.024, previously 0.136 and 0.189.
+
+The first native CPU profiler using `time.thread_time` is invalid because Qt
+callbacks from multiple threads contaminate its clock; its artifacts are kept
+but excluded from attribution. A monotonic native profile still includes GUI
+callbacks, so a separate headless, exact Review-first case isolates financial
+work: actual inserts dominate, and unrelated pending-transfer history also adds
+work. The proposed binding-map shortcut saves only about 22 ms unprofiled and
+was rejected as unnecessary churn. SQLite's default cache is only 2,000 KiB for
+the generated 225,976,320-byte profile. Controlled native samples measure 2.129
+seconds at 32 MiB and 2.278 at 64 MiB. The actor now owns a 32 MiB on-demand page
+cache; foreign keys, synchronous mode, journal mode and enabled spilling remain
+intact. Reopened connections receive the same budget; independent connections
+keep their own defaults. Data/queue/preferences/control checks pass 53 tests.
+Current ordinary pending-review preflight is being scoped to every selected row
+across the entire confirmed set, with full revision chains/proofs for those rows.
+The default full audit and all transfer-graph/overlap/consumption guards remain.
+Final native repeat and growth gates below determine acceptance; these individual
+pilot samples alone do not pass p95.
+
+Selected pending-history preflight passes 67 focused cases, including all selected
+revision chains, source-proof tampering, missing designation withdrawal, mixed
+transfer/zero/category sets, exact retry and an unselected overlap competitor.
+Independent follow-up passes 36 checks and an additional supporting-alias oracle:
+scoped and full-history results agree, and importing another competing occurrence
+makes both refuse without effects. The default full reader still detects changed
+unrelated history at admission/audit. No schema/writer/graph policy changes accompany
+this scope reduction. Native global Review checks pass 15 tests on this final path.
+
+The final selected/staged native pilot measures 1.9861 seconds through SQL save,
+refresh, GUI completion and native paint, with normal process exit 0. This is
+one sample, with a narrow margin; the repeat gate remains separate. Combined
+global Review/resolution/transfer-planning native checks pass 39 tests, normal
+GC enabled and raw exit 0. The older resolution test now verifies sole-component
+auto-selection, deselection and reselection; all exact financial/provenance
+assertions remain, with stronger dated clearing assertions after withdrawal.
+
+The generated double-size growth run finishes independent recovery successfully:
+1,892 sources, 38,338 observations, 3,510 baseline journals plus 1,562 newly
+confirmed journals, 400 links and 800 distinct clearing postings. Clearing is
+zero net with absolute gross 80,159,600 minor units; expense totals are exactly
+7,196,405 + 7,484,323 minor units. Setup uses two actual public confirmation sets
+within the unchanged 2,000-row limit. Query counts grow from 44/66 to 45/67 for
+Review/Transfers, not one query per source; preview counts are 122/67. All normal
+archive/evidence/journal-blob counters are zero and positive probes refuse.
+The artifact is `scratch/c9-growth-2x.json`. This run froze `06da486` modules,
+before cache/scoped-history optimizations: read p95 0.773/1.274 seconds,
+Review preview 0.894, transfer preview 1.288; save/refresh 2.810, transfer-link
+save/refresh 2.638. It establishes growth/financial/query behavior, not latest
+latency acceptance. Setup wall 403.684 seconds includes 73.706 seconds of
+cooperative pauses; admission takes 135.112. Peak working set is 842.5 MiB;
+one repetition does not establish a leak trend. All assertions and independent
+recovery finish and the complete report is written. PowerShell reports exit 1
+because normal stderr progress becomes `NativeCommandError`; no Python traceback
+occurs, but raw child exit was not captured separately and is not claimed as 0.

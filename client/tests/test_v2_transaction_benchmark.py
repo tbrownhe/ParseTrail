@@ -16,6 +16,12 @@ _SPEC.loader.exec_module(_BENCHMARK)
 Shape, run = _BENCHMARK.Shape, _BENCHMARK.run
 
 
+def test_growth_shape_keeps_one_public_confirmation_with_larger_history():
+    shape = _BENCHMARK.make_shape(scale=2)
+    assert shape == Shape(1892, 38338, 3510, 1562, 400)
+    assert shape.new_entries <= _BENCHMARK.MAX_BASELINE_BATCH_ROWS == 2000
+
+
 def test_evidence_counter_does_not_retain_complete_admission_inputs():
     definition = (
         Path(__file__).parents[2] / "devtools/v2_fresh_slice/synthetic-posted-cash-definition.json"
@@ -35,10 +41,12 @@ def test_evidence_counter_does_not_retain_complete_admission_inputs():
         assert reference() is None
 
 
-def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits():
+def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits(monkeypatch):
+    monkeypatch.setattr(_BENCHMARK, "MAX_BASELINE_BATCH_ROWS", 5)
     report = run(Shape(4, 80, 12, 10, 2), repeats=1, read_repeats=2)
     assert report["shape"]["baseline_entries"] == 12
     assert report["shape"]["new_entries"] == 10
+    assert report["setup_phases"]["baseline_post"]["calls"] == 3
     assert report["exact_money"] == {
         "baseline_expense_minor": sum(501 + number for number in range(4, 12)),
         "added_expense_minor": sum(501 + number for number in range(12, 22)),

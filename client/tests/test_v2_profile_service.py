@@ -94,6 +94,36 @@ def test_one_owned_connection_revision_staleness_and_external_reaudit(tmp_path):
     assert audits[0] != get_ident()
 
 
+def test_actor_page_budget_is_connection_local_and_preserves_durability_on_reopen(tmp_path, monkeypatch):
+    snapshots = []
+    original = Store.audit_profile
+
+    def audit(store, **kwargs):
+        values = tuple(
+            store.connection.execute("PRAGMA " + name).fetchone()[0]
+            for name in ("cache_size", "foreign_keys", "synchronous", "journal_mode", "cache_spill")
+        )
+        snapshots.append(values)
+        return original(store, **kwargs)
+
+    monkeypatch.setattr(Store, "audit_profile", audit)
+    path = profile(tmp_path)
+    service, _, _ = make_service(path)
+    try:
+        assert service.submit("read").result(5).value[0] == 10
+        with sqlite3.connect(path) as outside:
+            assert outside.execute("PRAGMA cache_size").fetchone()[0] == -2000
+            outside.execute("UPDATE Facts SET amount=20")
+        assert service.submit("read").result(5).value[0] == 20
+    finally:
+        assert service.close(5)
+    assert len(snapshots) == 2
+    for budget, foreign_keys, synchronous, journal_mode, spill in snapshots:
+        assert budget == -32768
+        assert (foreign_keys, synchronous, journal_mode) == (1, 2, "delete")
+        assert spill > 0
+
+
 def test_normal_reads_refuse_archive_and_transaction_ownership(tmp_path):
     def archive(store, _args, _cancelled):
         return store.connection.execute("SELECT content FROM Sources").fetchone()[0]

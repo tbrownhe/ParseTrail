@@ -26,6 +26,8 @@ from parsetrail.core.v2_command_serialization import command_field_descriptors
 from parsetrail.core.v2_preferences import V2Preferences
 
 _SCALAR_TYPES = frozenset((bool, int, str, bytes))
+# One actor owns one on-demand page cache. Keep durability/spill policy intact.
+_PROFILE_PAGE_CACHE_KIB = 32 * 1024
 
 
 class ProfileServiceError(RuntimeError):
@@ -289,6 +291,8 @@ def _data(value, *, evidence_access=False, authorization_preferences=None):
         changed = {}
         for field in command_field_descriptors(type(value)):
             child = getattr(value, field.name)
+            if child is None or type(child) in _SCALAR_TYPES:
+                continue
             copied = _data(child, evidence_access=evidence_access, authorization_preferences=authorization_preferences)
             if copied is not child:
                 if not field.init:
@@ -477,6 +481,7 @@ class ProfileService:
         instance = _file_instance(self.profile)
         store = self._factory(self.profile)
         self._store = store
+        store.connection.execute(f"PRAGMA cache_size=-{_PROFILE_PAGE_CACHE_KIB}")
         before = store.connection.execute("PRAGMA data_version").fetchone()[0]
         store.connection.set_progress_handler(lambda: int(cancelled()), 1000)
         try:

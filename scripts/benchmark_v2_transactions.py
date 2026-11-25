@@ -5,7 +5,9 @@ Run with client/.venv/Scripts/python.exe scripts/benchmark_v2_transactions.py
 1,755 saved entries followed by a genuine 1,562-entry Review confirmation.
 All databases live in a newly created temporary directory. --output writes only
 aggregate JSON, never evidence, source identifiers or a reusable profile path.
---scale 2 generates a fresh double-size growth fixture. --setup-pause-file lets
+--scale 2 doubles source/history size while retaining the same 1,562-entry new
+confirmation. Baseline confirmations use batches of at most 2,000 selected rows.
+--setup-pause-file lets
 an integrator briefly pause its source loop by creating that control file.
 """
 
@@ -49,6 +51,17 @@ class Shape:
     baseline_entries: int = 1755
     new_entries: int = 1562
     transfer_pairs: int = 200
+
+
+MAX_BASELINE_BATCH_ROWS = 2000
+
+
+def make_shape(*, scale=1, smoke=False):
+    if scale not in (1, 2) or smoke and scale != 1:
+        raise ValueError("synthetic_shape_scale_invalid")
+    if smoke:
+        return Shape(12, 240, 35, 32, 5)
+    return Shape(**{key: value if key == "new_entries" else value * scale for key, value in asdict(Shape()).items()})
 
 
 class Meter:
@@ -303,7 +316,9 @@ def prepare(path, shape):
     definition = (ROOT / "devtools/v2_fresh_slice/synthetic-posted-cash-definition.json").read_bytes()
     preferences = V2Preferences()
     baseline, selected, transfer_ids = [], [], set()
-    phases = defaultdict(lambda: {"wall_seconds": 0.0, "cpu_seconds": 0.0, "sql_seconds": 0.0, "sql_count": 0})
+    phases = defaultdict(
+        lambda: {"calls": 0, "wall_seconds": 0.0, "cpu_seconds": 0.0, "sql_seconds": 0.0, "sql_count": 0}
+    )
 
     @contextmanager
     def phase(name):
@@ -312,6 +327,7 @@ def prepare(path, shape):
             yield
         finally:
             values = phases[name]
+            values["calls"] += 1
             values["wall_seconds"] += time.perf_counter() - wall
             values["cpu_seconds"] += time.thread_time() - cpu
             values["sql_seconds"] += METER.sql_seconds - sql
@@ -362,22 +378,26 @@ def prepare(path, shape):
                     selected.append((evidence.source_sha256, row.row_id))
             if (source_number + 1) % 100 == 0:
                 print(f"generated {source_number + 1}/{shape.sources} synthetic sources", flush=True, file=sys.stderr)
-        with phase("baseline_read"):
-            setup_checkpoint("baseline read")
-            frame = store.profile_review_snapshot(preferences=preferences)
-        with phase("baseline_preview"):
-            setup_checkpoint("baseline preview")
-            preview = store.preview_profile_review_batch(
-                groups_for(baseline, transfer_ids),
-                reason="Synthetic baseline confirmation",
-                expected_basis_sha256=frame.basis_sha256,
-                expected_profile_sha256=frame.profile_sha256,
-                preferences=preferences,
-            )
-        with phase("baseline_post"):
-            setup_checkpoint("baseline confirmation")
-            result = store.post_profile_review_batch(preview)
-        assert len(result.entry_keys) == shape.baseline_entries
+        baseline_entry_count = 0
+        for offset in range(0, len(baseline), MAX_BASELINE_BATCH_ROWS):
+            batch = baseline[offset : offset + MAX_BASELINE_BATCH_ROWS]
+            with phase("baseline_read"):
+                setup_checkpoint("baseline read")
+                frame = store.profile_review_snapshot(preferences=preferences)
+            with phase("baseline_preview"):
+                setup_checkpoint("baseline preview")
+                preview = store.preview_profile_review_batch(
+                    groups_for(batch, transfer_ids),
+                    reason="Synthetic baseline confirmation",
+                    expected_basis_sha256=frame.basis_sha256,
+                    expected_profile_sha256=frame.profile_sha256,
+                    preferences=preferences,
+                )
+            with phase("baseline_post"):
+                setup_checkpoint("baseline confirmation")
+                result = store.post_profile_review_batch(preview)
+            baseline_entry_count += len(result.entry_keys)
+        assert baseline_entry_count == shape.baseline_entries
         assert store.connection.execute("SELECT count(*) FROM Sources").fetchone()[0] == shape.sources
         assert store.connection.execute("SELECT count(*) FROM SourceObservations").fetchone()[0] == shape.observations
     return groups_for(selected), time.perf_counter() - started, dict(phases)
@@ -765,11 +785,7 @@ def main():
         parser.error("repeat counts must be positive")
     if arguments.smoke and arguments.scale != 1:
         parser.error("use --scale 2 without --smoke for the full growth validation")
-    shape = (
-        Shape(12, 240, 35, 32, 5)
-        if arguments.smoke
-        else Shape(**{key: value * arguments.scale for key, value in asdict(Shape()).items()})
-    )
+    shape = make_shape(scale=arguments.scale, smoke=arguments.smoke)
     global PROFILE_STAGES
     PROFILE_STAGES = frozenset("normal." + stage for stage in arguments.profile_stage or ())
     global SETUP_PAUSE_FILE

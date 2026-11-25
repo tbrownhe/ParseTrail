@@ -82,14 +82,28 @@ def _error(code):
     return ProfileFormatError(code)
 
 
-def read_history(store):
-    """Validate the immutable revision chain without requiring historic bindings."""
+def read_history(store, *, row_ids=None):
+    """Validate complete revision chains, optionally for an exact selected row set.
+
+    Admission and transfer-wide consumers use the complete default inventory.
+    A selected ordinary review needs every version of its selected rows, while
+    global overlap and consumption checks retain their separate complete scope.
+    """
     from parsetrail.core.v2_profile_store import ProfileFormatError
 
+    query, arguments = "SELECT * FROM PendingTransferReviews", ()
+    if row_ids is not None:
+        if type(row_ids) is not frozenset or any(type(row_id) is not str or not row_id for row_id in row_ids):
+            raise _error("pending_transfer_history_scope_invalid")
+        if not row_ids:
+            return ()
+        query += " WHERE row_id IN (SELECT value FROM json_each(?))"
+        arguments = (json.dumps(sorted(row_ids), separators=(",", ":")),)
+    query += " ORDER BY revision_id"
     history, latest = [], {}
     source_context = None
     try:
-        for saved in store.connection.execute("SELECT * FROM PendingTransferReviews ORDER BY revision_id"):
+        for saved in store.connection.execute(query, arguments):
             number, row_id, source, account, payload, context, prior, action, basis, reason, version, created = saved
             movement = TransferMovement(**json.loads(payload))
             validate_movement(movement)

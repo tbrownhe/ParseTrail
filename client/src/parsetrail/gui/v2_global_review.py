@@ -262,6 +262,7 @@ class V2GlobalReview(QWidget):
         self._sort_column, self._sort_order = 0, Qt.AscendingOrder
         self._selecting_group = False
         self._restoring_selection = False
+        self._selection_items = None
         self._date_selection = ()
         self._queue = "outlays"
         self._queue_drafts = {}
@@ -352,6 +353,7 @@ class V2GlobalReview(QWidget):
         layout.addWidget(self.counts)
         self.model = ProfileReviewModel(self)
         self.model.staged = self.staged
+        self.model.modelAboutToBeReset.connect(self._invalidate_selection)
         self.table = _ReviewTree()
         install_table_selection(self.table)
         self.table.setModel(self.model)
@@ -664,12 +666,18 @@ class V2GlobalReview(QWidget):
         self._filter()
 
     def selected_items(self):
+        if self._selection_items is not None:
+            return self._selection_items
         selected = {}
         for index in self.table.selectionModel().selectedRows():
             node = index.internalPointer()
             for item in node.rows if isinstance(node, _Group) else (node,):
                 selected[item.row_id] = item
-        return tuple(selected.values())
+        self._selection_items = tuple(selected.values())
+        return self._selection_items
+
+    def _invalidate_selection(self):
+        self._selection_items = None
 
     def _group_clicked(self, index):
         node = index.internalPointer()
@@ -691,6 +699,7 @@ class V2GlobalReview(QWidget):
         self._selected()
 
     def _selected(self, *_args):
+        self._invalidate_selection()
         if self._restoring_selection or self._selecting_group:
             return
         rows = self.selected_items()

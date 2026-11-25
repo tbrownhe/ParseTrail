@@ -422,3 +422,34 @@ def test_large_description_group_and_refilter_restore_selection_with_one_form_up
     assert len(calls) == 1
     assert view.stage_button.isEnabled() is False
     assert view.shutdown()
+
+
+def test_selection_is_enumerated_once_until_native_selection_or_model_changes(qtbot, tmp_path, monkeypatch):
+    workspace, _, _ = historical_workspace(tmp_path)
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    wait_for_jobs(view)
+    selection = view.table.selectionModel()
+    original = selection.selectedRows
+    enumerations = []
+
+    def selected_rows(*args):
+        enumerations.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(selection, "selectedRows", selected_rows)
+    choose(view, (view.model.index(0, 0),))
+    selected = view.selected_items()
+    assert len(selected) == 1
+    enumerations.clear()
+    for _ in range(5):
+        view._update_actions()
+        assert view.selected_items() == selected
+    assert not enumerations
+    selection.clearSelection()
+    assert view.selected_items() == () and enumerations
+    choose(view, (view.model.index(0, 0),))
+    selected = view.selected_items()
+    view.search.setText("No matching description")
+    assert view.selected_items() == () and selected
+    assert view.shutdown()
