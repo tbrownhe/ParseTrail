@@ -89,13 +89,16 @@ class V2BindingCorrection(QDialog):
         "binding_unchanged": "The selected assignment is unchanged. Choose a different account or Unassign.",
     }
 
-    def __init__(self, profile: Path, target: BindingCorrectionTarget, parent=None):
+    def __init__(self, profile: Path, target: BindingCorrectionTarget, parent=None, *, preferences_path=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile, self.target = profile, target
-        self.jobs = ProfileJobs(self, profile)
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
+        self.jobs.busy_changed.connect(self._update_action)
+        self._saved_notice = ""
+        self._notice = ""
         self.snapshot = None
         self.affected_items = ()
         self.changed = False
@@ -226,6 +229,10 @@ class V2BindingCorrection(QDialog):
         self.refresh()
 
     def refresh(self, *_args):
+        if self.jobs.writing:
+            return
+        self.snapshot = None
+        self._update_action()
         prior_index, account_id = self.destination.currentIndex(), self.destination.currentData()
         self.jobs.submit(
             ("snapshot", prior_index, account_id),
@@ -235,9 +242,10 @@ class V2BindingCorrection(QDialog):
     def _loaded(self, key, snapshot):
         if key == "write":
             self.changed = True
+            self._saved_notice = "Account correction recorded. No journal entries were posted."
             self.reason.clear()
             self.refresh()
-            self.status.setText("Account correction saved. Updating current assignments and history?")
+            self.status.setText("Account correction saved. Updating current assignments and history…")
             return
         prior_index, account_id = key[1:]
         self.snapshot = snapshot
@@ -351,12 +359,13 @@ class V2BindingCorrection(QDialog):
         )
         if snapshot.history:
             self.history_table.selectRow(0)
-        self.status.clear()
+        self.status.setText(self._saved_notice or self._notice)
         self._update_action()
 
     def _update_action(self, *_args):
         self.save_button.setEnabled(
             self.snapshot is not None
+            and not self.jobs.pending
             and not self.snapshot.blockers
             and self.destination.currentIndex() > 0
             and bool(self.reason.text().strip())
@@ -426,9 +435,30 @@ class V2BindingCorrection(QDialog):
 
     def _failed(self, key, error):
         self.snapshot = None
-        self.status.setText("Choices retained; reload and review the current assignment context. " + str(error))
+        self.affected_items = ()
+        for table in (self.rows_table, self.affected_table, self.history_table):
+            _fill(table, ())
+        self.affected_details.clear()
+        self.history_details.clear()
+        self.summary.setText("Account-correction review is unavailable. Reload saved state to retry.")
+        self.blockers.setText(str(error))
+        if key == "write" and (str(error) == "profile_command_stale" or "changed_since_selection" in str(error)):
+            self._notice = "The assignment context changed. Inspect the reloaded state before confirming again."
+            QMessageBox.warning(self, "Account assignment was not corrected", self._notice)
+            self.refresh()
+            self.status.setText(self._notice)
+            return
+        self.status.setText(
+            (
+                self._saved_notice + " Updated assignments unavailable; reload. "
+                if self._saved_notice
+                else "Choices retained; reload and review the current assignment context. "
+            )
+            + str(error)
+        )
         self._update_action()
 
     def done(self, result):
         if self.jobs.close():
             super().done(result)
+            self.deleteLater()

@@ -21,20 +21,39 @@ def _settle(view):
 
 
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMessageBox
+def app(monkeypatch, qapp):
+    from PySide6.QtWidgets import QMessageBox
 
     def unexpected(_parent, title, message):
         pytest.fail(f"{title}: {message}")
 
     monkeypatch.setattr(QMessageBox, "warning", unexpected)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    app = QApplication.instance() or QApplication([])
-    yield app
+    yield qapp
     from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
 
     finish_profile_jobs()
+
+
+@pytest.fixture
+def profile_host(app):
+    """The workspace keeps its actor while disposable anchor dialogs reopen."""
+    from parsetrail.gui.v2_profile_jobs import ProfileJobs
+    from PySide6.QtWidgets import QWidget
+
+    hosts = []
+
+    def create(profile):
+        host = QWidget()
+        host.jobs = ProfileJobs(host, profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+        hosts.append(host)
+        return host
+
+    yield create
+    for host in hosts:
+        host.jobs.close()
+        host.deleteLater()
+    app.processEvents()
 
 
 def _profile(profile, *, kind="liability", scope="principal_component"):
@@ -44,10 +63,10 @@ def _profile(profile, *, kind="liability", scope="principal_component"):
         )
 
 
-def _dialog(profile):
+def _dialog(profile, parent=None):
     from parsetrail.gui.v2_account_anchors import V2AccountAnchors
 
-    view = V2AccountAnchors(profile, "loan", preferences_path=profile.with_name("synthetic-preferences.json"))
+    view = V2AccountAnchors(profile, "loan", parent, preferences_path=profile.with_name("synthetic-preferences.json"))
     _settle(view)
     assert view.snapshot is not None, (view.status.text(), view.status.toolTip())
     return view
@@ -101,13 +120,14 @@ def test_empty_accounts_show_no_action_and_preserve_profile(tmp_path, app):
     ],
 )
 def test_exact_manual_opening_direction_scope_confirmation_and_reopen(
-    tmp_path, app, monkeypatch, kind, scope, amount, expected
+    tmp_path, app, monkeypatch, kind, scope, amount, expected, profile_host
 ):
     from PySide6.QtWidgets import QMessageBox
 
     profile = tmp_path / "manual.db"
     _profile(profile, kind=kind, scope=scope)
-    dialog = _dialog(profile)
+    host = profile_host(profile)
+    dialog = _dialog(profile, host)
     questions = []
 
     def accept(_parent, _title, message):
@@ -151,7 +171,7 @@ def test_exact_manual_opening_direction_scope_confirmation_and_reopen(
     finally:
         dialog.close()
         app.processEvents()
-    reopened = _dialog(profile)
+    reopened = _dialog(profile, host)
     try:
         assert reopened.snapshot.opening.amount_minor == expected
         assert reopened.snapshot.opening.cutoff_date == date(2025, 12, 31)
@@ -214,13 +234,16 @@ def test_cancel_invalid_inputs_stale_form_and_failed_read_clear_actions(tmp_path
         app.processEvents()
 
 
-def test_final_manual_zero_and_tracking_closure_leave_residual_books_and_history(tmp_path, app, monkeypatch):
+def test_final_manual_zero_and_tracking_closure_leave_residual_books_and_history(
+    tmp_path, app, monkeypatch, profile_host
+):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QMessageBox
 
     profile = tmp_path / "final.db"
     _profile(profile)
-    dialog = _dialog(profile)
+    host = profile_host(profile)
+    dialog = _dialog(profile, host)
     try:
         _opening_form(dialog)
         dialog.opening_save.click()
@@ -281,7 +304,7 @@ def test_final_manual_zero_and_tracking_closure_leave_residual_books_and_history
     finally:
         dialog.close()
         app.processEvents()
-    reopened = _dialog(profile)
+    reopened = _dialog(profile, host)
     try:
         assert reopened.value_history.rowCount() == 3
         assert reopened.lifecycle_history.rowCount() == 2

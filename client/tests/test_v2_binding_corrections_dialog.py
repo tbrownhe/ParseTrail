@@ -17,18 +17,19 @@ from .test_v2_reviewed_openings import _profile as opening_profile
 from .test_v2_source_overlap_dialog import _profile as overlap_profile
 from .test_v2_transfers import _profile as transfer_profile
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 
 @pytest.fixture
-def app(monkeypatch):
+def app(monkeypatch, qapp):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QMessageBox
 
     def unexpected(_parent, title, message):
         pytest.fail(f"{title}: {message}")
 
     monkeypatch.setattr(QMessageBox, "warning", unexpected)
-    return QApplication.instance() or QApplication([])
+    return qapp
 
 
 def _profile(profile, mode="source", *, posted=False):
@@ -100,9 +101,13 @@ def test_transfer_suggestion_history_alone_disables_ordinary_reassignment(tmp_pa
         workspace = V2Workspace.open(
             profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
         )
-        dialog = V2SourceAccountReview(workspace, evidence.source_sha256)
+        dialog = _ready_gui(V2SourceAccountReview(workspace, evidence.source_sha256))
     else:
-        dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+        dialog = _ready_gui(
+            V2AccountBindingReview(
+                profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+            )
+        )
         dialog.table.selectRow(0)
     try:
         assert "transfer-suggestion review history" in dialog.lock_notice.text()
@@ -124,11 +129,12 @@ def test_transfer_suggestion_history_alone_disables_ordinary_reassignment(tmp_pa
 def _dialog(profile, target):
     from parsetrail.gui.v2_binding_correction import V2BindingCorrection
 
-    return V2BindingCorrection(profile, target)
+    return _ready_gui(V2BindingCorrection(profile, target, preferences_path=(profile).with_name("preferences.json")))
 
 
 def _destination(dialog, account_id):
     dialog.destination.setCurrentIndex(1 if account_id is None else dialog.destination.findData(account_id))
+    wait_for_jobs(dialog)
 
 
 @pytest.mark.parametrize("mode", ["source", "file", "rows"])
@@ -155,9 +161,11 @@ def test_active_interpretation_blocks_then_withdrawal_allows_explicit_correction
             )
             journals_before = store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key").fetchall()
         dialog.refresh()
+        wait_for_jobs(dialog)
         assert dialog.destination.currentData() == "b"
         assert dialog.save_button.isEnabled()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         assert dialog.changed
         assert "recorded" in dialog.status.text()
         assert dialog.history_table.rowCount() == 1
@@ -209,6 +217,7 @@ def test_repeat_context_returns_pending_after_a_to_b_to_a_without_posting(tmp_pa
             assert len(dialog.snapshot.affected_review_pairs) == 1
             assert dialog.save_button.isEnabled()
             dialog.save_button.click()
+            wait_for_jobs(dialog)
         assert dialog.history_table.rowCount() == 2
         with V2ProfileStore.open(profile, read_only=True) as store:
             pair = store.source_overlap_inventory().candidates[0]
@@ -236,6 +245,7 @@ def test_cancel_clear_and_stale_confirmation_do_not_change_binding(tmp_path, app
         assert dialog.save_button.isEnabled()
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         _destination(dialog, "b")
         old_basis = dialog.snapshot.basis_sha256
@@ -244,6 +254,7 @@ def test_cancel_clear_and_stale_confirmation_do_not_change_binding(tmp_path, app
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         assert len(warnings) == 1 and "context changed" in warnings[0]
         assert dialog.snapshot.basis_sha256 != old_basis
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
@@ -274,6 +285,7 @@ def test_file_row_modes_require_explicit_clear_and_unassign_posts_no_money(tmp_p
         _destination(clearing, None)
         clearing.reason.setText("Clear whole-file scope before row-by-row review")
         clearing.save_button.click()
+        wait_for_jobs(clearing)
         assert clearing.changed
     finally:
         clearing.close()
@@ -284,6 +296,7 @@ def test_file_row_modes_require_explicit_clear_and_unassign_posts_no_money(tmp_p
         rows.reason.setText("One row belongs to a different account")
         assert rows.save_button.isEnabled()
         rows.save_button.click()
+        wait_for_jobs(rows)
         with V2ProfileStore.open(profile, read_only=True) as store:
             bindings = store.account_bindings(evidence.source_sha256)
             assert [(binding.ledger_account_id, binding.basis) for binding in bindings] == [("b", "row"), (None, None)]
@@ -361,8 +374,10 @@ def test_transfer_consumption_blocks_until_whole_event_is_withdrawn(tmp_path, ap
                 event_id, expected_basis_sha256=transfer_snapshot.basis_sha256, reason="Withdraw the whole event first"
             )
         dialog.refresh()
+        wait_for_jobs(dialog)
         assert dialog.save_button.isEnabled()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         with V2ProfileStore.open(profile, read_only=True) as store:
             assert store.transfer_history()[0].status == "cancelled"
             assert store.account_bindings(source_id)[0].ledger_account_id == "b"
@@ -386,9 +401,13 @@ def test_parent_entrypoints_keep_ordinary_history_locks_and_launch_explicit_scop
             workspace = V2Workspace.open(
                 profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
             )
-            parent = V2SourceAccountReview(workspace, evidence.source_sha256)
+            parent = _ready_gui(V2SourceAccountReview(workspace, evidence.source_sha256))
         else:
-            parent = V2AccountBindingReview(profile, evidence.source_sha256)
+            parent = _ready_gui(
+                V2AccountBindingReview(
+                    profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+                )
+            )
             parent.table.selectRow(0)
         try:
             if mode == "source":
@@ -423,6 +442,7 @@ def test_failed_correction_snapshot_clears_cached_tables_and_disables_confirmati
 
         monkeypatch.setattr(V2ProfileStore, "binding_correction_snapshot", unavailable)
         dialog.refresh()
+        wait_for_jobs(dialog)
         assert dialog.snapshot is None
         assert dialog.rows_table.rowCount() == dialog.history_table.rowCount() == 0
         assert not dialog.save_button.isEnabled()
@@ -465,6 +485,7 @@ def test_empty_printed_section_retains_explicit_prior_and_new_account_context(tm
         assert dialog.snapshot.current_account_ids == ("cash",)
         assert dialog.save_button.isEnabled()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         assert "Savings" in dialog.history_table.item(0, 1).text()
         assert "Checking B" in dialog.history_table.item(0, 2).text()
         with V2ProfileStore.open(profile, read_only=True) as store:
@@ -527,17 +548,22 @@ def test_parent_read_failure_disables_ordinary_and_correction_controls(tmp_path,
         workspace = V2Workspace.open(
             profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
         )
-        dialog = V2SourceAccountReview(workspace, evidence.source_sha256)
+        dialog = _ready_gui(V2SourceAccountReview(workspace, evidence.source_sha256))
     else:
-        dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+        dialog = _ready_gui(
+            V2AccountBindingReview(
+                profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+            )
+        )
         dialog.table.selectRow(0)
     try:
 
         def unavailable(*_args, **_kwargs):
             raise sqlite3.OperationalError("Synthetic source read failure")
 
-        monkeypatch.setattr(V2ProfileStore, "load_import", unavailable)
+        monkeypatch.setattr("parsetrail.core.v2_source_facts.read_source_facts", unavailable)
         dialog._reload()
+        wait_for_jobs(dialog)
         assert "unavailable" in dialog.status.text()
         buttons = (
             (dialog.assign_button, dialog.clear_button, dialog.correction_button)
@@ -577,9 +603,13 @@ def test_parent_ordinary_controls_respect_correction_history_without_journal_his
         workspace = V2Workspace.open(
             profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
         )
-        dialog = V2SourceAccountReview(workspace, evidence.source_sha256)
+        dialog = _ready_gui(V2SourceAccountReview(workspace, evidence.source_sha256))
     else:
-        dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+        dialog = _ready_gui(
+            V2AccountBindingReview(
+                profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+            )
+        )
         dialog.table.selectRow(0)
     try:
         assert "account-correction history" in dialog.lock_notice.text()
@@ -635,6 +665,7 @@ def test_connected_repeat_preview_lists_other_sources_with_readable_context(tmp_
         )
         assert "Source A:" in dialog.affected_details.toPlainText()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         with V2ProfileStore.open(profile, read_only=True) as store:
             remaining = next(
                 pair
@@ -682,10 +713,12 @@ def test_transfer_suggestion_invalidation_is_visible_and_cannot_reactivate_after
         assert "2026-01-03" in dialog.affected_table.item(0, 1).text()
         assert "2026-01-05" in dialog.affected_table.item(0, 4).text()
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         assert "1 transfer" in dialog.history_table.item(0, 3).text()
         _destination(dialog, "checking")
         dialog.reason.setText("Explicitly return to the prior account context")
         dialog.save_button.click()
+        wait_for_jobs(dialog)
         with V2ProfileStore.open(profile, read_only=True) as store:
             refreshed = store.transfer_review_snapshot(preferences=V2Preferences())
             assert len(refreshed.candidates) == 1
@@ -696,3 +729,8 @@ def test_transfer_suggestion_invalidation_is_visible_and_cannot_reactivate_after
     finally:
         dialog.close()
         app.processEvents()
+
+
+def _ready_gui(view):
+    wait_for_jobs(view)
+    return view

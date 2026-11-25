@@ -17,11 +17,8 @@ from .test_v2_document_browser import wait_for_inventory
 
 
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
+def app(qapp):
+    return qapp
 
 
 @pytest.fixture
@@ -389,7 +386,7 @@ def test_invalid_catalog_new_choice_keeps_current_workspace_and_does_not_create_
         window.close()
 
 
-def test_failed_refresh_after_staging_selection_rolls_back_workspace_and_visible_source(
+def test_failed_view_refresh_keeps_selected_profile_and_matching_service_authority(
     tmp_path, app, warnings, monkeypatch
 ):
     from parsetrail.core.v2_workspace import V2Workspace
@@ -400,7 +397,7 @@ def test_failed_refresh_after_staging_selection_rolls_back_workspace_and_visible
     workspace = _workspace(tmp_path)
     original = tmp_path / "source.csv"
     original.write_bytes(SOURCE)
-    source_id = workspace.import_file(original).source_sha256
+    workspace.import_file(original)
     target = V2Workspace.create(
         tmp_path / "new.db",
         workspace.catalog_cache.root,
@@ -421,12 +418,211 @@ def test_failed_refresh_after_staging_selection_rolls_back_workspace_and_visible
     try:
         window._select_workspace(target)
         wait_for_inventory(window)
-        assert window.workspace is workspace
-        assert window.profile_label.text() == str(workspace.profile_path)
-        assert window._selected_source() == source_id
-        assert window.sources.model().rowCount() == 1
+        assert window.workspace is target
+        assert window.profile_jobs.profile == target.profile_path
+        assert window.profile_label.text() == str(target.profile_path)
+        assert window._selected_source() is None
+        assert window.sources.model().rowCount() == 0
         assert workspace.profile_path.read_bytes() == before
         assert "Synthetic concurrent refresh failure" in warnings[-1]
+        monkeypatch.setattr(window, "refresh", original_refresh)
+        window.refresh()
+        wait_for_inventory(window)
+        assert window.workspace is target
+        assert window.profile_jobs.profile == target.profile_path
     finally:
         window.close()
         app.processEvents()
+
+
+def test_candidate_admission_is_responsive_and_handed_to_window_without_second_audit(tmp_path, qtbot, monkeypatch):
+    import threading
+
+    from parsetrail.core.v2_workspace import V2Workspace
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+    from parsetrail.gui.v2_workspace_admission import admit_workspace
+    from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+    from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+
+    profile = tmp_path / "candidate.db"
+    with V2ProfileStore.create(profile):
+        pass
+    descriptor = V2Workspace(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    audits, heartbeat = [], []
+    original = V2ProfileStore.audit_profile
+    gui_thread = threading.get_ident()
+
+    def audit(store, *, cancelled=None):
+        audits.append(threading.get_ident())
+        return original(store, cancelled=cancelled)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("GUI admission must use the profile actor")
+
+    monkeypatch.setattr(V2ProfileStore, "audit_profile", audit)
+    monkeypatch.setattr(V2Workspace, "open", forbidden)
+    QTimer.singleShot(0, lambda: heartbeat.append(True))
+    startup = V2ProfileStartupDialog(
+        descriptor.catalog_cache.root, trusted_keys={}, preferences_path=descriptor.preferences_path
+    )
+    startup.profile_jobs = admit_workspace(descriptor, startup)
+    controller = startup.take_profile_jobs()
+    service, token = controller.service, controller.token
+    assert heartbeat and token is not None
+    assert audits == [service._thread.ident] and audits[0] != gui_thread
+    window = V2WorkspaceWindow(descriptor, profile_jobs=controller)
+    qtbot.addWidget(window)
+    try:
+        startup.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        wait_for_inventory(window)
+        assert window.profile_jobs is controller and controller.parent() is window
+        assert not controller._closed
+        assert window.profile_jobs.service is service
+        assert audits == [service._thread.ident]
+    finally:
+        window.close()
+    qtbot.waitUntil(lambda: profile.resolve() not in _SERVICES)
+
+
+def test_cancel_candidate_check_then_reopen_uses_a_new_single_owner(tmp_path, qtbot, monkeypatch):
+    import threading
+    import time
+
+    from parsetrail.core.v2_profile_store import ProfileFormatError
+    from parsetrail.core.v2_workspace import V2Workspace
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+    from parsetrail.gui.v2_profile_request import _RequestProgress
+    from parsetrail.gui.v2_workspace_admission import admit_workspace
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    profile = tmp_path / "cancel-admission.db"
+    with V2ProfileStore.create(profile):
+        pass
+    descriptor = V2Workspace(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    started, cancelled = threading.Event(), threading.Event()
+    original = V2ProfileStore.audit_profile
+    attempts = []
+
+    def audit(store, *, cancelled=None):
+        attempts.append(True)
+        if len(attempts) == 1:
+            started.set()
+            deadline = time.monotonic() + 5
+            while not cancelled() and time.monotonic() < deadline:
+                time.sleep(0.001)
+            assert cancelled(), "Candidate admission cancellation did not reach its owning thread"
+        return original(store, cancelled=cancelled)
+
+    monkeypatch.setattr(V2ProfileStore, "audit_profile", audit)
+    timer = QTimer()
+    timer.setInterval(1)
+
+    def cancel_progress():
+        if started.is_set():
+            for widget in QApplication.topLevelWidgets():
+                if isinstance(widget, _RequestProgress) and widget.isVisible():
+                    timer.stop()
+                    widget.reject()
+                    cancelled.set()
+
+    timer.timeout.connect(cancel_progress)
+    timer.start()
+    try:
+        with pytest.raises(ProfileFormatError, match="profile_request_cancelled"):
+            admit_workspace(descriptor)
+        assert cancelled.is_set()
+        qtbot.waitUntil(lambda: profile.resolve() not in _SERVICES)
+        controller = admit_workspace(descriptor)
+        assert controller.token is not None and len(attempts) == 2
+        controller.close()
+        controller.deleteLater()
+        qtbot.waitUntil(lambda: profile.resolve() not in _SERVICES)
+    finally:
+        timer.stop()
+
+
+def test_confirmed_write_arriving_during_candidate_admission_prevents_switch(tmp_path, qtbot, monkeypatch):
+    import parsetrail.gui.v2_workspace_window as window_module
+    from parsetrail.core.v2_profile_commands import StoreCommand
+    from parsetrail.core.v2_workspace import V2Workspace
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    workspace = V2Workspace.create(
+        tmp_path / "current.db", tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+    )
+    target = V2Workspace.create(
+        tmp_path / "target.db",
+        tmp_path / "target-catalog",
+        trusted_keys={},
+        preferences_path=tmp_path / "target-prefs.json",
+    )
+    window = window_module.V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    wait_for_inventory(window)
+    original = window_module.admit_workspace
+    controller = window.profile_jobs
+
+    def admit_then_queue(*args):
+        candidate = original(*args)
+        assert controller.submit(
+            "confirmed", StoreCommand("add_category_account", ("expense:confirmed", "Confirmed", "expense")), write=True
+        )
+        return candidate
+
+    monkeypatch.setattr(window_module, "admit_workspace", admit_then_queue)
+    try:
+        window._select_workspace(target)
+        assert window.workspace is workspace and window.profile_jobs is controller
+        assert not controller._closed
+        qtbot.waitUntil(lambda: not controller.pending)
+    finally:
+        window.close()
+        finish_profile_jobs()
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert "expense:confirmed" in {category.id for category in store.category_accounts()}
+    with V2ProfileStore.open(target.profile_path, read_only=True) as store:
+        assert "expense:confirmed" not in {category.id for category in store.category_accounts()}
+
+
+@pytest.mark.parametrize("native_event", [False, True])
+def test_confirmed_write_arriving_during_discard_prevents_window_close(tmp_path, qtbot, monkeypatch, native_event):
+    from parsetrail.core.v2_profile_commands import StoreCommand
+    from parsetrail.core.v2_workspace import V2Workspace
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+    from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+    from PySide6.QtGui import QCloseEvent
+
+    workspace = V2Workspace.create(
+        tmp_path / "current.db", tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+    )
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    wait_for_inventory(window)
+    controller = window.profile_jobs
+
+    def discard_then_confirm():
+        assert controller.submit(
+            "save", StoreCommand("add_category_account", ("expense:confirmed", "Confirmed", "expense")), write=True
+        )
+        return True
+
+    monkeypatch.setattr(window, "_discard_review", discard_then_confirm)
+    monkeypatch.setattr(window, "_reset_embedded_views", lambda: True)
+    try:
+        if native_event:
+            event = QCloseEvent()
+            window.closeEvent(event)
+            assert not event.isAccepted()
+        else:
+            assert not window.close()
+        assert not window._closing and not controller._closed
+        # Completion is allowed to retry the close; do not reconfirm on retry.
+        monkeypatch.setattr(window, "_discard_review", lambda: True)
+        qtbot.waitUntil(lambda: not controller.pending)
+    finally:
+        window.close()
+        finish_profile_jobs()
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert "expense:confirmed" in {category.id for category in store.category_accounts()}

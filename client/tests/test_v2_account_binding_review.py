@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from devtools.parser_engine_pilot.review_accountless_export import main as demo_main
 
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 DEFINITION = (
     Path(__file__).parents[2] / "devtools" / "parser_engine_pilot" / "mohela-account-history-definition.json"
@@ -38,7 +39,11 @@ def test_review_switches_explicit_file_and_mixed_row_modes(tmp_path: Path) -> No
         store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("loan-a", "Loan A", "liability", "mohela"))
         add_test_financial_account(store, FinancialAccount("loan-b", "Loan B", "liability", "mohela"))
-    dialog = review_accountless_export(profile, evidence.source_sha256)
+    dialog = _ready_gui(
+        review_accountless_export(
+            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+        )
+    )
     try:
         assert dialog.model.rowCount() == 2
         assert "No account assignments" in dialog.status.text()
@@ -46,9 +51,11 @@ def test_review_switches_explicit_file_and_mixed_row_modes(tmp_path: Path) -> No
         assert dialog.account_combo.currentData() is None
         dialog.account_combo.setCurrentIndex(dialog.account_combo.findData("loan-a"))
         dialog.file_button.click()
+        wait_for_jobs(dialog)
         assert "Whole-file assertion: Loan A" in dialog.status.text()
         assert not dialog.assign_rows_button.isEnabled()
         dialog.clear_file_button.click()
+        wait_for_jobs(dialog)
 
         second = dialog.model.index(1, 0)
         dialog.table.selectionModel().select(
@@ -56,6 +63,7 @@ def test_review_switches_explicit_file_and_mixed_row_modes(tmp_path: Path) -> No
         )
         dialog.account_combo.setCurrentIndex(dialog.account_combo.findData("loan-b"))
         dialog.assign_rows_button.click()
+        wait_for_jobs(dialog)
         assert "Row assignments: 1 of 2" in dialog.status.text()
         assert "Assign the remaining rows" in dialog.status.text()
         assert "no whole-document assertion is required" in dialog.status.text()
@@ -82,7 +90,14 @@ def test_disposable_native_review_demo_has_six_rows(monkeypatch) -> None:
     from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
 
     opened = []
-    monkeypatch.setattr(V2AccountBindingReview, "exec", lambda self: opened.append(self.model.rowCount()))
+
+    def inspect(dialog):
+        wait_for_jobs(dialog)
+        opened.append(dialog.model.rowCount())
+        dialog.reject()
+        return 0
+
+    monkeypatch.setattr(V2AccountBindingReview, "exec", inspect)
     assert demo_main(["--demo"]) == 0
     assert opened == [6]
 
@@ -100,7 +115,9 @@ def test_mixed_identity_export_reviews_only_unidentified_rows(tmp_path: Path) ->
     with V2ProfileStore.create(profile) as store:
         store.import_source(SOURCE, DEFINITION, mixed, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("loan-a", "Loan A", "liability", "mohela"))
-    dialog = V2AccountBindingReview(profile, mixed.source_sha256)
+    dialog = _ready_gui(
+        V2AccountBindingReview(profile, mixed.source_sha256, preferences_path=(profile).with_name("preferences.json"))
+    )
     try:
         assert dialog.model.rowCount() == 1
         assert not dialog.file_button.isEnabled()
@@ -108,6 +125,7 @@ def test_mixed_identity_export_reviews_only_unidentified_rows(tmp_path: Path) ->
         dialog.account_combo.setCurrentIndex(dialog.account_combo.findData("loan-a"))
         assert dialog.assign_rows_button.isEnabled()
         dialog.assign_rows_button.click()
+        wait_for_jobs(dialog)
         assert "1 of 1" in dialog.status.text()
     finally:
         dialog.close()
@@ -148,7 +166,11 @@ def test_accountless_review_explains_posted_assignment_lock(tmp_path: Path, assi
         else:
             store.assign_row_account(row_id, "cash")
         store.post_reviewed_cash_category(row_id, "expense:food", reason="Reviewed coffee")
-    dialog = review_accountless_export(profile, evidence.source_sha256)
+    dialog = _ready_gui(
+        review_accountless_export(
+            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+        )
+    )
     try:
         dialog.table.selectRow(0)
         dialog.show()
@@ -194,7 +216,11 @@ def test_one_reload_snapshot_and_100_row_selections_or_combo_repaints_do_no_data
         return original_snapshot(store, source)
 
     monkeypatch.setattr(V2ProfileStore, "accountless_binding_review_snapshot", snapshot)
-    dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+    dialog = _ready_gui(
+        V2AccountBindingReview(
+            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+        )
+    )
     try:
         assert reads == [evidence.source_sha256]
         dialog.show()
@@ -224,13 +250,18 @@ def test_saving_all_rows_publishes_current_assignments_and_preserves_selection_a
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
     profile, evidence = _review_profile(tmp_path)
-    dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+    dialog = _ready_gui(
+        V2AccountBindingReview(
+            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+        )
+    )
     try:
         dialog.table.selectAll()
         dialog.table.selectionModel().setCurrentIndex(dialog.model.index(1, 0), QItemSelectionModel.NoUpdate)
         selected = dialog._selected_row_ids()
         dialog.account_combo.setCurrentIndex(dialog.account_combo.findData("loan-b"))
         dialog.assign_rows_button.click()
+        wait_for_jobs(dialog)
         assert "Row assignments: 2 of 2" in dialog.status.text()
         assert "already associate this document" in dialog.status.text()
         assert "no whole-document assertion is required" in dialog.status.text()
@@ -238,6 +269,7 @@ def test_saving_all_rows_publishes_current_assignments_and_preserves_selection_a
         assert dialog._selected_row_ids() == selected and dialog.table.currentIndex().row() == 1
         assert dialog.account_combo.currentData() == "loan-b" and not dialog.file_button.isEnabled()
         dialog.reload_button.click()
+        wait_for_jobs(dialog)
         assert "Row assignments: 2 of 2" in dialog.status.text()
         assert dialog._selected_row_ids() == selected and dialog.table.currentIndex().row() == 1
         with V2ProfileStore.open(profile, read_only=True) as store:
@@ -248,7 +280,11 @@ def test_saving_all_rows_publishes_current_assignments_and_preserves_selection_a
     finally:
         dialog.close()
         app.processEvents()
-    reopened = V2AccountBindingReview(profile, evidence.source_sha256)
+    reopened = _ready_gui(
+        V2AccountBindingReview(
+            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+        )
+    )
     try:
         assert "Row assignments: 2 of 2" in reopened.status.text()
         assert [row.ledger_account_id for row in reopened.model.bindings] == ["loan-b", "loan-b"]
@@ -279,7 +315,11 @@ def test_cached_selection_never_bypasses_a_new_posted_history_lock_at_save(tmp_p
             )
         store.add_category_account("expense:food", "Food", "expense")
         store.assign_row_account(row_id, "cash-a")
-    dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+    dialog = _ready_gui(
+        V2AccountBindingReview(
+            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+        )
+    )
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
     try:
@@ -291,8 +331,12 @@ def test_cached_selection_never_bypasses_a_new_posted_history_lock_at_save(tmp_p
         dialog.account_combo.setCurrentIndex(dialog.account_combo.findData("cash-b"))
         assert dialog.assign_rows_button.isEnabled()  # Advisory view; save checks authoritative current history.
         dialog.assign_rows_button.click()
-        assert warnings and "posted" in warnings[0].lower()
+        wait_for_jobs(dialog)
+        assert "Choices retained; reload" in dialog.status.text()
         assert not dialog.assign_rows_button.isEnabled() and not dialog.clear_rows_button.isEnabled()
+        assert dialog.account_combo.currentData() == "cash-b"
+        dialog.reload_button.click()
+        wait_for_jobs(dialog)
         assert "posted" in dialog.lock_notice.text().lower()
         assert dialog._selected_row_ids() == (row_id,)
         with V2ProfileStore.open(profile, read_only=True) as store:
@@ -303,15 +347,20 @@ def test_cached_selection_never_bypasses_a_new_posted_history_lock_at_save(tmp_p
         app.processEvents()
 
 
-def test_reload_failure_invalidates_cached_safe_guards_models_and_actions_then_retries(tmp_path, monkeypatch):
+def test_reload_failure_invalidates_safe_guards_and_actions_retains_choices_then_retries(tmp_path, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
     profile, evidence = _review_profile(tmp_path)
-    dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+    dialog = _ready_gui(
+        V2AccountBindingReview(
+            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+        )
+    )
     original = V2ProfileStore.accountless_binding_review_snapshot
     try:
         dialog.table.selectRow(0)
         dialog.account_combo.setCurrentIndex(1)
+        chosen = dialog.account_combo.currentData()
         assert dialog.assign_rows_button.isEnabled()
 
         def unavailable(*_args):
@@ -319,7 +368,10 @@ def test_reload_failure_invalidates_cached_safe_guards_models_and_actions_then_r
 
         monkeypatch.setattr(V2ProfileStore, "accountless_binding_review_snapshot", unavailable)
         dialog.reload_button.click()
-        assert dialog._snapshot is None and not dialog.model.rows and dialog.account_combo.count() == 0
+        wait_for_jobs(dialog)
+        assert dialog._snapshot is None and dialog._read_error
+        assert dialog.account_combo.currentData() == chosen and not dialog.account_combo.isEnabled()
+        assert "stale" in dialog.lock_notice.text().lower()
         assert "unavailable" in dialog.status.text().lower()
         assert not any(
             button.isEnabled()
@@ -335,11 +387,22 @@ def test_reload_failure_invalidates_cached_safe_guards_models_and_actions_then_r
         )
         monkeypatch.setattr(V2ProfileStore, "accountless_binding_review_snapshot", original)
         dialog.reload_button.click()
+        wait_for_jobs(dialog)
         assert dialog._snapshot is not None and dialog.model.rowCount() == 2
         assert "No account assignments" in dialog.status.text()
-        assert dialog.account_combo.currentData() is None and not dialog.file_button.isEnabled()
-        dialog.account_combo.setCurrentIndex(1)
+        assert dialog.account_combo.currentData() == chosen
         assert dialog.file_button.isEnabled()
     finally:
         dialog.close()
         app.processEvents()
+
+
+def _ready_gui(view):
+    wait_for_jobs(view)
+    return view
+
+
+@pytest.fixture(autouse=True)
+def current_qt_application(qapp):
+    """The process owns one QApplication across combined native workflows."""
+    return qapp

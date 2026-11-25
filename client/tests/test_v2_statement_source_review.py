@@ -174,18 +174,27 @@ def test_saved_period_review_action_records_later_source_without_journal(tmp_pat
         later = _later_source(store, first)
 
     def fill_and_save(dialog):
-        assert dialog.section.source_sha256 == later.source_sha256
-        dialog.opening.setCurrentIndex(dialog.opening.findData("reported"))
-        dialog.closing.setCurrentIndex(dialog.closing.findData("reported"))
-        dialog.timing.setChecked(True)
-        dialog.posting_dates.setCurrentIndex(dialog.posting_dates.findData("reported"))
-        dialog.reference.setText("Page 1, later statement")
-        assert dialog.save.isEnabled()
-        dialog.save.click()
-        return dialog.result()
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog
+
+        def fill():
+            if dialog.jobs.pending:
+                QTimer.singleShot(5, dialog, fill)
+                return
+            assert dialog.section.source_sha256 == later.source_sha256
+            dialog.opening.setCurrentIndex(dialog.opening.findData("reported"))
+            dialog.closing.setCurrentIndex(dialog.closing.findData("reported"))
+            dialog.timing.setChecked(True)
+            dialog.posting_dates.setCurrentIndex(dialog.posting_dates.findData("reported"))
+            dialog.reference.setText("Page 1, later statement")
+            assert dialog.save.isEnabled()
+            dialog.save.click()
+
+        QTimer.singleShot(0, dialog, fill)
+        return QDialog.exec(dialog)
 
     monkeypatch.setattr(V2StatementSourceReview, "exec", fill_and_save)
-    dialog = V2StatementCoverageDialog(path)
+    dialog = _ready_gui(V2StatementCoverageDialog(path, preferences_path=path.with_name("preferences.json")))
     wait_for_jobs(dialog)
     try:
         dialog.show()
@@ -219,7 +228,7 @@ def test_card_source_review_disables_reported_date_choice(tmp_path: Path, monkey
     with V2ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
         section = store.statement_coverage()[0]
-    dialog = V2StatementSourceReview(path, section)
+    dialog = _ready_gui(V2StatementSourceReview(path, section, preferences_path=(path).with_name("preferences.json")))
     try:
         dialog.show()
         app.processEvents()
@@ -229,3 +238,14 @@ def test_card_source_review_disables_reported_date_choice(tmp_path: Path, monkey
     finally:
         dialog.close()
         app.processEvents()
+
+
+def _ready_gui(view):
+    wait_for_jobs(view)
+    return view
+
+
+@pytest.fixture(autouse=True)
+def current_qt_application(qapp):
+    """The process owns one QApplication across combined native workflows."""
+    return qapp

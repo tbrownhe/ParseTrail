@@ -65,6 +65,7 @@ class V2TransferWorkspace(QWidget):
         self._dirty = True
         self._saved_notice = ""
         self._refresh_error = ""
+        self._return_context = None
         self.jobs = ProfileJobs(self, workspace.profile_path)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
@@ -280,6 +281,53 @@ class V2TransferWorkspace(QWidget):
     def shutdown(self):
         return self.jobs.close()
 
+    def capture_return_context(self):
+        position = self.ready_table.currentRow()
+        pair = self._prepared_rows[position] if 0 <= position < len(getattr(self, "_prepared_rows", ())) else None
+        item = self._current()
+        return (
+            self.tabs.currentIndex(),
+            self.filter.currentData(),
+            (pair.outgoing_id, pair.incoming_id) if pair is not None else None,
+            item.id if item is not None else None,
+            self.ready_table.verticalScrollBar().value(),
+            self.ready_table.horizontalScrollBar().value(),
+            self.table.verticalScrollBar().value(),
+            self.table.horizontalScrollBar().value(),
+        )
+
+    def restore_return_context(self, context):
+        self._return_context = context
+        self._apply_return_context()
+
+    def _apply_return_context(self):
+        if self._return_context is None or self.jobs.pending:
+            return
+        tab, selected_filter, pair_key, item_id, ready_y, ready_x, detail_y, detail_x = self._return_context
+        self._return_context = None
+        self._focus_row = ""
+        self.tabs.setCurrentIndex(tab)
+        self.filter.setCurrentIndex(max(0, self.filter.findData(selected_filter)))
+        self._render()
+        if pair_key is not None:
+            for row, pair in enumerate(getattr(self, "_prepared_rows", ())):
+                if (pair.outgoing_id, pair.incoming_id) == pair_key:
+                    self.ready_table.selectRow(row)
+                    break
+        if item_id is not None:
+            for row, item in enumerate(getattr(self, "_visible", ())):
+                if item.id == item_id:
+                    self.table.selectRow(row)
+                    break
+        for bar, value in (
+            (self.ready_table.verticalScrollBar(), ready_y),
+            (self.ready_table.horizontalScrollBar(), ready_x),
+            (self.table.verticalScrollBar(), detail_y),
+            (self.table.horizontalScrollBar(), detail_x),
+        ):
+            bar.setValue(value)
+        (self.ready_table if tab == 0 else self.table).setFocus()
+
     def _completed(self, key, result):
         if key == "snapshot":
             previous_ready = (
@@ -308,6 +356,7 @@ class V2TransferWorkspace(QWidget):
                 self.status.setText(
                     f"{len(included - available)} previously selected matches are no longer available. Review the current prepared set."
                 )
+            self._apply_return_context()
         elif key == "batch_preview":
             self._confirm_batch(result)
         else:
@@ -877,7 +926,7 @@ class V2TransferWorkspace(QWidget):
         self._update_batch_actions()
         if isinstance(error, ProfileCommitUncertain):
             self._refresh_error = (
-                "Checking whether the transfer set was saved. Reload saved history before confirming again."
+                "The saved outcome is unconfirmed. Reload saved history before confirming this transfer set again."
             )
             self.status.setText(self._refresh_error)
             return

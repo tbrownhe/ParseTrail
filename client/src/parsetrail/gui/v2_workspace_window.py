@@ -76,7 +76,7 @@ from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
 from parsetrail.gui.v2_opening_review import V2OpeningReview
 from parsetrail.gui.v2_original_document import open_original_document
 from parsetrail.gui.v2_path_notice import show_data_locations, show_path_notice
-from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending, window_write_pending
 from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_profile_startup import choose_new_workspace
 from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
@@ -85,6 +85,7 @@ from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
 from parsetrail.gui.v2_statement_browser import V2StatementBrowser
 from parsetrail.gui.v2_statement_coverage import V2StatementCoverageDialog
 from parsetrail.gui.v2_transfer_review import V2TransferReview
+from parsetrail.gui.v2_workspace_admission import admit_workspace
 from parsetrail.gui.v2_workspace_help import show_import_introduction, show_workspace_about, show_workspace_help
 
 
@@ -133,7 +134,7 @@ class V2WorkspaceWindow(QMainWindow):
 
     DOCUMENTS, ACCOUNTS, REVIEW, TRANSFERS, BUDGET, REPORTS = range(6)
 
-    def __init__(self, workspace: V2Workspace, parent=None):
+    def __init__(self, workspace: V2Workspace, parent=None, *, profile_jobs=None):
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
@@ -162,8 +163,11 @@ class V2WorkspaceWindow(QMainWindow):
         self._closing = False
         self._search_prior_source = None
         self._review_widget = None
+        self._review_dirty = False
+        self._review_refresh_key = None
         self._global_review = None
         self._review_source_id = None
+        self._document_preferences = None
         self._initial_post_pending = None
         self._previous_completed_source = None
         self._positions_view = None
@@ -174,6 +178,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._reports_view = None
         self._transfers_view = None
         self._transfer_return_row = None
+        self._transfer_return_context = None
         self._report_review_target = None
         self._report_return_destination = self.REPORTS
         self._last_report_tab = 0
@@ -183,7 +188,15 @@ class V2WorkspaceWindow(QMainWindow):
         self._returning_to_report = False
         self._close_after_job = False
         self._profile_job_handlers = {}
-        self.profile_jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self.profile_jobs = profile_jobs or ProfileJobs(
+            self, workspace.profile_path, preferences_path=workspace.preferences_path
+        )
+        if (
+            self.profile_jobs.profile != workspace.profile_path.resolve()
+            or self.profile_jobs.preferences_path != workspace.preferences_path.resolve()
+        ):
+            raise ValueError("profile_service_workspace_mismatch")
+        self.profile_jobs.transfer_owner(self)
         self.profile_jobs.completed.connect(self._profile_job_finished)
         self.profile_jobs.failed.connect(self._profile_job_failed)
         self.profile_jobs.busy_changed.connect(self._profile_job_busy)
@@ -298,7 +311,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.reviewed_reports_action.triggered.connect(self._open_reviewed_reports)
         self.cash_movement_action = reports_menu.addAction("Cash movement by reviewed purpose…")
         self.cash_movement_action.triggered.connect(
-            lambda: V2CashMovementDialog(self.workspace.profile_path, self).exec()
+            lambda: exec_disposable(V2CashMovementDialog(self.workspace.profile_path, self))
         )
         help_menu = self.menuBar().addMenu("Help")
         self.getting_started_action = help_menu.addAction("Getting started…")
@@ -698,7 +711,9 @@ class V2WorkspaceWindow(QMainWindow):
         self.reports_button.clicked.connect(lambda: self._open_pending_review(self.REPORTS))
         report_actions.addWidget(self.reports_button)
         movement_button = QPushButton("Cash movement…")
-        movement_button.clicked.connect(lambda: V2CashMovementDialog(self.workspace.profile_path, self).exec())
+        movement_button.clicked.connect(
+            lambda: exec_disposable(V2CashMovementDialog(self.workspace.profile_path, self))
+        )
         report_actions.addWidget(movement_button)
         movement_button.hide()
         self.coverage_button = QPushButton("Statement coverage and checks…")
@@ -844,6 +859,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.review_completion.hide()
         self._report_review_target = None
         self._transfer_return_row = None
+        self._transfer_return_context = None
         self.back_to_report_button.hide()
         self._review_source_override = source_id
         self._account_browser_review = True
@@ -960,7 +976,8 @@ class V2WorkspaceWindow(QMainWindow):
     def _categories_changed(self):
         self._refresh_changed_profile()
         if self._review_widget is not None:
-            self._review_widget.refresh_preserving_draft()
+            self._review_dirty = True
+            self._refresh_document_review()
 
     @staticmethod
     def _needs_attention(summary):
@@ -1155,6 +1172,7 @@ class V2WorkspaceWindow(QMainWindow):
     def _review_report_source(self, source_id, row_id):
         origin = self.navigation.currentRow()
         if origin == self.TRANSFERS and self._transfers_view is not None:
+            self._transfer_return_context = self._transfers_view.capture_return_context()
             current = self._transfers_view._current()
             self._transfer_return_row = current.row_ids[0] if current is not None else row_id
         if not self._select_review_source(source_id):
@@ -1195,9 +1213,13 @@ class V2WorkspaceWindow(QMainWindow):
 
     def _back_to_report(self):
         if self._report_return_destination == self.TRANSFERS:
-            self._open_transfers(
-                self._transfer_return_row or (self._report_review_target[1] if self._report_review_target else "")
-            )
+            if self._transfer_return_context is not None:
+                self.navigation.setCurrentRow(self.TRANSFERS)
+                self._ensure_transfers_view().restore_return_context(self._transfer_return_context)
+            else:
+                self._open_transfers(
+                    self._transfer_return_row or (self._report_review_target[1] if self._report_review_target else "")
+                )
             return
         self._returning_to_report = True
         try:
@@ -1300,6 +1322,7 @@ class V2WorkspaceWindow(QMainWindow):
         if summary is None:
             return
         if self._review_source_id == source_id and self._review_widget is not None:
+            self._refresh_document_review()
             return
         if not self._discard_review():
             return
@@ -1328,6 +1351,13 @@ class V2WorkspaceWindow(QMainWindow):
                 embedded=True,
             )
         self._review_widget, self._review_source_id = view, source_id
+        self._review_dirty = False
+        self._review_refresh_key = (
+            profile_revision(self.workspace.profile_path),
+            self.workspace.preferences(),
+            source_id,
+        )
+        view.jobs.failed.connect(self._document_review_failed)
         self.review_empty.hide()
         self.review_host.addWidget(view)
         changed = getattr(view, "changed", None)
@@ -1344,6 +1374,31 @@ class V2WorkspaceWindow(QMainWindow):
             transfers_requested.connect(self._open_transfers, Qt.QueuedConnection)
         view.jobs.busy_changed.connect(self._embedded_busy)
 
+    def _document_review_failed(self, *_args):
+        self._review_dirty = True
+        self._review_refresh_key = None
+
+    def _refresh_document_review(self):
+        view = self._review_widget
+        if (
+            view is None
+            or not self._review_dirty
+            or view.jobs.writing
+            or self.navigation.currentRow() != self.REVIEW
+            or self.review_tabs.currentIndex() != 1
+        ):
+            return
+        key = (profile_revision(self.workspace.profile_path), self.workspace.preferences(), self._review_source_id)
+        self._review_dirty = False
+        if self._review_refresh_key == key:
+            return
+        self._review_refresh_key = key
+        refresh = getattr(view, "refresh_preserving_draft", None)
+        if refresh is not None:
+            refresh()
+        elif not self._review_has_draft():
+            view.refresh()
+
     def _embedded_busy(self, busy):
         self._update_controls()
         if not busy and self._initial_post_pending is not None:
@@ -1354,6 +1409,7 @@ class V2WorkspaceWindow(QMainWindow):
     def _write_in_progress(self):
         return bool(
             profile_write_pending(self.workspace.profile_path)
+            or window_write_pending(self)
             or self.import_worker is not None
             or self.profile_jobs.writing
             or self._reports_writing()
@@ -1409,6 +1465,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._account_browser_review = False
         self.back_to_account_documents.hide()
         self._transfer_return_row = None
+        self._transfer_return_context = None
         self._initial_post_pending = None
         self._previous_completed_source = None
         self.review_completion.hide()
@@ -1480,17 +1537,9 @@ class V2WorkspaceWindow(QMainWindow):
                 view.invalidate(read=active == page if page == self.ACCOUNTS else active in (self.BUDGET, self.REPORTS))
         if revision_changed and self._transfers_view is not None:
             self._transfers_view.invalidate(read=self.navigation.currentRow() == self.TRANSFERS)
-        if (
-            revision_changed
-            and self._review_widget is not None
-            and self.navigation.currentRow() == self.REVIEW
-            and self.review_tabs.currentIndex() == 1
-        ):
-            refresh_preserving_draft = getattr(self._review_widget, "refresh_preserving_draft", None)
-            if refresh_preserving_draft is not None:
-                refresh_preserving_draft()
-            elif not self._review_has_draft():
-                self._review_widget.refresh()
+        if revision_changed and self._review_widget is not None:
+            self._review_dirty = True
+            self._refresh_document_review()
         if revision_changed and self._global_review is not None:
             self._global_review.invalidate(
                 read=self.navigation.currentRow() == self.REVIEW and self.review_tabs.currentIndex() == 0
@@ -2083,8 +2132,8 @@ class V2WorkspaceWindow(QMainWindow):
 
         self._run_profile_job(
             "install_formats",
-            ExternalCommand(
-                "install_catalog",
+            CompoundCommand(
+                "catalog_install",
                 (package,),
                 {
                     "profile_path": workspace.profile_path,
@@ -2094,9 +2143,8 @@ class V2WorkspaceWindow(QMainWindow):
                 },
             ),
             installed,
-            "Statement formats were not installed",
+            "Format activation or profile retention could not be confirmed; reload to check",
             "Verifying the signed statement-format package…",
-            connection=False,
         )
 
     def _new_profile(self) -> None:
@@ -2118,27 +2166,49 @@ class V2WorkspaceWindow(QMainWindow):
             return
         previous = self.workspace
         previous_source = self._selected_source()
+        candidate = None
+        installed = False
         try:
-            selected.verify_local_configuration()
-            source_ids = selected.source_ids()
-            candidate_source = previous_source if previous_source in source_ids else next(iter(source_ids), None)
-            if candidate_source is not None:
-                selected.saved_import(candidate_source)
-                selected.overlapping_statement_sources(candidate_source)
+            candidate = admit_workspace(selected, self)
+            # Admission runs a nested event loop. A confirmed operation may
+            # have arrived since the initial switch check.
+            if self._write_in_progress():
+                self.status.setText("Finish the current confirmed operation before opening another profile.")
+                return
             if not self._discard_review() or not self._reset_embedded_views():
                 return
-            self.profile_jobs.close()
+            if not self.profile_jobs.close():
+                self.status.setText("Finish the current confirmed operation before opening another profile.")
+                return
             self._profile_job_handlers.clear()
             self.profile_jobs.deleteLater()
-            self.profile_jobs = ProfileJobs(self, selected.profile_path, preferences_path=selected.preferences_path)
+            self.profile_jobs = candidate
+            installed = True
             self.profile_jobs.completed.connect(self._profile_job_finished)
             self.profile_jobs.failed.connect(self._profile_job_failed)
             self.profile_jobs.busy_changed.connect(self._profile_job_busy)
             self.workspace = selected
+            self.profile_label.setText(str(selected.profile_path))
+            self.profile_label.setCursorPosition(0)
+            self.profile_name.setText(selected.profile_path.stem)
+            self.profile_name.setToolTip(str(selected.profile_path))
+            self.sources.replace(())
+            self._document_summaries = {}
+            self.accounts_list.clear()
             self.documents_browser.set_workspace(selected)
             self.account_documents_browser.set_workspace(selected)
             self.refresh()
         except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
+            if str(exc) == "profile_request_cancelled":
+                self.status.setText("Profile checking canceled. The current profile and choices are retained.")
+                return
+            if installed:
+                self.inventory_status.setText(
+                    "The selected profile is open, but its view is unavailable. Reload to retry."
+                )
+                self.status.setText("Selected profile opened. Reload its view to continue.")
+                QMessageBox.warning(self, "Selected profile view unavailable", str(exc))
+                return
             self.workspace = previous
             self.documents_browser.set_workspace(previous)
             self.account_documents_browser.set_workspace(previous)
@@ -2154,6 +2224,10 @@ class V2WorkspaceWindow(QMainWindow):
                 )
             QMessageBox.warning(self, "Profile was not opened", str(exc))
             return
+        finally:
+            if candidate is not None and not installed:
+                candidate.close()
+                candidate.deleteLater()
         self.profile_label.setText(str(selected.profile_path))
         self.profile_label.setCursorPosition(0)
         self.profile_name.setText(selected.profile_path.stem)
@@ -2166,7 +2240,7 @@ class V2WorkspaceWindow(QMainWindow):
         if self.import_worker is not None:
             return
         try:
-            selected = V2Workspace.open(
+            selected = V2Workspace(
                 path,
                 self.workspace.catalog_cache.root,
                 trusted_keys=self.workspace.catalog_cache.trusted_keys,
@@ -2807,8 +2881,14 @@ class V2WorkspaceWindow(QMainWindow):
         self.auto_record_statement_values_action.blockSignals(True)
         self.auto_record_statement_values_action.setChecked(preferences.auto_record_statement_values)
         self.auto_record_statement_values_action.blockSignals(False)
-        if self._review_widget is not None and hasattr(self._review_widget, "sync_preferences"):
-            self._review_widget.sync_preferences(preferences)
+        if self._review_widget is not None:
+            if preferences != self._document_preferences:
+                self._review_dirty = True
+            if self.navigation.currentRow() == self.REVIEW and self.review_tabs.currentIndex() == 1:
+                if hasattr(self._review_widget, "sync_preferences"):
+                    self._review_widget.sync_preferences(preferences)
+                self._refresh_document_review()
+        self._document_preferences = preferences
         if self._global_review is not None:
             self._global_review.sync_preferences(preferences)
         if (
@@ -3023,7 +3103,10 @@ class V2WorkspaceWindow(QMainWindow):
             self._consolidation_dialog.reject()
         if not self._discard_review() or not self._reset_embedded_views():
             return False
-        self.profile_jobs.close()
+        if not self.profile_jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed operation before closing…")
+            return False
         self._profile_job_handlers.clear()
         if not self.isVisible() and self.import_worker is None:
             # Qt may skip closeEvent for an unseen window. Do not let its
@@ -3051,7 +3134,11 @@ class V2WorkspaceWindow(QMainWindow):
         if not self._discard_review() or not self._reset_embedded_views():
             event.ignore()
             return
-        self.profile_jobs.close()
+        if not self.profile_jobs.close():
+            self._close_after_job = True
+            self.status.setText("Finishing the confirmed operation before closing…")
+            event.ignore()
+            return
         self._profile_job_handlers.clear()
         self._closing = True
         self._inventory_requested = False

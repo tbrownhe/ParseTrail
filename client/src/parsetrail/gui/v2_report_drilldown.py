@@ -32,7 +32,26 @@ from parsetrail.gui.v2_document_browser import document_period, document_title
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview, _money
 from parsetrail.gui.v2_form_state import install_initial_focus
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_profile_request import run_profile_request
+
+
+def _relationship_map(report):
+    labels = {"matched": "Matched", "unmatched": "Counterpart unresolved", "withdrawn": "Withdrawn"}
+    return {
+        key: (item.kind, labels.get(item.status, item.status))
+        for item in report.resolution_items
+        for key in item.entry_keys
+    }
+
+
+def _entry_title(entry, relationships):
+    relationship = relationships.get(entry.key)
+    if relationship is None:
+        return entry.description
+    kind, state = relationship
+    title = "Reviewed transfer side" if kind == "transfer" else entry.description
+    return f"{title} · {state}"
 
 
 class _EntryModel(QAbstractTableModel):
@@ -41,10 +60,12 @@ class _EntryModel(QAbstractTableModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.result: ReviewedEntryDrilldown | None = None
+        self.relationships = {}
 
     def replace(self, result):
         self.beginResetModel()
         self.result = result
+        self.relationships = _relationship_map(result.report) if result is not None else {}
         self.endResetModel()
 
     def rowCount(self, _parent=QModelIndex()):
@@ -63,7 +84,7 @@ class _EntryModel(QAbstractTableModel):
         accounts = {item.id: item for item in self.result.report.accounts}
         values = (
             entry.posting_date.isoformat(),
-            entry.description,
+            _entry_title(entry, self.relationships),
             _money(self.result.effect_minor(entry)),
             ", ".join(
                 dict.fromkeys(
@@ -95,6 +116,7 @@ class V2ReviewedEntryDrilldown(QDialog):
         install_initial_focus(self)
         self.profile, self.account_id = profile, account_id
         self.preferences_path = preferences_path
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.start, self.end = start, end
         self.expected_total_minor = expected_total_minor
         self._source_labels = {}
@@ -181,6 +203,10 @@ class V2ReviewedEntryDrilldown(QDialog):
         layout.addWidget(buttons)
         self.refresh()
 
+    def done(self, result):
+        self.jobs.close()
+        super().done(result)
+
     def refresh(self):
         try:
             result, summaries = run_profile_request(
@@ -202,7 +228,7 @@ class V2ReviewedEntryDrilldown(QDialog):
             return
         self.drilldown = result
         self._source_labels = {
-            summary.source_sha256: f"{document_title(summary)} ? {document_period(summary)}" for summary in summaries
+            summary.source_sha256: f"{document_title(summary)} · {document_period(summary)}" for summary in summaries
         }
         self.model.replace(result)
         report = result.report
@@ -257,16 +283,18 @@ class V2ReviewedEntryDrilldown(QDialog):
         accounts = {account.id: account for account in result.report.accounts}
         reason = entry.reason if len(entry.reason) <= 180 else entry.reason[:180] + "…"
         self.entry_summary.setText(
-            f"{entry.description} · Accounting date {entry.posting_date}\nSaved reason: {reason}"
+            f"{_entry_title(entry, self.model.relationships)} · Accounting date {entry.posting_date}\nSaved reason: {reason}"
         )
         self.entry_summary.setToolTip(entry.reason)
         labels = category_labels((account.id, account.name, account.kind) for account in accounts.values())
         source_rows = dict(result.report.source_rows)
         lines = [
-            f"{entry.description}\nAccounting date: {entry.posting_date}; origin: {entry.origin}.",
+            f"Saved posting description: {entry.description}\nAccounting date: {entry.posting_date}; origin: {entry.origin}.",
             f"Review reason: {entry.reason}",
             "Stored posting lines (debits and credits):",
         ]
+        if entry.key in self.model.relationships:
+            lines.insert(0, "Current transfer relationship: " + self.model.relationships[entry.key][1])
         for posting in entry.postings:
             account = accounts[posting.account_id]
             side = "Debit" if posting.amount_minor > 0 else "Credit"

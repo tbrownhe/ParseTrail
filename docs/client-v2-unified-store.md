@@ -79,14 +79,29 @@ selected evidence inspection. It is not repeated on ordinary clicks. A candidate
 is persistent pending work, not an approved or posted financial transaction.
 
 Statement-value automation may construct candidates for its newly imported source
-after admitting the same complete set of relevant bound imports and validating
-dated-value history. A per-operation source-observation inventory avoids repeated
-SQL scans without relaxing equality checks against retained evidence. Immutable
-dated-history results may be reused only in the owning transaction's initial
-unchanged write epoch and deferred-proof context. Any local DML, including one
-rolled back to a savepoint, disables that reuse. Post-write pure-read inventory
-passes are stack-scoped; all operation state clears on success or failure. Binding
-guards still validate complete dated history, even when the target has no values.
+after admission validates the complete relevant source facts and dated-value
+history. Ordinary preflight uses relational claims and current histories rather
+than comparing retained evidence again. Immutable indexes belong to the profile
+service; mutable read models belong to the exact transaction snapshot and write
+epoch. DML and explicit savepoint rollback invalidate affected derived state.
+Binding guards still validate complete dated history, even when the target has
+no values.
+
+One profile-owned service thread owns admission, its SQLite connection and named
+data-only commands. The GUI submits identifiers and immutable proposals, never
+stores, widgets or captured GUI methods. Admission is cancellable and publishes
+no partial authority; startup hands the admitted service to the workspace rather
+than auditing again. File creation and restore use separate file jobs before
+candidate admission. Closing a view releases its lease without blocking the GUI;
+an application-owned reaper retains the service until its thread terminates.
+Confirmed writes finish before final shutdown releases connections and Qt owners.
+
+Current tokens bind profile/file/session identity, persistent mutation revision
+and the independent preferences fingerprint. Outside commits and replacement
+invalidate admission. Confirmed writes repeat the physical-file check before
+COMMIT. Durable exact request/effect receipts reconcile an uncertain COMMIT
+without repeating the write; a subsequently superseded save is acknowledged as
+historically saved, without publishing an obsolete current snapshot.
 
 The document-summary read queries retained source facts within one consistent
 snapshot and reports recognizable saved identities, explicit account assignments,
@@ -124,6 +139,15 @@ looks into that context instead of issuing queries for each statement. Normal
 consumer and financial preflight tests deny archive content, full-evidence
 constructors/loaders and canonical journal payload replay. Independent full audit
 and explicit selected inspection retain their separate thorough paths.
+
+Ordinary row preflight lazily materializes finite transaction claims from scalar
+columns, without constructing location/fragment proof trees for every source.
+Occurrence detection may omit cohorts containing only one distinct source, while
+retaining all saved decision endpoints and evaluating full cross-source cohorts.
+Transfer matching evaluates the complete graph first, including manual and
+date-disabled competitors. Its returned plan retains all posted/history sides
+and raw endpoints of every edge; isolated unposted rows stay in Review. The
+global basis still covers those rows, so later changes invalidate preparations.
 
 ## Authored accounts and decisions
 
@@ -1117,9 +1141,9 @@ pilot schemas must be recreated, without a migration or 1.x alias.
 
 Reconciliation rule 6 retains balance/tracking scope explicitly, compares loan
 principal using normalized printed components, and qualifies HSA success as
-cash-component only. Rule 5 retains its exact captured scopes and becomes stale;
-older saved rules 3/4 retain their original account-total defaults. Current-rule
-missing/mismatched scope is refused. Unknown loan openings/period starts stay
+cash-component only. Earlier development rule payloads are refused; there are no
+defaulted historical scopes. Current-rule missing/mismatched scope is refused.
+Unknown loan openings/period starts stay
 unknown. Capture, unclassified source text and portfolio completeness stay separate.
 Cash reports disclose active expected receipts even when only the expected
 destination is selected: no observed destination activity means zero movement,

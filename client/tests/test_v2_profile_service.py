@@ -284,3 +284,44 @@ def test_file_identity_change_before_commit_rolls_back(tmp_path, monkeypatch):
             assert connection.execute("SELECT amount FROM Facts").fetchone() == (10,)
     finally:
         assert service.close(5)
+
+
+@pytest.mark.parametrize("confirmed_write", [False, True])
+def test_close_cancels_initial_audit_but_preserves_a_queued_confirmed_write(tmp_path, confirmed_write):
+    entered, release = Event(), Event()
+    audits, owners = [], []
+
+    class HeldAdmission(Store):
+        def audit_profile(self, *, cancelled):
+            entered.set()
+            while not release.wait(0.005):
+                if cancelled():
+                    raise ProfileCommandCancelled("profile_admission_cancelled")
+            return super().audit_profile(cancelled=cancelled)
+
+    path = profile(tmp_path)
+    service = ProfileService(
+        path,
+        {"read": ProfileOperation(read), "write": ProfileOperation(write, write=True)},
+        store_factory=lambda file: HeldAdmission(file, audits, owners),
+    )
+    try:
+        assert entered.wait(5)
+        future = service.submit("write", 20) if confirmed_write else service.submit("read")
+        if confirmed_write:
+            assert not service.close(0.02)
+            assert not service.ready.done()
+            release.set()
+            assert future.result(5).committed
+            assert service.ready.result(5).revision == 0
+            with sqlite3.connect(path) as connection:
+                assert connection.execute("SELECT amount FROM Facts").fetchone() == (20,)
+        else:
+            assert service.close(5)
+            with pytest.raises(ProfileCommandCancelled, match="admission_cancelled"):
+                service.ready.result(5)
+            with pytest.raises(ProfileCommandCancelled):
+                future.result(5)
+    finally:
+        release.set()
+        assert service.close(5)

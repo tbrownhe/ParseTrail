@@ -39,7 +39,7 @@ def choose(view, rows):
         selection.select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
 
 
-@pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050", "1280"])
+@pytest.mark.parametrize("size", [(900, 672), (1050, 700), (1280, 800)], ids=["900", "1050", "1280"])
 def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     qtbot, qapp, tmp_path, journey_artifacts, size, monkeypatch
 ):
@@ -80,6 +80,8 @@ def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     group = next(view.model.index(i, 0) for i, node in enumerate(view.model.nodes) if node.name == "Coffee")
     view._group_clicked(group)
     assert len(view.selected_items()) == 2
+    assert view.model.data(group.siblingAtColumn(2)) == "-$8.00 total"
+    assert view.table.columnWidth(1) >= 180
     # Grouping is only a selection aid: exclude one member, stage another, then
     # add it back explicitly. The different refund description remains separate.
     child = view.model.index(0, 0, group)
@@ -201,9 +203,60 @@ def test_source_handoff_retains_global_staged_set_and_return_context(qtbot, tmp_
     view._source()
     assert window.review_tabs.currentIndex() == 1
     wait_for_jobs(window._review_widget)
+    assert window._review_widget.batch.title().startswith("Statement review set")
+    assert not window._review_widget.batch.staged
+    assert view.summary.text().startswith("Profile review set:")
     window.review_tabs.setCurrentIndex(0)
     assert view.staged == staged and view.search.text() == "Coffee"
     view._clear()
+    assert window.close()
+
+
+def test_hidden_statement_review_defers_reads_and_preserves_staged_choices_on_activation(qtbot, tmp_path, monkeypatch):
+    workspace, first, _ = historical_workspace(tmp_path)
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.show()
+    wait_for_inventory(window)
+    window.navigation.setCurrentRow(window.REVIEW)
+    wait_for_jobs(window._global_review)
+    window._review_global_source(first.source_sha256, first.payload.rows[0].row_id)
+    view = window._review_widget
+    wait_for_jobs(view)
+    view.purpose.setCurrentIndex(view.purpose.findData("expense"))
+    view.category.setCurrentIndex(view.category.findData("expense:food"))
+    view.reason.setText("Retain this unsaved statement choice")
+    view.batch.stage_button.click()
+    staged = dict(view.batch.staged)
+    assert staged
+    window.navigation.setCurrentRow(window.DOCUMENTS)
+    reads = []
+    original = V2ProfileStore.source_interpretation_snapshot
+
+    def read(store, *args, **kwargs):
+        reads.append(True)
+        return original(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", read)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        store.add_category_account("expense:new", "New category from another window", "expense")
+    window.refresh()
+    wait_for_inventory(window)
+    assert window._review_dirty and reads == []
+    assert view.batch.staged == staged
+    window.navigation.setCurrentRow(window.REVIEW)
+    wait_for_jobs(view)
+    assert reads == [True]
+    assert view.batch.staged == staged and view.reason.text() == "Retain this unsaved statement choice"
+    assert view.category.findData("expense:new") >= 0
+    window.refresh()
+    wait_for_inventory(window)
+    wait_for_jobs(view)
+    assert reads == [True]
+    view.batch.clear()
+    view.reason.clear()
+    view.purpose.setCurrentIndex(0)
+    view.category.setCurrentIndex(0)
     assert window.close()
 
 
@@ -275,3 +328,63 @@ def test_internal_set_marker_does_not_replace_or_truncate_user_note():
         user_review_note("User note" + marker + "\nMore user context") == "User note" + marker + "\nMore user context"
     )
     assert user_review_note("User note\n[Review set short]") == "User note\n[Review set short]"
+
+
+@pytest.mark.parametrize(
+    "amounts, expected",
+    [((-400, -400), "-$8.00 total"), ((-400, 125), "-$2.75 total"), ((-400, None), "Unknown total")],
+)
+def test_group_amount_is_an_exact_source_row_total_and_unknown_stays_unknown(qapp, amounts, expected):
+    from types import SimpleNamespace
+
+    from parsetrail.gui.v2_global_review import ProfileReviewModel
+
+    rows = tuple(
+        SimpleNamespace(
+            row_id=str(index),
+            description="Coffee",
+            amount_minor=amount,
+            financial_account="Checking",
+            kind="cash",
+            posting_date="2026-01-01",
+            source_date="2026-01-01",
+            row=SimpleNamespace(entry_key=None, purpose=None, category_id=None, status="Ready"),
+        )
+        for index, amount in enumerate(amounts)
+    )
+    model = ProfileReviewModel()
+    assert model.thread() == qapp.thread()
+    model.replace(rows, grouped=True)
+    assert model.data(model.index(0, 2)) == expected
+    assert "Source-row amount total" in model.data(model.index(0, 2), Qt.ToolTipRole)
+    assert "posted totals" in model.data(model.index(0, 2), Qt.ToolTipRole)
+    model.deleteLater()
+
+
+def test_group_amount_sort_uses_displayed_total_instead_of_first_member(qapp):
+    from types import SimpleNamespace
+
+    from parsetrail.gui.v2_global_review import ProfileReviewModel
+
+    rows = tuple(
+        SimpleNamespace(
+            row_id=str(index),
+            description=description,
+            amount_minor=amount,
+            financial_account="Checking",
+            kind="cash",
+            posting_date="2026-01-01",
+            source_date="2026-01-01",
+            row=SimpleNamespace(entry_key=None, purpose=None, category_id=None, status="Ready"),
+        )
+        for index, (description, amount) in enumerate((("Coffee", -400), ("Coffee", -400), ("Other", -500)))
+    )
+    model = ProfileReviewModel()
+    assert model.thread() == qapp.thread()
+    model.replace(rows, grouped=True, column=2, order=Qt.AscendingOrder)
+    assert model.data(model.index(0, 1)) == "Coffee \u00b7 2 rows"
+    assert model.data(model.index(0, 2)) == "-$8.00 total"
+    model.replace(rows, grouped=True, column=2, order=Qt.DescendingOrder)
+    assert model.data(model.index(0, 1)) == "Other \u00b7 1 rows"
+    assert model.data(model.index(0, 2)) == "-$5.00 total"
+    model.deleteLater()

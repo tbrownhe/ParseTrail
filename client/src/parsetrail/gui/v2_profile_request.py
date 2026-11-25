@@ -6,17 +6,17 @@ data-only service outcome. It never exposes a store, cursor or SQL connection.
 
 from dataclasses import replace
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout
 from shiboken6 import isValid
 
 from parsetrail.core.v2_profile_service import ProfileCommandCancelled
 from parsetrail.core.v2_profile_store import ProfileFormatError
-from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_jobs import FileJobs, ProfileJobs, cancel_profile_admission
 
 
 class _RequestProgress(QDialog):
-    def __init__(self, parent, profile, *, write, expected, preferences_path, title):
+    def __init__(self, parent, profile, *, write, expected, preferences_path, title, controller=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setWindowModality(Qt.WindowModal)
@@ -32,15 +32,26 @@ class _RequestProgress(QDialog):
         self.buttons.setVisible(not write)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self._owns_controller = controller is None
+        try:
+            self.jobs = (
+                controller if controller is not None else ProfileJobs(self, profile, preferences_path=preferences_path)
+            )
+            if self.jobs.profile != profile.resolve() or self.jobs.pending:
+                raise ValueError("profile_request_controller_unavailable")
+        except BaseException:
+            self.deleteLater()
+            raise
         self.jobs.token = expected
-        self.jobs.completed.connect(self._completed)
-        self.jobs.failed.connect(self._failed)
-        self.jobs.busy_changed.connect(self._busy)
+        self._connections = (
+            self.jobs.completed.connect(self._completed),
+            self.jobs.failed.connect(self._failed),
+            self.jobs.busy_changed.connect(self._busy),
+        )
 
     def _completed(self, _key, value):
         self.value = value
-        self.outcome = replace(self.jobs.last_outcome, value=value)
+        self.outcome = replace(self.jobs.last_outcome, value=value) if self.jobs.last_outcome is not None else None
         self.accept()
 
     def _failed(self, _key, error):
@@ -60,6 +71,7 @@ class _RequestProgress(QDialog):
         self.buttons.setEnabled(False)
         self.status.setText("Canceling this read…")
         self.jobs.cancel_reads()
+        cancel_profile_admission(self.jobs)
         if not self.jobs.pending:
             self._busy(False)
 
@@ -78,11 +90,12 @@ def run_profile_request(
     preferences_path=None,
     title="Checking profile",
     return_outcome=False,
+    controller=None,
 ):
     """Run one explicit request with window-local progress and exact completion."""
-    owner = None
+    owner = controller
     current = parent
-    while current is not None:
+    while current is not None and owner is None:
         candidate = getattr(current, "jobs", None) or getattr(current, "profile_jobs", None)
         if isinstance(candidate, ProfileJobs) and candidate.profile == profile.resolve():
             owner = candidate
@@ -91,22 +104,49 @@ def run_profile_request(
     if expected is None and owner is not None:
         expected = owner.token
     dialog = _RequestProgress(
-        parent, profile, write=write, expected=expected, preferences_path=preferences_path, title=title
+        parent,
+        profile,
+        write=write,
+        expected=expected,
+        preferences_path=preferences_path,
+        title=title,
+        controller=controller,
     )
     try:
-        dialog.jobs.submit("request", command, write=write)
-        dialog.exec()
+        if not dialog.jobs.submit("request", command, write=write):
+            raise ProfileFormatError("profile_request_controller_unavailable")
+        # Confirmed commands enter the actor queue immediately. Construction
+        # can fail synchronously before exec(), in which case opening the modal
+        # would wait for a completion that has already been delivered.
+        if dialog.error is None and dialog.outcome is None:
+            dialog.exec()
         if not isValid(dialog):
             raise ProfileFormatError("profile_request_owner_closed")
         if dialog.error is not None:
+            if isinstance(dialog.jobs, FileJobs):
+                raise dialog.error
             raise ProfileFormatError(str(dialog.error)) from dialog.error
-        if dialog.outcome is None:
+        if dialog.outcome is None and not isinstance(dialog.jobs, FileJobs):
             raise ProfileFormatError("profile_request_cancelled")
-        if owner is not None and isValid(owner):
+        if owner is not None and isValid(owner) and dialog.outcome is not None:
             owner.token = dialog.outcome.token if dialog.outcome.current else None
+        if return_outcome and isinstance(dialog.jobs, FileJobs):
+            raise TypeError("file_operation_has_no_profile_token")
         return dialog.outcome if return_outcome else dialog.value
     finally:
         if isValid(dialog):
             dialog.value = dialog.outcome = None
-            dialog.jobs.close()
+            for connection in dialog._connections:
+                QObject.disconnect(connection)
+            if dialog._owns_controller:
+                dialog.jobs.close()
             dialog.deleteLater()
+
+
+def run_file_request(parent, scope, command, *, title, write=True):
+    controller = FileJobs(parent, scope)
+    try:
+        return run_profile_request(parent, scope, command, title=title, write=write, controller=controller)
+    finally:
+        controller.close()
+        controller.deleteLater()

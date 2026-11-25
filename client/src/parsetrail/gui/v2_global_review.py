@@ -60,6 +60,10 @@ def _group_key(item):
     return re.sub(r"\s+", " ", _description(item)).strip().casefold()
 
 
+def _group_total(rows):
+    return sum(row.amount_minor for row in rows) if all(row.amount_minor is not None for row in rows) else None
+
+
 def _queue_key(item):
     """Present service-declared capabilities without choosing an interpretation."""
     purposes = set(item.row.allowed_purposes)
@@ -82,8 +86,18 @@ class _Group:
     rows: tuple
 
 
+class _ReviewTree(QTreeView):
+    """Keep merchants readable; narrow windows scroll lower-priority columns."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.model() is not None:
+            other_width = sum(self.columnWidth(column) for column in range(self.model().columnCount()) if column != 1)
+            self.setColumnWidth(1, max(180, self.viewport().width() - other_width))
+
+
 class ProfileReviewModel(QAbstractItemModel):
-    HEADERS = ("Date", "Description", "Amount", "Account", "Kind", "State", "Review choice")
+    HEADERS = ("Date", "Description", "Source amount", "Account", "Kind", "State", "Review choice")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -118,6 +132,14 @@ class ProfileReviewModel(QAbstractItemModel):
             for item in rows:
                 groups.setdefault(_group_key(item), []).append(item)
             self.nodes = tuple(_Group(_description(items[0]), tuple(items)) for items in groups.values())
+            if column == 2:
+                self.nodes = tuple(
+                    sorted(
+                        self.nodes,
+                        key=lambda group: (_group_total(group.rows) is None, _group_total(group.rows) or 0),
+                        reverse=order == Qt.DescendingOrder,
+                    )
+                )
             for position, group in enumerate(self.nodes):
                 for item in group.rows:
                     self._parents[item.row_id] = position
@@ -167,15 +189,21 @@ class ProfileReviewModel(QAbstractItemModel):
         if group:
             accounts = {row.financial_account for row in rows}
             dates = sorted({_date(row) for row in rows})
+            total = _group_total(rows)
             values = (
                 dates[0] if len(dates) == 1 else f"{dates[0]} – {dates[-1]}",
                 f"{node.name} · {len(rows)} rows",
-                _money(first.amount_minor) if len({row.amount_minor for row in rows}) == 1 else "Varies",
+                f"{_money(total)} total" if total is not None else "Unknown total",
                 first.financial_account if len(accounts) == 1 else f"{len(accounts)} accounts",
                 first.kind.title() if len({row.kind for row in rows}) == 1 else "Mixed",
                 "Expand to inspect; select group to select its rows",
                 f"{sum(row.row_id in self.staged for row in rows)} staged",
             )
+            if role == Qt.ToolTipRole:
+                return (
+                    "\n".join(str(value) for value in values)
+                    + "\nSource-row amount total. Grouping does not establish a single transaction or posted totals."
+                )
         else:
             selection = self.staged.get(first.row_id)
             saved = first.row.entry_key is not None or first.row.status == "Reviewed zero amount"
@@ -318,7 +346,7 @@ class V2GlobalReview(QWidget):
         layout.addWidget(self.counts)
         self.model = ProfileReviewModel(self)
         self.model.staged = self.staged
-        self.table = QTreeView()
+        self.table = _ReviewTree()
         install_table_selection(self.table)
         self.table.setModel(self.model)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -329,8 +357,7 @@ class V2GlobalReview(QWidget):
         self.table.setAccessibleName("Profile-wide transaction review")
         self.table.header().setSectionResizeMode(QHeaderView.Interactive)
         self.table.header().setStretchLastSection(False)
-        self.table.header().setSectionResizeMode(1, QHeaderView.Stretch)
-        for column, width in ((0, 125), (2, 85), (3, 145), (4, 60), (5, 145), (6, 125)):
+        for column, width in ((0, 125), (1, 180), (2, 110), (3, 145), (4, 60), (5, 130), (6, 125)):
             self.table.setColumnWidth(column, width)
         self.table.header().sortIndicatorChanged.connect(self._sort)
         self.table.selectionModel().selectionChanged.connect(self._selected)
@@ -781,7 +808,7 @@ class V2GlobalReview(QWidget):
         set_field_state(self.preview_button, "ready" if self.preview_button.isEnabled() else "neutral")
         visible = {item.row_id for item in self._visible_items()}
         hidden = len(self.staged.keys() - visible)
-        self.summary.setText(f"{len(self.staged)} staged · {hidden} hidden by filters · not saved")
+        self.summary.setText(f"Profile review set: {len(self.staged)} staged · {hidden} hidden by filters · not saved")
         self.clear_button.setEnabled(bool(self.staged) and not busy)
         self.remove_button.setEnabled(not busy and any(item.row_id in self.staged for item in self.selected_items()))
         self.original_button.setEnabled(len(self.selected_items()) == 1 and not busy)
@@ -1019,7 +1046,7 @@ class V2GlobalReview(QWidget):
         self._pending_save_rows = frozenset()
         if isinstance(error, ProfileCommitUncertain):
             self.status.setText(
-                "Checking whether this review set was saved. Reload saved history before confirming again."
+                "The saved outcome is unconfirmed. Reload saved history before confirming this review set again."
             )
             self._update_actions()
             return

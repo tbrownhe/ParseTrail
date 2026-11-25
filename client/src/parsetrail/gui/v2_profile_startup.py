@@ -15,9 +15,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_profile_commands import ExternalCommand
+from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_profile_jobs import window_write_pending
+from parsetrail.gui.v2_profile_request import run_file_request
+from parsetrail.gui.v2_workspace_admission import admit_workspace
 
 
 def _failure(parent, error: Exception) -> None:
@@ -66,7 +70,10 @@ def choose_new_workspace(parent, directory: Path, catalog: Path, *, trusted_keys
         return None
     try:
         _verify_configuration(destination, catalog, trusted_keys, preferences_path)
-        return V2Workspace.create(destination, catalog, trusted_keys=trusted_keys, preferences_path=preferences_path)
+        run_file_request(
+            parent, destination, ExternalCommand("create_profile", (destination,)), title="Creating fresh profile"
+        )
+        return V2Workspace(destination, catalog, trusted_keys=trusted_keys, preferences_path=preferences_path)
     except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
         _failure(parent, exc)
         return None
@@ -88,7 +95,7 @@ def choose_open_workspace(parent, directory: Path, catalog: Path, *, trusted_key
         return None
     try:
         _verify_configuration(profile, catalog, trusted_keys, preferences_path)
-        return V2Workspace.open(profile, catalog, trusted_keys=trusted_keys, preferences_path=preferences_path)
+        return V2Workspace(profile, catalog, trusted_keys=trusted_keys, preferences_path=preferences_path)
     except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
         _failure(parent, exc)
         return None
@@ -112,8 +119,13 @@ def choose_restored_workspace(parent, directory: Path, catalog: Path, *, trusted
         return None
     try:
         _verify_configuration(destination, catalog, trusted_keys, preferences_path)
-        restored = V2ProfileStore.snapshot_to(backup, destination)
-        return V2Workspace.open(restored, catalog, trusted_keys=trusted_keys, preferences_path=preferences_path)
+        restored = run_file_request(
+            parent,
+            destination,
+            ExternalCommand("snapshot", (backup, destination)),
+            title="Restoring and checking backup",
+        )
+        return V2Workspace(restored, catalog, trusted_keys=trusted_keys, preferences_path=preferences_path)
     except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
         _failure(parent, exc)
         return None
@@ -127,6 +139,7 @@ class V2ProfileStartupDialog(QDialog):
         self.trusted_keys = trusted_keys
         self.preferences_path = preferences_path
         self.workspace: V2Workspace | None = None
+        self.profile_jobs = None
         self.setWindowTitle("Choose your 2.0 workspace")
         self.resize(590, 340)
         layout = QVBoxLayout(self)
@@ -166,5 +179,30 @@ class V2ProfileStartupDialog(QDialog):
             preferences_path=self.preferences_path,
         )
         if selected is not None:
+            try:
+                candidate = admit_workspace(selected, self)
+            except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
+                if str(exc) != "profile_request_cancelled":
+                    _failure(self, exc)
+                return
+            if self.profile_jobs is not None:
+                self.profile_jobs.close()
+                self.profile_jobs.deleteLater()
+            self.profile_jobs = candidate
             self.workspace = selected
             self.accept()
+
+    def take_profile_jobs(self):
+        controller, self.profile_jobs = self.profile_jobs, None
+        if controller is not None:
+            controller.transfer_owner(None)
+        return controller
+
+    def reject(self):
+        if window_write_pending(self):
+            return
+        if self.profile_jobs is not None:
+            self.profile_jobs.close()
+            self.profile_jobs.deleteLater()
+            self.profile_jobs = None
+        super().reject()

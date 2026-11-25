@@ -297,3 +297,118 @@ def test_loan_dialog_handoff_closes_modal_and_opens_focused_transfer_workspace(
     assert window._transfers_view.filter.currentData() == transfer_filter
     JourneyArtifacts(journey_artifacts, qapp, size).capture("integrated-transfer-handoff", window)
     window.close()
+
+
+@pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050", "1280"])
+def test_ready_source_inspection_returns_to_same_prepared_pair_without_reload(
+    qtbot, qapp, tmp_path, journey_artifacts, monkeypatch, size
+):
+    workspace, _loan, _bank = prepared(tmp_path, posted_bank=True)
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.resize(*size)
+    window.show()
+    wait_for_inventory(window)
+    window.navigation.setCurrentRow(window.TRANSFERS)
+    view = window._transfers_view
+    wait_for_jobs(view)
+    assert view.tabs.currentIndex() == 0 and view.ready_table.rowCount() == 1
+    view.ready_table.selectRow(0)
+    context = view.capture_return_context()
+    included, manual = set(view._included_pairs), set(view._manual_pairs)
+    reads = []
+    original = V2ProfileStore.prepare_transfer_resolutions
+
+    def read(store, **kwargs):
+        reads.append(True)
+        return original(store, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "prepare_transfer_resolutions", read)
+    view.ready_counterpart_button.click()
+    assert window.navigation.currentRow() == window.REVIEW
+    wait_for_jobs(window._review_widget)
+    assert window.back_to_report_button.text() == "Back to transfers"
+    window.back_to_report_button.click()
+    wait_for_jobs(view)
+    assert window.navigation.currentRow() == window.TRANSFERS
+    assert view.capture_return_context() == context
+    assert view.tabs.currentIndex() == 0 and view.ready_panel.isVisible()
+    assert view.ready_table.currentRow() == 0 and view.batch_button.isEnabled()
+    assert view._included_pairs == included and view._manual_pairs == manual
+    assert not reads
+    JourneyArtifacts(journey_artifacts, qapp, size).capture("ready-pair-restored-after-source", window)
+    window.close()
+
+
+@pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050", "1280"])
+def test_matched_transfer_report_details_toggle_and_close_repeatedly(qtbot, qapp, tmp_path, journey_artifacts, size):
+    import gc
+
+    from parsetrail.gui.v2_cash_movement import V2CashMovementDialog
+    from PySide6.QtCore import QCoreApplication, QDate, QEvent, QPoint
+    from shiboken6 import isValid
+
+    from .qt_journey_helpers import click_menu
+    from .test_v2_dialog_lifetime import assert_disposed, watch_hierarchy
+
+    assert gc.isenabled()
+    workspace, _loan, _bank = prepared(tmp_path, posted_bank=True)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        plan = store.prepare_transfer_resolutions(preferences=workspace.preferences())
+        pairs = tuple((pair.outgoing_id, pair.incoming_id) for pair in plan.ready_pairs)
+        preview = store.preview_transfer_resolutions(plan, pairs, reason="Reviewed both exact source sides")
+        store.post_transfer_resolutions(preview)
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.resize(*size)
+    window.show()
+    wait_for_inventory(window)
+    window.navigation.setCurrentRow(window.REPORTS)
+    qtbot.waitUntil(lambda: not window._reports_view.reports_pending)
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    modals = ModalSteps(qtbot)
+    watched = []
+
+    def cash(dialog):
+        wait_for_jobs(dialog)
+        dialog.start.setDate(QDate(2026, 1, 1))
+        dialog.end.setDate(QDate(2026, 12, 1))
+        wait_for_jobs(dialog)
+        item = next(
+            dialog.accounts.item(index)
+            for index in range(dialog.accounts.count())
+            if dialog.accounts.item(index).data(Qt.UserRole) == "bank"
+        )
+        item.setCheckState(Qt.Checked)
+        wait_for_jobs(dialog)
+        assert dialog.entries.rowCount() == 1
+        assert "Matched" in dialog.entries.item(0, 3).text()
+        assert "unresolved" not in dialog.entries.item(0, 3).text()
+        dialog.inspect.click()
+        dialog.reject()
+
+    def inspect(dialog):
+        dialog.resize(*size)
+        watched.append(watch_hierarchy(dialog))
+        assert "Matched" in dialog.model.data(dialog.model.index(0, 1))
+        assert "Current transfer relationship: Matched" in dialog.details.toPlainText()
+        for _index in range(5):
+            qtbot.mouseClick(dialog.show_details, Qt.LeftButton, pos=QPoint(10, dialog.show_details.height() // 2))
+            assert dialog.details.isVisible()
+            qtbot.mouseClick(dialog.show_details, Qt.LeftButton, pos=QPoint(10, dialog.show_details.height() // 2))
+            assert not dialog.details.isVisible()
+        qtbot.mouseClick(dialog.show_details, Qt.LeftButton, pos=QPoint(10, dialog.show_details.height() // 2))
+        artifacts.capture("matched-transfer-posting-and-evidence-details", dialog)
+        qtbot.keyClick(dialog.show_details, Qt.Key_Space)
+        assert not dialog.details.isVisible()
+        dialog.reject()
+
+    for _repeat in range(2):
+        modals.arm((V2CashMovementDialog, cash), (V2ReviewedEntryDrilldown, inspect))
+        click_menu(qtbot, window, "Reports", "Cash movement")
+        modals.finish()
+        assert_disposed(watched[-1])
+        assert isValid(window)
+    assert gc.isenabled()
+    window.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

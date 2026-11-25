@@ -1631,7 +1631,7 @@ class OrdinaryBatchPanel(QGroupBox):
             )
             else "optional",
         )
-        self.setTitle(f"Review set — {count} row{'s' if count != 1 else ''} · not posted")
+        self.setTitle(f"Statement review set — {count} row{'s' if count != 1 else ''} · not posted")
         self.remove_action.setEnabled(self.remove_button.isEnabled())
         self.clear_action.setEnabled(self.clear_button.isEnabled())
         self.options_button.setVisible(bool(count))

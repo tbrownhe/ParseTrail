@@ -200,15 +200,15 @@ def test_institution_conflict_refuses_before_catalog_activation(tmp_path):
 
 def test_catalog_activation_reports_registry_retention_failure_separately(tmp_path, monkeypatch):
     workspace, _, activate = workspace_with_choices(tmp_path)
-    original_sync = workspace.sync_catalog_institutions
+    original_sync = V2ProfileStore.register_catalog_institutions
 
-    def unavailable(_catalog):
+    def unavailable(_store, _catalog):
         raise sqlite3.OperationalError("synthetic registry busy")
 
-    monkeypatch.setattr(workspace, "sync_catalog_institutions", unavailable)
+    monkeypatch.setattr(V2ProfileStore, "register_catalog_institutions", unavailable)
     result = activate(2, install=True)
     assert result.catalog.release_sequence == 2
     assert result.institution_error_code == "synthetic registry busy"
     assert workspace.catalog_cache.load_current().release_sequence == 2
-    monkeypatch.setattr(workspace, "sync_catalog_institutions", original_sync)
+    monkeypatch.setattr(V2ProfileStore, "register_catalog_institutions", original_sync)
     assert workspace.sync_catalog_institutions(result.catalog) == ()

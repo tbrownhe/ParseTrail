@@ -165,11 +165,8 @@ def test_invalid_scope_and_empty_month_are_unknown_activity_not_missing_money(tm
 
 
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
+def app(qapp):
+    return qapp
 
 
 def test_dialog_preview_reads_saved_source_and_failed_refresh_clears_stale_values(tmp_path, app, monkeypatch):
@@ -190,7 +187,14 @@ def test_dialog_preview_reads_saved_source_and_failed_refresh_clears_stale_value
             return 0
 
     monkeypatch.setattr("parsetrail.gui.v2_report_drilldown.V2EvidencePreview", Preview)
-    dialog = V2ReviewedEntryDrilldown(profile, "expense:food", start=START, end=END, expected_total_minor=700)
+    dialog = V2ReviewedEntryDrilldown(
+        profile,
+        "expense:food",
+        start=START,
+        end=END,
+        expected_total_minor=700,
+        preferences_path=profile.with_name("preferences.json"),
+    )
     try:
         assert dialog.model.rowCount() == 1 and "$3.00" in dialog.total.text()
         assert "changed since" in dialog.stale_note.text()
@@ -201,7 +205,7 @@ def test_dialog_preview_reads_saved_source_and_failed_refresh_clears_stale_value
         def unavailable(*_args, **_kwargs):
             raise ProfileFormatError("synthetic_read_failure")
 
-        monkeypatch.setattr("parsetrail.gui.v2_report_drilldown.read_reviewed_entry_drilldown", unavailable)
+        monkeypatch.setattr("parsetrail.core.v2_report_drilldown.reviewed_entry_drilldown_from_store", unavailable)
         dialog.refresh()
         assert dialog.model.rowCount() == 0 and dialog.total.text() == ""
         assert not dialog.preview.isEnabled() and dialog.source.count() == 0
@@ -217,7 +221,14 @@ def test_correction_handoff_uses_exact_source_row_and_never_writes(tmp_path, app
     profile = tmp_path / "navigate.db"
     evidence, _coffee, _tea = _profile(profile)
     before = profile.read_bytes()
-    dialog = V2ReviewedEntryDrilldown(profile, "expense:food", start=START, end=END, review_available=True)
+    dialog = V2ReviewedEntryDrilldown(
+        profile,
+        "expense:food",
+        start=START,
+        end=END,
+        review_available=True,
+        preferences_path=profile.with_name("preferences.json"),
+    )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
     try:
@@ -237,7 +248,14 @@ def test_empty_drilldown_has_no_correction_target(tmp_path, app):
 
     profile = tmp_path / "empty-navigation.db"
     _profile(profile)
-    dialog = V2ReviewedEntryDrilldown(profile, "expense:food", start=END, end=date(2026, 12, 1), review_available=True)
+    dialog = V2ReviewedEntryDrilldown(
+        profile,
+        "expense:food",
+        start=END,
+        end=date(2026, 12, 1),
+        review_available=True,
+        preferences_path=profile.with_name("preferences.json"),
+    )
     try:
         assert not dialog.review_source_button.isEnabled()
         assert not dialog.preview.isEnabled()
@@ -260,7 +278,12 @@ def test_loan_interest_handoff_returns_raw_lender_row_not_derived_observation(tm
         links = store.loan_source_links()
     before = profile.read_bytes()
     dialog = V2ReviewedEntryDrilldown(
-        profile, INTEREST, start=date(2026, 1, 1), end=date(2026, 2, 1), review_available=True
+        profile,
+        INTEREST,
+        start=date(2026, 1, 1),
+        end=date(2026, 2, 1),
+        review_available=True,
+        preferences_path=profile.with_name("preferences.json"),
     )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
@@ -284,7 +307,7 @@ def test_report_explicit_period_handoff_and_source_route(tmp_path, app, monkeypa
     profile = tmp_path / "handoff.db"
     evidence, _coffee, _tea = _profile(profile)
     before = profile.read_bytes()
-    dialog = V2ReviewedReportsDialog(profile, embedded=True)
+    dialog = V2ReviewedReportsDialog(profile, embedded=True, preferences_path=profile.with_name("preferences.json"))
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
 
@@ -328,7 +351,12 @@ def test_separate_wells_interest_entry_handoff_selects_its_own_raw_row(tmp_path,
         links = store.loan_source_links()
     before = profile.read_bytes()
     dialog = V2ReviewedEntryDrilldown(
-        profile, INTEREST, start=date(2026, 1, 1), end=date(2026, 2, 1), review_available=True
+        profile,
+        INTEREST,
+        start=date(2026, 1, 1),
+        end=date(2026, 2, 1),
+        review_available=True,
+        preferences_path=profile.with_name("preferences.json"),
     )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
@@ -355,7 +383,14 @@ def test_same_document_transfer_handoff_selects_the_report_account_side(tmp_path
     with V2ProfileStore.open(profile) as store:
         store.post_reviewed_transfer(outgoing, incoming[0], preferences=PREFS, reason="Reviewed same-day transfer")
     before = profile.read_bytes()
-    dialog = V2ReviewedEntryDrilldown(profile, "savings", start=START, end=END, review_available=True)
+    dialog = V2ReviewedEntryDrilldown(
+        profile,
+        "savings",
+        start=START,
+        end=END,
+        review_available=True,
+        preferences_path=profile.with_name("preferences.json"),
+    )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
     try:
@@ -377,7 +412,7 @@ def test_parent_inspection_uses_selected_category_account_and_budget_month(tmp_p
     before = profile.read_bytes()
     seen = []
     monkeypatch.setattr(V2ReviewedEntryDrilldown, "exec", lambda dialog: seen.append(dialog.drilldown) or 0)
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("preferences.json"))
     wait_for_reports(dialog)
     try:
         dialog.start.setDate(QDate(2026, 10, 1))
@@ -430,7 +465,7 @@ def test_malformed_journal_clears_parent_reports_and_can_refresh_after_valid_res
 
     with V2ProfileStore.open(profile, read_only=True) as store:
         original = store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (tea,)).fetchone()[0]
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("preferences.json"))
     wait_for_reports(dialog)
     dialog.start.setDate(QDate(2026, 10, 1))
     wait_for_reports(dialog)

@@ -130,8 +130,11 @@ def test_catalog_extension_is_atomic_persistent_and_does_not_post(tmp_path):
         before = store.institutions()
         assert Institution("future_bank", "Future Bank") in catalog_institutions(catalog)
         assert store.institutions() == before  # Discovery is pure.
+        from parsetrail.core.v2_transactions import command_transaction
+
         store.connection.execute("BEGIN IMMEDIATE")
-        store.register_catalog_institutions(catalog)
+        with command_transaction(store.connection, write=True):
+            store.register_catalog_institutions(catalog)
         store.connection.execute("ROLLBACK")
         assert store.institutions() == before
         store.register_catalog_institutions(catalog)
@@ -187,13 +190,16 @@ def test_distinct_institution_ids_cannot_share_a_normalized_display_name(tmp_pat
 
 def test_managed_name_cannot_impersonate_builtin_and_keeps_caller_transaction(tmp_path):
     with V2ProfileStore.create(tmp_path / "profile.db") as store:
-        store.connection.execute("BEGIN IMMEDIATE")
-        store.register_institution(Institution("future_bank", "Future Bank"))
-        with pytest.raises(ProfileFormatError, match="institution_name_conflict"):
-            store.register_institution(Institution("chase_bank", "CHASE"))
-        assert store.connection.in_transaction
-        assert Institution("future_bank", "Future Bank") in store.institutions()
-        store.connection.execute("ROLLBACK")
+        from parsetrail.core.v2_transactions import transaction_scope
+
+        with pytest.raises(RuntimeError, match="Rollback caller scope"):
+            with transaction_scope(store, write=True):
+                store.register_institution(Institution("future_bank", "Future Bank"))
+                with pytest.raises(ProfileFormatError, match="institution_name_conflict"):
+                    store.register_institution(Institution("chase_bank", "CHASE"))
+                assert store.connection.in_transaction
+                assert Institution("future_bank", "Future Bank") in store.institutions()
+                raise RuntimeError("Rollback caller scope")
         assert "future_bank" not in {item.id for item in store.institutions()}
 
 
@@ -240,8 +246,11 @@ def test_catalog_account_creation_is_one_atomic_write(tmp_path):
         assert store.financial_accounts() == (original,)
         assert not store.connection.in_transaction
         account = FinancialAccount("future", "Future account", "asset", "future_bank")
+        from parsetrail.core.v2_transactions import command_transaction
+
         store.connection.execute("BEGIN IMMEDIATE")
-        store.add_financial_account(account, catalog=catalog)
+        with command_transaction(store.connection, write=True):
+            store.add_financial_account(account, catalog=catalog)
         assert store.connection.in_transaction
         assert account in store.financial_accounts()
         assert Institution("future_bank", "Future Bank") in store.institutions()

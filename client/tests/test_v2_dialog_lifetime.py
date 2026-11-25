@@ -10,8 +10,9 @@ from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
-from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog, _ReportReader
+from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtWidgets import QDialog, QStackedWidget, QTableView, QWidget
 from shiboken6 import isValid
@@ -99,7 +100,9 @@ def test_exec_failure_still_disposes_native_dialog(parent):
 
 def test_ordinary_preview_disposes_without_destroying_reusable_review(profile, parent, qtbot, monkeypatch):
     path, evidence = profile
-    review = V2CashActivityReview(path, evidence.source_sha256, parent)
+    review = V2CashActivityReview(
+        path, evidence.source_sha256, parent, preferences_path=path.with_name("preferences.json")
+    )
     observed = []
     dismiss_real_modal(monkeypatch, V2EvidencePreview, observed)
     try:
@@ -123,7 +126,7 @@ def test_ordinary_preview_disposes_without_destroying_reusable_review(profile, p
 
 def test_report_inspection_disposes_drilldown_and_its_table(profile, parent, qtbot, monkeypatch):
     path, _evidence = profile
-    reports = V2ReviewedReportsDialog(path, parent)
+    reports = V2ReviewedReportsDialog(path, parent, preferences_path=path.with_name("preferences.json"))
     observed = []
     dismiss_real_modal(monkeypatch, V2ReviewedEntryDrilldown, observed)
     try:
@@ -136,7 +139,7 @@ def test_report_inspection_disposes_drilldown_and_its_table(profile, parent, qtb
         assert isValid(reports) and reports.model.rowCount()
     finally:
         assert reports.shutdown()
-        qtbot.waitUntil(lambda: reports._reader is None, timeout=5000)
+        qtbot.waitUntil(lambda: not reports.read_jobs.pending, timeout=5000)
         reports.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
@@ -144,12 +147,13 @@ def test_report_inspection_disposes_drilldown_and_its_table(profile, parent, qtb
 def test_report_error_delivery_releases_tracebacks_and_worker_payload_then_retries(profile, parent, qtbot, monkeypatch):
     path, _evidence = profile
     workers, errors = [], []
-    initialize = _ReportReader.__init__
+    start = ProfileJobs._start
     read_summary = V2ProfileStore.reviewed_category_summary
 
-    def record_reader(reader, *args, **kwargs):
-        initialize(reader, *args, **kwargs)
-        workers.append(reader)
+    def record_start(controller):
+        start(controller)
+        if controller._job is not None:
+            workers.append(controller._job)
 
     def refused_read(_store, **_kwargs):
         try:
@@ -159,29 +163,35 @@ def test_report_error_delivery_releases_tracebacks_and_worker_payload_then_retri
             errors.append(error)
             raise error from cause
 
-    monkeypatch.setattr(_ReportReader, "__init__", record_reader)
+    monkeypatch.setattr(ProfileJobs, "_start", record_start)
     monkeypatch.setattr(V2ProfileStore, "reviewed_category_summary", refused_read)
-    reports = V2ReviewedReportsDialog(path, parent)
+    reports = V2ReviewedReportsDialog(path, parent, preferences_path=path.with_name("preferences.json"))
     try:
         reports.set_period(START, END)
         qtbot.waitUntil(lambda: not reports.reports_pending, timeout=5000)
         assert errors and "synthetic report refusal" in reports.report_error
         assert all(error.__traceback__ is None and error.__cause__.__traceback__ is None for error in errors)
-        assert all(reader.result is None and reader.error is None for reader in workers)
+        assert all(
+            job.result is None and job.error is None and job.future is None and job.command is None for job in workers
+        )
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        assert all(not isValid(job) for job in workers)
         monkeypatch.setattr(V2ProfileStore, "reviewed_category_summary", read_summary)
         reports.refresh()
         qtbot.waitUntil(lambda: not reports.reports_pending, timeout=5000)
         assert reports.report_error is None and reports.model.rowCount()
     finally:
         assert reports.shutdown()
-        qtbot.waitUntil(lambda: reports._reader is None, timeout=5000)
+        qtbot.waitUntil(lambda: not reports.read_jobs.pending, timeout=5000)
         reports.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def test_drilldown_source_preview_disposes_without_destroying_inspection(profile, parent, monkeypatch):
     path, _evidence = profile
-    drilldown = V2ReviewedEntryDrilldown(path, "expense:food", start=START, end=END, parent=parent)
+    drilldown = V2ReviewedEntryDrilldown(
+        path, "expense:food", start=START, end=END, parent=parent, preferences_path=path.with_name("preferences.json")
+    )
     observed = []
     dismiss_real_modal(monkeypatch, V2EvidencePreview, observed)
     try:

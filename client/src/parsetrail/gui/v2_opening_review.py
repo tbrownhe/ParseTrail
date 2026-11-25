@@ -688,7 +688,7 @@ class V2OpeningReview(QDialog):
 
     def done(self, result):
         if profile_write_pending(self.workspace.profile_path):
-            self.status.setText("Finishing the confirmed opening review?")
+            self.status.setText("Finishing the confirmed opening review…")
             return
         self.jobs.close()
         super().done(result)

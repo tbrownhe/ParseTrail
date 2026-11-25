@@ -205,7 +205,9 @@ def test_as_of_validation_and_existing_transaction_are_preserved(tmp_path: Path)
             with pytest.raises(ProfileFormatError, match="report_as_of_invalid"):
                 store.account_positions(as_of=invalid)
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="positions_requires_committed_snapshot"):
+        from parsetrail.core.v2_transactions import TransactionOwnershipError
+
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.account_positions(as_of=date(2026, 1, 1))
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")

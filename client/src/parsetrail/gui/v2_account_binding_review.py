@@ -109,6 +109,10 @@ class V2AccountBindingReview(QDialog):
         self.jobs = ProfileJobs(self, self.profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
+        self.jobs.busy_changed.connect(self._busy)
+        self._pending_account_id = None
+        self._saved_notice = ""
+        self._focus_assignment_after_load = False
         self._snapshot = None
         self._read_error: str | None = None
         self._file_mode = self._row_mode = False
@@ -227,6 +231,7 @@ class V2AccountBindingReview(QDialog):
 
     def _loaded(self, key, result):
         if key == "write":
+            self._saved_notice = "Account assignment saved."
             self._reload()
             return
         selected_rows, current_row_id = key[1:]
@@ -239,7 +244,7 @@ class V2AccountBindingReview(QDialog):
         self.file_ordinary_blockers = snapshot.file_ordinary_blockers
         self._file_mode = any(binding.basis == "file" for binding in bindings)
         self._row_mode = any(binding.basis == "row" for binding in bindings)
-        selected_account = self.account_combo.currentData()
+        selected_account = self._pending_account_id or self.account_combo.currentData()
         names = cash_account_labels(accounts, institutions)
         self.account_combo.blockSignals(True)
         self.account_combo.clear()
@@ -287,12 +292,42 @@ class V2AccountBindingReview(QDialog):
             self.status.setText(f"No account assignments · {len(bindings)} rows pending")
         if not accounts:
             self.status.setText(self.status.text() + " · Create a financial account before assigning")
+        if self._saved_notice:
+            self.status.setText(self._saved_notice + " " + self.status.text())
         self._update_controls()
+        self._pending_account_id = None
+        if self._focus_assignment_after_load:
+            action = self.assign_rows_button if selected_rows else self.file_button
+            (action if action.isEnabled() else self.table).setFocus()
+            self._focus_assignment_after_load = False
 
     def _selected_row_ids(self) -> tuple[str, ...]:
         return tuple(self.model.rows[index.row()].row_id for index in self.table.selectionModel().selectedRows())
 
+    def _busy(self, busy):
+        if busy:
+            self.status.setText(
+                "Saving confirmed assignment…" if self.jobs.writing else "Checking current assignments…"
+            )
+        self._update_controls()
+
     def _update_controls(self, *_args) -> None:
+        if self.jobs.pending or self._read_error or self._snapshot is None:
+            for button in (
+                self.file_button,
+                self.new_account_button,
+                self.clear_file_button,
+                self.assign_rows_button,
+                self.clear_rows_button,
+                self.correct_file_button,
+                self.correct_rows_button,
+            ):
+                button.setEnabled(False)
+            self.account_combo.setEnabled(False)
+            self.table.setEnabled(False)
+            return
+        self.account_combo.setEnabled(True)
+        self.table.setEnabled(True)
         selected = self._selected_row_ids()
         selected_bindings = (self.model.bindings[index.row()] for index in self.table.selectionModel().selectedRows())
         file_mode, row_mode = self._file_mode, self._row_mode
@@ -366,13 +401,23 @@ class V2AccountBindingReview(QDialog):
         self.jobs.submit("write", action, write=True)
 
     def _failed(self, key, error):
+        self._snapshot = None
         self._read_error = str(error)
-        self.status.setText("Assignments unavailable. Choices retained; reload and review current facts. " + str(error))
+        self.status.setText(
+            (
+                self._saved_notice + " Updated assignments unavailable; reload. "
+                if self._saved_notice
+                else "Assignments unavailable. Choices retained; reload and review current facts. "
+            )
+            + str(error)
+        )
+        self.lock_notice.setText("Displayed assignments are stale; reload current facts.")
         self._update_controls()
 
     def done(self, result):
         if self.jobs.close():
             super().done(result)
+            self.deleteLater()
 
     def _assert_file(self) -> None:
         account_id = self.account_combo.currentData()
@@ -381,7 +426,6 @@ class V2AccountBindingReview(QDialog):
     def _new_account(self) -> None:
         if not self.new_account_button.isEnabled():
             return
-        selected = frozenset(self._selected_row_ids())
         try:
             catalog = self.workspace.catalog_cache.load_current() if self.workspace is not None else None
             draft = suggest_account_from_facts(*self._source_fact_context, catalog=catalog)
@@ -391,10 +435,9 @@ class V2AccountBindingReview(QDialog):
         account = create_financial_account(self.profile, draft=draft, parent=self)
         if account is None:
             return
+        self._pending_account_id = account.id
+        self._focus_assignment_after_load = True
         self._reload()
-        self.account_combo.setCurrentIndex(max(0, self.account_combo.findData(account.id)))
-        self._update_controls()
-        (self.assign_rows_button if selected else self.file_button).setFocus()
 
     def _clear_file(self) -> None:
         self._write(StoreCommand("clear_file_account_assertion", (self.source_sha256,), {}))

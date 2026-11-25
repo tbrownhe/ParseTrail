@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Event
 from time import sleep
 
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.v2_data_catalog import key_id_for_public_key
@@ -28,11 +29,17 @@ from devtools.parser_engine_pilot.review_accountless_export import DEFINITION as
 from devtools.parser_engine_pilot.review_accountless_export import SOURCE as MOHELA_SOURCE
 
 from .test_v2_document_browser import wait_for_inventory
+from .v2_job_wait import wait_for_jobs
 
 DEFINITION = (
     Path(__file__).parents[2] / "devtools" / "v2_fresh_slice" / "synthetic-posted-cash-definition.json"
 ).read_bytes()
 SOURCE = b"Date,Account,Description,Amount,ReportedBalance\n10/01/2026,Checking A,Coffee,-$4.00,$996.00\n"
+
+
+@pytest.fixture(autouse=True)
+def current_qt_application(qapp):
+    return qapp
 
 
 def _workspace(tmp_path: Path) -> V2Workspace:
@@ -158,7 +165,13 @@ def test_window_imports_pending_evidence_and_reuses_exact_source(tmp_path: Path,
     try:
         assert window.sources.model().rowCount() == 0
         category_opens = []
-        monkeypatch.setattr(V2CategoryDialog, "exec", lambda dialog: category_opens.append(dialog.categories.count()))
+
+        def inspect_categories(dialog):
+            wait_for_jobs(dialog)
+            category_opens.append(dialog.categories.count())
+            return 0
+
+        monkeypatch.setattr(V2CategoryDialog, "exec", inspect_categories)
         window.categories_button.click()
         assert category_opens == [1]  # Fresh profiles already include Loan interest.
         window._open_reviewed_reports()
@@ -174,14 +187,18 @@ def test_window_imports_pending_evidence_and_reuses_exact_source(tmp_path: Path,
         assert window.source_review_button.isEnabled()
         assert "pending review" in window.status.text()
         opened = []
-        monkeypatch.setattr(V2SourceAccountReview, "exec", lambda dialog: opened.append(dialog.identities.count()))
+
+        def inspect_assignments(dialog):
+            wait_for_jobs(dialog)
+            opened.append(dialog.identities.count())
+            return 0
+
+        monkeypatch.setattr(V2SourceAccountReview, "exec", inspect_assignments)
         window.source_review_button.click()
         wait_for_inventory(window)
         assert opened == [1]
         window.cash_review_button.click()
         wait_for_inventory(window)
-        from .v2_job_wait import wait_for_jobs
-
         wait_for_jobs(window._review_widget)
         assert window._review_widget.model.rowCount() == 1
         window.start_import(source)
@@ -301,7 +318,17 @@ def test_profile_menu_shows_current_copyable_data_locations_and_privacy(tmp_path
 
     workspace = _workspace(tmp_path)
     shown = []
-    monkeypatch.setattr(QDialog, "exec", lambda dialog: shown.append(dialog) or 0)
+    from parsetrail.gui.v2_profile_request import _RequestProgress
+
+    real_exec = QDialog.exec
+
+    def inspect_notice(dialog):
+        if isinstance(dialog, _RequestProgress):
+            return real_exec(dialog)
+        shown.append(dialog)
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", inspect_notice)
     window = V2WorkspaceWindow(workspace)
     wait_for_inventory(window)
     try:
@@ -334,8 +361,9 @@ def test_window_cancel_reaches_worker_and_saves_nothing(tmp_path: Path, monkeypa
     workspace = _workspace(tmp_path)
     started = Event()
 
-    def wait_for_cancel(_path, *, cancelled, review_import=None):
+    def wait_for_cancel(_path, *, cancelled, review_import=None, service=None):
         assert review_import is not None
+        assert service is window.profile_jobs.service
         started.set()
         while not cancelled():
             sleep(0.001)
@@ -441,9 +469,15 @@ def test_accountless_source_opens_review_and_account_creation(tmp_path: Path, mo
 
     monkeypatch.setattr(V2FinancialAccountDialog, "exec", accept_account)
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: (_args[3][0], True))
+
+    def inspect_binding(dialog):
+        wait_for_jobs(dialog)
+        opened.append(dialog.model.rowCount())
+        return 0
+
     monkeypatch.setattr(
         "parsetrail.gui.v2_workspace_window.V2AccountBindingReview.exec",
-        lambda dialog: opened.append(dialog.model.rowCount()),
+        inspect_binding,
     )
     try:
         assert window.review_button.isEnabled()

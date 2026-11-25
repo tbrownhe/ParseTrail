@@ -332,21 +332,50 @@ class V2Workspace:
             )
         return tuple(resolved)
 
-    def install_catalog_release(self, release_dir: Path) -> CatalogInstallResult:
-        """Install only a locally selected, authenticated catalog release."""
+    def install_catalog_release(self, release_dir: Path, *, service=None) -> CatalogInstallResult:
+        """Install with one transaction owner; standalone callers own its lifetime."""
+        from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand, profile_operations
+        from parsetrail.core.v2_profile_service import ProfileService
+
+        owns = service is None
+        if owns:
+            service = ProfileService(self.profile_path, profile_operations(), preferences_path=self.preferences_path)
+        elif service.profile != self.profile_path or service.preferences_path != self.preferences_path.resolve():
+            raise WorkspaceError("profile_service_workspace_mismatch")
+        try:
+            token = service.submit("store.read", StoreCommand("institutions")).result().token
+            command = CompoundCommand(
+                "catalog_install",
+                (release_dir,),
+                {
+                    "profile_path": self.profile_path,
+                    "catalog_cache_path": self.catalog_cache.root,
+                    "trusted_keys": self.catalog_cache.trusted_keys,
+                    "preferences_path": self.preferences_path,
+                },
+            )
+            return service.submit("compound.write", command, expected=token).result().value
+        finally:
+            if owns:
+                service.close()
+
+    def install_catalog_release_from_store(self, store, release_dir: Path) -> CatalogInstallResult:
+        """Inspect, preflight and retain identities on the admitted actor only."""
+        database = next((row[2] for row in store.connection.execute("PRAGMA database_list") if row[1] == "main"), None)
+        if not database or Path(database).resolve() != self.profile_path:
+            raise WorkspaceError("profile_service_workspace_mismatch")
         candidate = self.catalog_cache.inspect_directory(release_dir)
         # Refuse predictable identity conflicts before activating formats. The
         # later profile write and filesystem pointer are separate resources:
         # report retention failure honestly instead of claiming install failed.
-        with V2ProfileStore.open(self.profile_path, read_only=True) as store:
-            registered = store.institutions()
+        registered = store.institutions()
         try:
             merge_institutions(registered, catalog_institutions(candidate))
         except ValueError as exc:
             raise ProfileFormatError(str(exc)) from None
         catalog = self.catalog_cache.activate(candidate.snapshot, candidate.signature)
         try:
-            self.sync_catalog_institutions(catalog)
+            store.register_catalog_institutions(catalog)
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             return CatalogInstallResult(catalog, str(exc))
         return CatalogInstallResult(catalog)

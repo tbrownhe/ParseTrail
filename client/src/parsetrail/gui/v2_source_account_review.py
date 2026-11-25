@@ -47,6 +47,11 @@ class V2SourceAccountReview(QDialog):
         self.jobs = ProfileJobs(self, self.profile)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
+        self.jobs.busy_changed.connect(self._busy)
+        self._read_error = None
+        self._pending_account_id = None
+        self._saved_notice = ""
+        self._has_snapshot = False
         self.bindings: tuple[SourceAccountBinding, ...] = ()
         self.setWindowTitle("2.0 source account review")
         self.resize(780, 520)
@@ -131,6 +136,7 @@ class V2SourceAccountReview(QDialog):
 
     def _loaded(self, key, result):
         if key == "write":
+            self._saved_notice = "Account assignment saved."
             self._reload()
             return
         prior = key[1]
@@ -145,7 +151,9 @@ class V2SourceAccountReview(QDialog):
             blockers,
             institutions,
         ) = result
+        self._read_error = None
         self._source_fact_context = context
+        self._has_snapshot = True
         self.ordinary_blockers = dict(blockers)
         facts, sections, rows, dispositions = context
         catalog = self.workspace.catalog_cache.load_current()
@@ -227,8 +235,17 @@ class V2SourceAccountReview(QDialog):
         if self.identities.currentRow() < 0 and self.identities.count():
             self.identities.setCurrentRow(0)
         pending = sum(binding.ledger_account_id is None for binding in self.bindings)
-        self.status.setText(f"{pending} of {len(self.bindings)} source identities unassigned")
+        self.status.setText(
+            (self._saved_notice + " " if self._saved_notice else "")
+            + f"{pending} of {len(self.bindings)} source identities unassigned"
+        )
+        focus_assignment = self._pending_account_id is not None
+        if focus_assignment:
+            self.account_combo.setCurrentIndex(max(0, self.account_combo.findData(self._pending_account_id)))
+            self._pending_account_id = None
         self._update_controls()
+        if focus_assignment:
+            (self.assign_button if self.assign_button.isEnabled() else self.correction_button).setFocus()
 
     def _identity_changed(self, *_args) -> None:
         index = self.identities.currentRow()
@@ -251,7 +268,24 @@ class V2SourceAccountReview(QDialog):
             return binding.source_identity, binding.source_identity_form
         return None
 
+    def _busy(self, busy):
+        if busy:
+            self.status.setText(
+                "Saving confirmed assignment…" if self.jobs.writing else "Checking current assignments…"
+            )
+        self._update_controls()
+
     def _update_controls(self, *_args) -> None:
+        if self.jobs.pending or self._read_error or not self._has_snapshot:
+            for button in (self.assign_button, self.new_account_button, self.clear_button, self.correction_button):
+                button.setEnabled(False)
+            self.account_combo.setEnabled(False)
+            self.identities.setEnabled(False)
+            self.abbreviated_matching_button.setEnabled(False)
+            return
+        self.account_combo.setEnabled(True)
+        self.identities.setEnabled(True)
+        self.abbreviated_matching_button.setEnabled(True)
         index = self.identities.currentRow()
         selected = 0 <= index < len(self.bindings)
         locked = selected and self._selected_key() in self.locked_keys
@@ -326,13 +360,23 @@ class V2SourceAccountReview(QDialog):
         self.jobs.submit("write", action, write=True)
 
     def _failed(self, key, error):
-        self.status.setText("Assignments unavailable. Choices retained; reload and review again. " + str(error))
+        self._read_error = str(error)
+        self.status.setText(
+            (
+                self._saved_notice + " Updated assignments unavailable; reload. "
+                if self._saved_notice
+                else "Assignments unavailable. Choices retained; reload and review again. "
+            )
+            + str(error)
+        )
+        self.lock_notice.setText("Displayed assignments are stale; reload current facts.")
         for button in (self.assign_button, self.new_account_button, self.clear_button, self.correction_button):
             button.setEnabled(False)
 
     def done(self, result):
         if self.jobs.close():
             super().done(result)
+            self.deleteLater()
 
     def _assign(self) -> None:
         key = self._selected_key()
@@ -357,10 +401,8 @@ class V2SourceAccountReview(QDialog):
         account = create_financial_account(self.profile, draft=draft, parent=self)
         if account is None:
             return
+        self._pending_account_id = account.id
         self._reload()
-        self.account_combo.setCurrentIndex(max(0, self.account_combo.findData(account.id)))
-        self._update_controls()
-        self.assign_button.setFocus()
 
     def _clear(self) -> None:
         key = self._selected_key()

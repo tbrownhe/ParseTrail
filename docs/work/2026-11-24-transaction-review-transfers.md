@@ -1437,3 +1437,136 @@ superseded by a concurrent withdrawal remains a historical saved acknowledgment
 with `current=False`, without stale publication. Permanent synthetic regressions
 cover both. Exact pre-COMMIT request/result/record proof and profile identity are
 compared after fresh audit. Changed Python files pass Ruff check/format.
+
+### Admission lifetime and integrated journey follow-up
+
+Startup, explicit CLI opening and profile switching now hand one admitted actor
+to the window. Candidate admission is cancellable on its worker, with no partial
+publication; create/restore use purpose-specific file jobs without a dummy profile.
+Releasing the last view requests nonblocking close. An application-owned reaper
+retains the closing actor until termination and prevents a second owner of that
+path. Shutdown preserves confirmed writes before releasing resources. Hidden
+statement views defer reads until activation while retaining staged choices.
+
+Fresh uncoached screenshot journeys completed cross-document staging, inspection,
+cancel/confirm, transfer preparation and reports. The reviewer identified four
+usability findings: grouped amounts lacked an aggregate qualifier, narrow merchant
+columns clipped, source return selected the wrong transfer view, and matched
+entry wording remained unresolved. Implemented fixes use exact qualified source
+totals, readable minimum description widths, preserved prepared context and current
+matched labels while retaining immutable history. Targeted fresh recheck remains
+in progress; primary journey discovery and scripted checks are separate evidence.
+
+The combined Windows-native gate passed 160 tests in 109.48 seconds, raw exit 0,
+with normal GC and a 30-second faulthandler watchdog. It covers startup admission,
+cancellation/reopen, command jobs, binding/correction, Review/Transfers, hidden
+refresh, cash/drilldown, lifetime and raw subprocess completion. An earlier native
+test-module QApplication ownership error was corrected; a combined 68-test order
+and this final combined run do not reproduce its access violation. Actual Qt
+screens were inspected at 900 and 1280 widths. No direct GUI store opens remain.
+
+The screenshot transport stalled during optional report-detail exploration in
+its first run. Independent native repeated checkbox/keyboard/close sequences,
+including statement/binding combined order, passed; no product hang was reproduced.
+That helper required forced cleanup and is not normal-shutdown evidence. A fresh
+synthetic harness adds a render/input reentrancy guard and data-only watchdog for
+the independent recheck. No reference database was read or copied. Intel macOS,
+OS accessibility/scaling, owner acceptance and release remain unperformed.
+
+Independent lifetime review then found a startup handoff defect: reparenting the
+admitted controller left its original chooser's destruction callback connected.
+Deleting the chooser detached the window's live controller. Handoff now transfers
+the destruction connection together with Qt ownership. The actual chooser-parent
+→ handoff → deferred chooser destruction regression preserves one admitted actor
+and usable window commands. The focused native startup/jobs/lifetime gate passed
+41 tests in 12.22 seconds; service cancellation checks passed ten tests. This
+review finding was fixed before committing the lifetime hunk.
+
+The same independent pass reproduced a confirmed-write loss behind an active
+read at shutdown and a reentrant profile-switch boundary. Confirmation now
+enqueues the immutable write on the actor immediately, rather than waiting for
+a GUI timer. Superseded reads remain registry-owned until termination and cannot
+deliver stale results. Switch/close honor a newly busy controller after nested
+dialogs. Immediate construction failures do not reopen an already failed modal
+progress dialog; failure callbacks may destroy their receiver safely. Native
+startup/jobs/lifetime/window verification passed 60 tests in 19.38 seconds,
+including admission/read → confirmed write → owner destruction/shutdown and
+reentrant switch/close. Independent exact-once save/acknowledgment rechecks pass.
+
+Fresh targeted screenshot rechecks now pass all four original usability findings
+at 900/1280 widths. Review and Transfers source return preserved their choices;
+the current journal showed Matched with readable neutral wording. Detail inspection
+confirmed Checking -10 on January 3 and Savings +10 on January 5, plus the newly
+posted Savings +20 side, retaining separate dates and clearing rather than expense
+postings. The report checkbox itself was never blocked: the harness's synchronous
+timer action entered dialog.exec(), preventing that timer from receiving the next
+input. Queuing actions outside its timer slot corrected the transport. The reviewer
+completed detail toggles/close afterward; both corrected helper sessions logged
+normal process exit 0. A low-priority observation remains that Pending and Statement
+review have separate unsaved sets; returning preserved the global set. This does
+not lose state. The labels now explicitly name Profile review set and Statement
+review set; the 900-pixel screenshot recheck passed. No significant fresh-review
+usability finding remains open.
+
+### Distilled query and confirmation plans
+
+Populated profiling exposed Python work after the SQL cutover: building complete
+location/fragment fact trees for unselected sources, repeatedly rebuilding current
+bindings, copying immutable confirmation graphs with dataclasses.asdict, and
+transporting thousands of raw rows with no transfer edge. Normal row preflight
+now lazily reads finite scalar transaction claims, bulk current bindings/journal
+identities once per owned snapshot, and directly serializes immutable dataclasses.
+Byte-parity regressions preserve canonical request/plan hashes and receipt shapes.
+No evidence facade or fallback was introduced.
+
+Occurrence checks omit impossible singleton-source account/signed-amount cohorts,
+retaining all saved decision endpoints and every full cross-source cohort. Transfer
+matching still evaluates all eligible raw rows before distillation. Returned plans
+keep every posted/history item and every raw endpoint of any candidate, including
+manual and date-disabled competitors. Only raw degree-zero nodes leave the payload;
+their facts remain in Review and the global stale basis. Independent exhaustive
+515-item graph comparison, isolated outside import, competing import, stale domain
+confirmation, exact retry, unlink, later posting of an omitted side and full audit
+all pass. Permanent regressions cover the output boundary and stale isolated scope.
+
+The benchmark generates fresh 946-source/19,169-observation cash CSV data through
+current import/writer APIs, with 1,755 baseline journals, 1,562 new category rows and
+400 transfer sides/200 complete matches. It measures graph/read/preview, 200-link
+confirmation plus refresh, 1,562-row confirmation plus refresh, retries and independent
+recovery. Normal commands deny archive contents, complete evidence and canonical
+journal-payload replay; positive guard probes must refuse. The financial oracle
+checks 400 distinct clearing postings with gross 40,039,800 minor units and net zero,
+200 links and exact category totals, rather than a vacuous unknown-account zero sum.
+
+Early instrumented timings are diagnostic only: the original per-row SQL meter
+renormalized statement strings and updated dictionaries on every row, inflating
+elapsed time. Its corrected cursor meter normalizes once and accumulates numeric
+fetch costs. CPU-profiled and concurrently tested samples are also excluded from
+acceptance. Final low-overhead, unprofiled repeat results are recorded separately
+after the quiet gate. Memory counters are sampled outside timed intervals; native
+paint/render latency remains separately qualified from headless result delivery.
+
+Fresh-format saved loan manifests now require every nested scope/provenance/kind
+field explicitly, including fields that dataclass construction can default for
+new in-memory proposals. Missing saved fields cannot acquire historical defaults.
+Only current envelope/manifest/reconciliation codecs are admitted; earlier
+development formats have no runtime adapter. Focused loan/specialist SQL checks
+passed 54 tests in 28.25 seconds, raw exit 0.
+
+Catalogue installation's final second-connection route was removed. Its signed
+inspection, institution conflict check and registration now run on the admitted
+actor; standalone callers explicitly own a temporary actor. Filesystem activation
+and profile retention remain separately reported. Registration rollback restores
+all derived caches and leaves no partial identities; a retry uses the same service.
+The descriptor must match the actor's main database before activation. Independent
+review passed four catalogue cases and four strict loan-field cases. Native
+catalogue/anchor/Review checks passed 35 tests, and the four catalogue actor cases
+passed again after the identity guard. No GUI external catalogue writer remains.
+
+Broader current-format regression adaptation preserves exact financial assertions,
+while moving corruption refusal to admission and making caller transaction
+ownership explicit. Anchor checks passed 40 tests; account-binding snapshot and
+positions checks passed 22. Standalone dialog reopen tests now keep an explicit
+synthetic workspace service owner, matching real workspace lifetime rather than
+racing a deliberately closing sole owner. These test updates add no runtime
+compatibility aliases. Structural performance hunk committed as `7a713da`.

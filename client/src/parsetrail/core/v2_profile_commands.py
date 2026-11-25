@@ -20,7 +20,7 @@ class StoreCommand:
 
 @dataclass(frozen=True)
 class CompoundCommand:
-    """A named SQL-only read assembled within one admitted snapshot."""
+    """A named operation executed within one admitted profile transaction."""
 
     name: str
     args: tuple = ()
@@ -112,6 +112,10 @@ def write_store(store, command, cancelled):
 
 
 def write_compound(store, command, cancelled):
+    if type(command) is CompoundCommand and command.name == "catalog_install":
+        from parsetrail.core.v2_workspace import V2Workspace
+
+        return V2Workspace(**command.kwargs).install_catalog_release_from_store(store, *command.args)
     if type(command) is CompoundCommand and command.name == "account_assignment_save":
         from parsetrail.core.v2_batch_account_assignment import apply_account_assignments
         from parsetrail.core.v2_workspace import V2Workspace
@@ -376,7 +380,11 @@ def command_operation(command, *, write=False):
         return "store.write" if write else "store.read"
     if type(command) is CompoundCommand and not write:
         return "compound.read"
-    if type(command) is CompoundCommand and write and command.name in {"category_change", "account_assignment_save"}:
+    if (
+        type(command) is CompoundCommand
+        and write
+        and command.name in {"category_change", "account_assignment_save", "catalog_install"}
+    ):
         return "compound.write"
     if type(command) is ExternalCommand and command.name in EXTERNAL_METHODS:
         return "external"
@@ -426,7 +434,7 @@ def profile_operations():
     }
 
 
-EXTERNAL_METHODS = frozenset({"export_journal", "scan_folder", "snapshot", "recover_original", "install_catalog"})
+EXTERNAL_METHODS = frozenset({"export_journal", "scan_folder", "snapshot", "recover_original", "create_profile"})
 
 
 def execute_external(command, cancelled):
@@ -447,14 +455,15 @@ def execute_external(command, cancelled):
         from parsetrail.core.v2_profile_store import V2ProfileStore
 
         return V2ProfileStore.snapshot_to(*command.args)
-    if command.name in {"recover_original", "install_catalog"}:
+    if command.name == "create_profile":
+        from parsetrail.core.v2_profile_store import V2ProfileStore
+
+        with V2ProfileStore.create(*command.args):
+            pass
+        return command.args[0]
+    if command.name == "recover_original":
         from parsetrail.core.v2_workspace import V2Workspace
 
         workspace = V2Workspace(**command.kwargs)
-        method = (
-            workspace.recover_source_original
-            if command.name == "recover_original"
-            else workspace.install_catalog_release
-        )
-        return method(*command.args)
+        return workspace.recover_source_original(*command.args)
     raise ProfileServiceError("profile_external_command_unavailable")

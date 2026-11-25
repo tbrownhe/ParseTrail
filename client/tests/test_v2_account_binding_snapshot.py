@@ -12,6 +12,7 @@ from parsetrail.core.v2_profile_store import (
     V2ProfileStore,
 )
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import TransactionOwnershipError
 
 from .test_v2_account_bindings import DEFINITION, SOURCE
 from .test_v2_accountless_document_summary import _profile
@@ -59,11 +60,11 @@ def _ordinary(store, source_id, row_ids=None):
 
 
 def _assert_parity(store, snapshot):
-    assert snapshot.file_ordinary_blockers == _ordinary(store, snapshot.evidence.source_sha256)
+    assert snapshot.file_ordinary_blockers == _ordinary(store, snapshot.facts.source_sha256)
     for count in range(1, len(snapshot.rows) + 1):
         for selected in combinations((row.row_id for row in snapshot.rows), count):
             assert snapshot.ordinary_blockers_for_rows(selected) == _ordinary(
-                store, snapshot.evidence.source_sha256, selected
+                store, snapshot.facts.source_sha256, selected
             )
 
 
@@ -73,7 +74,21 @@ def test_snapshot_evidence_accounts_bindings_and_pure_selection_are_consistent(t
     with V2ProfileStore.open(path) as store:
         store.assign_row_account(evidence.payload.rows[0].row_id, "a")
         snapshot = store.accountless_binding_review_snapshot(evidence.source_sha256)
-        assert snapshot.evidence == evidence and snapshot.rows == evidence.payload.rows
+        assert snapshot.facts.source_sha256 == evidence.source_sha256
+        assert snapshot.facts.parser_id == evidence.parser_id
+        assert not hasattr(snapshot, "evidence")
+        for row, original in zip(snapshot.rows, evidence.payload.rows, strict=True):
+            for name in (
+                "row_id",
+                "date",
+                "amount",
+                "description",
+                "source_account",
+                "source_account_form",
+                "row_role",
+                "date_role",
+            ):
+                assert getattr(row, name) == getattr(original, name)
         assert [binding.ledger_account_id for binding in snapshot.bindings] == ["a", None]
         assert [binding.basis for binding in snapshot.bindings] == ["row", None]
         assert snapshot.file_eligible and not snapshot.posted_row_ids and not snapshot.overlap_row_ids
@@ -91,7 +106,7 @@ def test_snapshot_evidence_accounts_bindings_and_pure_selection_are_consistent(t
     assert path.read_bytes() == before
 
 
-def test_reload_verifies_selected_evidence_once_without_per_row_previews(tmp_path, monkeypatch):
+def test_admission_verifies_evidence_once_and_reload_uses_sql_without_per_row_previews(tmp_path, monkeypatch):
     path = tmp_path / "once.db"
     evidence = _profile(path)
     calls = []
@@ -108,8 +123,10 @@ def test_reload_verifies_selected_evidence_once_without_per_row_previews(tmp_pat
         lambda *_args, **_kwargs: pytest.fail("No per-row correction previews"),
     )
     with V2ProfileStore.open(path, read_only=True) as store:
+        assert calls == [evidence.source_sha256]
+        calls.clear()
         snapshot = store.accountless_binding_review_snapshot(evidence.source_sha256)
-        assert len(snapshot.rows) == 2 and calls == [evidence.source_sha256]
+        assert len(snapshot.rows) == 2 and calls == []
 
 
 @pytest.mark.parametrize("amount", [0, 10_000])
@@ -233,19 +250,21 @@ def test_snapshot_pins_binding_context_then_next_read_sees_concurrent_assignment
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
         store.connection.execute("PRAGMA journal_mode=WAL")
-    original = V2ProfileStore._account_bindings_for_evidence
+    original = V2ProfileStore.current_account_bindings
     written = False
 
-    def concurrent_assignment(store, source_id, selected_evidence, **kwargs):
+    def concurrent_assignment(store, source_id=None):
         nonlocal written
         if not written:
             written = True
             with V2ProfileStore.open(path) as writer:
                 writer.assign_row_account(evidence.payload.rows[0].row_id, "a")
-        return original(store, source_id, selected_evidence, **kwargs)
+        return original(store, source_id)
 
-    monkeypatch.setattr(V2ProfileStore, "_account_bindings_for_evidence", concurrent_assignment)
     with V2ProfileStore.open(path, read_only=True) as store:
+        # Admission itself validates bindings. Inject only after it completes,
+        # between the snapshot's source-fact read and current binding query.
+        monkeypatch.setattr(V2ProfileStore, "current_account_bindings", concurrent_assignment)
         first = store.accountless_binding_review_snapshot(evidence.source_sha256)
         second = store.accountless_binding_review_snapshot(evidence.source_sha256)
         assert first.bindings[0].ledger_account_id is None
@@ -258,7 +277,7 @@ def test_bad_source_and_existing_transaction_refuse_without_writes(tmp_path):
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="binding_requires_committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.accountless_binding_review_snapshot(evidence.source_sha256)
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")
@@ -270,8 +289,6 @@ def test_bad_source_and_existing_transaction_refuse_without_writes(tmp_path):
         lambda source: (b"{}", source),
     )
     before = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
-            store.accountless_binding_review_snapshot(evidence.source_sha256)
-        assert not store.connection.in_transaction
+    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+        V2ProfileStore.open(path, read_only=True)
     assert path.read_bytes() == before

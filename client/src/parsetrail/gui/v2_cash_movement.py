@@ -37,9 +37,10 @@ from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_profile_request import run_profile_request
-from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
+from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown, _entry_title, _relationship_map
 
 
 def _table(headers):
@@ -230,6 +231,7 @@ class V2CashMovementDialog(QDialog):
 
     def _apply_report(self, report):
         self.report = report
+        self._entry_relationships = _relationship_map(report.journal)
         self.total.setText(
             f"Net reviewed selected-account movement: {_money(report.total_minor)}. "
             "Positive increases selected asset value; negative decreases it. "
@@ -274,7 +276,7 @@ class V2CashMovementDialog(QDialog):
                     row.entry.posting_date.isoformat(),
                     MOVEMENT_LABELS[row.classification],
                     _money(row.amount_minor),
-                    row.entry.description,
+                    _entry_title(row.entry, self._entry_relationships),
                     ", ".join(names[account] for account, _amount in row.account_effects),
                 )
                 for row in report.rows
@@ -305,7 +307,8 @@ class V2CashMovementDialog(QDialog):
         labels = category_labels((account.id, account.name, account.kind) for account in accounts.values())
         labels.update(self.report.account_labels)
         lines = [
-            row.entry.description,
+            _entry_title(row.entry, self._entry_relationships),
+            "Saved posting description: " + row.entry.description,
             row.event_note,
             f"Review reason: {row.entry.reason}",
             "",
@@ -338,7 +341,7 @@ class V2CashMovementDialog(QDialog):
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Source preview unavailable", str(exc))
             return
-        V2EvidencePreview(saved, self).exec()
+        exec_disposable(V2EvidencePreview(saved, self))
 
     def _inspect(self):
         report, account = self.report, self.inspect_account.currentData()
@@ -347,14 +350,16 @@ class V2CashMovementDialog(QDialog):
         total = sum(
             amount for row in report.rows for account_id, amount in row.account_effects if account_id == account
         )
-        V2ReviewedEntryDrilldown(
-            self.profile,
-            account,
-            start=report.journal.start,
-            end=report.journal.end,
-            expected_total_minor=total,
-            parent=self,
-        ).exec()
+        exec_disposable(
+            V2ReviewedEntryDrilldown(
+                self.profile,
+                account,
+                start=report.journal.start,
+                end=report.journal.end,
+                expected_total_minor=total,
+                parent=self,
+            )
+        )
 
     def _job_completed(self, key, result):
         if key[0] == "accounts":

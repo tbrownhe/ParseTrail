@@ -259,6 +259,16 @@ and coverage remain separate. V2 source imports use the finite
 [signed parser catalog](../docs/client-v2-parsing.md), not the 1.x bytecode loader.
 These implemented slices do not establish 2.0 release readiness.
 
+Fresh format 32 stores complete typed source facts, durable unposted candidates
+and normalized posted journals. Import/open/audit/recovery verifies retained
+objects; ordinary browsing and financial preflight query SQL without rebuilding
+evidence. One service thread owns each open profile connection and revisions.
+Startup admits it once with cancellable progress and hands it to the window.
+Hidden views preserve choices and refresh on activation. Confirmed actions enter
+the service queue immediately and survive view destruction or shutdown.
+Earlier development databases are refused; start empty with fresh settings and
+import originals normally. No old accounts or review history are transferred.
+
 The V2 workspace uses Documents, Accounts, Review, Transfers, Budget and Reports navigation.
 Documents are searchable by saved account/source labels and qualified dates;
 their primary action opens the relevant account confirmation or activity review.
@@ -296,6 +306,8 @@ compatible choices; **Needs attention** collects blocked rows with their recover
 actions. The tabs share one staged set. **Group descriptions** groups identical text ignoring case and
 repeated whitespace; expand groups to inspect their members and exclude exceptions.
 Grouping does not assign categories or create future-import rules.
+Group amounts are exact signed source totals with an explicit total qualifier;
+they do not represent posted spending.
 Choose compatible rows across documents, set Type/Category, **Stage selected**,
 then **Review set** for one explicit atomic confirmation. Hidden staged rows stay
 in the visible set count; changing filters does not alter captured choices. The
@@ -346,6 +358,10 @@ then **Review prepared matches** and confirm the complete compatible set once.
 Preparation itself saves nothing. The preview distinguishes links between posted
 sides from any newly posted counterpart. Missing evidence, uncertain alternatives,
 withdrawn/stale designations and date restrictions never become automatic matches.
+The prepared payload keeps all posted history and every competing edge; raw rows
+without a possible counterpart remain in Review. Source inspection returns to
+the same prepared view and selections. Matching changes the current status label
+without rewriting the original journal's description or dates.
 Supported loan statements instead show payment total, principal and interest with
 an explicit loan-payment action. Bank evidence is optional: principal and printed
 interest can post while the gross payment waits in Transfers. A zero-value fee can

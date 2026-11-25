@@ -114,33 +114,41 @@ def run_v2_workspace(argv: list[str]) -> int:
     previous_signal = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, handle_signal)
     try:
-        app = None
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance() or create_application(sys.argv[:1])
+        _prepare_application(app)
+        profile_jobs = None
         if args.profile is None:
-            from PySide6.QtWidgets import QApplication, QDialog
+            from PySide6.QtWidgets import QDialog
 
             from parsetrail.gui.v2_profile_startup import V2ProfileStartupDialog
 
-            app = QApplication.instance() or create_application(sys.argv[:1])
-            _prepare_application(app)
             startup = V2ProfileStartupDialog(catalog, preferences_path=args.preferences)
             if startup.exec() != QDialog.Accepted or startup.workspace is None:
+                startup.deleteLater()
                 return 0
             workspace = startup.workspace
+            profile_jobs = startup.take_profile_jobs()
+            startup.deleteLater()
         else:
-            V2Workspace(args.profile, catalog, preferences_path=args.preferences).verify_local_configuration()
-            workspace = (
-                V2Workspace.create(args.profile, catalog, preferences_path=args.preferences)
-                if args.create_profile
-                else V2Workspace.open(args.profile, catalog, preferences_path=args.preferences)
-            )
+            from parsetrail.core.v2_profile_commands import ExternalCommand
+            from parsetrail.gui.v2_profile_request import run_file_request
+            from parsetrail.gui.v2_workspace_admission import admit_workspace
+
+            workspace = V2Workspace(args.profile, catalog, preferences_path=args.preferences)
+            workspace.verify_local_configuration()
+            if args.create_profile:
+                run_file_request(
+                    None,
+                    workspace.profile_path,
+                    ExternalCommand("create_profile", (workspace.profile_path,)),
+                    title="Creating fresh profile",
+                )
+            profile_jobs = admit_workspace(workspace)
         from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 
-        if app is None:
-            from PySide6.QtWidgets import QApplication
-
-            app = QApplication.instance() or create_application(sys.argv[:1])
-            _prepare_application(app)
-        window = V2WorkspaceWindow(workspace)
+        window = V2WorkspaceWindow(workspace, profile_jobs=profile_jobs)
         window.show()
         return app.exec()
     except (OSError, ValueError, sqlite3.Error) as exc:
@@ -148,6 +156,12 @@ def run_v2_workspace(argv: list[str]) -> int:
             print(f"ParseTrail 2.0 could not start: {exc}", file=sys.stderr)
         return 2
     finally:
+        if "profile_jobs" in locals() and profile_jobs is not None:
+            profile_jobs.close()
+        if "app" in locals():
+            from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+            finish_profile_jobs()
         signal.signal(signal.SIGINT, previous_signal)
 
 

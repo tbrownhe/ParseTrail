@@ -253,6 +253,7 @@ class ProfileService:
         self._lock = Lock()
         self._pending: set[CommandFuture] = set()
         self._closed = False
+        self._opening_cancelled = Event()
         self._store = None
         self._admitted = False
         self._generation = 0
@@ -281,6 +282,8 @@ class ProfileService:
         with self._lock:
             if not self._closed:
                 self._closed = True
+                if not any(future.write and not future.done() for future in self._pending):
+                    self._opening_cancelled.set()
                 for future in self._pending:
                     future.request_cancel()
                 self._queue.put(None)
@@ -307,7 +310,11 @@ class ProfileService:
         store = self._factory(self.profile)
         self._store = store
         before = store.connection.execute("PRAGMA data_version").fetchone()[0]
-        store.audit_profile(cancelled=cancelled)
+        store.connection.set_progress_handler(lambda: int(cancelled()), 1000)
+        try:
+            store.audit_profile(cancelled=cancelled)
+        finally:
+            store.connection.set_progress_handler(None, 0)
         if store.connection.in_transaction:
             raise ProfileServiceError("profile_audit_transaction_leaked")
         after = store.connection.execute("PRAGMA data_version").fetchone()[0]
@@ -524,7 +531,7 @@ class ProfileService:
     def _run(self):
         try:
             try:
-                self.ready.set_result(self._admit())
+                self.ready.set_result(self._admit(self._opening_cancelled.is_set))
             except Exception as exc:
                 self._dispose()
                 self.ready.set_exception(exc)

@@ -266,12 +266,8 @@ def test_openings_and_unreviewed_entries_stay_excluded_and_empty_period_is_only_
 
 
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    yield app
+def app(qapp):
+    yield qapp
     from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
 
     finish_profile_jobs()
@@ -283,13 +279,15 @@ def test_dialog_requires_scope_previews_saved_sources_inspects_common_entries_an
     from parsetrail.gui.v2_cash_movement import V2CashMovementDialog
     from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
     from PySide6.QtCore import QDate, Qt
+    from PySide6.QtWidgets import QDialog
 
     profile = tmp_path / "dialog.db"
     evidence, _coffee, _tea = _profile(profile)
     seen, inspected = [], []
 
-    class Preview:
-        def __init__(self, saved, _parent):
+    class Preview(QDialog):
+        def __init__(self, saved, parent):
+            super().__init__(parent)
             seen.append(saved)
 
         def exec(self):

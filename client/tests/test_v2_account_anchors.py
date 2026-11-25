@@ -16,6 +16,7 @@ from parsetrail.core.v2_profile_store import (
     ProfileFormatError,
     V2ProfileStore,
 )
+from parsetrail.core.v2_transactions import TransactionOwnershipError
 
 from .test_v2_card_purchase_review import _chase_profile
 from .test_v2_opening_corrections import _review
@@ -280,9 +281,9 @@ def test_stale_versions_readonly_nested_and_snapshot_restore_boundaries(tmp_path
                 expected_basis_sha256=frame.basis_sha256,
             )
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.account_anchor_snapshot("cash")
-        with pytest.raises(ProfileFormatError, match="committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             lifecycle(store)
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")
@@ -562,17 +563,17 @@ def test_malformed_retained_anchor_history_refuses_reports_and_backup(tmp_path, 
         store.connection.execute(f"DROP TRIGGER immutable_{table}_update")
         store.connection.execute(f"UPDATE {table} SET {column}=?", (bad,))
         store.connection.execute(sql)
-        for read in (
-            lambda: store.account_anchor_snapshot("cash"),
-            lambda: store.account_positions(as_of=date(2026, 2, 1)),
-            store._reconciliation_rule_and_version,
-            lambda: store.reviewed_journal_export(start=date(2025, 12, 1), end=date(2026, 3, 1)),
-        ):
-            with pytest.raises(ProfileFormatError):
-                read()
+    # Retained-history integrity is admitted once, before normal reports can
+    # obtain an authoritative session; ordinary clicks do not replay it.
+    original = path.read_bytes()
+    for read_only in (True, False):
+        with pytest.raises(ProfileFormatError):
+            V2ProfileStore.open(path, read_only=read_only)
+        assert path.read_bytes() == original
     with pytest.raises(ProfileFormatError):
         V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
     assert not (tmp_path / "refused.db").exists()
+    assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize("review_decision", ["dismiss", "reopen"])
