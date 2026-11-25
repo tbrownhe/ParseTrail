@@ -6,12 +6,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-No active implementation packet. Latest completed:
-[transaction review and transfer resolution](docs/work/2026-11-24-transaction-review-transfers.md).
-Profile-wide review, one-confirmation prepared transfers and populated-profile
-optimizations pass focused/native/independent checks. Fresh screenshot discovery
-and a new pinned disposable review copy are recorded; owner/platform/release
-acceptance remains separate.
+[Transaction review owner followup](docs/work/2026-11-24-transaction-review-transfers.md#november-25-owner-followup-usable-bulk-review-and-repeat-decisions)
+is selected: readable review colors, compatible pending queues, same-day repeat
+discovery, atomic multi-pair occurrence review and coherent faster saved-state
+refresh. Existing financial history and disposable-reference boundaries remain.
 
 [Import closeout and post-import reference](docs/work/2026-11-23-import-closeout.md)
 is implemented and agent-verified: primary folder import, every extracted row in
@@ -188,10 +186,7 @@ Human/platform/release gates and recorded product limitations remain separate.
 1. [Retained-format correction/recovery](docs/work/2026-11-07-v2-core-desktop-journey.md#november-8-managed-institutions-and-csv-recognition):
    replacing an incorrectly selected format after import is unsupported. Preserve
    immutable originals and unrelated reviewed work when designing that workflow.
-2. [Repeat-date policy](docs/work/2026-11-07-v2-core-desktop-journey.md#november-8-cross-document-repeat-blocker-recovery):
-   consider same-day matching for comparable posting dates separately from
-   format-specific activity/posting-date windows. Discussion only; unselected.
-3. [Broader performance and native validation](docs/work/2026-11-01-v2-guided-review-optimization.md#remaining-work):
+2. [Broader performance and native validation](docs/work/2026-11-01-v2-guided-review-optimization.md#remaining-work):
    cold/large-original/posted-history workloads and native accessibility/platform
    checks; preserve complete source verification while assessing remaining read cost.
 

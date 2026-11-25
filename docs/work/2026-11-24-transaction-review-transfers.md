@@ -6,7 +6,7 @@ Owner selected the next phase's focus and requested planning on November 24.
 Planning baseline: `ba5421e`, same branch, initially clean working tree.
 Roadmap scope: V2-4/5/UX; desktop and local financial services only.
 Planning: revised for owner context and confirmation decision on November 24.
-Implementation: complete within the scope/limits below; documentation committed
+Initial implementation: complete within the scope/limits below; documentation committed
 before code as `093ed6b`. Code commits: `d7f76ef`, `ae058bb`, `84c3ac9`, `034dd5c`.
 Native discovery: fresh screenshot-led synthetic task attempts/recheck complete.
 Automated behavior verification: focused core and combined native sequences pass;
@@ -16,7 +16,9 @@ significant discovery and input-boundary findings resolved and rechecked.
 Specialist input: read-only ui_ux and ledger planning reviews complete.
 Independent review: material financial/performance changes passed integrity
 review; fresh UI-focused task discovery completed with limits recorded below.
-Owner acceptance: not performed for this phase. Release authorization: not granted.
+Owner feedback November 25: used the delivered journey, positive overall feedback
+and seven concrete refinement findings. Followup implementation: active; full
+owner acceptance remains incomplete. Release authorization: not granted.
 Continue this single record through the next phase rather than creating a second
 plan, acceptance log or handover. No release authorization is implied.
 
@@ -708,3 +710,66 @@ historical data and originals stay local. Full archive accounting acceptance,
 uncoached human/assistive-technology review, other native platforms and installed/
 offline/release gates remain separate. No daily-profile activation, signing,
 publication or release was performed or authorized.
+
+## November 25 owner followup: usable bulk review and repeat decisions
+
+Baseline `9a3f9cb`, initially clean working tree, same branch. The owner reports
+unreadable dark-blue selection, overly faint staged green and absent Type/Category
+validation colors; daily cafe purchases falsely blocked by the three-day repeat
+window; single-pair-only occurrence review with slow saves; mixed positive and
+negative selection collapsing Type to Transfer; and saved reviews remaining in
+the table through an apparent early refresh before a later authoritative reload.
+The owner-designated cafe and overdraft description filters are relevant local
+reproduction cases, not automatic classification rules. Existing retained-data
+and original-document read permissions continue; all writes use new disposable
+copies. This followup continues the same work record.
+
+Selected changes and criteria:
+
+- Pale-blue active/inactive selection with dark readable text; stronger pale-green
+  staged rows with explicit unsaved wording. Required applicable fields are pale
+  red, valid choices green and enabled next actions blue. Repeat pending/current
+  reviewed rows get red/green cues, with selection remaining readable.
+- Compatible pending transaction tables based on actual allowed purposes:
+  outlays/reductions, receipts/credits and explicit zero/other capabilities where
+  needed. Repeat/prerequisite blockers get a visible Needs attention queue and
+  contextual recovery. No sign or description silently classifies an activity.
+  Filters/grouping/selection/scroll and the common staged set survive tab/review
+  navigation; users can bulk-categorize the compatible cafe cohort and explicitly
+  mark the owner-known overdraft cohort as transfers.
+- New repeat discovery and posting blockers default to the same immutable source
+  calendar day. Preserve existing date-role/provenance eligibility and display
+  qualifications. Existing confirmed three-day relationships retain their old
+  finite validation and remain discoverable/correctable; changing the default
+  cannot turn saved history into corruption, revive supporting rows or retire
+  money. Unknown dates remain unknown.
+- Repeat review supports extended selection and Select all shown, one common
+  decision/reason, an exact preview and one atomic save. Validate the complete
+  selected relationship graph with no partial/skipped writes, fresh physical
+  profile/basis, cancellation/failure rollback and durable exact retry identity.
+  Posted-repeat monetary repair stays separate if unsupported as a batch.
+- Measure and reduce the reported approximately seven-second source-row review
+  save and large-set post/reload costs. Confirmed outcomes must not be presented
+  as unreviewed while an obsolete read/result is visible; refresh progress,
+  generation/revision and exact committed selections must be coherent. Verify
+  actual worker reads and rendered saved state, not just submit counts.
+
+Ownership: primary owns scope/contracts/records, disposable real-data probes and
+integrated result. ui_ux established the compatible-queue and batch-repeat journey;
+desktop owns GUI/shared presentation/refresh and GUI tests; ledger owns occurrence
+policy/history compatibility, atomic batch services, shared store and core tests.
+One writer per shared module; no recursive delegation or specialist commits.
+Independent integrity review is required for the policy/history and batch writes;
+a fresh UI-focused screenshot reviewer will test the implemented journey without
+an implementation walkthrough. Significant findings must be fixed/rechecked.
+
+Verification planned: same-day versus neighboring-day recurring purchases,
+existing multi-day retained groups and corrections, same-day genuine repeats,
+cross-role dates, full graph/posted-history guards, selected/all distinct/repeat/
+pending decisions, conflicting members, stale/clone/preference contexts, exact
+retries, rollback/cancellation and corrupted-source refusal. Native combined
+journeys at 1050×700/1280×800 cover focused/inactive selection, grouped cafe and
+overdraft cohorts, one staging set across compatible tables, contextual repeat
+return, slow-read/confirmed-write feedback and repeated close with normal GC/raw
+process exits. Commit this scope documentation before implementation; logical
+code hunks remain gated by focused checks and coordinated commit hooks.

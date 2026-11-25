@@ -184,6 +184,10 @@ and coherent Wells loan reads. Focused/native/integrity checks and fresh screens
 discovery/recheck pass; significant saved-result and native selection findings are
 resolved. A new pinned disposable reference copy is verified. Human/platform/
 release gates remain separate; no unattended posting or daily-profile activation.
+November 25 owner feedback selects a followup in the same record: readable state
+colors, compatible bulk-review queues, same-day repeat discovery with preserved
+saved history, atomic multi-pair occurrence decisions and coherent faster refresh.
+Implementation and fresh verification of those refinements are active.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,
