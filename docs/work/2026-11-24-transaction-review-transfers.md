@@ -745,10 +745,10 @@ Selected changes and criteria:
   mark the owner-known overdraft cohort as transfers.
 - New repeat discovery and posting blockers default to the same immutable source
   calendar day. Preserve existing date-role/provenance eligibility and display
-  qualifications. Existing confirmed three-day relationships retain their old
-  finite validation and remain discoverable/correctable; changing the default
-  cannot turn saved history into corruption, revive supporting rows or retire
-  money. Unknown dates remain unknown.
+  qualifications. The initial compatibility approach described below was
+  superseded by the owner's greenfield instruction: use format 31, refuse older
+  development databases and reimport originals without migration. Unknown dates
+  remain unknown.
 - Repeat review supports extended selection and Select all shown, one common
   decision/reason, an exact preview and one atomic save. Validate the complete
   selected relationship graph with no partial/skipped writes, fresh physical
@@ -763,14 +763,14 @@ Selected changes and criteria:
 Ownership: primary owns scope/contracts/records, disposable real-data probes and
 integrated result. ui_ux established the compatible-queue and batch-repeat journey;
 desktop owns GUI/shared presentation/refresh and GUI tests; ledger owns occurrence
-policy/history compatibility, atomic batch services, shared store and core tests.
+current-policy history, atomic batch services, shared store and core tests.
 One writer per shared module; no recursive delegation or specialist commits.
 Independent integrity review is required for the policy/history and batch writes;
 a fresh UI-focused screenshot reviewer will test the implemented journey without
 an implementation walkthrough. Significant findings must be fixed/rechecked.
 
 Verification planned: same-day versus neighboring-day recurring purchases,
-existing multi-day retained groups and corrections, same-day genuine repeats,
+earlier-format refusal, current-format corrections/restore, same-day genuine repeats,
 cross-role dates, full graph/posted-history guards, selected/all distinct/repeat/
 pending decisions, conflicting members, stale/clone/preference contexts, exact
 retries, rollback/cancellation and corrupted-source refusal. Native combined
@@ -780,7 +780,7 @@ return, slow-read/confirmed-write feedback and repeated close with normal GC/raw
 process exits. Commit this scope documentation before implementation; logical
 code hunks remain gated by focused checks and coordinated commit hooks.
 
-### November 25 core result
+### November 25 initial core result (superseded compatibility policy)
 
 Rule 3 now discovers and blocks only same-day candidates, while saved rule-2
 three-day groups, direct-edge corrections, posted-repeat proofs and restore retain
@@ -827,3 +827,33 @@ On NEW disposable frozen-reference copies, an owner-cohort reproduction saved
 overdraft sides across 63 documents (7.558-second preview, 8.942-second write),
 leaving none of that cohort pending. These are test decisions, not owner posting
 acceptance. The frozen digest/read-only attribute remain unchanged.
+
+### Greenfield format decision
+
+The owner then explicitly requested fresh databases and reimport for schema
+changes, with no compatibility layers for earlier desktop development stages.
+Format 31 makes the same-day history invariant explicit. Opening or restoring
+format 30 refuses before history decoding or profile mutation. Earlier overlap
+validators, saved-pair fallback and old reconciliation payload/scope admission
+are removed. Current-format history, corrections, exact retries and backup/restore
+remain supported. The independent 1.x fallback is outside this format boundary.
+
+The preceding rule-2 compatibility description and its review results document
+the superseded intermediate implementation, not the final runtime contract.
+Final verification must use current-only code. A new fixture reparses all frozen
+original bytes through current import APIs and replays captured account setup
+through current authoring APIs. No old evidence projection, journal or review
+history table is copied. Current import automation may regenerate financial
+state; actual differences from the frozen capture must be reported. The frozen
+reference, prior owner workspace and their launchers remain untouched.
+
+Current-only core verification: 249 passed in 68.67 seconds, raw exit 0,
+covering occurrence/batch/matching/index, ordinary review/preflight/snapshots,
+pending transfers, binding corrections, interpretation repair, reconciliation
+and resolution. The 16-file command used the locked client virtual environment,
+`PYTHONPATH=.;client/src;client`, offscreen Qt and pytest without cacheprovider.
+Independent integrity review of the revised store/policy/batch diff found no
+actionable issue and passed 94 synthetic checks, raw exit 0. It verified early
+format refusal, current rule/scopes and same-day history/repair invariants;
+private data and GUI were outside that review. Ruff check/format and whitespace
+checks passed for the six changed core/test files.

@@ -35,14 +35,6 @@ def prepared(path):
         )
 
 
-def seed_legacy(store, first, second, decision="repeat", retained=None):
-    left, right = sorted((first, second))
-    store.connection.execute(
-        "INSERT INTO SourceOverlapReviews(left_row_id,right_row_id,decision,retained_row_id,basis_sha256,reason) VALUES (?,?,?,?,?,?)",
-        (left, right, decision, retained, "0" * 64, "Historical rule-2 source review"),
-    )
-
-
 def test_same_day_default_does_not_flag_daily_occurrences_or_change_source_dates(tmp_path):
     with V2ProfileStore.create(tmp_path / "daily.db") as store:
         setup(store)
@@ -208,33 +200,55 @@ def test_stale_basis_cloned_profile_and_unselected_corruption_refuse(tmp_path):
             store.post_source_overlap_batch(preview)
 
 
-def test_legacy_three_day_repeat_survives_restore_and_supporting_outsider_blocks_root(tmp_path):
-    path = tmp_path / "legacy.db"
+def test_current_repeat_and_supporting_only_outsider_guard_survive_restore(tmp_path):
+    path = tmp_path / "current.db"
     with V2ProfileStore.create(path) as store:
         setup(store)
-        first = source(store, "Old root")
-        second = source(store, "Old supporting", source_date="10/03/2026")
-        a, b = first.payload.rows[0].row_id, second.payload.rows[0].row_id
-        seed_legacy(store, a, b, retained=a)
-        legacy = store.source_overlap_inventory().candidates[0]
-        assert not legacy.current_candidate and "Saved earlier review" in legacy.date_match_reason
-        store.post_reviewed_cash_category(a, "expense:food", reason="Existing retained purchase")
-        outsider = source(store, "Same day as supporting", source_date="10/03/2026")
-        c = outsider.payload.rows[0].row_id
+        first = source(store, "Two same-source occurrences", count=2)
+        second = source(store, "Supporting occurrence")
+        a, c = (row.row_id for row in first.payload.rows)
+        b = second.payload.rows[0].row_id
+        store.post_source_overlap_batch(proposed(store, (SourceOverlapSelection(a, b, "repeat", a),)))
         assert a in store.source_overlap_posting_blocks((a,))
         assert b in store.source_overlap_posting_blocks((b,))
         distinct = proposed(store, (SourceOverlapSelection(b, c, "distinct"),))
         store.post_source_overlap_batch(distinct)
         assert a not in store.source_overlap_posting_blocks((a,))
+        store.post_reviewed_cash_category(a, "expense:food", reason="Reviewed retained purchase")
         assert store.source_overlap_pair(a, b).retained_row_id == a
         assert store._active_consumed() == {a: -400}
     backup = V2ProfileStore.snapshot_to(path, tmp_path / "restored.db")
     with V2ProfileStore.open(backup) as store:
         assert store.source_overlap_pair(a, b).state == "repeat"
-        clear = proposed(store, (SourceOverlapSelection(a, b, "pending"),), reason="Recheck earlier wider review")
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (31,)
+        clear = proposed(
+            store, (SourceOverlapSelection(a, b, "pending"),), reason="Recheck current occurrence decision"
+        )
         store.post_source_overlap_batch(clear)
         assert store._active_consumed() == {a: -400}
         assert store.load_import(first.source_sha256).evidence == first
+
+
+def test_version_30_is_refused_without_decoding_or_mutating_or_restoring_it(tmp_path, monkeypatch):
+    path = tmp_path / "earlier.db"
+    prepared(path)
+    with V2ProfileStore.open(path) as store:
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (31,)
+        store.connection.execute("PRAGMA user_version=30")
+    before = path.read_bytes()
+
+    def no_old_decoder(*_args, **_kwargs):
+        raise AssertionError("Earlier profiles must be refused before evidence/history decoding")
+
+    monkeypatch.setattr(V2ProfileStore, "load_import", no_old_decoder)
+    for read_only in (True, False):
+        with pytest.raises(ProfileFormatError, match="unsupported_profile_format"):
+            V2ProfileStore.open(path, read_only=read_only)
+        assert path.read_bytes() == before
+    destination = tmp_path / "no-restored-old-profile.db"
+    with pytest.raises(ProfileFormatError, match="unsupported_profile_format"):
+        V2ProfileStore.snapshot_to(path, destination)
+    assert not destination.exists() and path.read_bytes() == before
 
 
 def test_posted_repeat_retirement_remains_individual_and_batch_never_reverses_money(tmp_path):

@@ -8,12 +8,7 @@ import re
 from dataclasses import asdict, dataclass, replace
 
 from parsetrail.core.v2_profile_store import ProfileFormatError, _rows
-from parsetrail.core.v2_source_overlap import (
-    OVERLAP_RULE,
-    legacy_source_pair,
-    nearby_source_pair,
-    pairwise_source_group,
-)
+from parsetrail.core.v2_source_overlap import OVERLAP_RULE, nearby_source_pair, pairwise_source_group
 from parsetrail.core.v2_transfer_batch import profile_identity
 
 
@@ -127,11 +122,7 @@ def _shadow(store, selections, rows, reviews, revision_ids, cancelled):
         _check(cancelled)
         pair = item.left_row_id, item.right_row_id
         left, right = rows.get(pair[0]), rows.get(pair[1])
-        if (
-            left is None
-            or right is None
-            or not (nearby_source_pair(left, right) or (pair in reviews and legacy_source_pair(left, right)))
-        ):
+        if left is None or right is None or not nearby_source_pair(left, right):
             raise ProfileFormatError("source_overlap_pair_unavailable")
         if item.decision == "repeat":
             components = []
@@ -169,9 +160,7 @@ def _shadow(store, selections, rows, reviews, revision_ids, cancelled):
         sources = [rows[row_id].source_sha256 for row_id in members]
         if len(set(sources)) != len(sources):
             raise ProfileFormatError("source_overlap_occurrence_multiplicity")
-        # Retained wider history stays valid. New discovery still admits only
-        # same-day pairs; no candidate can extend the old finite three-day group.
-        if not pairwise_source_group((rows[row_id] for row_id in members), legacy=True):
+        if not pairwise_source_group(rows[row_id] for row_id in members):
             raise ProfileFormatError("source_overlap_group_not_pairwise_eligible")
         if any(
             decision == "distinct" and set(pair) <= members for pair, (_revision, decision, _retained) in shadow.items()

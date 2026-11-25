@@ -21,10 +21,10 @@ Period-overlap warnings describe source coverage independently of row review.
 The inventory displays up to 2,000 pairs and prioritizes unresolved work so a
 refresh exposes later pending candidates. Posting checks inspect the full
 candidate index independently of that display limit.
-Saved earlier rule-2 decisions can remain visible outside this discovery window.
-Their finite three-day relationship/posted-repair validation is retained; reducing
-new discovery does not corrupt history, revive supporting evidence or change
-posted money. Old pending forms carry a different basis and must reload.
+The current desktop database format is 31. Earlier development formats are
+refused before history is decoded; start a fresh database and reimport sources.
+There is no migration or earlier-policy relationship validator. The frozen
+format-30 reference remains a read-only source fixture, not a runtime profile.
 
 Each live repeat group contains at most one occurrence from each source. Two
 equal purchases in one source cannot both be folded into one row in another
@@ -37,10 +37,9 @@ actual row pair only; it never certifies all edges between two groups. Direct
 saved repeat edges can be replaced by explicit distinct/pending review. Implicit
 within-group pairs cannot clear a different edge. Saved edge navigation uses a
 coherent uncapped pair read, even beyond the ordinary inventory display limit.
-New groups use the same-day predicate; retained earlier wider-day groups continue
-under their historical finite validator. A new pair cannot silently normalize an
-existing retained root. Incompatible group changes require explicit correction of
-the saved direct relationship first.
+All current groups and posted-repeat proofs use the same-day predicate. A new
+pair cannot silently normalize an existing retained root. Incompatible group
+changes require explicit correction of the saved direct relationship first.
 
 An explicit review either establishes distinct occurrences or chooses one
 retained row and identifies the other as repeated supporting evidence. Save the
@@ -112,9 +111,9 @@ This heading preserves existing links without maintaining a second work log.
 The [wider-matching packet](work/2026-10-25-v2-wider-source-matching.md) records
 historical rule-2 integration and group/full-index verification. The
 [November 25 followup](work/2026-11-24-transaction-review-transfers.md#november-25-owner-followup-usable-bulk-review-and-repeat-decisions)
-records the owner-selected same-day policy, atomic multi-pair review and preserved
-legacy relationships. Reconciliation rule 4 keeps
-prior-rule saved decisions as stale history; no old check is silently relabeled.
+records the owner-selected same-day policy, atomic multi-pair review and fresh
+format-31 reimport. Current reconciliation history uses rule 6 with explicit
+matching scopes; earlier development payloads are refused.
 
 ## Disposable review scenario
 
@@ -128,8 +127,7 @@ $env:PYTHONPATH='.;client/src;client'
 
 Compare the locations. Retaining the single copy cannot collapse both original
 occurrences into one. Different-day routine purchases no longer produce new
-default candidates; existing wider-day saved relationships remain explicit
-history. Equal same-day values still require review rather than establishing
+default candidates. Equal same-day values still require review rather than establishing
 identity or changing accounting dates.
 Closing the demo removes its temporary profile. This is an optional reproducible
 scenario for the later integrated UX pass, without a per-feature owner gate.

@@ -108,8 +108,6 @@ from parsetrail.core.v2_source_overlap import (
     SourceOverlapCandidate,
     SourceOverlapInventory,
     SourceOverlapRow,
-    legacy_source_pair,
-    legacy_source_reason,
     nearby_source_pair,
     nearby_source_reason,
     pairwise_source_group,
@@ -133,7 +131,7 @@ from parsetrail.core.v2_statement_summary_review import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -1624,6 +1622,8 @@ def _reconciliation_payload(check: StatementReconciliationCheck) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
+STATEMENT_RECONCILIATION_RULE = "v2-statement-reconciliation-6"
+
 RECONCILIATION_WARNINGS = frozenset(
     {
         "confirmed_repeated_supporting_evidence",
@@ -1654,16 +1654,12 @@ def _decode_reconciliation_check(payload: str) -> StatementReconciliationCheck:
                 raise ValueError
         if data["account_kind"] not in {"asset", "liability"}:
             raise ValueError
-        legacy_scope = data["rule"] in {"v2-statement-reconciliation-3", "v2-statement-reconciliation-4"}
+        if data["rule"] != STATEMENT_RECONCILIATION_RULE:
+            raise ValueError
         for field in ("balance_scope", "tracking_scope"):
-            if field not in data and legacy_scope:
-                data[field] = "account_total"
             if data.get(field) not in TRACKING_SCOPES:
                 raise ValueError
-        if (
-            data["rule"] in {"v2-statement-reconciliation-5", "v2-statement-reconciliation-6"}
-            and data["balance_scope"] != data["tracking_scope"]
-        ):
+        if data["balance_scope"] != data["tracking_scope"]:
             raise ValueError
         for field in (
             "printed_opening_minor",
@@ -3486,7 +3482,7 @@ class V2ProfileStore:
         for root, members in groups.items():
             if any(member in aliases for member in (root,)) or any(member not in rows for member in members):
                 raise ProfileFormatError("source_overlap_history_integrity")
-            if not pairwise_source_group((rows[member] for member in members), legacy=True):
+            if not pairwise_source_group(rows[member] for member in members):
                 raise ProfileFormatError("source_overlap_history_integrity")
             if any(review[1] == "distinct" and set(pair) <= set(members) for pair, review in reviews.items()):
                 raise ProfileFormatError("source_overlap_history_integrity")
@@ -3634,8 +3630,7 @@ class V2ProfileStore:
             tuple(sorted(left_group)),
             tuple(sorted(right_group)),
             edges,
-            nearby_source_pair(left, right),
-            nearby_source_reason(left, right) or legacy_source_reason(left, right),
+            nearby_source_reason(left, right),
         )
 
     def source_overlap_pair(self, left_row_id: str, right_row_id: str) -> SourceOverlapCandidate:
@@ -3650,18 +3645,7 @@ class V2ProfileStore:
                 rows, _index, reviews, aliases = self._source_overlap_index()
                 left_id, right_id = sorted((left_row_id, right_row_id))
                 left, right = rows.get(left_id), rows.get(right_id)
-                if (
-                    left is None
-                    or right is None
-                    or not (
-                        nearby_source_pair(left, right)
-                        or ((left_id, right_id) in reviews and legacy_source_pair(left, right))
-                        or (
-                            aliases.get(left_id, (left_id, None))[0] == aliases.get(right_id, (right_id, None))[0]
-                            and legacy_source_pair(left, right)
-                        )
-                    )
-                ):
+                if left is None or right is None or not nearby_source_pair(left, right):
                     raise ProfileFormatError("source_overlap_pair_unavailable")
                 return self._source_overlap_candidate(left, right, reviews, aliases, self._source_overlap_basis())
         finally:
@@ -3684,21 +3668,10 @@ class V2ProfileStore:
                     self.load_import(source_sha256)
                 rows, index, reviews, aliases = self._source_overlap_index()
                 basis = self._source_overlap_basis()
-                legacy_edges = tuple(
-                    pair
-                    for pair in sorted(reviews)
-                    if all(row_id in rows for row_id in pair)
-                    and (
-                        source_sha256 is None
-                        or source_sha256 in (rows[pair[0]].source_sha256, rows[pair[1]].source_sha256)
-                    )
-                    and not nearby_source_pair(rows[pair[0]], rows[pair[1]])
-                    and legacy_source_pair(rows[pair[0]], rows[pair[1]])
-                )
                 candidates = []
-                total = index.count_pairs(source_sha256=source_sha256) + len(legacy_edges)
-                # Current unresolved discovery comes first. Saved wider reviews
-                # remain visible as qualified history without widening blockers.
+                total = index.count_pairs(source_sha256=source_sha256)
+                # Unresolved discovery comes first. Display limits never bound
+                # the complete posting graph used by financial validation.
                 for resolved in (False, True):
                     for left_id, right_id in index.pairs(source_sha256=source_sha256):
                         same_group = (
@@ -3715,12 +3688,6 @@ class V2ProfileStore:
                             break
                     if len(candidates) == max_pairs:
                         break
-                for left_id, right_id in legacy_edges:
-                    if len(candidates) == max_pairs:
-                        break
-                    candidates.append(
-                        self._source_overlap_candidate(rows[left_id], rows[right_id], reviews, aliases, basis)
-                    )
                 return SourceOverlapInventory(
                     tuple(candidates), total > len(candidates), total, OVERLAP_RULE, basis, profile_identity(self)
                 )
@@ -3841,14 +3808,7 @@ class V2ProfileStore:
                 raise ProfileFormatError("source_overlap_changed_since_selection")
             rows, _buckets, reviews, aliases = self._source_overlap_index()
             left, right = rows.get(left_id), rows.get(right_id)
-            if (
-                left is None
-                or right is None
-                or not (
-                    nearby_source_pair(left, right)
-                    or ((left_id, right_id) in reviews and legacy_source_pair(left, right))
-                )
-            ):
+            if left is None or right is None or not nearby_source_pair(left, right):
                 raise ProfileFormatError("source_overlap_pair_unavailable")
             old = reviews.get((left_id, right_id))
             left_root = aliases.get(left_id, (left_id, None))[0]
@@ -3909,7 +3869,7 @@ class V2ProfileStore:
                 sources = [rows[row_id].source_sha256 for row_id in group]
                 if len(set(sources)) != len(sources):
                     raise ProfileFormatError("source_overlap_occurrence_multiplicity")
-                if not pairwise_source_group((rows[row_id] for row_id in group), legacy=True):
+                if not pairwise_source_group(rows[row_id] for row_id in group):
                     raise ProfileFormatError("source_overlap_group_not_pairwise_eligible")
                 if any(
                     pair != (left_id, right_id) and review[1] == "distinct" and set(pair) <= group
@@ -4192,7 +4152,7 @@ class V2ProfileStore:
                     or review_sha != _transfer_record_digest(*review)
                 ):
                     raise ValueError
-                if not legacy_source_pair(
+                if not nearby_source_pair(
                     self._historical_overlap_row(retained, retained_entry.postings[0].account_id),
                     self._historical_overlap_row(redundant, redundant_entry.postings[0].account_id),
                 ):
@@ -4665,13 +4625,7 @@ class V2ProfileStore:
             if (
                 retained is None
                 or redundant is None
-                or not (
-                    nearby_source_pair(retained, redundant)
-                    or (
-                        tuple(sorted((retained_row_id, redundant_row_id))) in _reviews
-                        and legacy_source_pair(retained, redundant)
-                    )
-                )
+                or not nearby_source_pair(retained, redundant)
                 or retained.active_allocated_minor != retained.amount_minor
                 or redundant.active_allocated_minor != redundant.amount_minor
             ):
@@ -10619,7 +10573,7 @@ class V2ProfileStore:
         self._validate_transfer_history()
         self._validate_source_interpretation_history()
         self._validate_common_journal_read()
-        rule = "v2-statement-reconciliation-6"
+        rule = STATEMENT_RECONCILIATION_RULE
         version_tables = (
             ("LoanEvents", "*"),
             ("LoanEventActions", "*"),

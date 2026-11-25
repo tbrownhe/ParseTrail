@@ -31,7 +31,7 @@ evidence belong in [packet records](work/README.md).
 
 ## Profile format and lifecycle
 
-The current pre-release profile schema is revision 30; check `SCHEMA_VERSION`
+The current pre-release profile schema is revision 31; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -49,6 +49,14 @@ Revision 30 adds an explicit `bank_funding` borrowing-proof codec to existing
 origination history. Revision-29 readers must refuse this profile rather than
 interpret the new proof as a Capital Amount Financed event. New development uses
 a fresh profile; existing disposable tests remain pinned to their own runtime.
+
+Revision 31 requires same-day source-occurrence groups and posted-repeat proofs,
+and current reconciliation rule 6 with explicit matching scopes. Earlier
+development databases are refused before history decoding, including restore.
+Reimport originals into a fresh database; no migration, wider-day history
+validator or old reconciliation scope backfill is provided. Captured account
+setup can be replayed explicitly for disposable tests; old evidence projections,
+journals and review history are not copied into the new database.
 
 Imports atomically retain source bytes and digest, exact declaration, immutable
 strict evidence, and source observation identities. An identical source retry

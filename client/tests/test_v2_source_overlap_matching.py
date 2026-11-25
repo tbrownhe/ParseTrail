@@ -8,8 +8,6 @@ import pytest
 from parsetrail.core.v2_source_overlap import (
     NearbySourceIndex,
     SourceOverlapRow,
-    legacy_source_pair,
-    legacy_source_reason,
     nearby_source_pair,
     nearby_source_reason,
     pairwise_source_group,
@@ -25,15 +23,11 @@ def _row(key, source, day="2026-01-01", **changes):
     )
 
 
-def test_same_calendar_day_roles_and_legacy_three_day_history_never_assert_identity():
+def test_only_same_calendar_day_roles_are_candidates_and_never_assert_identity():
     first = _row("a", "one", "2025-12-30")
     revised = _row("b", "two", "2026-01-02", date_role="activity_date", description="Revised merchant text")
     assert not nearby_source_pair(first, revised)
-    assert legacy_source_pair(first, revised)
-    assert (
-        legacy_source_reason(first, revised)
-        == "Saved earlier review: source dates 3 day(s) apart; source date roles differ"
-    )
+    assert nearby_source_reason(first, revised) is None
     same_day = replace(revised, source_date="2025-12-30")
     assert nearby_source_pair(first, same_day)
     assert nearby_source_reason(first, same_day) == "Same source date; source date roles differ"
@@ -41,28 +35,28 @@ def test_same_calendar_day_roles_and_legacy_three_day_history_never_assert_ident
     assert nearby_source_reason(first, replace(revised, source_date="2026-01-03")) is None
     assert nearby_source_reason(first, _row("c", "three", "2025-12-30")) == "Same source date"
     for changed in (
-        replace(revised, source_sha256="one"),
-        replace(revised, account_id="other"),
-        replace(revised, amount_minor=-401),
-        replace(revised, amount_minor=400),
-        replace(revised, amount_minor=-400.0),
-        replace(revised, date_role="statement_period_end"),
+        replace(same_day, source_sha256="one"),
+        replace(same_day, account_id="other"),
+        replace(same_day, amount_minor=-401),
+        replace(same_day, amount_minor=400),
+        replace(same_day, amount_minor=-400.0),
+        replace(same_day, date_role="statement_period_end"),
     ):
-        assert not legacy_source_pair(first, changed)
+        assert not nearby_source_pair(first, changed)
     assert not nearby_source_pair(replace(first, amount_minor=0), replace(revised, amount_minor=0))
 
 
-def test_nontransitive_groups_and_alias_only_outsider_neighbors_remain_visible():
+def test_groups_require_same_day_and_a_separate_source_for_every_member():
     first = _row("a", "one", "2026-01-01")
-    root = _row("b", "two", "2026-01-03")
+    root = _row("b", "two", "2026-01-01")
     later = _row("c", "three", "2026-01-05")
-    outsider = _row("d", "four", "2025-12-30")
-    assert pairwise_source_group((first, root), legacy=True)
-    assert legacy_source_pair(root, later) and not pairwise_source_group((first, root, later), legacy=True)
-    assert not pairwise_source_group((first, replace(root, source_sha256="one")), legacy=True)
+    outsider = _row("d", "four", "2026-01-01")
+    assert pairwise_source_group((first, root))
+    assert not pairwise_source_group((first, root, later))
+    assert not pairwise_source_group((first, replace(root, source_sha256="one")))
     index = NearbySourceIndex((first, root, later, outsider))
-    assert set(index.pairs()) == set()
-    assert index.neighbors("d") == () and index.count_pairs() == 0
+    assert set(index.pairs()) == {("a", "b"), ("a", "d"), ("b", "d")}
+    assert index.neighbors("d") == ("a", "b") and index.count_pairs() == 3
 
 
 def test_index_counts_and_full_neighbors_match_independent_pair_oracle():

@@ -9,7 +9,13 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_profile_store import (
+    FinancialAccount,
+    ProfileFormatError,
+    V2ProfileStore,
+    _decode_reconciliation_check,
+    _reconciliation_payload,
+)
 from parsetrail.core.v2_table_bank_source_output import from_anchored_bank
 
 from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITION, SOURCE
@@ -52,6 +58,27 @@ def test_saved_check_is_exact_idempotent_and_does_not_invalidate_itself(tmp_path
         earlier = store.account_positions(as_of=date(2026, 1, 30)).accounts[0]
         assert earlier.latest_saved_reconciled_cutoff is earlier.current_saved_reconciled_cutoff is None
         assert not store.connection.in_transaction
+
+
+@pytest.mark.parametrize(
+    "rule", ["v2-statement-reconciliation-3", "v2-statement-reconciliation-4", "v2-statement-reconciliation-5"]
+)
+@pytest.mark.parametrize("missing_scope", [False, True])
+def test_current_format_refuses_earlier_reconciliation_payload_rules(tmp_path, rule, missing_scope):
+    path = tmp_path / "current-only.db"
+    evidence = _profile(path)
+    with V2ProfileStore.open(path) as store:
+        _review_and_post(store, evidence)
+        check = store.statement_reconciliation_checks()[0]
+        assert check.rule == "v2-statement-reconciliation-6"
+        assert _decode_reconciliation_check(_reconciliation_payload(check)) == check
+        data = json.loads(_reconciliation_payload(check))
+        data["rule"] = rule
+        if missing_scope:
+            data.pop("balance_scope")
+            data.pop("tracking_scope")
+        with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
+            _decode_reconciliation_check(json.dumps(data))
 
 
 def test_correction_retains_stale_history_and_can_save_a_new_input_version(tmp_path: Path) -> None:
@@ -195,6 +222,8 @@ def test_append_only_reopen_and_verified_backup_restore_preserve_history(tmp_pat
     V2ProfileStore.snapshot_to(backup, restored)
     for checked in (path, backup, restored):
         with V2ProfileStore.open(checked, read_only=True) as store:
+            assert store.connection.execute("PRAGMA user_version").fetchone() == (31,)
+            assert saved.rule == "v2-statement-reconciliation-6"
             assert store.reconciliation_history() == (saved,)
             with pytest.raises(ProfileFormatError, match="profile_read_only"):
                 _save(store, evidence.source_sha256)
