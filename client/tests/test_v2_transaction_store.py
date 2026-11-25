@@ -210,6 +210,7 @@ def test_bulk_bindings_reuse_only_the_unchanged_owned_snapshot(tmp_path):
 
 
 def test_canonical_receipt_entry_encoder_preserves_all_journal_bytes():
+    from parsetrail.core.v2_profile_store import _journal_payload
     from parsetrail.core.v2_transaction_posting import _canonical_entry
 
     entry = JournalEntry(
@@ -226,6 +227,87 @@ def test_canonical_receipt_entry_encoder_preserves_all_journal_bytes():
     )
     expected = json.dumps(entry.payload(), sort_keys=True, separators=(",", ":"), allow_nan=False)
     assert _canonical_entry(entry) == expected
+    assert _journal_payload(entry) == expected
+
+
+def test_selected_journal_reader_keeps_complete_entries_order_and_active_semantics(tmp_path):
+    from parsetrail.core.v2_journal_reads import read_journal_entries
+
+    with V2ProfileStore.create(tmp_path / "selected-reader.db") as store:
+        evidence = _setup(store)
+        first = store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="First")
+        second = store.post_reviewed_cash_category(evidence.payload.rows[1].row_id, "expense:food", reason="Second")
+        replacement = store.correct_reviewed_cash_category(first, "expense:travel", reason="Corrected first")
+        complete = read_journal_entries(store.connection)
+        statements = []
+        store.connection.set_trace_callback(statements.append)
+        selected = read_journal_entries(store.connection, entry_keys=[replacement, second, first])
+        store.connection.set_trace_callback(None)
+        assert selected == tuple(entry for entry in complete if entry.key in {first, second, replacement})
+        assert len(statements) == 3 and all("json_each(" in query for query in statements)
+        assert read_journal_entries(store.connection, entry_keys=[]) == ()
+        assert read_journal_entries(store.connection, entry_keys=["missing:journal"]) == ()
+        active = read_journal_entries(store.connection, active_only=True, entry_keys=[first, replacement])
+        assert tuple(entry.key for entry in active) == (replacement,)
+        store.audit_profile()
+
+
+@pytest.mark.parametrize(
+    "tamper", ["extra_posting", "missing_posting", "extra_allocation", "orphan_allocation", "missing_allocation"]
+)
+def test_selected_receipt_verification_refuses_projection_tampering(tmp_path, tamper):
+    from parsetrail.core.v2_transaction_posting import record_request_receipt
+
+    with V2ProfileStore.create(tmp_path / "selected-tamper.db") as store:
+        evidence = _setup(store)
+        row_id = evidence.payload.rows[0].row_id
+        key = store.post_reviewed_cash_category(row_id, "expense:food", reason="Verified selected entry")
+        request_id, payload, generation, result = store.connection.execute(
+            "SELECT request_id,request_payload,authorization_generation,result_payload FROM PostingRequestReceipts"
+        ).fetchone()
+        if tamper == "extra_posting":
+            _tamper(
+                store.connection,
+                "JournalPostings",
+                "INSERT INTO JournalPostings VALUES (?,?,?,?)",
+                (key, 2, "expense:travel", 1),
+            )
+        elif tamper == "missing_posting":
+            _tamper(
+                store.connection,
+                "JournalPostings",
+                "DELETE FROM JournalPostings WHERE entry_key=? AND posting_ordinal=1",
+                (key,),
+            )
+        elif tamper == "missing_allocation":
+            _tamper(
+                store.connection,
+                "JournalPostingAllocations",
+                "DELETE FROM JournalPostingAllocations WHERE entry_key=?",
+                (key,),
+            )
+        else:
+            _tamper(
+                store.connection,
+                "JournalPostingAllocations",
+                "INSERT INTO JournalPostingAllocations VALUES (?,?,?,?,?)",
+                (key, 0 if tamper == "extra_allocation" else 7, 1 if tamper == "extra_allocation" else 0, row_id, -1),
+            )
+        before = store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone()
+        with pytest.raises(ProfileFormatError, match="posting_receipt_effects_integrity"):
+            with store._atomic_write("selected_projection_refusal"):
+                record_request_receipt(
+                    store.connection,
+                    request_id=request_id,
+                    request_kind="category_post",
+                    payload=json.loads(payload),
+                    expected_revision=store.profile_revision(),
+                    authorization_generation=generation,
+                    result=json.loads(result),
+                )
+        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == before
+        with pytest.raises(ProfileFormatError, match="journal_projection_integrity"):
+            store.audit_profile()
 
 
 def test_fresh_durable_occurrences_unknowns_zero_and_exact_retry(tmp_path):

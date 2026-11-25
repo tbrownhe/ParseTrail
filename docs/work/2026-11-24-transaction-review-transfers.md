@@ -1658,3 +1658,9 @@ platform/tool skips; its sole failure is an obsolete assertion that the seeded
 loan-interest category is absent. Exact liability, clearing, expense and no-loan-
 event assertions all pass. The replacement checks its exact built-in identity
 and zero posted interest effects; the focused register gate is recorded below.
+
+The corrected register/common-journal/category gate passes 39 tests. Preference
+ownership and C5 consent restoration committed as `0652c58`, with all hooks
+passing after line-ending normalization. Writers and tests were paused across
+hooks. Receipt-targeted reads, reconciliation admission and native selection
+optimizations are independently gated above; their latency target remains open.

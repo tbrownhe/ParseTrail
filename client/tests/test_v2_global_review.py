@@ -388,3 +388,37 @@ def test_group_amount_sort_uses_displayed_total_instead_of_first_member(qapp):
     assert model.data(model.index(0, 1)) == "Other \u00b7 1 rows"
     assert model.data(model.index(0, 2)) == "-$5.00 total"
     model.deleteLater()
+
+
+def test_large_description_group_and_refilter_restore_selection_with_one_form_update(qtbot, tmp_path, monkeypatch):
+    workspace, _, _ = historical_workspace(tmp_path)
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    wait_for_jobs(view)
+    first = next(item for item in view.snapshot.rows if _pending(item) and item.amount_minor < 0)
+    # Presentation-only expansion: these rows are never sent to a financial
+    # command or stored. The real profile remains untouched.
+    rows = tuple(
+        replace(first, row=replace(first.row, row_id=f"presentation-{index}", description="Coffee"))
+        for index in range(1000)
+    )
+    view.snapshot = replace(view.snapshot, rows=rows)
+    view.group.setChecked(True)
+    assert view.model.rowCount() == 1
+    calls = []
+    original = view._purposes_changed
+
+    def changed(*args):
+        calls.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(view, "_purposes_changed", changed)
+    view._group_clicked(view.model.index(0, 0))
+    assert {row.row_id for row in view.selected_items()} == {row.row_id for row in rows}
+    assert len(calls) == 1
+    calls.clear()
+    view.search.setText("Coffee")
+    assert {row.row_id for row in view.selected_items()} == {row.row_id for row in rows}
+    assert len(calls) == 1
+    assert view.stage_button.isEnabled() is False
+    assert view.shutdown()

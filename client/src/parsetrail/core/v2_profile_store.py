@@ -52,6 +52,7 @@ from parsetrail.core.v2_cash_source_policy import (
     cash_accounting_description,
     cash_tracking_scope,
 )
+from parsetrail.core.v2_command_serialization import command_fields, command_json_default
 from parsetrail.core.v2_institutions import (
     BUILTIN_INSTITUTIONS,
     Institution,
@@ -1501,7 +1502,9 @@ def _rows(evidence: SourceEvidence):
 
 
 def _journal_payload(entry: JournalEntry) -> str:
-    return json.dumps(entry.payload(), sort_keys=True, separators=(",", ":"))
+    payload = command_fields(entry)
+    payload["posting_date"] = entry.posting_date.isoformat()
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=command_json_default)
 
 
 def _decode_journal(payload: str) -> JournalEntry:
@@ -10940,6 +10943,18 @@ class V2ProfileStore:
     def _reconciliation_history(
         self, checks: tuple[StatementReconciliationCheck, ...] | None, account_id: str | None = None
     ) -> tuple[ReconciliationDecision, ...]:
+        if checks is None:
+            query, arguments = "SELECT 1 FROM ReconciliationDecisions", ()
+            if account_id is not None:
+                query += " WHERE account_id=?"
+                arguments = (account_id,)
+            if self.connection.execute(query + " LIMIT 1", arguments).fetchone() is None:
+                return ()
+            # Admission/recovery must compare an available current snapshot,
+            # rather than treating every saved decision as stale by default.
+            # Ambiguous or unavailable current checks retain their explicit
+            # stale historical status through the same normal-read policy.
+            checks, _unavailable = self._available_reconciliation_checks()
         live = {(check.account_id, check.source_sha256): check for check in checks or ()}
         current_rule, current_version = self._reconciliation_rule_and_version()
         journal_versions = self._journal_versions()

@@ -174,6 +174,8 @@ def test_save_holds_immediate_transaction_and_failed_insert_is_atomic(tmp_path: 
 
 
 def test_reason_input_and_nested_transaction_validation_preserve_caller_state(tmp_path: Path) -> None:
+    from parsetrail.core.v2_transactions import TransactionOwnershipError
+
     path = tmp_path / "validation.db"
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
@@ -194,17 +196,19 @@ def test_reason_input_and_nested_transaction_validation_preserve_caller_state(tm
                 "cash", "f" * 64, expected_input_version=version, reason="Missing source"
             )
         store.connection.execute("BEGIN")
-        with pytest.raises(ProfileFormatError, match="reconciliation_requires_committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.save_reconciliation_decision(
                 "cash", evidence.source_sha256, expected_input_version=version, reason="Nested save"
             )
-        with pytest.raises(ProfileFormatError, match="reconciliation_requires_committed_snapshot"):
+        with pytest.raises(TransactionOwnershipError, match="profile_transaction_not_owned"):
             store.reconciliation_history()
         assert store.connection.in_transaction
         store.connection.execute("ROLLBACK")
 
 
 def test_append_only_reopen_and_verified_backup_restore_preserve_history(tmp_path: Path) -> None:
+    from parsetrail.core.v2_profile_store import SCHEMA_VERSION
+
     path, backup, restored = (tmp_path / name for name in ("profile.db", "backup.dbb", "restored.db"))
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
@@ -222,7 +226,7 @@ def test_append_only_reopen_and_verified_backup_restore_preserve_history(tmp_pat
     V2ProfileStore.snapshot_to(backup, restored)
     for checked in (path, backup, restored):
         with V2ProfileStore.open(checked, read_only=True) as store:
-            assert store.connection.execute("PRAGMA user_version").fetchone() == (31,)
+            assert store.connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
             assert saved.rule == "v2-statement-reconciliation-6"
             assert store.reconciliation_history() == (saved,)
             with pytest.raises(ProfileFormatError, match="profile_read_only"):
@@ -383,9 +387,12 @@ def test_saved_entry_versions_detect_modified_historical_payload(tmp_path: Path)
         payload["reason"] = "Tampered synthetic historical review reason"
         connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), key))
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
-            store.reconciliation_history()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity|journal_projection_integrity"):
+        V2ProfileStore.open(path, read_only=True)
+    with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity|journal_projection_integrity"):
+        V2ProfileStore.snapshot_to(path, tmp_path / "refused.db")
+    assert path.read_bytes() == before and not (tmp_path / "refused.db").exists()
 
 
 def _add_ambiguous_source(store: V2ProfileStore, original):
@@ -473,15 +480,22 @@ def test_composite_reconciliation_read_is_coherent_during_a_concurrent_review(tm
                 )
             return checks
 
-        def refuse_standalone(*_args):
-            raise AssertionError("Composite read must use private queries in one snapshot")
+        public_checks = store.statement_reconciliation_checks
+        statements = []
+        store.connection.set_trace_callback(statements.append)
+
+        def share_owned_snapshot(*args, **kwargs):
+            from parsetrail.core.v2_transactions import owns_transaction
+
+            assert store.connection.in_transaction and owns_transaction(store.connection)
+            return public_checks(*args, **kwargs)
 
         monkeypatch.setattr(store, "_statement_reconciliation_checks", mutate_after_live_read)
-        monkeypatch.setattr(store, "statement_reconciliation_checks", refuse_standalone)
-        monkeypatch.setattr(store, "reconciliation_history", refuse_standalone)
+        monkeypatch.setattr(store, "statement_reconciliation_checks", share_owned_snapshot)
         snapshot = store.reconciliation_snapshot()
         assert snapshot.checks[0].reconciled and snapshot.history == (saved,)
         assert snapshot.checks[0].input_version == snapshot.history[0].input_version
+        assert statements.count("BEGIN") == statements.count("ROLLBACK") == 1
         monkeypatch.setattr(store, "_statement_reconciliation_checks", original)
         changed = store.reconciliation_snapshot()
         assert not changed.checks[0].reconciled and changed.history[0].stale
@@ -523,9 +537,10 @@ def test_current_and_stale_snapshot_corruption_refuses_history_and_backup(
         connection.execute("DROP TRIGGER immutable_ReconciliationDecisions_update")
         connection.execute("UPDATE ReconciliationDecisions SET check_payload=?,journal_versions=?", (payload, versions))
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
-            store.reconciliation_history()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
+        V2ProfileStore.open(path, read_only=True)
+    assert path.read_bytes() == before
     backup = tmp_path / "refused.db"
     with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
         V2ProfileStore.snapshot_to(path, backup)
@@ -568,6 +583,7 @@ def test_recomputed_digest_does_not_bypass_success_semantics_or_current_exact_co
             (payload, versions, digest),
         )
         connection.execute(trigger)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
-            store.reconciliation_history()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity"):
+        V2ProfileStore.open(path, read_only=True)
+    assert path.read_bytes() == before

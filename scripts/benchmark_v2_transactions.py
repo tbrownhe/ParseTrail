@@ -5,6 +5,8 @@ Run with client/.venv/Scripts/python.exe scripts/benchmark_v2_transactions.py
 1,755 saved entries followed by a genuine 1,562-entry Review confirmation.
 All databases live in a newly created temporary directory. --output writes only
 aggregate JSON, never evidence, source identifiers or a reusable profile path.
+--scale 2 generates a fresh double-size growth fixture. --setup-pause-file lets
+an integrator briefly pause its source loop by creating that control file.
 """
 
 from __future__ import annotations
@@ -117,6 +119,20 @@ METER = Meter()
 PROFILE_STAGES = frozenset()
 CPU_PROFILES = []
 _MEMORY_API = None
+SETUP_PAUSE_FILE = None
+SETUP_PAUSE_SECONDS = 0.0
+
+
+def setup_checkpoint(label):
+    if SETUP_PAUSE_FILE is None or not SETUP_PAUSE_FILE.exists():
+        return
+    print(f"synthetic setup paused at {label}", file=sys.stderr, flush=True)
+    started = time.perf_counter()
+    while SETUP_PAUSE_FILE.exists():
+        time.sleep(0.05)
+    global SETUP_PAUSE_SECONDS
+    SETUP_PAUSE_SECONDS += time.perf_counter() - started
+    print("synthetic setup resumed", file=sys.stderr, flush=True)
 
 
 def process_memory():
@@ -238,8 +254,8 @@ class TimedConnection(sqlite3.Connection):
 @contextmanager
 def instrumentation():
     connect = sqlite3.connect
-    validate = SourceEvidence.model_validate
-    validate_json = SourceEvidence.model_validate_json
+    validate = SourceEvidence.model_validate.__func__
+    validate_json = SourceEvidence.model_validate_json.__func__
 
     def timed_connect(*args, **kwargs):
         kwargs.setdefault("factory", TimedConnection)
@@ -248,18 +264,20 @@ def instrumentation():
         return connection
 
     def decoder(method):
-        def checked(*args, **kwargs):
+        def checked(cls, *args, **kwargs):
             METER.decodes += 1
             if METER.stage.startswith("normal."):
                 raise AssertionError("normal_evidence_decode")
-            return method(*args, **kwargs)
+            return method(cls, *args, **kwargs)
 
         return checked
 
     with (
         patch.object(sqlite3, "connect", timed_connect),
-        patch.object(SourceEvidence, "model_validate", side_effect=decoder(validate)),
-        patch.object(SourceEvidence, "model_validate_json", side_effect=decoder(validate_json)),
+        # A recording Mock would retain every complete audit input for the
+        # entire run and measure the spy's growth instead of the application.
+        patch.object(SourceEvidence, "model_validate", new=classmethod(decoder(validate))),
+        patch.object(SourceEvidence, "model_validate_json", new=classmethod(decoder(validate_json))),
     ):
         yield
 
@@ -307,6 +325,7 @@ def prepare(path, shape):
         store.add_category_account("expense:benchmark", "Benchmark expense", "expense")
         row_number = 0
         for source_number in range(shape.sources):
+            setup_checkpoint(f"source {source_number + 1}/{shape.sources}")
             count = shape.observations // shape.sources + (source_number < shape.observations % shape.sources)
             records, roles = [], []
             for _ in range(count):
@@ -344,8 +363,10 @@ def prepare(path, shape):
             if (source_number + 1) % 100 == 0:
                 print(f"generated {source_number + 1}/{shape.sources} synthetic sources", flush=True, file=sys.stderr)
         with phase("baseline_read"):
+            setup_checkpoint("baseline read")
             frame = store.profile_review_snapshot(preferences=preferences)
         with phase("baseline_preview"):
+            setup_checkpoint("baseline preview")
             preview = store.preview_profile_review_batch(
                 groups_for(baseline, transfer_ids),
                 reason="Synthetic baseline confirmation",
@@ -354,6 +375,7 @@ def prepare(path, shape):
                 preferences=preferences,
             )
         with phase("baseline_post"):
+            setup_checkpoint("baseline confirmation")
             result = store.post_profile_review_batch(preview)
         assert len(result.entry_keys) == shape.baseline_entries
         assert store.connection.execute("SELECT count(*) FROM Sources").fetchone()[0] == shape.sources
@@ -675,6 +697,7 @@ def run(shape, *, repeats=5, read_repeats=5):
             "sqlite_version": sqlite3.sqlite_version,
             "python_version": sys.version.split()[0],
             "setup_seconds": setup_seconds,
+            "setup_control_pause_seconds": SETUP_PAUSE_SECONDS,
             "admissions": admissions,
             "setup_phases": setup_phases,
             "memory_boundaries": memory_boundaries,
@@ -708,7 +731,7 @@ def run(shape, *, repeats=5, read_repeats=5):
                 "SQL elapsed includes execute/fetch and row materialization; instrumentation adds overhead.",
                 "SQL counts are driver execute/executemany calls; trigger work is timed inside each write call.",
                 "Memory uses current-process Windows OS counters at boundaries outside timed intervals; peaks cover process lifetime.",
-                "Cash CSV sources, two synthetic financial accounts, 200 distinct-amount transfer pairs at full size.",
+                f"Cash CSV sources, two synthetic financial accounts, {shape.transfer_pairs} distinct-amount transfer pairs.",
                 "All observations have explicit account bindings; unselected observations remain unposted.",
             ],
         }
@@ -717,6 +740,8 @@ def run(shape, *, repeats=5, read_repeats=5):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--scale", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--setup-pause-file", type=Path)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--read-repeats", type=int, default=5)
     parser.add_argument("--output", type=Path)
@@ -738,9 +763,17 @@ def main():
     arguments = parser.parse_args()
     if arguments.repeats < 1 or arguments.read_repeats < 1:
         parser.error("repeat counts must be positive")
-    shape = Shape(12, 240, 35, 32, 5) if arguments.smoke else Shape()
+    if arguments.smoke and arguments.scale != 1:
+        parser.error("use --scale 2 without --smoke for the full growth validation")
+    shape = (
+        Shape(12, 240, 35, 32, 5)
+        if arguments.smoke
+        else Shape(**{key: value * arguments.scale for key, value in asdict(Shape()).items()})
+    )
     global PROFILE_STAGES
     PROFILE_STAGES = frozenset("normal." + stage for stage in arguments.profile_stage or ())
+    global SETUP_PAUSE_FILE
+    SETUP_PAUSE_FILE = arguments.setup_pause_file.resolve() if arguments.setup_pause_file else None
     report = run(shape, repeats=arguments.repeats, read_repeats=arguments.read_repeats)
     encoded = json.dumps(report, indent=2)
     if arguments.output:

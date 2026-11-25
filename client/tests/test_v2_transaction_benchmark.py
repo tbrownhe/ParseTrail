@@ -1,7 +1,9 @@
 """The performance fixture exercises admitted writers, not fabricated SQL rows."""
 
+import gc
 import importlib.util
 import sys
+import weakref
 from pathlib import Path
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -12,6 +14,25 @@ _BENCHMARK = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _BENCHMARK
 _SPEC.loader.exec_module(_BENCHMARK)
 Shape, run = _BENCHMARK.Shape, _BENCHMARK.run
+
+
+def test_evidence_counter_does_not_retain_complete_admission_inputs():
+    definition = (
+        Path(__file__).parents[2] / "devtools/v2_fresh_slice/synthetic-posted-cash-definition.json"
+    ).read_bytes()
+    source = (
+        b"Date,Account,Description,Amount,ReportedBalance\n10/01/2026,cash-a,Counter retention,-$5.01,Unavailable\n"
+    )
+    evidence = _BENCHMARK.build_source_evidence(source, definition, suffix=".csv")
+    reference = weakref.ref(evidence)
+    _BENCHMARK.METER.reset("admission_counter_regression")
+    with _BENCHMARK.instrumentation():
+        for _ in range(3):
+            _BENCHMARK.SourceEvidence.model_validate(evidence)
+        assert _BENCHMARK.METER.decodes == 3
+        del evidence
+        gc.collect()
+        assert reference() is None
 
 
 def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits():

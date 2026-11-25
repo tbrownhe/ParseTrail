@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
 
-from PySide6.QtCore import QAbstractItemModel, QItemSelectionModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import QAbstractItemModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -108,20 +108,25 @@ class ProfileReviewModel(QAbstractItemModel):
 
     def replace(self, rows, *, grouped=False, column=0, order=Qt.AscendingOrder):
         def key(item):
-            values = (
-                _date(item),
-                _description(item).casefold(),
-                item.amount_minor,
-                (item.financial_account or "").casefold(),
-                item.kind,
-            )
-            selection = self.staged.get(item.row_id)
-            choice = (
-                f"{getattr(selection, 'purpose', 'transfer')} {getattr(selection, 'category_id', '')}"
-                if selection is not None
-                else f"{item.row.purpose or ''} {item.row.category_id or ''}"
-            )
-            value = values[column] if column < len(values) else item.status if column == 5 else choice
+            if column == 0:
+                value = _date(item)
+            elif column == 1:
+                value = _description(item).casefold()
+            elif column == 2:
+                value = item.amount_minor
+            elif column == 3:
+                value = (item.financial_account or "").casefold()
+            elif column == 4:
+                value = item.kind
+            elif column == 5:
+                value = item.status
+            else:
+                selection = self.staged.get(item.row_id)
+                value = (
+                    f"{getattr(selection, 'purpose', 'transfer')} {getattr(selection, 'category_id', '')}"
+                    if selection is not None
+                    else f"{item.row.purpose or ''} {item.row.category_id or ''}"
+                )
             return value is None, value if value is not None else ""
 
         rows = tuple(sorted(rows, key=key, reverse=order == Qt.DescendingOrder))
@@ -256,6 +261,7 @@ class V2GlobalReview(QWidget):
         self._items = {}
         self._sort_column, self._sort_order = 0, Qt.AscendingOrder
         self._selecting_group = False
+        self._restoring_selection = False
         self._date_selection = ()
         self._queue = "outlays"
         self._queue_drafts = {}
@@ -515,26 +521,17 @@ class V2GlobalReview(QWidget):
                 self.account.addItem(label or "Unnamed account", identifier)
             self.account.setCurrentIndex(max(0, self.account.findData(previous)))
             self.account.blockSignals(False)
-            counts = {
-                key: sum(_queue_key(item) == key and _pending(item) for item in result.rows) for key in self._queue_keys
-            }
-            self.queue_tabs.blockSignals(True)
-            for position, queue in enumerate(self._queue_keys):
-                label = ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention")[
-                    position
-                ]
-                self.queue_tabs.setTabText(position, f"{label} ({counts[queue]})")
-                self.queue_tabs.setTabVisible(
-                    position, queue not in {"zero", "other"} or any(_queue_key(item) == queue for item in result.rows)
-                )
-            if self._initial_queue and not counts["outlays"]:
-                first = next(
-                    (queue for queue in ("receipts", "attention", "zero", "other") if counts[queue]), "outlays"
-                )
-                self._queue = first
-                self.queue_tabs.setCurrentIndex(self._queue_keys.index(first))
+            if self._initial_queue:
+                counts = Counter(_queue_key(item) for item in result.rows if _pending(item))
+                if not counts["outlays"]:
+                    first = next(
+                        (queue for queue in ("receipts", "attention", "zero", "other") if counts[queue]), "outlays"
+                    )
+                    self._queue = first
+                    self.queue_tabs.blockSignals(True)
+                    self.queue_tabs.setCurrentIndex(self._queue_keys.index(first))
+                    self.queue_tabs.blockSignals(False)
             self._initial_queue = False
-            self.queue_tabs.blockSignals(False)
             self._filter()
             self.status.setText(
                 (self._saved_notice + " Current queue checked. " if self._saved_notice else "")
@@ -599,28 +596,38 @@ class V2GlobalReview(QWidget):
             and (not start or _date(item) != "Unknown" and _date(item) >= start)
             and (not end or _date(item) != "Unknown" and _date(item) <= end)
         )
+        classified = tuple((_queue_key(item), item) for item in scoped)
+        counts = Counter(queue for queue, _item in classified)
         self.queue_tabs.blockSignals(True)
         for position, queue in enumerate(self._queue_keys):
-            count = sum(_queue_key(item) == queue for item in scoped)
+            count = counts[queue]
             label = ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention")[position]
             self.queue_tabs.setTabText(position, f"{label} ({count})")
             self.queue_tabs.setTabVisible(position, queue not in {"zero", "other"} or count > 0 or self._queue == queue)
         self.queue_tabs.blockSignals(False)
-        rows = tuple(item for item in scoped if _queue_key(item) == self._queue)
-        self.model.replace(rows, grouped=self.group.isChecked(), column=self._sort_column, order=self._sort_order)
+        rows = tuple(item for queue, item in classified if queue == self._queue)
         selection = self.table.selectionModel()
-        for position, node in enumerate(self.model.nodes):
-            parent = self.model.index(position, 0)
-            candidates = (
-                tuple((self.model.index(child, 0, parent), item) for child, item in enumerate(node.rows))
-                if isinstance(node, _Group)
-                else ((parent, node),)
-            )
-            for index, item in candidates:
-                if item.row_id in selected:
-                    selection.select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+        restoring = self._restoring_selection
+        self._restoring_selection = True
+        try:
+            self.model.replace(rows, grouped=self.group.isChecked(), column=self._sort_column, order=self._sort_order)
+            restored = QItemSelection()
+            if selected:
+                for position, node in enumerate(self.model.nodes):
                     if isinstance(node, _Group):
-                        self.table.expand(parent)
+                        matches = tuple(child for child, item in enumerate(node.rows) if item.row_id in selected)
+                        if matches:
+                            parent = self.model.index(position, 0)
+                            for child in matches:
+                                index = self.model.index(child, 0, parent)
+                                restored.select(index, index)
+                            self.table.expand(parent)
+                    elif node.row_id in selected:
+                        index = self.model.index(position, 0)
+                        restored.select(index, index)
+                selection.select(restored, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+        finally:
+            self._restoring_selection = restoring
         self.purpose.setCurrentIndex(max(0, self.purpose.findData(previous_purpose)))
         self.category.setCurrentIndex(max(0, self.category.findData(previous_category)))
         if {item.row_id for item in self.selected_items()} == selected:
@@ -669,18 +676,23 @@ class V2GlobalReview(QWidget):
         if not isinstance(node, _Group) or self._selecting_group:
             return
         self._selecting_group = True
-        self.table.expand(index.siblingAtColumn(0))
-        selection = self.table.selectionModel()
-        selection.select(index, QItemSelectionModel.Deselect | QItemSelectionModel.Rows)
-        for row in range(len(node.rows)):
-            selection.select(
-                self.model.index(row, 0, index.siblingAtColumn(0)),
-                QItemSelectionModel.Select | QItemSelectionModel.Rows,
-            )
-        self._selecting_group = False
+        try:
+            parent = index.siblingAtColumn(0)
+            self.table.expand(parent)
+            selection = self.table.selectionModel()
+            selection.select(index, QItemSelectionModel.Deselect | QItemSelectionModel.Rows)
+            if node.rows:
+                selection.select(
+                    QItemSelection(self.model.index(0, 0, parent), self.model.index(len(node.rows) - 1, 0, parent)),
+                    QItemSelectionModel.Select | QItemSelectionModel.Rows,
+                )
+        finally:
+            self._selecting_group = False
         self._selected()
 
     def _selected(self, *_args):
+        if self._restoring_selection or self._selecting_group:
+            return
         rows = self.selected_items()
         selection = tuple(sorted(item.row_id for item in rows))
         if selection != self._date_selection:
@@ -794,7 +806,7 @@ class V2GlobalReview(QWidget):
             if category_applicable
             else "neutral",
         )
-        proposed = self._proposed()
+        proposed = self._proposed() if not busy and current else {}
         self.stage_button.setEnabled(
             bool(
                 proposed
@@ -806,13 +818,12 @@ class V2GlobalReview(QWidget):
         set_field_state(self.stage_button, "ready" if self.stage_button.isEnabled() else "neutral")
         self.preview_button.setEnabled(bool(self.staged and self.reason.text().strip() and not busy and current))
         set_field_state(self.preview_button, "ready" if self.preview_button.isEnabled() else "neutral")
-        visible = {item.row_id for item in self._visible_items()}
-        hidden = len(self.staged.keys() - visible)
+        hidden = len(self.staged.keys() - {item.row_id for item in self._visible_items()}) if self.staged else 0
         self.summary.setText(f"Profile review set: {len(self.staged)} staged · {hidden} hidden by filters · not saved")
         self.clear_button.setEnabled(bool(self.staged) and not busy)
-        self.remove_button.setEnabled(not busy and any(item.row_id in self.staged for item in self.selected_items()))
-        self.original_button.setEnabled(len(self.selected_items()) == 1 and not busy)
-        self.source_button.setEnabled(len({item.source_sha256 for item in self.selected_items()}) == 1 and not busy)
+        self.remove_button.setEnabled(not busy and any(item.row_id in self.staged for item in selected))
+        self.original_button.setEnabled(len(selected) == 1 and not busy)
+        self.source_button.setEnabled(len({item.source_sha256 for item in selected}) == 1 and not busy)
         self.repeat_button.setEnabled(self.snapshot is not None and current and not busy)
         repeat_action = any(item.status == "Cross-source occurrence needs review" for item in selected) or (
             self._queue == "attention"
@@ -822,7 +833,7 @@ class V2GlobalReview(QWidget):
         self.reload_button.setEnabled(not busy)
         self.cancel_button.setVisible(busy and not self.jobs.writing)
         self.cancel_button.setEnabled(busy and not self.jobs.writing)
-        issue = self._date_issue() if self.snapshot is not None and self.selected_items() else None
+        issue = self._date_issue() if not busy and self.snapshot is not None and selected else None
         if issue and not busy:
             self.status.setText(issue)
             set_field_state(self.accounting_date, "required" if self.accounting_date.isEnabled() else "blocked")

@@ -1,25 +1,58 @@
 """Normalized current journal reads. Full manifests belong to audit only."""
 
+import json
 from dataclasses import dataclass
 from datetime import date
 
 from parsetrail.core.ledger import Allocation, JournalEntry, Posting
 
 
-def read_journal_entries(connection, *, active_only=False):
+def read_journal_entries(connection, *, active_only=False, entry_keys=None):
+    """Read complete entries in three queries, optionally for an exact key set.
+
+    Filtering never trims a selected entry's postings or allocations. The
+    default remains the complete normalized inventory used by common readers.
+    """
+    if entry_keys is not None:
+        if type(entry_keys) not in {tuple, list} or any(type(key) is not str or not key for key in entry_keys):
+            raise ValueError("journal_entry_keys_invalid")
+        if not entry_keys:
+            return ()
+        arguments = (json.dumps(tuple(dict.fromkeys(entry_keys)), separators=(",", ":")),)
+        selected = " WHERE entry_key IN (SELECT value FROM json_each(?))"
+    else:
+        arguments, selected = (), ""
     allocations = {}
-    for key, posting, _ordinal, row_id, amount in connection.execute(
+    for key, posting, ordinal, row_id, amount in connection.execute(
         "SELECT entry_key,posting_ordinal,allocation_ordinal,row_id,amount_minor "
-        "FROM JournalPostingAllocations ORDER BY entry_key,posting_ordinal,allocation_ordinal"
+        "FROM JournalPostingAllocations" + selected + " ORDER BY entry_key,posting_ordinal,allocation_ordinal",
+        arguments,
     ):
-        allocations.setdefault((key, posting), []).append(Allocation(row_id, amount))
+        bucket = allocations.setdefault((key, posting), [])
+        if entry_keys is not None and (type(ordinal) is not int or ordinal != len(bucket)):
+            raise ValueError("journal_projection_integrity")
+        bucket.append(Allocation(row_id, amount))
     postings = {}
+    posting_coordinates = set() if entry_keys is not None else None
     for key, ordinal, account, amount in connection.execute(
-        "SELECT entry_key,posting_ordinal,account_id,amount_minor FROM JournalPostings ORDER BY entry_key,posting_ordinal"
+        "SELECT entry_key,posting_ordinal,account_id,amount_minor FROM JournalPostings"
+        + selected
+        + " ORDER BY entry_key,posting_ordinal",
+        arguments,
     ):
-        postings.setdefault(key, []).append(Posting(account, amount, tuple(allocations.get((key, ordinal), ()))))
-    where = " WHERE c.active=1" if active_only else ""
-    return tuple(
+        bucket = postings.setdefault(key, [])
+        if entry_keys is not None and (type(ordinal) is not int or ordinal != len(bucket)):
+            raise ValueError("journal_projection_integrity")
+        if posting_coordinates is not None:
+            posting_coordinates.add((key, ordinal))
+        bucket.append(Posting(account, amount, tuple(allocations.get((key, ordinal), ()))))
+    if entry_keys is not None and set(allocations) - posting_coordinates:
+        raise ValueError("journal_projection_integrity")
+    clauses = ["c.active=1"] if active_only else []
+    if entry_keys is not None:
+        clauses.append("e.entry_key IN (SELECT value FROM json_each(?))")
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    result = tuple(
         JournalEntry(
             key,
             event,
@@ -34,9 +67,13 @@ def read_journal_entries(connection, *, active_only=False):
             "SELECT e.entry_key,e.event_id,e.posting_date,e.description,e.origin,e.reviewed,e.reason "
             "FROM JournalEntryFacts e JOIN CurrentJournalEntries c ON c.entry_key=e.entry_key"
             + where
-            + " ORDER BY e.sequence"
+            + " ORDER BY e.sequence",
+            arguments,
         )
     )
+    if entry_keys is not None and not active_only and set(postings) - {entry.key for entry in result}:
+        raise ValueError("journal_projection_integrity")
+    return result
 
 
 @dataclass

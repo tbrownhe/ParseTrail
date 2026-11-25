@@ -380,10 +380,18 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
         else:
             raise ValueError
         if kind in {"profile_review", "ordinary_review"}:
+            if entries is None:
+                selected_rows = sorted({selection["row_id"] for child in children for selection in child["selections"]})
+                source_filter = " WHERE row_id IN (SELECT value FROM json_each(?))"
+                source_arguments = (_canonical(selected_rows),)
+            else:
+                # Admission supplies its independent complete journal oracle.
+                source_filter, source_arguments = "", ()
             source_rows = {
                 row: (source, amount)
                 for row, source, amount in connection.execute(
-                    "SELECT row_id,source_sha256,amount_minor FROM SourceObservations"
+                    "SELECT row_id,source_sha256,amount_minor FROM SourceObservations" + source_filter,
+                    source_arguments,
                 )
             }
             categories = {
@@ -447,7 +455,7 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
         if entries is None:
             from parsetrail.core.v2_journal_reads import read_journal_entries
 
-            entries = {entry.key: entry for entry in read_journal_entries(connection)}
+            entries = {entry.key: entry for entry in read_journal_entries(connection, entry_keys=keys)}
         for requested in expected_entries:
             saved = entries.get(requested["key"])
             if saved is None or _canonical_entry(saved) != _canonical(requested):
@@ -613,7 +621,7 @@ def _resolution_receipt_effects(connection, payload, result, *, entries=None):
     if entries is None:
         from parsetrail.core.v2_journal_reads import read_journal_entries
 
-        entries = {entry.key: entry for entry in read_journal_entries(connection)}
+        entries = {entry.key: entry for entry in read_journal_entries(connection, entry_keys=result["entry_keys"])}
     reason = f"{payload['reason']}\n[Resolution set {payload['preview_sha256']}]"
     basis = payload["plan"]["snapshot"]["basis_sha256"]
     by_id = {item["id"]: item["version"] for item in payload["plan"]["snapshot"]["items"]}
