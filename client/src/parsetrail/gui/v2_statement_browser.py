@@ -41,7 +41,7 @@ class V2StatementBrowser(QWidget):
         super().__init__(parent)
         self.workspace = workspace
         # Keep the admitted owner alive between selection changes/retries.
-        self._original_jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self._original_jobs = self._profile_owner()
         self.compact = compact
         self.presentation_path = Path(presentation_path) if presentation_path is not None else None
         self._active = False
@@ -158,15 +158,37 @@ class V2StatementBrowser(QWidget):
     def selected_source(self):
         return self.table.selected_source()
 
+    def _profile_owner(self):
+        # An embedded browser borrows the window's already retained controller;
+        # it must not keep an additional actor lease alive after window.close().
+        current = self.parent()
+        while current is not None:
+            if getattr(current, "_closing", False):
+                raise ValueError("profile_service_owner_closed")
+            candidate = getattr(current, "profile_jobs", None)
+            if (
+                isinstance(candidate, ProfileJobs)
+                and candidate.profile == self.workspace.profile_path.resolve()
+                and candidate.preferences_path == self.workspace.preferences_path.resolve()
+            ):
+                if candidate._closed:
+                    raise ValueError("profile_service_owner_closed")
+                self._owns_original_jobs = False
+                return candidate
+            current = current.parent()
+        self._owns_original_jobs = True
+        return ProfileJobs(self, self.workspace.profile_path, preferences_path=self.workspace.preferences_path)
+
     @property
     def pending(self):
         return self._operation is not None and isValid(self._operation) and self._operation.pending
 
     def set_workspace(self, workspace):
         self.request_cancel()
-        self._original_jobs.close()
+        if self._owns_original_jobs:
+            self._original_jobs.close()
         self.workspace = workspace
-        self._original_jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self._original_jobs = self._profile_owner()
         self._source = None
         self._documents = ()
         self._account_id = None
@@ -274,6 +296,19 @@ class V2StatementBrowser(QWidget):
             self.status.setText("Original preview resumes when this page is active.")
 
     def _open_preview(self, source):
+        if self._original_jobs._closed:
+            try:
+                self._original_jobs = self._profile_owner()
+            except ValueError as exc:
+                self.status.setText(
+                    "Waiting for the profile to finish closing. Retry preview."
+                    if str(exc) == "profile_service_closing"
+                    else "Original preview is unavailable. Reload the profile and retry."
+                )
+                self.status.show()
+                self.retry.show()
+                self.retry.setEnabled(str(exc) != "profile_service_owner_closed")
+                return
         self.status.setText("Loading selected original…")
         self.status.show()
         self.retry.hide()
@@ -451,7 +486,10 @@ class V2StatementBrowser(QWidget):
         super().showEvent(event)
         self._responsive_layout()
         self._apply_ratios()
+        self.sync_selection()
 
     def closeEvent(self, event):
         self.request_cancel()
+        if self._owns_original_jobs:
+            self._original_jobs.close()
         super().closeEvent(event)

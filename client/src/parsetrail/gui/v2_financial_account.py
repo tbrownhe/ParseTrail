@@ -88,24 +88,27 @@ class InstitutionChoice(QComboBox):
         return self.currentData() if self.valid_selection() else ""
 
 
-def account_institutions(parent=None, profile=None):
+def account_institutions(parent=None, profile=None, *, registered=None):
     """Read registry/options only; catalog identities are registered on explicit save."""
     current = parent
     while current is not None:
         workspace = getattr(current, "workspace", None)
         if workspace is not None and hasattr(workspace, "institutions"):
-            registered = run_profile_request(
-                parent,
-                workspace.profile_path,
-                StoreCommand("institutions"),
-                preferences_path=workspace.preferences_path,
-            )
+            if registered is None:
+                registered = run_profile_request(
+                    parent,
+                    workspace.profile_path,
+                    StoreCommand("institutions"),
+                    preferences_path=workspace.preferences_path,
+                )
             catalog = workspace.catalog_cache.load_current()
             return merge_institutions(registered, catalog_institutions(catalog) if catalog is not None else ())
         current = current.parent() if hasattr(current, "parent") else None
     if profile is not None:
-        return run_profile_request(parent, profile, StoreCommand("institutions"))
-    return BUILTIN_INSTITUTIONS
+        return (
+            registered if registered is not None else run_profile_request(parent, profile, StoreCommand("institutions"))
+        )
+    return registered if registered is not None else BUILTIN_INSTITUTIONS
 
 
 def _parent_catalog(parent):
@@ -134,6 +137,9 @@ def _money_context(value):
     return f"{'-' if value.minor < 0 else ''}{magnitude // 100:,}.{magnitude % 100:02d} (derived)"
 
 
+_UNREAD_IDENTITY_LOCK = object()
+
+
 class V2FinancialAccountDialog(QDialog):
     """Record an account exactly as the owner describes it."""
 
@@ -147,6 +153,7 @@ class V2FinancialAccountDialog(QDialog):
         staged: bool = False,
         profile: Path | None = None,
         institutions: tuple[Institution, ...] | None = None,
+        identity_lock=_UNREAD_IDENTITY_LOCK,
     ):
         super().__init__(parent)
         install_form_styles(self)
@@ -161,8 +168,8 @@ class V2FinancialAccountDialog(QDialog):
                 break
             current = current.parent() if hasattr(current, "parent") else None
         self.profile = profile
-        self.identity_lock = None
-        if existing is not None and profile is not None:
+        self.identity_lock = None if identity_lock is _UNREAD_IDENTITY_LOCK else identity_lock
+        if identity_lock is _UNREAD_IDENTITY_LOCK and existing is not None and profile is not None:
             self.identity_lock = run_profile_request(
                 parent, profile, StoreCommand("account_identity_lock", (existing.id,))
             )
@@ -175,6 +182,8 @@ class V2FinancialAccountDialog(QDialog):
             if draft
             else "Add financial account"
         )
+        if existing is not None:
+            self.setMinimumWidth(520)
         form = QFormLayout(self)
         self.form = form
         if draft is not None:
@@ -343,6 +352,7 @@ class V2FinancialAccountDialog(QDialog):
         if known_institution:
             self.institution = QLineEdit(institution_label(self._fixed_institution_key, self.institutions))
             self.institution.setReadOnly(True)
+            self.institution.setCursorPosition(0)
             self.institution.setFrame(False)
             institution_palette = self.institution.palette()
             institution_palette.setColor(QPalette.Base, institution_palette.color(QPalette.Window))
@@ -392,7 +402,9 @@ class V2FinancialAccountDialog(QDialog):
         form.addRow(self.save_error)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.save_button = buttons.button(QDialogButtonBox.Ok)
-        if draft is not None:
+        if existing is not None:
+            self.save_button.setText("Save changes")
+        elif draft is not None:
             buttons.button(QDialogButtonBox.Ok).setText("Add to batch" if staged else "Create account")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -556,11 +568,15 @@ class V2FinancialAccountDialog(QDialog):
             text = (
                 "Choices valid · Not saved. Add to batch, then Apply to save accounts and assignments."
                 if self._staged
+                else "Changes valid · Not saved. Save changes to update this account."
+                if existing is not None
                 else "Choices valid · Not saved. Create/save the account; document assignment and activity review are separate."
             )
             set_status(self.save_error, "ready", text)
         else:
             set_status(self.save_error, "saved", "Saved account details. Edit a field to prepare a change.")
+        if self.isVisible():
+            self.save_error.setMinimumHeight(self.save_error.heightForWidth(self.save_error.width()))
         self.save_button.setEnabled(not missing and changed)
         set_field_state(self.save_button, "ready" if not missing and changed else "neutral")
 

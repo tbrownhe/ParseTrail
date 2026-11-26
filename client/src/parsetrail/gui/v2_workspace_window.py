@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from parsetrail.core.v2_account_products import account_product
 from parsetrail.core.v2_cash_movement import cash_account_labels
@@ -175,6 +176,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._review_source_override = None
         self._account_browser_review = False
         self._account_browser_refreshing = False
+        self._account_edit_in_progress = False
         self._inventory_account_document_selection = None
         self._reports_view = None
         self._transfers_view = None
@@ -1535,7 +1537,11 @@ class V2WorkspaceWindow(QMainWindow):
         for page, view in ((self.ACCOUNTS, self._positions_view), (self.REPORTS, self._reports_view)):
             if view is not None:
                 active = self.navigation.currentRow()
-                view.invalidate(read=active == page if page == self.ACCOUNTS else active in (self.BUDGET, self.REPORTS))
+                view.invalidate(
+                    read=active == page and self.account_details_toggle.isChecked()
+                    if page == self.ACCOUNTS
+                    else active in (self.BUDGET, self.REPORTS)
+                )
         if revision_changed and self._transfers_view is not None:
             self._transfers_view.invalidate(read=self.navigation.currentRow() == self.TRANSFERS)
         if revision_changed and self._review_widget is not None:
@@ -1744,7 +1750,7 @@ class V2WorkspaceWindow(QMainWindow):
             self._refresh_changed_profile()
 
     def _refresh_changed_profile(self):
-        if self._closing or self.import_worker is not None or self.inventory_pending:
+        if self._closing or self.import_worker is not None or self.inventory_pending or self._account_edit_in_progress:
             return
         if profile_revision(self.workspace.profile_path) != self._inventory_revision:
             self.refresh(select_source=self._selected_source())
@@ -3040,33 +3046,89 @@ class V2WorkspaceWindow(QMainWindow):
         self.status.setText("Account records consolidated. The kept account contains their saved history.")
 
     def _edit_account(self, *_args) -> None:
+        if self._account_edit_in_progress or self._closing:
+            return
+        self._account_edit_in_progress = True
         try:
-            accounts = run_profile_request(self, self.workspace.profile_path, StoreCommand("active_financial_accounts"))
+            self._edit_account_current()
+        finally:
+            self._account_edit_in_progress = False
+            if isValid(self):
+                self._refresh_changed_profile()
+
+    def _edit_account_current(self) -> None:
+        current = self.accounts_list.currentItem()
+        selected_id = current.data(Qt.UserRole) if current else None
+        commands = (
+            StoreCommand("active_financial_accounts"),
+            StoreCommand("institutions"),
+        )
+        if selected_id is not None:
+            commands += (
+                StoreCommand("financial_account_scope_locked", (selected_id,)),
+                StoreCommand("account_identity_lock", (selected_id,)),
+            )
+        try:
+            prepared = run_profile_request(
+                self,
+                self.workspace.profile_path,
+                CompoundCommand("read_set", commands),
+                title="Loading account details",
+                progress_delay=150,
+            )
+            accounts, registered = prepared[:2]
             identities = cash_account_labels(accounts)
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
+            if not isValid(self):
+                return
+            if str(exc) == "profile_request_cancelled":
+                self.status.setText("Account editing canceled. Saved account details have not changed.")
+                return
             QMessageBox.warning(self, "Account details are unavailable", str(exc))
             return
         if not accounts:
             QMessageBox.information(self, "No financial accounts", "Add a financial account before editing one.")
             return
         labels = [f"{identities[account.id]} · ID {account.id}" for account in accounts]
-        current = self.accounts_list.currentItem()
-        selected_id = current.data(Qt.UserRole) if current else None
         account = next((account for account in accounts if account.id == selected_id), None)
         if account is None:
             selected, accepted = QInputDialog.getItem(self, "Edit financial account", "Account", labels, 0, False)
             if not accepted:
                 return
             account = accounts[labels.index(selected)]
+        if account.id == selected_id:
+            scope_locked, identity_lock = prepared[2:]
+        else:
+            try:
+                scope_locked, identity_lock = run_profile_request(
+                    self,
+                    self.workspace.profile_path,
+                    CompoundCommand(
+                        "read_set",
+                        (
+                            StoreCommand("financial_account_scope_locked", (account.id,)),
+                            StoreCommand("account_identity_lock", (account.id,)),
+                        ),
+                    ),
+                    title="Loading account details",
+                    progress_delay=150,
+                )
+            except (ProfileFormatError, sqlite3.Error, OSError) as exc:
+                if not isValid(self):
+                    return
+                if str(exc) == "profile_request_cancelled":
+                    self.status.setText("Account editing canceled. Saved account details have not changed.")
+                    return
+                QMessageBox.warning(self, "Account details are unavailable", str(exc))
+                return
         try:
-            scope_locked = run_profile_request(
-                self, self.workspace.profile_path, StoreCommand("financial_account_scope_locked", (account.id,))
+            dialog = V2FinancialAccountDialog(
+                self,
+                existing=account,
+                scope_locked=scope_locked,
+                identity_lock=identity_lock,
+                institutions=account_institutions(self, registered=registered),
             )
-        except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-            QMessageBox.warning(self, "Account details are unavailable", str(exc))
-            return
-        try:
-            dialog = V2FinancialAccountDialog(self, existing=account, scope_locked=scope_locked)
         except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
             QMessageBox.warning(
                 self,
@@ -3074,25 +3136,31 @@ class V2WorkspaceWindow(QMainWindow):
                 f"Institution choices could not be read. Reload the profile and try again.\n\nDetails: {exc}",
             )
             return
-        while dialog.exec() == QDialog.Accepted:
-            try:
-                run_profile_request(
-                    self,
-                    self.workspace.profile_path,
-                    StoreCommand(
-                        "update_financial_account",
-                        (dialog.account(),),
-                        {"catalog": self.workspace.catalog_cache.load_current()},
-                    ),
-                    write=True,
-                    title="Saving financial account",
+        try:
+            while dialog.exec() == QDialog.Accepted:
+                try:
+                    run_profile_request(
+                        self,
+                        self.workspace.profile_path,
+                        StoreCommand(
+                            "update_financial_account",
+                            (dialog.account(),),
+                            {"catalog": self.workspace.catalog_cache.load_current()},
+                        ),
+                        write=True,
+                        title="Saving financial account",
+                        progress_delay=150,
+                    )
+                except (ProfileFormatError, sqlite3.Error, OSError) as exc:
+                    QMessageBox.warning(self, "Account was not saved", str(exc))
+                    continue
+                self.refresh()
+                self.status.setText(
+                    "Financial account details saved. Existing source bindings and postings keep this ID."
                 )
-            except (ProfileFormatError, sqlite3.Error, OSError) as exc:
-                QMessageBox.warning(self, "Account was not saved", str(exc))
-                continue
-            self.refresh()
-            self.status.setText("Financial account details saved. Existing source bindings and postings keep this ID.")
-            break
+                break
+        finally:
+            dialog.deleteLater()
 
     def _edit_categories(self) -> None:
         exec_disposable(V2CategoryDialog(self.workspace.profile_path, self))

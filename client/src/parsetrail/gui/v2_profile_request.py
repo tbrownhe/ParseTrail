@@ -6,7 +6,7 @@ data-only service outcome. It never exposes a store, cursor or SQL connection.
 
 from dataclasses import replace
 
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout
 from shiboken6 import isValid
 
@@ -54,6 +54,35 @@ class _RequestProgress(QDialog):
         self.outcome = replace(self.jobs.last_outcome, value=value) if self.jobs.last_outcome is not None else None
         self.accept()
 
+    def exec_delayed(self, delay):
+        """Keep quick requests quiet; show the same cancellable modal if slow.
+
+        This GUI-owned loop excludes input until the progress dialog is shown,
+        so another account action cannot reenter the unfinished request. The
+        loop stays alive independently if its requesting window is destroyed.
+        """
+        loop = QEventLoop()
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        finished = self.finished.connect(loop.quit)
+        destroyed = self.destroyed.connect(loop.quit)
+        timer.timeout.connect(self._show_pending)
+        timer.start(delay)
+        try:
+            if self.error is None and self.outcome is None:
+                loop.exec(QEventLoop.ExcludeUserInputEvents)
+            return self.result() if isValid(self) else QDialog.Rejected
+        finally:
+            if isValid(timer):
+                timer.stop()
+            QObject.disconnect(finished)
+            QObject.disconnect(destroyed)
+            loop.deleteLater()
+
+    def _show_pending(self):
+        if self.error is None and self.outcome is None:
+            self.exec()
+
     def _failed(self, _key, error):
         self.error = error
         super().reject()
@@ -91,6 +120,7 @@ def run_profile_request(
     title="Checking profile",
     return_outcome=False,
     controller=None,
+    progress_delay=0,
 ):
     """Run one explicit request with window-local progress and exact completion."""
     owner = controller
@@ -119,7 +149,10 @@ def run_profile_request(
         # can fail synchronously before exec(), in which case opening the modal
         # would wait for a completion that has already been delivered.
         if dialog.error is None and dialog.outcome is None:
-            dialog.exec()
+            if progress_delay:
+                dialog.exec_delayed(progress_delay)
+            else:
+                dialog.exec()
         if not isValid(dialog):
             raise ProfileFormatError("profile_request_owner_closed")
         if dialog.error is not None:

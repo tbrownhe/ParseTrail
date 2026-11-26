@@ -113,6 +113,71 @@ def test_inventory_columns_adapt_without_changing_sort_selection_or_full_widths(
     browser.close()
 
 
+def test_standalone_original_owner_survives_hide_and_reopens_after_confirmed_close(qtbot, tmp_path):
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+
+    workspace, summaries = populated(tmp_path)
+    browser = V2StatementBrowser(workspace)
+    qtbot.addWidget(browser)
+    browser.set_documents(summaries, summaries[0].source_sha256)
+    browser.show()
+    browser.set_active(True)
+    loaded(qtbot, browser)
+    first = browser._original_jobs.service
+    browser.set_active(False)
+    browser.hide()
+    browser.show()
+    browser.set_active(True)
+    loaded(qtbot, browser)
+    assert browser._original_jobs.service is first and browser._owns_original_jobs
+    browser.close()
+    qtbot.waitUntil(lambda: workspace.profile_path.resolve() not in _SERVICES)
+    browser.show()
+    loaded(qtbot, browser)
+    assert browser._original_jobs.service is not first
+    assert browser.selected_source == summaries[0].source_sha256
+    browser.close()
+    qtbot.waitUntil(lambda: workspace.profile_path.resolve() not in _SERVICES)
+
+
+def test_standalone_reopen_while_actor_drains_shows_retry_without_second_owner(qtbot, tmp_path, monkeypatch):
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+
+    workspace, summaries = populated(tmp_path)
+    browser = V2StatementBrowser(workspace)
+    qtbot.addWidget(browser)
+    browser.set_documents(summaries, summaries[0].source_sha256)
+    browser.show()
+    browser.set_active(True)
+    loaded(qtbot, browser)
+    first = browser._original_jobs.service
+    entered, release = Event(), Event()
+    close = V2ProfileStore.__exit__
+
+    def blocked_close(store, *args):
+        entered.set()
+        assert release.wait(5)
+        return close(store, *args)
+
+    monkeypatch.setattr(V2ProfileStore, "__exit__", blocked_close)
+    try:
+        browser.close()
+        qtbot.waitUntil(entered.is_set)
+        browser.show()
+        assert "finish closing" in browser.status.text() and browser.retry.isEnabled()
+        assert _SERVICES[workspace.profile_path.resolve()][0] is first
+        assert browser._operation is None
+        release.set()
+        qtbot.waitUntil(lambda: workspace.profile_path.resolve() not in _SERVICES)
+        browser.retry.click()
+        loaded(qtbot, browser)
+        assert browser._original_jobs.service is not first
+    finally:
+        release.set()
+        browser.close()
+        qtbot.waitUntil(lambda: workspace.profile_path.resolve() not in _SERVICES)
+
+
 def test_compact_membership_and_filters_are_local(qtbot, tmp_path):
     workspace, summaries = populated(tmp_path)
     associated = summaries[0].associated_account_ids

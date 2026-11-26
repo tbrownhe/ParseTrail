@@ -76,6 +76,7 @@ def test_accounts_documents_original_and_review_return_preserve_independent_cont
     window.show()
     wait_for_inventory(window)
     documents, accounts = window.documents_browser, window.account_documents_browser
+    assert documents._original_jobs is window.profile_jobs and accounts._original_jobs is window.profile_jobs
     assert documents._active and not accounts._active and accounts._operation is None
     window.document_search.setText("no global statements match")
     assert not window.sources.visible_sources()
@@ -339,6 +340,8 @@ def test_rapid_selection_page_switch_profile_change_and_close_release_originals(
     release.set()
     wait_for_inventory(window)
     assert window.workspace is empty and window.accounts_list.count() == 0
+    assert documents._original_jobs is window.profile_jobs and accounts._original_jobs is window.profile_jobs
+    assert not documents._owns_original_jobs and not accounts._owns_original_jobs
     assert documents._operation is None and accounts._operation is None
     assert documents.table.model().rowCount() == 0 and accounts.table.model().rowCount() == 0
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -346,8 +349,27 @@ def test_rapid_selection_page_switch_profile_change_and_close_release_originals(
     assert not isValid(first_view) and not isValid(second_view)
     window._select_workspace(workspace)
     wait_for_inventory(window)
+    assert documents._original_jobs is window.profile_jobs and accounts._original_jobs is window.profile_jobs
     window.navigation.setCurrentRow(window.DOCUMENTS)
     loaded(qtbot, documents)
     third_view = documents._operation.viewer
     close_window(window, qtbot)
     assert not isValid(third_view)
+
+
+def test_closed_window_browser_never_acquires_another_actor(qtbot, tmp_path):
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+
+    workspace, _ = populated(tmp_path)
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.show()
+    wait_for_inventory(window)
+    browser = window.documents_browser
+    loaded(qtbot, browser)
+    source = browser.selected_source
+    close_window(window, qtbot)
+    qtbot.waitUntil(lambda: workspace.profile_path.resolve() not in _SERVICES)
+    browser._open_preview(source)  # Simulate a queued request after final close.
+    assert browser._operation is None and not browser.retry.isEnabled()
+    assert workspace.profile_path.resolve() not in _SERVICES
