@@ -506,8 +506,19 @@ and cash/card/register kinds in one committed verified snapshot. Supporting
 repeats, reviewed owners, zero decisions and excluded specialist activity remain
 distinct. Sorting, filtering and description grouping operate on the immutable
 presentation without rereading the archive or granting posting authority.
-Descriptions retain their originals; grouping ignores case/repeated whitespace
-and never infers a category, ownership, transfer purpose or future-import rule.
+Descriptions retain their originals. Exact grouping ignores case/repeated
+whitespace; optional Similar descriptions suggests coherent wording groups from
+the loaded SQL facts using corpus-free NLTK tokenization and bounded cosine
+matching. Recognized payment references/dates and strongly supported varying
+leading codes may be ignored for matching, with original variants and reasons
+available in group details. Unrecognized numbers and financial qualifiers remain
+informative. Suggestions never infer a category, ownership, transfer purpose or
+future-import rule. Search/sort project stable memberships; changed financial
+scope may refit. Explicit visible source-row IDs, not group identity, authorize
+staging; results cannot select hidden or newly grouped members. Staged proposals
+and all service confirmation guards remain independent of this presentation.
+Worker cancellation, stale-result rejection or exact fallback cannot remove
+source rows or alter accounting. No cluster membership is persisted in the store.
 
 `preview_profile_review_batch` captures per-source/kind child selections, each
 row's own date/effects, a shared note, full selection identity, profile identity,

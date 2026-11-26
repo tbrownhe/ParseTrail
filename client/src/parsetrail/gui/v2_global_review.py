@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
 
-from PySide6.QtCore import QAbstractItemModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QAbstractItemModel, QItemSelection, QItemSelectionModel, QModelIndex, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -34,6 +38,7 @@ from parsetrail.core.v2_profile_review import ProfileReviewGroup
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS, PURPOSE_LABELS
 from parsetrail.gui.v2_categories import V2CategoryDialog
+from parsetrail.gui.v2_description_cluster_jobs import DescriptionClusterJobs
 from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import (
@@ -90,6 +95,7 @@ def _queue_key(item):
 class _Group:
     name: str
     rows: tuple
+    definition: object = None
 
 
 class _ReviewTree(QTreeView):
@@ -111,8 +117,9 @@ class ProfileReviewModel(QAbstractItemModel):
         self.staged = {}
         self.category_labels = {}
         self._parents = {}
+        self.selected_ids = frozenset()
 
-    def replace(self, rows, *, grouped=False, column=0, order=Qt.AscendingOrder):
+    def replace(self, rows, *, grouped=False, clusters=None, column=0, order=Qt.AscendingOrder):
         def key(item):
             if column == 0:
                 value = _date(item)
@@ -138,24 +145,54 @@ class ProfileReviewModel(QAbstractItemModel):
         rows = tuple(sorted(rows, key=key, reverse=order == Qt.DescendingOrder))
         self.beginResetModel()
         self._parents = {}
-        if grouped:
+        if clusters is not None:
+            by_id = {item.row_id: item for item in rows}
+            position = {item.row_id: index for index, item in enumerate(rows)}
+            nodes = []
+            for definition in clusters:
+                members = tuple(by_id[identifier] for identifier in definition.member_ids if identifier in by_id)
+                if not members:
+                    continue
+                members = tuple(sorted(members, key=lambda item: position[item.row_id]))
+                nodes.append(
+                    members[0]
+                    if definition.method == "singleton"
+                    else _Group(definition.label or _description(members[0]), members, definition)
+                )
+            self.nodes = tuple(
+                sorted(
+                    nodes,
+                    key=lambda node: (
+                        min(position[item.row_id] for item in node.rows)
+                        if isinstance(node, _Group)
+                        else position[node.row_id]
+                    ),
+                )
+            )
+        elif grouped:
             groups = {}
             for item in rows:
                 groups.setdefault(_group_key(item), []).append(item)
             self.nodes = tuple(_Group(_description(items[0]), tuple(items)) for items in groups.values())
+        else:
+            self.nodes = rows
+        if grouped or clusters is not None:
             if column == 2:
                 self.nodes = tuple(
                     sorted(
                         self.nodes,
-                        key=lambda group: (_group_total(group.rows) is None, _group_total(group.rows) or 0),
+                        key=lambda node: (
+                            _group_total(node.rows if isinstance(node, _Group) else (node,)) is None,
+                            _group_total(node.rows if isinstance(node, _Group) else (node,)) or 0,
+                        ),
                         reverse=order == Qt.DescendingOrder,
                     )
                 )
             for position, group in enumerate(self.nodes):
+                if not isinstance(group, _Group):
+                    continue
                 for item in group.rows:
                     self._parents[item.row_id] = position
-        else:
-            self.nodes = rows
         self.endResetModel()
 
     def index(self, row, column, parent=QModelIndex()):
@@ -191,6 +228,8 @@ class ProfileReviewModel(QAbstractItemModel):
         group = isinstance(node, _Group)
         rows = node.rows if group else (node,)
         first = rows[0]
+        if role == Qt.SizeHintRole and group and node.definition is not None:
+            return QSize(0, 2 * QFontMetrics(QApplication.font()).lineSpacing() + 8)
         if role == Qt.BackgroundRole and not group and first.row_id in self.staged:
             return QColor(STAGED_FILL)
         if role == Qt.TextAlignmentRole and column == 2:
@@ -201,18 +240,31 @@ class ProfileReviewModel(QAbstractItemModel):
             accounts = {row.financial_account for row in rows}
             dates = sorted({_date(row) for row in rows})
             total = _group_total(rows)
+            selected = sum(row.row_id in self.selected_ids for row in rows)
+            variants = len({row.description for row in rows})
+            scope_count = len(node.definition.member_ids) if node.definition is not None else len(rows)
             values = (
-                dates[0] if len(dates) == 1 else f"{dates[0]} – {dates[-1]}",
-                f"{node.name} · {len(rows)} rows",
+                dates[0]
+                if len(dates) == 1
+                else f"{dates[0]}\n– {dates[-1]}"
+                if node.definition is not None
+                else f"{dates[0]} – {dates[-1]}",
+                f"{node.name} · {len(rows)} rows"
+                if node.definition is None
+                else f"{node.name}\n{len(rows)} of {scope_count} shown · {variants} descriptions",
                 f"{_money(total)} total" if total is not None else "Unknown total",
                 first.financial_account if len(accounts) == 1 else f"{len(accounts)} accounts",
                 first.kind.title() if len({row.kind for row in rows}) == 1 else "Mixed",
-                "Expand to inspect; select group to select its rows",
-                f"{sum(row.row_id in self.staged for row in rows)} staged",
+                "Suggested wording group" if node.definition is not None else "Exact description group",
+                f"{selected} of {len(rows)} shown selected\n{sum(row.row_id in self.staged for row in rows)} staged"
+                if node.definition is not None
+                else f"{selected} of {len(rows)} shown selected · {sum(row.row_id in self.staged for row in rows)} staged",
             )
             if role == Qt.ToolTipRole:
                 return (
                     "\n".join(str(value) for value in values)
+                    + f"\n{len(rows)} shown of {scope_count} in this group’s fit scope."
+                    + ("\nPartly selected." if 0 < selected < len(rows) else "")
                     + "\nSource-row amount total. Grouping does not establish a single transaction or posted totals."
                 )
         else:
@@ -280,6 +332,15 @@ class V2GlobalReview(QWidget):
         self._saved_rows = frozenset()
         self._saved_notice = ""
         self._initial_queue = True
+        self._description_presentation = workspace.preferences_path.with_name("v2-review-descriptions.json")
+        self._description_mode, self._matching_preset = self._read_description_presentation()
+        self._cluster_key = self._cluster_result = self._cluster_blocked = None
+        self._cluster_scope_ids = frozenset()
+        self._cluster_message = ""
+        self.cluster_jobs = DescriptionClusterJobs(self)
+        self.cluster_jobs.completed.connect(self._cluster_completed)
+        self.cluster_jobs.failed.connect(self._cluster_failed)
+        self.cluster_jobs.busy_changed.connect(self._cluster_busy)
         self._active = True
         self._dirty = True
         self.jobs = ProfileJobs(self, workspace.profile_path)
@@ -318,11 +379,6 @@ class V2GlobalReview(QWidget):
         self.state.addItem("All transactions", "all")
         self.state.setAccessibleName("Review status filter")
         filters.addWidget(self.state)
-        self.group = QCheckBox("Group descriptions")
-        self.group.setToolTip(
-            "Group identical descriptions ignoring case and repeated whitespace. Expand to inspect and exclude individual rows."
-        )
-        filters.addWidget(self.group)
         self.date_toggle = QPushButton("Date / kind…")
         self.date_toggle.setCheckable(True)
         filters.addWidget(self.date_toggle)
@@ -355,6 +411,39 @@ class V2GlobalReview(QWidget):
         layout.addWidget(self.extra_filters)
         self.extra_filters.hide()
         self.date_toggle.toggled.connect(self.extra_filters.setVisible)
+        grouping = QHBoxLayout()
+        label = QLabel("Descriptions")
+        self.descriptions = QComboBox()
+        self.descriptions.setAccessibleName("Description grouping mode")
+        for text, value in (
+            ("Ungrouped", "ungrouped"),
+            ("Exact matches", "exact"),
+            ("Similar descriptions", "similar"),
+        ):
+            self.descriptions.addItem(text, value)
+        self.descriptions.setCurrentIndex(self.descriptions.findData(self._description_mode))
+        self.descriptions.setToolTip(
+            "Presentation only. Original transactions, amounts and saved choices do not change."
+        )
+        label.setBuddy(self.descriptions)
+        grouping.addWidget(label)
+        grouping.addWidget(self.descriptions)
+        self.matching_options = QPushButton("Matching options…")
+        self.matching_options.clicked.connect(self._matching_options)
+        grouping.addWidget(self.matching_options)
+        self.group_details = QPushButton("Group details…")
+        self.group_details.clicked.connect(self._show_group_details)
+        grouping.addWidget(self.group_details)
+        self.grouping_action = QPushButton("Cancel grouping")
+        self.grouping_action.clicked.connect(self._grouping_action)
+        grouping.addWidget(self.grouping_action)
+        grouping.addStretch()
+        layout.addLayout(grouping)
+        self.grouping_notice = QLabel()
+        self.grouping_notice.setWordWrap(True)
+        self.grouping_notice.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.grouping_notice)
+        self.descriptions.currentIndexChanged.connect(self._grouping_changed)
         layout.addWidget(self.queue_tabs)
         self.counts = QLabel()
         self.counts.setWordWrap(True)
@@ -373,14 +462,26 @@ class V2GlobalReview(QWidget):
         self.table.setAccessibleName("Profile-wide transaction review")
         self.table.header().setSectionResizeMode(QHeaderView.Interactive)
         self.table.header().setStretchLastSection(False)
-        for column, width in ((0, 125), (1, 180), (2, 110), (3, 145), (4, 60), (5, 130), (6, 125)):
+        for column, width in ((0, 125), (1, 180), (2, 110), (3, 145), (4, 60), (5, 130), (6, 150)):
             self.table.setColumnWidth(column, width)
+        self.table.header().moveSection(self.table.header().visualIndex(6), 3)
         self.table.header().sortIndicatorChanged.connect(self._sort)
         self.table.selectionModel().selectionChanged.connect(self._selected)
+        self.table.selectionModel().currentChanged.connect(self._update_group_actions)
         self.table.clicked.connect(self._group_clicked)
+        self.deselect_transaction = QAction("Deselect transaction", self.table)
+        self.deselect_transaction.setShortcut(QKeySequence("Ctrl+Shift+D"))
+        self.deselect_transaction.setShortcutContext(Qt.WidgetWithChildrenShortcut)
+        self.deselect_transaction.setToolTip(
+            "Deselect only the focused transaction from your selection (Ctrl+Shift+D)."
+        )
+        self.deselect_transaction.triggered.connect(self._deselect_transaction)
+        self.table.addAction(self.deselect_transaction)
+        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
         layout.addWidget(self.table, 1)
         details = QHBoxLayout()
         self.selection_label = QLabel("Select transactions or a description group.")
+        self.selection_label.setWordWrap(True)
         details.addWidget(self.selection_label, 1)
         self.original_button = QPushButton("Original document")
         self.original_button.clicked.connect(self._original)
@@ -449,12 +550,12 @@ class V2GlobalReview(QWidget):
             self.search.textChanged,
             self.account.currentIndexChanged,
             self.state.currentIndexChanged,
-            self.group.toggled,
             self.start.textChanged,
             self.end.textChanged,
             self.kind.currentIndexChanged,
         ):
             signal.connect(self._filter)
+        self._update_group_actions()
         self.refresh()
 
     def refresh(self, *, force=True):
@@ -477,14 +578,22 @@ class V2GlobalReview(QWidget):
 
     def set_active(self, active):
         self._active = bool(active)
+        if not active:
+            self.cluster_jobs.cancel()
+            if self._cluster_result is None:
+                self._cluster_key = None
         if active and self._dirty:
             self.refresh(force=False)
+        elif active:
+            self._filter()
 
     def invalidate(self, *, read=False):
         if self._loaded_revision == (profile_revision(self.jobs.profile), self.workspace.preferences()):
             return
         self._dirty = True
         self._loaded_revision = None
+        self.cluster_jobs.cancel()
+        self._cluster_key = self._cluster_result = None
         self._update_actions()
         if read and self._active:
             self.refresh(force=False)
@@ -567,6 +676,289 @@ class V2GlobalReview(QWidget):
     def _visible_items(self):
         return tuple(item for node in self.model.nodes for item in (node.rows if isinstance(node, _Group) else (node,)))
 
+    def _read_description_presentation(self):
+        try:
+            path = self._description_presentation
+            if path.is_symlink() or path.stat().st_size > 4096:
+                return "ungrouped", "standard"
+            value = json.loads(path.read_bytes())
+            if (
+                type(value) is dict
+                and set(value) == {"mode", "preset"}
+                and value["mode"] in {"ungrouped", "exact", "similar"}
+                and value["preset"] in {"stricter", "standard", "broader"}
+            ):
+                return value["mode"], value["preset"]
+        except (OSError, ValueError, TypeError):
+            pass
+        return "ungrouped", "standard"
+
+    def _save_description_presentation(self):
+        path, temporary = self._description_presentation, None
+        try:
+            if path.is_symlink():
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(prefix="description-view-", suffix=".tmp", dir=path.parent)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump({"mode": self._description_mode, "preset": self._matching_preset}, stream)
+            os.replace(temporary, path)
+        except OSError:
+            self._cluster_message = "The description view could not be remembered; your financial choices are retained."
+        finally:
+            if temporary is not None:
+                from pathlib import Path
+
+                Path(temporary).unlink(missing_ok=True)
+
+    def _grouping_changed(self, *_args):
+        self._description_mode = self.descriptions.currentData()
+        self.cluster_jobs.cancel()
+        self._cluster_key = self._cluster_result = self._cluster_blocked = None
+        self._cluster_message = ""
+        self._save_description_presentation()
+        self._filter()
+        self._update_group_actions()
+
+    def _matching_options(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Description matching options")
+        layout = QFormLayout(dialog)
+        preset = QComboBox(dialog)
+        for text, value in (("Standard", "standard"), ("Stricter", "stricter"), ("Broader", "broader")):
+            preset.addItem(text, value)
+        preset.setCurrentIndex(preset.findData(self._matching_preset))
+        preset.setAccessibleName("Description matching strength")
+        layout.addRow("Matching strength", preset)
+        note = QLabel(
+            "Suggested wording groups only. Stricter splits more groups; Broader may include more variants. "
+            "Every transaction still needs your review. Amounts do not determine these groups."
+        )
+        note.setWordWrap(True)
+        layout.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, dialog)
+        buttons.button(QDialogButtonBox.Ok).setText("Apply options")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addRow(buttons)
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+            self._matching_preset = preset.currentData()
+        finally:
+            dialog.deleteLater()
+        self._grouping_changed()
+
+    def _similar_groups(self, scope):
+        if self._description_mode != "similar" or self._loaded_revision is None or not self._active:
+            return None
+        key = (
+            str(self.jobs.profile),
+            self.snapshot.basis_sha256,
+            self.snapshot.profile_sha256,
+            self._read_epoch,
+            self._queue,
+            self.account.currentData(),
+            self.state.currentData(),
+            self.kind.currentData(),
+            self.start.text().strip(),
+            self.end.text().strip(),
+            self._matching_preset,
+            tuple(item.row_id for item in scope),
+        )
+        if key != self._cluster_key:
+            from parsetrail.core.v2_description_clustering import DescriptionClusterInput
+
+            records = []
+            for item in scope:
+                pending = _pending(item)
+                actions = set(item.row.allowed_purposes) if pending else set()
+                if pending and item.eligible_transfer:
+                    actions.add("transfer")
+                date_choice = item.kind == "card" and (
+                    not item.posting_date
+                    or getattr(item.row, "date_provenance", None) == "assumed"
+                    and not self.snapshot.preferences.allow_assumed_posting_dates
+                )
+                state = "pending" if pending else "posted" if item.row.entry_key is not None else "reviewed"
+                ready = bool(actions) and item.status in {"Ready for purpose review", "Description needs review"}
+                cohort = f"{self._queue}|{state}|{'ready' if ready else 'attention'}|{'date-choice' if date_choice else 'date-ready'}"
+                records.append(DescriptionClusterInput(item.row_id, item.description or "", cohort, frozenset(actions)))
+            self._cluster_key, self._cluster_scope_ids = key, frozenset(item.row_id for item in scope)
+            self._cluster_result = None
+            self._cluster_blocked = None
+            self._cluster_message = "Preparing suggested groups… Exact matches are shown while you wait."
+            self.cluster_jobs.submit(key, tuple(records), self._matching_preset)
+        return self._cluster_result.groups if self._cluster_result is not None else None
+
+    def _cluster_completed(self, key, result):
+        if key != self._cluster_key or self._description_mode != "similar":
+            return
+        members = tuple(identifier for group in result.groups for identifier in group.member_ids)
+        if len(members) != len(set(members)) or frozenset(members) != self._cluster_scope_ids:
+            self._cluster_failed(key, ValueError("Grouping returned an incomplete scope"))
+            return
+        self._cluster_result = result
+        self._cluster_message = (
+            "Similar grouping reached a limit or is unavailable for this scope. Exact matches are shown; all rows remain available."
+            if result.fallback_reason
+            else ""
+        )
+        self._filter()
+
+    def _cluster_failed(self, key, _error):
+        if key != self._cluster_key:
+            return
+        self._cluster_result = None
+        self._cluster_blocked = key
+        self._cluster_message = (
+            "Similar grouping is unavailable. Exact matches are shown; your transaction choices are retained."
+        )
+        self._filter()
+
+    def _cluster_busy(self, _busy):
+        self._update_group_actions()
+
+    def _grouping_action(self):
+        if self.cluster_jobs.pending:
+            self.cluster_jobs.cancel()
+            self._cluster_blocked = self._cluster_key
+            self._cluster_result = None
+            self._cluster_message = (
+                "Suggested grouping canceled. Exact matches are shown; your staged choices are retained."
+            )
+        else:
+            self._cluster_key = None
+            self._cluster_blocked = None
+            self._cluster_message = ""
+        self._filter()
+
+    def _focused_group(self):
+        index = self.table.currentIndex()
+        if index.isValid():
+            node = index.internalPointer()
+            if isinstance(node, _Group):
+                return node
+            parent = self.model.parent(index)
+            if parent.isValid():
+                return parent.internalPointer()
+        selected = {item.row_id for item in self.selected_items()}
+        groups = [
+            node
+            for node in self.model.nodes
+            if isinstance(node, _Group) and any(row.row_id in selected for row in node.rows)
+        ]
+        return groups[0] if len(groups) == 1 else None
+
+    def _update_group_actions(self, *_args):
+        if not hasattr(self, "table"):
+            return
+        similar = self._description_mode == "similar"
+        self.matching_options.setVisible(similar)
+        self.group_details.setEnabled(self._focused_group() is not None)
+        self.grouping_action.setVisible(similar and (self.cluster_jobs.pending or bool(self._cluster_message)))
+        self.grouping_action.setText("Cancel grouping" if self.cluster_jobs.pending else "Retry grouping")
+        self.grouping_notice.setVisible(similar)
+        self.grouping_notice.setText(
+            (self._cluster_message + " " if self._cluster_message else "")
+            + "Suggested wording groups, not verified payees or categories. Expand to inspect; right-click a row to deselect it."
+        )
+        self.grouping_notice.setToolTip(
+            "Focus a transaction and press Ctrl+Shift+D, or use Deselect transaction in its context menu."
+        )
+        current = self.table.currentIndex()
+        self.deselect_transaction.setEnabled(
+            current.isValid()
+            and not isinstance(current.internalPointer(), _Group)
+            and current.internalPointer().row_id in self.model.selected_ids
+        )
+
+    def _show_group_details(self):
+        group = self._focused_group()
+        if group is None:
+            return
+        definition = group.definition
+        ids = set(definition.member_ids) if definition is not None else {row.row_id for row in group.rows}
+        shown = {row.row_id for row in group.rows}
+        selected = {row.row_id for row in self.selected_items()}
+        title = (
+            "Similar description suggestion"
+            if definition is not None and definition.method == "similar"
+            else "Exact description group"
+        )
+        lines = [
+            title,
+            f"Representative original: {group.name}",
+            f"{len(shown)} shown of {len(ids)} in scope · {len(selected & shown)} shown selected · {len(ids & self.staged.keys())} staged",
+            "Grouping does not verify a payee or category, identify repeats, or post transactions.",
+        ]
+        if definition is not None:
+            lines += [
+                f"Matching strength: {self._matching_preset.title()}",
+                definition.explanation,
+                "Shared words: " + (", ".join(definition.shared_words) or "None established"),
+            ]
+            variants = tuple(
+                (variant.description, variant.member_ids, variant.ignored_references) for variant in definition.variants
+            )
+        else:
+            variants = tuple(
+                (
+                    description or "Description not printed",
+                    tuple(row.row_id for row in group.rows if row.description == description),
+                    (),
+                )
+                for description in dict.fromkeys(row.description for row in group.rows)
+            )
+            lines.append("Exact matching ignores case and repeated whitespace only.")
+        lines += ["", "Original description variants:"]
+        for text, members, ignored in variants:
+            member_ids = set(members)
+            lines += [
+                f"{len(member_ids)} in scope · {len(member_ids & shown)} shown · {len(member_ids & selected)} selected",
+                text,
+            ]
+            if ignored:
+                lines.append("Ignored recognized noise: " + ", ".join(ignored))
+            lines.append("")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Why these descriptions are grouped")
+        dialog.resize(700, 500)
+        layout = QVBoxLayout(dialog)
+        body = QPlainTextEdit(dialog)
+        body.setReadOnly(True)
+        body.setAccessibleName("Grouping explanation and original description variants")
+        body.setPlainText("\n".join(lines))
+        layout.addWidget(body)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close, dialog)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        exec_disposable(dialog)
+
+    def _select_ids(self, identifiers):
+        selection = self.table.selectionModel()
+        restored = QItemSelection()
+        for position, node in enumerate(self.model.nodes):
+            if isinstance(node, _Group):
+                parent = self.model.index(position, 0)
+                for child, item in enumerate(node.rows):
+                    if item.row_id in identifiers:
+                        index = self.model.index(child, 0, parent)
+                        restored.select(index, index)
+                        self.table.expand(parent)
+            elif node.row_id in identifiers:
+                index = self.model.index(position, 0)
+                restored.select(index, index)
+        selection.select(restored, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+
+    def _deselect_transaction(self):
+        index = self.table.currentIndex()
+        if not index.isValid() or isinstance(index.internalPointer(), _Group):
+            return
+        selected = {row.row_id for row in self.selected_items()} - {index.internalPointer().row_id}
+        self._select_ids(selected)
+        self._selected()
+
     def _filter(self, *_args):
         if self.snapshot is None:
             return
@@ -595,18 +987,39 @@ class V2GlobalReview(QWidget):
                 "Use YYYY-MM-DD dates with From no later than Through. The current rows and staged set are retained."
             )
             return
+        active_filters = int(bool(start)) + int(bool(end)) + int(kind is not None)
+        scope_parts = []
+        if start:
+            scope_parts.append(f"From {start}")
+        if end:
+            scope_parts.append(f"Through {end}")
+        if kind is not None:
+            scope_parts.append(kind.title())
+        scope_summary = " · ".join(scope_parts)
+        self.date_toggle.setText(f"Date / kind ({active_filters})…" if active_filters else "Date / kind…")
+        self.date_toggle.setAccessibleName(
+            f"Date and kind filters, {active_filters} active. {scope_summary or 'No date or kind limits.'}"
+        )
+        self.date_toggle.setToolTip(
+            "Show or hide date and kind controls. "
+            + (f"Current scope: {scope_summary}." if scope_summary else "No date or kind limits are active.")
+        )
         scoped = tuple(
             item
             for item in self.snapshot.rows
             if item.row_id not in self._saved_rows
-            if (not text or text in _description(item).casefold())
-            and (account is None or item.financial_account_id == account)
+            if (account is None or item.financial_account_id == account)
             and (state == "all" or _pending(item) == (state == "pending"))
             and (kind is None or item.kind == kind)
             and (not start or _date(item) != "Unknown" and _date(item) >= start)
             and (not end or _date(item) != "Unknown" and _date(item) <= end)
         )
-        classified = tuple((_queue_key(item), item) for item in scoped)
+        classified_scope = tuple((_queue_key(item), item) for item in scoped)
+        fit_scope = tuple(item for queue, item in classified_scope if queue == self._queue)
+        clusters = self._similar_groups(fit_scope)
+        classified = tuple(
+            (queue, item) for queue, item in classified_scope if not text or text in _description(item).casefold()
+        )
         counts = Counter(queue for queue, _item in classified)
         self.queue_tabs.blockSignals(True)
         for position, queue in enumerate(self._queue_keys):
@@ -616,26 +1029,18 @@ class V2GlobalReview(QWidget):
             self.queue_tabs.setTabVisible(position, queue not in {"zero", "other"} or count > 0 or self._queue == queue)
         self.queue_tabs.blockSignals(False)
         rows = tuple(item for queue, item in classified if queue == self._queue)
-        selection = self.table.selectionModel()
         restoring = self._restoring_selection
         self._restoring_selection = True
         try:
-            self.model.replace(rows, grouped=self.group.isChecked(), column=self._sort_column, order=self._sort_order)
-            restored = QItemSelection()
-            if selected:
-                for position, node in enumerate(self.model.nodes):
-                    if isinstance(node, _Group):
-                        matches = tuple(child for child, item in enumerate(node.rows) if item.row_id in selected)
-                        if matches:
-                            parent = self.model.index(position, 0)
-                            for child in matches:
-                                index = self.model.index(child, 0, parent)
-                                restored.select(index, index)
-                            self.table.expand(parent)
-                    elif node.row_id in selected:
-                        index = self.model.index(position, 0)
-                        restored.select(index, index)
-                selection.select(restored, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+            self.table.setUniformRowHeights(clusters is None)
+            self.model.replace(
+                rows,
+                grouped=self._description_mode != "ungrouped",
+                clusters=clusters,
+                column=self._sort_column,
+                order=self._sort_order,
+            )
+            self._select_ids(selected)
         finally:
             self._restoring_selection = restoring
         self.purpose.setCurrentIndex(max(0, self.purpose.findData(previous_purpose)))
@@ -650,10 +1055,16 @@ class V2GlobalReview(QWidget):
                 if self.snapshot.excluded_row_count
                 else ""
             )
+            + (f" · {scope_summary}" if scope_summary else "")
         )
         if self._saved_rows:
-            self.counts.setText(self._saved_notice + " Updating the remaining current queue…")
+            self.counts.setText(
+                self._saved_notice
+                + " Updating the remaining current queue…"
+                + (f" · {scope_summary}" if scope_summary else "")
+            )
         self._selected()
+        self._update_group_actions()
 
     def _queue_changed(self, index):
         if index < 0:
@@ -712,6 +1123,14 @@ class V2GlobalReview(QWidget):
             return
         rows = self.selected_items()
         selection = tuple(sorted(item.row_id for item in rows))
+        self.model.selected_ids = frozenset(selection)
+        for position, node in enumerate(self.model.nodes):
+            if isinstance(node, _Group):
+                self.model.dataChanged.emit(
+                    self.model.index(position, 0),
+                    self.model.index(position, 6),
+                    [Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole],
+                )
         if selection != self._date_selection:
             self._date_selection = selection
             self.accounting_date.clear()
@@ -735,6 +1154,15 @@ class V2GlobalReview(QWidget):
             if rows
             else "Select transactions or a description group."
         )
+        group = self._focused_group()
+        if group is not None:
+            shown_ids = {row.row_id for row in group.rows}
+            count = len(shown_ids & set(selection))
+            self.selection_label.setText(
+                ("Partly selected · " if 0 < count < len(shown_ids) else "")
+                + f"{count} of {len(shown_ids)} shown selected in this group · {len(rows)} selected in total"
+            )
+        self._update_group_actions()
         self._purposes_changed()
 
     def _purposes_changed(self, *_args):
@@ -1071,6 +1499,8 @@ class V2GlobalReview(QWidget):
     def _failed(self, _key, error):
         self._active_read = None
         self._loaded_revision = None
+        self.cluster_jobs.cancel()
+        self._cluster_key = self._cluster_result = None
         self._pending_save_rows = frozenset()
         if isinstance(error, ProfileCommitUncertain):
             self.status.setText(
@@ -1091,4 +1521,7 @@ class V2GlobalReview(QWidget):
         return bool(self.staged)
 
     def shutdown(self):
-        return self.jobs.close()
+        if not self.jobs.close():
+            return False
+        self.cluster_jobs.close()
+        return True

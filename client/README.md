@@ -165,9 +165,11 @@ uv run --frozen python scripts/audit_client_database.py C:\path\to\client.db
 ## Offline startup and update checks
 
 Parsing, categorization, clustering, and SQLite storage use bundled resources
-and do not download package data. In particular, recurring-transaction
-clustering uses ParseTrail's versioned English stop-word set instead of an NLTK
-corpus.
+and do not download package data. Description matching uses corpus-free NLTK
+tokenization and ParseTrail's versioned English stop-word set. NLP dependencies
+load only when matching is requested. Desktop build hooks exclude ambient user
+corpora and override NLTK's eager freezer runtime hook; packaged smoke checks
+must perform a successful match, rather than silently accepting exact fallback.
 
 By default, ParseTrail schedules a client/plugin update check three seconds
 after the window is initialized. It never delays construction or first paint,
@@ -303,9 +305,27 @@ Review opens **Pending transactions** across the profile. Search descriptions,
 filter by account/status/date/kind, and sort exact dates/amounts without loading
 each statement. **Outlays & reductions** and **Receipts & credits** separate
 compatible choices; **Needs attention** collects blocked rows with their recovery
-actions. The tabs share one staged set. **Group descriptions** groups identical text ignoring case and
-repeated whitespace; expand groups to inspect their members and exclude exceptions.
-Grouping does not assign categories or create future-import rules.
+actions. The tabs share one staged set. **Descriptions** offers **Ungrouped**,
+**Exact matches** (case and repeated whitespace ignored), and **Similar descriptions**.
+The selected view and matching strength are remembered locally as presentation
+settings, separately from financial authorization preferences. Similar mode
+suggests wording groups using offline tokenization, TF-IDF and cosine DBSCAN,
+followed by deterministic coherence checks. **Matching options** offers Stricter,
+Standard and Broader; Standard starts from the v1 verification defaults (distance
+0.3, two transactions, no amount feature). Expand groups to inspect original rows;
+**Group details** shows description variants and the matching explanation. Grouping
+does not certify payees, assign categories or create future-import rules.
+Search and sort only change what is shown. Account/date/kind/state/queue or matching
+strength changes may recalculate groups. Header selection includes only shown rows;
+Ctrl-click or **Deselect transaction** excludes an exception. A new result retains
+only explicitly selected IDs still shown and preserves the staged set. Similar
+groups separate incompatible review states and retain a permitted action common
+to every member. Every source row remains available, including singletons.
+Calculation runs in a separate cancellable worker over loaded description facts;
+it never rereads PDFs or evidence objects. Resource limits or unavailable matching
+show an explicit exact-match fallback. Cancel, retry and scope changes preserve
+staged choices. No financial schema, duplicate determination or transfer matching
+is changed by the description view.
 Group amounts are exact signed source totals with an explicit total qualifier;
 they do not represent posted spending.
 Choose compatible rows across documents, set Type/Category, **Stage selected**,

@@ -74,7 +74,7 @@ def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     chosen = {item.row_id for item in view.selected_items()}
     view.purpose.setCurrentIndex(view.purpose.findData("expense"))
     view.category.setCurrentIndex(view.category.findData("expense:food"))
-    view.group.setChecked(True)
+    view.descriptions.setCurrentIndex(view.descriptions.findData("exact"))
     assert {item.row_id for item in view.selected_items()} == chosen
     assert view.purpose.currentData() == "expense" and view.category.currentData() == "expense:food"
     group = next(view.model.index(i, 0) for i, node in enumerate(view.model.nodes) if node.name == "Coffee")
@@ -134,7 +134,7 @@ def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store._active_journal_entries()) == 2
     view.search.clear()
-    view.group.setChecked(False)
+    view.descriptions.setCurrentIndex(view.descriptions.findData("ungrouped"))
     view.state.setCurrentIndex(view.state.findData("reviewed"))
     assert view.model.rowCount() == 2
     for position in range(view.model.rowCount()):
@@ -173,7 +173,7 @@ def test_filters_sort_group_and_owner_rows_use_loaded_presentation_without_reads
 
     monkeypatch.setattr(view.jobs, "submit", unexpected)
     view.search.setText("Coffee")
-    view.group.setChecked(True)
+    view.descriptions.setCurrentIndex(view.descriptions.findData("exact"))
     view.account.setCurrentIndex(1)
     view.table.header().setSortIndicator(2, Qt.DescendingOrder)
     view.start.setText("2026-09-01")
@@ -403,7 +403,7 @@ def test_large_description_group_and_refilter_restore_selection_with_one_form_up
         for index in range(1000)
     )
     view.snapshot = replace(view.snapshot, rows=rows)
-    view.group.setChecked(True)
+    view.descriptions.setCurrentIndex(view.descriptions.findData("exact"))
     assert view.model.rowCount() == 1
     calls = []
     original = view._purposes_changed

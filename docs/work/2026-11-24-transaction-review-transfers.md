@@ -2552,3 +2552,100 @@ passes with a process-only execution-policy override; no machine policy changes.
 The first redirected PowerShell build reports exit 1 despite a functioning probe;
 the controlled Python subprocess rebuild supplies the authoritative raw build/
 execution exits above. These checks do not attest a released installer or macOS.
+
+The first implementation hunk is committed as `480f033` after the focused gate
+and independent core review. Hooks normalize only whitespace/line endings in two
+upstream license copies; the second hook run passes. All writers and test imports
+are paused while hooks temporarily stash the separate desktop hunk.
+
+A subsequent native Windows scale probe opens a fresh disposable baseline copy
+and the actual Review widget at 900×672. Its outlay scope contains 16,636 rows;
+Similar produces 6,720 displayed nodes in **2.721 seconds**, including first-use
+lazy NLP imports and model/UI delivery. The GUI's five-millisecond heartbeat
+continues (395 observations, largest gap 0.145 seconds). Searching café then shows
+1,562 rows in **0.063 seconds**, with zero clustering refits. Every visible ID
+remains unique and unchanged, and exact signed totals and unknown counts agree
+before/after. No fallback occurs. Normal shutdown/GC completes with raw child
+exit 0. Other agents hold CPU tests during measurement; OS cache and ambient UI
+remain uncontrolled. These are widget-level scale measurements, not a released
+installer, full-window usability claim or statistical p95. Only counts/timings/
+boolean invariants are retained; no private screenshots or transactions are logged.
+
+#### Native interaction and independent UI review
+
+Review now exposes Ungrouped / Exact matches / Similar descriptions, a separate
+strength dialog and original-variant details. Remembered view choices live in a
+bounded atomic presentation JSON file, separate from authorization preferences.
+Search/sort project the result; financial scope/configuration changes submit a
+new frozen request. Selecting a group intersects its shown members; regrouping
+restores explicit selected IDs only. The captured staged set stays independent.
+Partial groups display shown/fit-scope and selected/shown counts. A context action
+and keyboard shortcut remove one selected transaction. The GUI rejects any result
+with duplicate, missing or extra row IDs before materializing it.
+
+The separate Thread/Event/Future calculation receives frozen data only. A GUI-owned
+registry retains its handoff until the producer terminates, then delivers and
+disposes on the GUI thread. Requests coalesce to the latest scope, generations
+reject cancelled/stale results, and window/application shutdown drains producers.
+Independent review identifies reentrant receiver destruction during terminal
+signals; post-signal native-validity checks and a reentrant-finishing guard fix
+it. Native regressions cover successful/failed delivery, thread-start failure,
+receiver destruction and nested draining. Real first-use NLTK import is also
+cancelled through application quit in a fresh child, preserving normal GC and
+raw exit 0. Child tests derive module origins from their parent module, enabling
+verification of the actual pinned runtime rather than silently importing the repo.
+
+Focused native cases exercise both window sizes, preexisting staged/selected IDs,
+outlier exclusion, filtered headers, search/sort without refits, original details,
+exact totals, explicit fallback, remembered Apply/Cancel choices and scoped
+cash/card compatibility. Ready cash/card rows can share expense; missing/assumed
+card dates, blocked rows and already posted rows stay separate. Independent
+integrity review passes ten native worker/selection cases and reports no remaining
+financial-authority or hidden-selection finding after its fixes.
+
+A fresh code-blind UI/UX reviewer targets only the public synthetic practice
+window. Activation reports `failed to activate captured window`; refreshing the
+target and one fixture-only restore/resize/repaint still produces black captures
+at 900×672 and 1280×800. No input is issued. Desktop availability is requested
+while independent verification continues. This is a platform capture limit, not
+evidence of successful or failed task discovery. The reviewer separately inspects
+eight actual native Qt screenshots without reading implementation or test code.
+
+That qualified artifact review finds a compact-layout defect: Review choice is
+offscreen at 900 pixels, leaving the ready-state text visible even after staging.
+The UI/UX owner recommends showing the captured review decision immediately after
+source amount, keeping original descriptions intact, and rendering group date
+ranges on two lines. These findings must be resolved and re-rendered before
+closing the visual outcome. Variant explanations and global staged/unsaved counts
+are clear in the inspected artifacts; their operability/discovery cannot be
+inferred from images. A suggested optional dated-amount expansion in Group details
+is not adopted: those per-transaction facts remain in expanded source rows and
+the exact Review set, while this dialog explains wording variants and grouping.
+
+The compact fix keeps logical model/sort columns unchanged but places Review
+choice visually after source amount. At 900×672, both included rows show
+`Expense staged · Food` and the excluded row shows `Unreviewed · not posted`,
+including when pale-blue selection covers the staged background. Similar group
+date ranges and selected/staged counts use two lines with variable row heights;
+the complete range remains readable whether a singleton or group sorts first.
+The fresh UI/UX reviewer rechecks both sizes and closes these two findings. Its
+fourteen additional inspected native images also clearly show filtered shown/
+scope counts, hidden staging, options Apply/Cancel states and the exact two-row
+confirmation with original descriptions/dates, note and qualified financial effects.
+This remains artifact critique, not demonstrated live discovery or recovery.
+
+The reviewer also notices hidden active date/kind filters. The button now carries
+their active count and the existing count label prints the exact From/Through/
+kind scope; a full tooltip and accessible name support the same information.
+Opening/closing that pane alone does not refit. Two focused native cases pass in
+4.91 seconds, preserving the hidden staged row, unchanged fit key and at least
+100 pixels of table height at both actual window sizes. This adds no extra row.
+
+The desktop hunk has **30 distinct focused native cases**: 15 existing global
+Review cases, six Similar UI cases and nine worker/lifetime cases. The final
+layout gate passes 21 cases in 17.68 seconds; the worker/date-cohort delta gate
+passes ten in 3.75 seconds, followed by the two-case active-scope gate above.
+These overlapping gate counts are not added together. Ruff and diff checks pass;
+all writers/tests pause for the logical desktop commit. The separate interactive
+practice fixture remains passive and has received no input; its already-loaded
+classes predate the compact fixes and cannot establish their live usability.
