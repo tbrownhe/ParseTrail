@@ -28,7 +28,7 @@ class _RequestProgress(QDialog):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
-        self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel, self)
         self.buttons.setVisible(not write)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)

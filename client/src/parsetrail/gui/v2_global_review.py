@@ -36,7 +36,13 @@ from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS, PURPOSE_LABELS
 from parsetrail.gui.v2_categories import V2CategoryDialog
 from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_evidence_preview import _money
-from parsetrail.gui.v2_form_state import STAGED_FILL, install_form_styles, install_table_selection, set_field_state
+from parsetrail.gui.v2_form_state import (
+    STAGED_FILL,
+    install_form_styles,
+    install_review_tabs,
+    install_table_selection,
+    set_field_state,
+)
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
@@ -291,6 +297,8 @@ class V2GlobalReview(QWidget):
         scope.setWordWrap(True)
         layout.addWidget(scope)
         self.queue_tabs = QTabBar()
+        self.queue_tabs.setAccessibleName("Pending transaction queues")
+        install_review_tabs(self.queue_tabs)
         self._queue_keys = ("outlays", "receipts", "zero", "other", "attention")
         for label in ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention"):
             self.queue_tabs.addTab(label)

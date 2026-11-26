@@ -246,3 +246,59 @@ def test_delayed_confirmed_write_refuses_close_and_returns_known_saved(qtbot, tm
         finish_profile_jobs()
     with V2ProfileStore.open(path, read_only=True) as store:
         assert any(account.id == "expense:delayed" for account in store.category_accounts())
+
+
+def test_edit_never_shows_an_unintended_native_top_level_window(qtbot, qapp, tmp_path):
+    if qapp.platformName() != "windows":
+        pytest.skip("Win32 native-window message regression")
+    import ctypes
+    from ctypes import wintypes
+
+    from PySide6.QtCore import QAbstractNativeEventFilter
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetAncestor.restype = wintypes.HWND
+    shown = []
+
+    class NativeShows(QAbstractNativeEventFilter):
+        def nativeEventFilter(self, _kind, message):
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x18 and msg.wParam and user.GetAncestor(msg.hWnd, 2) == msg.hWnd:
+                title = ctypes.create_unicode_buffer(256)
+                user.GetWindowTextW(msg.hWnd, title, len(title))
+                shown.append(title.value)
+            return False, 0
+
+    workspace, _ = populated(tmp_path)
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.show()
+    wait_for_inventory(window)
+    window.navigation.setCurrentRow(window.ACCOUNTS)
+    select_account(window, "occu-checking")
+    loaded(qtbot, window.account_documents_browser)
+    # The GUI stack owns this native filter until explicit removal. Observe all
+    # top-level HWNDs, including parentless controls with no QDialog Show event.
+    native = NativeShows()
+    qapp.installNativeEventFilter(native)
+    timer = QTimer(window)
+    timer.setInterval(5)
+
+    def close_editor():
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, V2FinancialAccountDialog):
+            timer.stop()
+            dialog.reject()
+
+    timer.timeout.connect(close_editor)
+    timer.start()
+    try:
+        window.edit_account_button.click()
+        QTest.qWait(10)
+        assert shown == ["Edit financial account"]
+    finally:
+        timer.stop()
+        qapp.removeNativeEventFilter(native)
+        close_window(window, qtbot)

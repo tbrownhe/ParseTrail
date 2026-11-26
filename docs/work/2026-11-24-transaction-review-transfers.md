@@ -2148,3 +2148,31 @@ of the newly frozen current baseline. The baseline and active owner profile stay
 unchanged. No schema/reset, compatibility layer, persisted trust shortcut or
 unrelated workflow change is selected. Focused tests, actual native/transient
 inspection and fresh UI review gate logical commits and the same-launcher update.
+
+Actual Win32 tracing reproduces a separate generic 216×65 top-level window
+showing at 2.238 ms and hiding at 3.179 ms, even though the progress dialog's Qt
+show-event count is zero. The Cancel button box is created without a parent,
+explicitly made visible, then added to the dialog layout. Parenting it at
+construction removes that unintended top-level window. The identical trace now
+shows only the intended account editor, at about 20 ms. A permanent Windows
+regression observes all top-level HWND show messages during the real Edit action;
+it does not repeat the insufficient dialog-only visibility assertion.
+
+Review-only tab bars now have bounded inactive tabs, pale-blue selected fill,
+stronger blue baseline, semibold selection and a separate keyboard-focus border.
+Selection remains clear when focus moves into the page. The style is scoped to
+the workflow and pending-queue bars; filters, groups and financial actions stay
+the same. Seventy-six focused native checks pass in 35.53 seconds, raw exit 0,
+covering the frame regression, both sizes, keyboard/focus, review flows, delayed
+read cancellation, confirmed writes, owner destruction and native lifetimes.
+
+The fresh code-blind UI reviewer cannot drive the interactive synthetic fixture:
+captures remain black after a normal fixture restart and pausing competing tests.
+No inputs are sent and no owner windows are touched; both synthetic processes
+close normally with raw exit 0. As a qualified fallback, the reviewer inspects
+all six actual native screenshots at 900×672 and 1280×800. Selected workflow,
+transaction group, alternatives, focus and count scope are recognizable, with no
+blocking tab-style finding. This is static visual critique, not an uncoached
+interactive discovery result. Existing narrow-table clipping/scrolling is noted
+as a separate column-fit limitation; this scoped tab change does not alter table
+column sizing or claim to resolve that broader layout issue.

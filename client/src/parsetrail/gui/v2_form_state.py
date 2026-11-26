@@ -126,6 +126,37 @@ def install_table_selection(table: QWidget) -> None:
     )
 
 
+def install_review_tabs(bar: QWidget) -> None:
+    """Bound Review choices clearly, retaining selection when focus moves."""
+    if bar.property("reviewNavigation"):
+        return
+    bar.setProperty("reviewNavigation", True)
+    bar.setFocusPolicy(Qt.StrongFocus)
+    bar.setStyleSheet(
+        bar.styleSheet()
+        + """
+QTabBar[reviewNavigation="true"]::tab {
+    background-color: #F2F4F6; color: #263746;
+    border: 1px solid #9AA8B4; border-bottom: 3px solid #9AA8B4;
+    border-top-left-radius: 4px; border-top-right-radius: 4px;
+    margin: 2px 4px 0 0; padding: 6px 9px;
+}
+QTabBar[reviewNavigation="true"]::tab:selected {
+    background-color: #DCEBFA; color: #173D63;
+    border-color: #507DA7; border-bottom-color: #286BA8;
+    font-weight: 600;
+}
+QTabBar[reviewNavigation="true"]::tab:!selected:hover {
+    background-color: #E8F2FF; border-color: #507DA7;
+}
+QTabBar[reviewNavigation="true"]::tab:selected:focus {
+    border: 2px solid #174F80; border-bottom: 3px solid #174F80;
+    padding: 5px 8px 6px;
+}
+"""
+    )
+
+
 class _InitialFocusPolicy(QObject):
     """Apply opening focus once, without interfering with subsequent refreshes."""
 

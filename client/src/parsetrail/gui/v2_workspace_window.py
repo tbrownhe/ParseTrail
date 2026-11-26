@@ -71,7 +71,7 @@ from parsetrail.gui.v2_document_browser import (
 from parsetrail.gui.v2_documents_table import DocumentFilters, DocumentsFilterBar, DocumentsTable
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog, account_institutions
-from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
+from parsetrail.gui.v2_form_state import install_form_styles, install_review_tabs, set_field_state
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks, exec_disposable
 from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
 from parsetrail.gui.v2_opening_review import V2OpeningReview
@@ -470,6 +470,8 @@ class V2WorkspaceWindow(QMainWindow):
         review_page_layout = QVBoxLayout(review)
         review_page_layout.setContentsMargins(0, 0, 0, 0)
         self.review_tabs = QTabWidget()
+        self.review_tabs.tabBar().setAccessibleName("Review workflow tabs")
+        install_review_tabs(self.review_tabs.tabBar())
         review_page_layout.addWidget(self.review_tabs)
         pending_review = QWidget()
         self.global_review_host = QVBoxLayout(pending_review)

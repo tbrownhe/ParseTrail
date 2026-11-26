@@ -1,0 +1,55 @@
+"""Native Review tabs retain distinct selection, bounds and keyboard focus."""
+
+import gc
+
+import pytest
+from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+from PySide6.QtCore import Qt
+
+from .qt_journey_helpers import JourneyArtifacts
+from .test_v2_account_documents_browser import close_window
+from .test_v2_document_browser import wait_for_inventory
+from .test_v2_global_review import historical_workspace
+from .v2_job_wait import wait_for_jobs
+
+
+@pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
+def test_review_workflow_and_queue_tabs_remain_clear_with_keyboard_and_lost_focus(
+    qtbot, qapp, tmp_path, journey_artifacts, size
+):
+    workspace, _, _ = historical_workspace(tmp_path)
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.resize(*size)
+    window.show()
+    wait_for_inventory(window)
+    window.navigation.setCurrentRow(window.REVIEW)
+    view = window._global_review
+    wait_for_jobs(view)
+    workflow, queues = window.review_tabs.tabBar(), view.queue_tabs
+    assert workflow.property("reviewNavigation") and queues.property("reviewNavigation")
+    assert workflow.count() == 2 and queues.count() == 5
+    assert workflow.accessibleName() == "Review workflow tabs"
+    assert queues.accessibleName() == "Pending transaction queues"
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    view.search.setFocus()
+    qapp.processEvents()
+    artifacts.capture("01-selected-review-tabs-without-focus", window)
+    queues.setFocus()
+    qtbot.keyClick(queues, Qt.Key_Right)
+    assert queues.currentIndex() == 1 and queues.hasFocus()
+    artifacts.capture("02-keyboard-focused-queue", window)
+    workflow.setFocus()
+    qtbot.keyClick(workflow, Qt.Key_Right)
+    assert window.review_tabs.currentIndex() == 1
+    if window._review_widget is not None:
+        wait_for_jobs(window._review_widget)
+    artifacts.capture("03-keyboard-focused-statement-review", window)
+    qtbot.keyClick(workflow, Qt.Key_Left)
+    assert window.review_tabs.currentIndex() == 0 and queues.currentIndex() == 1
+    view.search.setFocus()
+    qapp.processEvents()
+    assert not workflow.hasFocus() and not queues.hasFocus()
+    assert (window.width(), window.height()) == size
+    close_window(window, qtbot)
+    assert gc.isenabled()
