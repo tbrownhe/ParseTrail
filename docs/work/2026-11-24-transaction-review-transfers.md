@@ -1965,3 +1965,12 @@ fixtures are used; no second client is opened on the owner's populated database.
 must close/reopen the same launcher to load the fixes, then can repeat the folder
 selection: exact saved bytes are skipped and remaining files are retried. Actual
 owner-archive throughput after restart remains for owner verification.
+
+The owner subsequently closed the previous client and authorized continuing.
+The updated launcher is reopened on the interactive desktop, and computer-use
+inspection confirms the main window shows all 698 saved documents and renders
+the selected original PDF. Read-only before/after startup counts match: 698
+sources, 27 journals and 176 dated values. The initial sandboxed launch did not
+expose a desktop window and only that agent-created attempt was removed before
+the interactive launch. The updated visible client is left running for the
+owner; `restart-verification.json` records activation and preserved counts.
