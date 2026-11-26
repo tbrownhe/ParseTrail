@@ -421,7 +421,7 @@ def history(store):
     inactive = {key for (key,) in store.connection.execute(_INACTIVE_JOURNAL_SQL)}
     result, expected_uses, expected_keys, active_rows = [], set(), set(), set()
     receipt_legs = None
-    proof_context = None
+    proof_contexts = {}
     setup_context = None
     for saved in store.connection.execute("SELECT * FROM LoanOriginationEvents ORDER BY created_at,event_id"):
         (
@@ -469,9 +469,14 @@ def history(store):
                 expected_keys.update(event.entry_keys)
                 result.append(event)
                 continue
-            if proof_context is None:
-                proof_context = _source_proof_context(store)
-            proof, row = _source_proof(store, row_id, account_id=account, active=active, _context=proof_context)
+            # A saved event must prove its own claimed source. Unrelated imports
+            # cannot contribute rows to that proof; keep contexts local to this
+            # history read, including withdrawn events from the same source.
+            if source not in proof_contexts:
+                proof_contexts[source] = _source_proof_context(store, source)
+            proof, row = _source_proof(
+                store, row_id, account_id=account, active=active, _context=proof_contexts[source]
+            )
             _validate_manifest(store, data, row.amount.minor)
             bank = TransferMovement(**data["bank"]) if data["bank"] is not None else None
             if (

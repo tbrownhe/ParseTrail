@@ -1737,7 +1737,7 @@ def _validate_institution_records(connection: sqlite3.Connection) -> tuple[Insti
     return institutions
 
 
-def _check_format(connection: sqlite3.Connection) -> None:
+def _check_format(connection: sqlite3.Connection, *, full: bool = True) -> None:
     try:
         marker = connection.execute("PRAGMA application_id").fetchone()[0]
         version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -1780,6 +1780,10 @@ def _check_format(connection: sqlite3.Connection) -> None:
             actual = connection.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()
             if actual != (sql,):
                 raise ProfileFormatError("profile_schema_mismatch")
+        if not full:
+            # This is only the pre-open format refusal. Physical, foreign-key
+            # and financial admission still run in the owner's pinned audit.
+            return
         if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ProfileFormatError("profile_integrity")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
@@ -1850,6 +1854,18 @@ class TransactionSourceClaims:
     amount: TransactionMoney
     description: TransactionText
     components: tuple[tuple[str, int | None], ...]
+
+
+@dataclass(frozen=True)
+class _DocumentObservation:
+    """Scalar count/association inputs, separate from printed evidence detail."""
+
+    row_id: str
+    section_id: str
+    source_account: str | None
+    source_account_form: str | None
+    row_role: str
+    amount_minor: int | None
 
 
 class V2ProfileStore:
@@ -2425,7 +2441,7 @@ class V2ProfileStore:
             checked = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, isolation_level=None)
             try:
                 checked.execute("PRAGMA query_only=ON")
-                _check_format(checked)
+                _check_format(checked, full=False)
             finally:
                 checked.close()
             mode = "ro" if read_only else "rw"
@@ -2434,7 +2450,7 @@ class V2ProfileStore:
                 connection.execute("PRAGMA foreign_keys=ON")
                 if read_only:
                     connection.execute("PRAGMA query_only=ON")
-                _check_format(connection)
+                _check_format(connection, full=False)
                 store = cls(connection, read_only=read_only)
                 if audit:
                     store.audit_profile()
@@ -2999,12 +3015,13 @@ class V2ProfileStore:
             for left, right in self.connection.execute("SELECT left_row_id,right_row_id FROM SourceOverlapReviews")
             for r in (left, right)
         }
-        for source_id in self.source_ids():
-            if any(
-                b.row_id in reviewed_rows and b.ledger_account_id == account_id
-                for b in self.account_bindings(source_id)
-            ):
-                return True
+        if reviewed_rows:
+            for source_id in self.source_ids():
+                if any(
+                    b.row_id in reviewed_rows and b.ledger_account_id == account_id
+                    for b in self.account_bindings(source_id)
+                ):
+                    return True
         for (payload,) in self.connection.execute("SELECT pair_payload FROM TransferPairReviews"):
             pair = _decode_transfer_pair(payload)
             if account_id in (pair.outgoing.account_id, pair.incoming.account_id):
@@ -10044,21 +10061,30 @@ class V2ProfileStore:
             {key: tuple(values) for key, values in current.items()},
         )
 
-    def _statement_summary_proof(self, evidence, section, account_id, accounts, assigned, digest):
-        blockers = [
-            item.code
-            for item in source_facts.read_source_qualifications(self.connection, evidence.source_sha256)
-            if item.kind == "summary_shape"
-        ]
+    def _statement_summary_proof(
+        self, evidence, section, account_id, accounts, assigned, digest, *, observation_rows=None, shape_blockers=None
+    ):
+        blockers = (
+            [
+                item.code
+                for item in source_facts.read_source_qualifications(self.connection, evidence.source_sha256)
+                if item.kind == "summary_shape"
+            ]
+            if shape_blockers is None
+            else list(shape_blockers)
+        )
         account = accounts.get(account_id)
         if account is None:
             blockers.append("statement_summary_account_required")
-        elif any(
-            assigned.get(row.row_id) != account_id
-            for row in source_facts.read_source_observations(self.connection, evidence.source_sha256)
-            if row.section_id == section.section_id
-        ):
-            blockers.append("statement_summary_binding_mixed")
+        else:
+            if observation_rows is None:
+                observation_rows = source_facts.read_source_observations(self.connection, evidence.source_sha256)
+            if any(
+                assigned.get(row.row_id) != account_id
+                for row in observation_rows
+                if row.section_id == section.section_id
+            ):
+                blockers.append("statement_summary_binding_mixed")
         proof = None
         if not blockers:
             try:
@@ -10190,6 +10216,27 @@ class V2ProfileStore:
         with self._deferred_dated_proof_validation():
             return self._document_summaries()
 
+    def _document_summary_inputs(self):
+        """Bulk count/association scalars with complete closing-proof metadata."""
+        headers, sections = self._financial_source_metadata()
+        rows, row_sources, bindings, blockers = {}, {}, {}, {}
+        for source, row, section, identity, form, role, amount in self.connection.execute(
+            "SELECT o.source_sha256,o.row_id,o.section_id,o.source_account,o.source_account_form,"
+            "o.row_role,o.amount_minor FROM SourceObservations o "
+            "JOIN SourceSections s ON s.section_id=o.section_id "
+            "ORDER BY o.source_sha256,s.ordinal,o.ordinal"
+        ):
+            rows.setdefault(source, []).append(_DocumentObservation(row, section, identity, form, role, amount))
+            row_sources[row] = source
+        for binding in self.current_account_bindings():
+            bindings.setdefault(row_sources[binding.row_id], []).append(binding)
+        for source, code in self.connection.execute(
+            "SELECT source_sha256,code FROM SourceFactQualifications WHERE kind='summary_shape' "
+            "ORDER BY source_sha256,ordinal"
+        ):
+            blockers.setdefault(source, []).append(code)
+        return headers, sections, rows, bindings, blockers
+
     def _document_summaries(self) -> tuple[DocumentSummary, ...]:
         accounts = {account.id: account for account in self.financial_accounts()}
         consumed = self._active_consumed()
@@ -10213,7 +10260,7 @@ class V2ProfileStore:
         periods = {}
         summary_indexes = None
         summary_digests = dict(self.connection.execute("SELECT source_sha256,sha256 FROM EvidenceSnapshots"))
-        headers, fact_sections, fact_rows, fact_bindings = self._financial_source_facts()
+        headers, fact_sections, fact_rows, fact_bindings, shape_blockers = self._document_summary_inputs()
         for source_id in self.source_ids():
             evidence = headers[source_id]
             payload = evidence
@@ -10287,7 +10334,14 @@ class V2ProfileStore:
                         (section.source_identity, section.source_identity_form)
                     )
                     proof, blockers = self._statement_summary_proof(
-                        evidence, section, account_id, accounts, assigned, summary_digests[source_id]
+                        evidence,
+                        section,
+                        account_id,
+                        accounts,
+                        assigned,
+                        summary_digests[source_id],
+                        observation_rows=rows,
+                        shape_blockers=shape_blockers.get(source_id, ()),
                     )
                     status, *_rest = self._statement_summary_value_state(
                         evidence, section, account_id, proof, blockers, summary_indexes
@@ -10308,7 +10362,7 @@ class V2ProfileStore:
                 end.provenance,
                 len(rows),
                 sum(
-                    (row.row_id not in consumed or consumed[row.row_id] != row.amount.minor)
+                    (row.row_id not in consumed or consumed[row.row_id] != row.amount_minor)
                     and row.row_id not in reviewed_zeros
                     for row in activity
                 ),

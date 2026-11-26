@@ -205,3 +205,36 @@ def test_optional_asset_decline_rate_keeps_future_value_unknown_until_explicitly
         explicit_flat = store.tangible_asset_values(as_of=date(2027, 1, 16))[0]
         assert explicit_flat.annual_rate_basis_points == 0 and explicit_flat.estimated_minor == 1500000
         assert store._active_journal_entries() == ()
+
+
+def test_saved_origination_history_proves_active_and_withdrawn_events_without_unrelated_sources(tmp_path, monkeypatch):
+    from parsetrail.core import v2_origination as origination
+
+    path = tmp_path / "scoped-history.db"
+    _bank, row = origination_profile(path)
+    with V2ProfileStore.open(path) as store:
+        first = store.post_loan_origination(preview(store, row))
+        store.withdraw_loan_origination(
+            first.event_id, expected_version=first.version, reason="Review the vehicle acquisition again"
+        )
+        second = store.post_loan_origination(preview(store, row))
+        source = store.connection.execute(
+            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row,)
+        ).fetchone()[0]
+        assert len(store.source_ids()) == 2
+        contexts = []
+        original = origination._source_proof_context
+
+        def selected_context(current, selected=None):
+            assert selected == source, "Saved history must not reconstruct unrelated imports"
+            contexts.append(selected)
+            return original(current, selected)
+
+        monkeypatch.setattr(origination, "_source_proof_context", selected_context)
+        history = origination.history(store)
+        assert contexts == [source]
+        assert {event.event_id: event.status for event in history} == {
+            first.event_id: "withdrawn",
+            second.event_id: "active",
+        }
+        assert all(event.principal_minor == 1000000 for event in history)

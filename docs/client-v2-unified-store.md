@@ -95,6 +95,13 @@ candidate admission. Closing a view releases its lease without blocking the GUI;
 an application-owned reaper retains the service until its thread terminates.
 Confirmed writes finish before final shutdown releases connections and Qt owners.
 
+Opening first refuses unsupported identity/schema through a read-only probe,
+then checks the actual connection. Complete physical, foreign-key, evidence and
+financial admission runs once in its pinned snapshot; the preliminary format
+checks do not repeat whole-database scans. An internal `audit=False` open is
+unadmitted until the service completes that audit. No durable admission shortcut
+or trusted flag replaces independent verification.
+
 Current tokens bind profile/file/session identity, persistent mutation revision
 and the independent preferences fingerprint. Outside commits and replacement
 invalidate admission. Confirmed writes repeat the physical-file check before
@@ -109,6 +116,13 @@ still need account confirmation even when they contain no activity rows. Source
 period overlaps remain separate from reviewed occurrence decisions. The positions
 read reuses the reconciliation inventory for pending counts within its transaction;
 unavailable reconciliation must not omit pending sources.
+
+Document inventory reads purpose-built row/count/association scalars and complete
+source/section proof metadata. It does not reconstruct every observation's printed
+fields and locations. Saved summary-value states still validate their exact source,
+account binding, qualifications and dated-value history. Origination history
+validates every saved event, including withdrawn events, using only each event's
+claimed source; unrelated imports cannot supply proof rows.
 
 ### Relational consumer fields and authority
 
