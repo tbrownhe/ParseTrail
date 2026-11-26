@@ -2324,7 +2324,7 @@ because the orchestration already submits one read per changed pair.
 | Empty-pair confirmation | 4.687 s | 0.788 s |
 | Populated-pair preview | 2.640 s | 0.595 s |
 | Populated-pair confirmation | 5.379 s | 0.923 s |
-| Populated-pair visible inventory refresh | 0.696–0.738 s | 0.788 s |
+| Populated-pair visible inventory refresh | 0.738 s | 0.788 s |
 
 The synthetic money oracle preserves 20 journal entries, −3,020-minor recorded
 movement, the 12,345-minor point (not 24,690), and unknown opening. Its full anchor
@@ -2344,3 +2344,20 @@ in **0.890 seconds**, observes zero full-audit calls, then public read-only open
 runs exactly one full audit and preserves all 946/19,169/34/27/176 source/row/
 account/journal/value counts, raw exit 0. `scratch/authorized-consolidation-after.json`
 records both process outcomes; OS file cache and ambient UI are uncontrolled.
+
+Logical commits are `7b07763` (default-on startup policy, UI and contracts) and
+`9b012f7` (consolidation scalar guards). Hooks pass; all writers/tests are paused
+around staging, including the split store hunks. Formatting/line-ending hook
+changes are normalized, with the GUI test's unchanged Python AST verified.
+The same launcher now selects `runtime-9b012f79`, preserving all 340 public hashes,
+catalog/public trust and existing owner preferences. Runtime staging never opens
+or relocates the owner database and does not turn the new setting off for them.
+
+The final combined native run imports the actual pinned modules and passes
+**115 cases in 43.59 seconds**, raw child exit 0: startup choices and races,
+structure/complete-audit refusal, confirmed/uncertain writes, saved preferences,
+consolidation correctness/rollback/scalar parity, prior native frame/tab cases,
+profile handoff/switch and browser shutdown. Final hashes confirm the frozen
+baseline remains identical and read-only. The owner can reopen the same launcher;
+the Settings choice applies to subsequent initial profile openings. Actual owner
+acceptance of the new option and consolidation speed remains separate.
