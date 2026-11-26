@@ -216,11 +216,13 @@ handoff is verified. Five native 1,562-row save/refresh/paint samples give p95
 qualification. No reference data/account setup is copied
 and no old-development migration or compatibility layer is provided.
 
-The owner-approved [similar-description review groups](docs/work/2026-11-24-transaction-review-transfers.md#similar-description-implementation)
-extend existing grouping with offline approximate text matching. Implementation
-must preserve exact row selection/staging and financial checks, remain responsive,
-and receive reference-data quality/performance and fresh native UI verification.
-This presentation feature requires no financial schema reset.
+The [similar-description review groups](docs/work/2026-11-24-transaction-review-transfers.md#similar-description-implementation)
+are implemented with offline approximate matching, exact source-row selection and
+preserved staging/financial checks. Frozen-reference scale, independent integrity,
+native integration and fresh screenshot critique pass; compact decision/date and
+active-filter findings are resolved. Live uncoached discovery remains pending
+capture availability. The existing development launcher is updated without a
+financial schema reset; owner acceptance and platform/release gates stay separate.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
 adds retained-original panes to Documents and account-scoped statement browsing,

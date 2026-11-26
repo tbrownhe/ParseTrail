@@ -2705,3 +2705,32 @@ guarded process cleanup then succeed. The forced fixture exit is 4294967295
 owner window closure or financial-data mutation occurs. Independent normal-GC,
 cold-NLP/aboutToQuit child tests and the final combined run supply their own
 process-completion evidence.
+
+The test-only corrections are committed as `2bf5e76`; application source remains
+the committed `e5ca67e` runtime. The corrected combined native run passes
+**149 cases in 46.58 seconds**, raw child exit **0**, stderr empty and normal GC
+enabled. It covers engine conservation/normalization/bounds, real worker cold
+imports/shutdown and origins, Similar/Exact/ungrouped selection and staging,
+scope/options/recovery, preexisting global Review, atomic profile review/preflight
+and multirow category/draft/confirmation behavior. Parent and relevant shutdown
+children verify their actual pinned module origins; passing repo-only source is
+not substituted for runtime evidence.
+
+Final verification checks all 352 manifest hashes and byte parity with current
+public source, retaining the explicitly scoped development public trust asset.
+The frozen baseline SHA remains identical and its read-only attribute remains set.
+No owner financial database is opened, copied into a replacement workspace or
+mutated by runtime staging. There is no schema change, migration or old-profile
+compatibility layer. The owner can reopen the same launcher and choose Review →
+Descriptions → Similar descriptions; first-use grouping remains optional and
+existing Exact/Ungrouped modes remain available.
+
+Implementation, independent financial review, native functional/lifetime checks,
+reference utility/scale and qualified fresh visual critique are complete. Live
+uncoached discovery remains unverified because exact-window captures stayed black;
+the owner availability question has not been answered, and elapsed time is not
+treated as availability or acceptance. The exploratory broader fixture failures
+above remain outside the passing focused gate. Owner acceptance, macOS/other
+platform native behavior, a final released installer and release authorization
+are not asserted. All accepted in-scope visual findings are resolved, and no
+additional implementation work is selected by those separate limits.

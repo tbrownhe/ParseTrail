@@ -7,10 +7,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Similar-description Review groups](docs/work/2026-11-24-transaction-review-transfers.md#similar-description-implementation)
-are owner-approved for implementation: local offline clustering, stable visible-row
-selection, preserved staging and responsive native controls. Algorithm, independent
-financial, reference quality/performance and fresh UI verification are required.
-This presentation feature uses the current format-32 profile without a reset.
+are implemented with offline clustering, explicit visible-row selection, preserved
+staging and responsive native controls. Independent integrity, frozen-reference
+scale, native integration and fresh screenshot critique pass; accepted visual
+findings are resolved. Live uncoached discovery remains pending working capture
+after black frames at both sizes. The same development launcher is updated;
+its format-32 database, catalog and preferences are preserved. Broader fixture
+limitations and separate owner/platform/release gates remain in the work record.
 
 [Transaction architecture roadmap](docs/client-v2-transaction-architecture.md)
 is implemented and agent-verified: durable complete transaction candidates,
