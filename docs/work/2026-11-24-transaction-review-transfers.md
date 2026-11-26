@@ -1786,3 +1786,47 @@ remain unperformed. Intel macOS, installed/frozen binaries, OS accessibility and
 display scaling are unverified; no release, signing, publication or daily-profile
 authorization is asserted. Current contracts/roadmap/selected TODO status are
 updated without clearing unrelated work.
+
+### November 25 — catalog handoff repair
+
+The owner could not begin fresh import because the handoff omitted its catalog.
+The empty-window smoke established startup, but was insufficient evidence of
+import readiness. This followup supersedes the earlier instruction to install
+formats manually. The same workspace/launcher now has all 23 current family
+definitions installed; no replacement financial profile is created.
+
+Only the existing signed public development `catalog.json`/`catalog.sig` and its
+public key were read from the earlier preparation. No old/reference database,
+financial files, preferences or private signing key were opened or copied.
+Pinned-runtime signature/admission verification passes, and both primary and
+independent checks find all 23 definitions byte-for-byte equal to the current
+repository definitions. Catalog SHA-256 is
+`f6486f5ef070a3b875e6e7aa0f07740a7ca7cfcea5f670347b86557b2bec002b`;
+original signed source revision `0c8030f5c24b4f314be072aac7bc29f6a8e3a3a0`
+is retained. No signature is created or relabeled.
+
+The bundle's public trust asset adds the existing development public key while
+preserving its production public key. This is an explicit local override of the
+shared plugin/catalog verifier asset; it trusts that development signer in both
+domains within this disposable bundle. Repository/global trust is unchanged.
+The runtime manifest records original/new asset hashes, key identities and
+scope, plus the two public signed files: all 340 current hashes verify. Pinned
+runtime Python code remains unchanged. Independent public-only review confirms
+these hashes, signature provenance and trust configuration.
+
+Installation uses the pinned `V2Workspace.install_catalog_release` profile actor.
+Before/after hashes match for all 66 protected financial/current tables; retained
+source blobs are counted rather than read for this comparison. Preferences and
+profile identity are unchanged. Only authenticated managed institution metadata
+and the normal profile revision may be added. The public cache release inherits
+access from its containing folder so the owner can read it on Windows.
+
+Actual pinned Windows startup now verifies 23 formats and both **Import
+statement** and **Import folder** enabled. The inspected image is
+`catalog-ready-workspace.png`; `native-catalog-smoke.json` records normal raw
+exit 0. `catalog-installation-verification.json` records the preservation checks.
+The owner should close/reopen the existing window through the same
+`Open-ParseTrail.cmd` so its in-memory trust/catalog state is reconstructed.
+No documents are imported by this repair, and the owner's open window is not
+closed automatically. The cutover contract now requires checking import-enabled
+state before handing off an import-ready workspace.

@@ -55,6 +55,12 @@ One cancellable service admission is handed from the chooser to the window;
 ordinary views and financial preflight then read admitted SQL data. Independent
 audit/detail/recovery retain their thorough verification boundaries.
 
+An import-ready disposable handoff includes a verified current statement-format
+catalog and its explicit public trust configuration. Keep development trust
+scoped to the disposable bundle and record any public-asset override. Verify
+that both import actions are enabled in the actual pinned window; an empty
+financial database alone does not establish readiness for fresh import.
+
 Worker, fixture-verification, offline and native dependency diagnostics dispatch
 before ordinary GUI startup. Unsupported options fail before V2 configuration/UI
 imports. The splash closes before the modal chooser, and icon/signal setup avoids
