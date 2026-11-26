@@ -2361,3 +2361,84 @@ profile handoff/switch and browser shutdown. Final hashes confirm the frozen
 baseline remains identical and read-only. The owner can reopen the same launcher;
 the Settings choice applies to subsequent initial profile openings. Actual owner
 acceptance of the new option and consolidation speed remains separate.
+
+### Proposed similar-description groups (no implementation yet)
+
+The owner requests a robust, friendly proposal for clustering descriptions that
+differ by transaction references or similar noise. This is a proposal, not an
+instruction to implement or change the pinned runtime. Code-only investigation
+uses the workflow's explorer, UI design and independent integrity roles; no
+private database is read and no runtime tests or benchmarks are claimed.
+
+The retained v1 source uses TF-IDF and cosine DBSCAN, with custom regex cleanup
+and 178 bundled stopwords, not a current NLTK dependency. Core defaults are
+`eps=0.5`, `min_samples=2`, amount off; its verification UI uses `eps=0.3`, two
+members and amount off. Recurring-dialog date/size/variance filters are unsuitable
+for historical review. Current cleanup retains IDs, deletes accented characters
+and can join words across punctuation, so direct reuse does not solve this request.
+Sources are `core/cluster.py`, `core/english_stopwords.py`, `gui/verification.py`
+and `gui/transactions.py` under `client/src/parsetrail`.
+
+Propose replacing Group descriptions with one presentation choice:
+**Descriptions: Ungrouped / Exact matches / Similar descriptions**. Preserve the
+current ungrouped first-use default and remember the chosen view locally. Exact
+matches keeps current case/whitespace behavior. Similar groups reuse the existing
+expand/select/type/category/Stage selected/Review set/confirm journey. Headers show
+a representative matching label, transaction and description-variant counts, and
+the existing date/account/source-amount qualifications. Original child rows and
+descriptions remain intact. Show a short inline “suggested groups” explanation;
+keyboard-accessible group details can explain shared words and ignored references.
+
+Use corpus-free NLTK tokenization/normalization with the offline stopword set and
+the v1 verification defaults as the initial calibration point: cosine DBSCAN
+0.3/two transactions/amount off, without recurrence restrictions. Normalize Unicode,
+case, punctuation and recognized reference noise. Protect numeric merchant names,
+counterparty identity and meaningful words such as refund, reversal, fee, interest,
+transfer and negation. Never strip all digits or merge descriptions solely because
+they share a processor/payment term. Ambiguous numbers remain informative; any
+additional ID-tolerant patterns must pass reference-data and negative-case checks.
+Weak/empty descriptions fall back to exact original text or individual rows.
+Noise/singletons remain visible. This groups wording, not certified payees or
+categories; NLTK alone does not establish semantic or financial identity.
+
+Plain DBSCAN permits chains whose endpoints differ. Add deterministic coherence
+refinement (consistent merchant/context anchors and a maximum within-group
+distance, with fixed ordering/tie breaks), splitting weak chains rather than
+forcing large ambiguous groups. A simple matching-strength preset may expose
+stricter/broader behavior under options; numerical parameters stay out of the
+normal review flow. Thresholds are provisional until calibrated, not promised
+quality scores. Do not display uncalibrated percentage confidence.
+
+Fit within an explicitly frozen loaded dataset and queue/state/compatible-action
+scope. Keep outlays/receipts, blocked/ready and incompatible action families apart;
+the complete group must retain a common permitted batch action. Search/sort only
+change visibility, not TF-IDF fitting or membership. Account/date/kind/state/queue
+scope or matching-setting changes may refit; preserve only explicitly selected
+row IDs still visible, and preserve the staged set. Selecting a header and staging
+must re-intersect current displayed member IDs; no hidden or newly arrived member
+is implicitly selected. Partial groups are visibly partial. Deselecting an outlier
+affects selection, not source facts or a permanent merchant rule.
+
+Run only when Similar is requested, using current SQL description snapshots in a
+separate cancellable data-only worker. Lazy-load NLP dependencies so startup does
+not regress. Cache normalization/feature work for unique texts while preserving
+scoped transaction multiplicity through sample weights. Use sparse/chunked
+neighborhood work and explicit resource limits, never a dense profile-wide
+distance matrix. Limits produce an honest exact/ungrouped fallback, not silent
+neighbor truncation. Results carry profile/snapshot/config generations and never
+replace current selections with new cluster members. No PDF/evidence reparse,
+network/corpus download, financial schema change, automatic category/posting,
+duplicate decision or transfer match is involved.
+
+Implementation gates would include IDs and Unicode/punctuation variants; 7-Eleven,
+76 and 99 Ranch; different payees sharing a processor; financial qualifiers;
+empty/numeric-only text; chain and dense-neighborhood cases; duplicate weights;
+filtered/partially selected groups and hidden staged rows; cancellation/stale
+results; exact-money/unknowns and unchanged posting guards. Calibrate precision,
+coverage, latency and memory on disposable copies of the frozen reference, then
+use a fresh screenshot-driven reviewer to find a group, inspect its variants,
+exclude an outlier and stage exactly the intended transactions. No implementation
+acceptance or measured clustering performance is asserted by this proposal.
+
+Primary technical references: [NLTK regular-expression tokenizer](https://www.nltk.org/api/nltk.tokenize.RegexpTokenizer.html)
+and [the project's pinned scikit-learn 1.7 DBSCAN documentation](https://scikit-learn.org/1.7/modules/generated/sklearn.cluster.DBSCAN.html).
