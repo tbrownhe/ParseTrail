@@ -2128,3 +2128,23 @@ audit, profile switching and standalone browser closure/reopen. They pass in
 12.35 seconds, raw child exit 0. Final SHA-256 verification confirms the baseline
 database remains unchanged and read-only. The owner can reopen the same launcher
 to test these fixes; no active-profile edit or new owner acceptance is inferred.
+
+### Remaining startup/frame wrinkle and Review tab visibility
+
+Owner feedback confirms transaction staging/posting, transfer preparation and
+automatic-pair posting are now responsive, and account saving is faster. Startup
+still takes about ten seconds and Edit account briefly shows a tiny native title
+bar before the editor. The current follow-up targets those remaining costs and
+native presentation, plus clearer inactive/selected Review tabs. This is owner
+feedback on the named journeys, not general financial or release acceptance.
+
+Ledger investigates bulk/source-scoped admission work while preserving complete
+independent audit and corruption/cancellation refusal. Desktop traces actual
+native window creation/visibility, fixes the short edit transition and improves
+tab boundaries, selected state and keyboard focus at both agreed sizes. Root
+owns integration, records and runtime staging; material audit changes require
+independent integrity review. Use only synthetic profiles and disposable copies
+of the newly frozen current baseline. The baseline and active owner profile stay
+unchanged. No schema/reset, compatibility layer, persisted trust shortcut or
+unrelated workflow change is selected. Focused tests, actual native/transient
+inspection and fresh UI review gate logical commits and the same-launcher update.
