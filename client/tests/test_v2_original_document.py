@@ -21,6 +21,7 @@ from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_two_date_card_lines import parse_two_date_card
 from parsetrail.gui import v2_external_document as gui
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
@@ -31,12 +32,11 @@ from .test_v2_profile_store import CSV, CSV_DEFINITION
 
 
 @pytest.fixture(autouse=True)
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+def app(monkeypatch, qapp):
     # No automated test launches an external app or opens a modal warning.
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda _url: False)
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
-    return QApplication.instance() or QApplication([])
+    return qapp
 
 
 @pytest.fixture(scope="module")
@@ -51,6 +51,16 @@ def profile(tmp_path, saved):
     with V2ProfileStore.create(path) as store:
         store.import_source(saved.source, saved.definition, saved.evidence, suffix=saved.suffix)
     return path
+
+
+@pytest.fixture
+def actor(profile, tmp_path):
+    owner = QDialog()
+    jobs = ProfileJobs(owner, profile, preferences_path=tmp_path / "preferences.json")
+    _wait(jobs.service.ready.done)
+    yield jobs
+    finish_profile_jobs()
+    owner.deleteLater()
 
 
 @pytest.fixture
@@ -266,6 +276,7 @@ def test_corrupted_profile_source_is_refused_before_materialization(profile, sav
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
 
 
+@pytest.mark.usefixtures("actor")
 def test_default_app_handoff_is_gui_thread_exact_and_retained_for_session(profile, saved, session, monkeypatch):
     main_thread = threading.get_ident()
     launched = []
@@ -273,6 +284,12 @@ def test_default_app_handoff_is_gui_thread_exact_and_retained_for_session(profil
         QDesktopServices,
         "openUrl",
         lambda url: launched.append((threading.get_ident(), Path(url.toLocalFile()))) or True,
+    )
+    monkeypatch.setattr(
+        V2ProfileStore, "open", lambda *_args, **_kwargs: pytest.fail("Original opened a second connection")
+    )
+    monkeypatch.setattr(
+        V2ProfileStore, "audit_profile", lambda *_args, **_kwargs: pytest.fail("Original repeated admission")
     )
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     action = gui.open_original_document(profile, saved.evidence.source_sha256)
@@ -308,8 +325,9 @@ def test_failed_launch_removes_copy_and_preview_offers_retry(saved, session, mon
         preview.close()
 
 
+@pytest.mark.usefixtures("actor")
 def test_cancelled_read_keeps_ui_responsive_and_never_launches(profile, saved, session, monkeypatch):
-    original = gui.read_saved_original
+    original = V2ProfileStore.load_import
     started, release = threading.Event(), threading.Event()
     launched = []
 
@@ -318,7 +336,7 @@ def test_cancelled_read_keeps_ui_responsive_and_never_launches(profile, saved, s
         assert release.wait(5)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(gui, "read_saved_original", delayed)
+    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda _url: launched.append(True) or True)
     action = gui.open_original_document(profile, saved.evidence.source_sha256)
     try:
@@ -338,9 +356,9 @@ def test_cancelled_read_keeps_ui_responsive_and_never_launches(profile, saved, s
 
 @pytest.mark.parametrize("finish", ["reject", "accept", "close", "hide"])
 def test_dialog_finished_or_closed_cancels_original_but_temporary_hide_does_not(
-    profile, saved, session, monkeypatch, finish
+    profile, saved, session, monkeypatch, finish, actor
 ):
-    original = gui.read_saved_original
+    original = V2ProfileStore.load_import
     started, release = threading.Event(), threading.Event()
     launched = []
 
@@ -349,7 +367,7 @@ def test_dialog_finished_or_closed_cancels_original_but_temporary_hide_does_not(
         assert release.wait(5)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(gui, "read_saved_original", delayed)
+    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda _url: launched.append(True) or True)
     parent = QDialog()
     parent.show()
@@ -357,8 +375,9 @@ def test_dialog_finished_or_closed_cancels_original_but_temporary_hide_does_not(
     try:
         _wait(started.is_set)
         getattr(parent, finish)()
-        assert action.pending  # Closing a host never waits for the native reader.
-        assert gui._ORIGINAL_READERS
+        assert action.pending == (finish == "hide")
+        # Closing detaches GUI delivery without waiting for the actor read.
+        assert actor.service is not None
         release.set()
         _wait(lambda: not action.pending)
         assert bool(launched) == (finish == "hide")
@@ -422,14 +441,22 @@ def test_process_shutdown_drains_original_read_without_launch(profile, saved, tm
         from PySide6.QtGui import QDesktopServices
         from parsetrail.gui import v2_external_document as gui
         from parsetrail.core.v2_original_document import OriginalDocumentSession
+        from parsetrail.core.v2_profile_store import V2ProfileStore
+        from parsetrail.gui.v2_profile_jobs import ProfileJobs
+        from PySide6.QtWidgets import QWidget
         app=QApplication([])
         profile,root,marker=map(Path,sys.argv[1:4]);source=sys.argv[4];use_loop=sys.argv[5]=='True'
         gui._SESSION=OriginalDocumentSession(root)
-        original=gui.read_saved_original;started=threading.Event()
+        owner=QWidget();jobs=ProfileJobs(owner,profile,preferences_path=root.parent/'preferences.json')
+        deadline=time.monotonic()+5
+        while not jobs.service.ready.done() and time.monotonic()<deadline:
+            app.processEvents();time.sleep(.005)
+        jobs.service.ready.result()
+        original=V2ProfileStore.load_import;started=threading.Event()
         def delayed(*args,**kwargs):
             started.set();time.sleep(.4)
             return original(*args,**kwargs)
-        gui.read_saved_original=delayed
+        V2ProfileStore.load_import=delayed
         def launch(_url):
             marker.write_text('unexpected launch');return True
         QDesktopServices.openUrl=launch

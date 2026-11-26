@@ -23,6 +23,7 @@ from shiboken6 import isValid
 from parsetrail.gui.v2_document_browser import document_period, document_status, document_title
 from parsetrail.gui.v2_documents_table import DocumentFilters, DocumentsTable, document_type
 from parsetrail.gui.v2_original_document import OriginalDocumentOpen, open_original_document
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
 class V2StatementBrowser(QWidget):
@@ -39,6 +40,8 @@ class V2StatementBrowser(QWidget):
     def __init__(self, workspace, parent=None, *, table=None, compact=False, presentation_path=None):
         super().__init__(parent)
         self.workspace = workspace
+        # Keep the admitted owner alive between selection changes/retries.
+        self._original_jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self.compact = compact
         self.presentation_path = Path(presentation_path) if presentation_path is not None else None
         self._active = False
@@ -161,7 +164,9 @@ class V2StatementBrowser(QWidget):
 
     def set_workspace(self, workspace):
         self.request_cancel()
+        self._original_jobs.close()
         self.workspace = workspace
+        self._original_jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self._source = None
         self._documents = ()
         self._account_id = None

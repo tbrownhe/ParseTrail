@@ -10,6 +10,7 @@ from parsetrail.core.v2_profile_store import SavedImport, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui import v2_document_viewer as viewer_gui
 from parsetrail.gui import v2_original_document as gui
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 from shiboken6 import delete, isValid
@@ -44,6 +45,7 @@ def isolated_gui(qapp, monkeypatch):
         assert reader.wait(5000)
     qapp.processEvents()
     flush_deletions()
+    finish_profile_jobs()
 
 
 @pytest.mark.parametrize("finish", ["close", "reject", "accept"])
@@ -72,6 +74,7 @@ def test_repeated_profile_original_opens_release_reader_viewer_and_host_callback
     with V2ProfileStore.create(profile) as store:
         store.import_source(saved.source, saved.definition, saved.evidence, suffix=saved.suffix)
     parent = QDialog()
+    owner = ProfileJobs(parent, profile, preferences_path=tmp_path / "preferences.json")
     for _ in range(3):
         action = gui.open_original_document(profile, saved.evidence.source_sha256, parent)
         qtbot.waitUntil(lambda action=action: not action.pending)
@@ -92,6 +95,7 @@ def test_repeated_profile_original_opens_release_reader_viewer_and_host_callback
         assert not parent.findChildren(viewer_gui.V2DocumentViewer)
         del action
         assert action_ref() is None
+    assert owner.close()
     parent.deleteLater()
 
 
@@ -102,8 +106,8 @@ def test_read_failure_releases_traceback_chain_and_reader_without_losing_diagnos
         except RuntimeError as cause:
             raise ValueError("synthetic read failure") from cause
 
-    monkeypatch.setattr(gui, "read_saved_original", failed_read)
-    action = gui.open_original_document(tmp_path / "unused-disposable.db", "synthetic-source")
+    monkeypatch.setattr(gui, "read_selected_original", failed_read)
+    action = gui.open_selected_original(tmp_path / "unused-disposable.pdf", "0" * 64)
     reader = action._reader
     qtbot.waitUntil(lambda: not action.pending)
 
@@ -141,10 +145,10 @@ def test_host_close_retains_running_reader_until_actual_finish(qtbot, monkeypatc
         assert release.wait(5)
         return saved
 
-    monkeypatch.setattr(gui, "read_saved_original", delayed_read)
+    monkeypatch.setattr(gui, "read_selected_original", delayed_read)
     monkeypatch.setattr(gui, "show_saved_document", lambda *_args, **_kwargs: pytest.fail("Cancelled read opened"))
     parent = QDialog()
-    action = gui.open_original_document(tmp_path / "unused-disposable.db", "synthetic-source", parent)
+    action = gui.open_selected_original(tmp_path / "unused-disposable.pdf", "0" * 64, parent)
     reader = action._reader
     try:
         qtbot.waitUntil(started.is_set)

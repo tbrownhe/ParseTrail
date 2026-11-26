@@ -15,6 +15,7 @@ from parsetrail.core.v2_account_creation import suggest_account_creation
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.gui import v2_original_document as gui
 from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog, _date_context, _money_context
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from shiboken6 import delete
@@ -24,13 +25,12 @@ from .test_v2_document_viewer import saved_original, synthetic_pdf
 
 
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+def app(monkeypatch, qapp):
     monkeypatch.setattr(gui, "_EXITING", False)
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda *_: pytest.fail("No external dispatch"))
     monkeypatch.setattr(QMessageBox, "warning", lambda *_: None)
     monkeypatch.setattr(storage, "OriginalDocumentSession", lambda *_: pytest.fail("No temporary copy"))
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     yield app
     for operation in tuple(gui._ORIGINAL_OPENERS):
         operation.cancel()
@@ -38,12 +38,17 @@ def app(monkeypatch):
 
 
 @pytest.fixture
-def profile(tmp_path):
+def profile(tmp_path, app):
     saved = saved_original()
     path = tmp_path / "source.db"
     with V2ProfileStore.create(path) as store:
         store.import_source(saved.source, saved.definition, saved.evidence, suffix=saved.suffix)
-    return path, saved
+    owner = QDialog()
+    jobs = ProfileJobs(owner, path, preferences_path=tmp_path / "preferences.json")
+    _wait(app, jobs.service.ready.done)
+    yield path, saved
+    finish_profile_jobs()
+    owner.deleteLater()
 
 
 def _wait(app, predicate):
@@ -86,14 +91,14 @@ def test_verified_database_original_renders_on_selected_page_and_closes_with_hos
 def test_host_close_during_database_read_suppresses_late_viewer(app, profile, monkeypatch, destroy):
     path, saved = profile
     started, release = Event(), Event()
-    read = gui.read_saved_original
+    read = V2ProfileStore.load_import
 
     def delayed(*args, **kwargs):
         started.set()
         assert release.wait(10)
         return read(*args, **kwargs)
 
-    monkeypatch.setattr(gui, "read_saved_original", delayed)
+    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
     parent = QDialog()
     action = gui.open_original_document(path, saved.evidence.source_sha256, parent)
     try:

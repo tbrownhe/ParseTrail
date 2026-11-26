@@ -5,7 +5,6 @@ from threading import Event
 
 import pytest
 from parsetrail.core.v2_profile_store import V2ProfileStore
-from parsetrail.gui import v2_original_document as original
 from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
@@ -220,6 +219,9 @@ def test_management_controls_and_history_toggle_keep_account_browser_usable(qtbo
 
     def inspect_and_cancel():
         dialog = QApplication.activeModalWidget()
+        if not isinstance(dialog, V2FinancialAccountDialog):
+            QTimer.singleShot(5, window, inspect_and_cancel)
+            return
         assert isinstance(dialog, V2FinancialAccountDialog)
         seen.append(dialog.existing.id if dialog.existing else "new")
         assert dialog.name.isVisible() and dialog.product.isVisible()
@@ -302,28 +304,27 @@ def test_rapid_selection_page_switch_profile_change_and_close_release_originals(
     empty_path.mkdir()
     empty = _workspace(empty_path)
     entered, release = Event(), Event()
-    read = original.read_saved_original
+    read = V2ProfileStore.load_import
     delayed_sha = summaries[0].source_sha256
 
-    def delayed(profile, sha, *, cancelled=None):
-        if profile == workspace.profile_path and sha == delayed_sha:
+    def delayed(store, sha, **kwargs):
+        if sha == delayed_sha:
             entered.set()
-            while not release.wait(0.01):
-                if cancelled and cancelled():
-                    break
-        return read(profile, sha, cancelled=cancelled)
+            assert release.wait(5)
+        return read(store, sha, **kwargs)
 
-    monkeypatch.setattr(original, "read_saved_original", delayed)
     window = V2WorkspaceWindow(workspace)
     qtbot.addWidget(window)
     window.show()
     wait_for_inventory(window)
+    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
     documents, accounts = window.documents_browser, window.account_documents_browser
     window.sources.select_source(delayed_sha)
     documents.sync_selection()
     qtbot.waitUntil(entered.is_set)
     window.sources.select_source(summaries[1].source_sha256)
     documents.sync_selection()
+    release.set()
     loaded(qtbot, documents)
     first_view = documents._operation.viewer
     assert first_view._saved.evidence.source_sha256 == summaries[1].source_sha256

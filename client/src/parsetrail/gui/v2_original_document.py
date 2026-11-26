@@ -7,13 +7,15 @@ import time
 import weakref
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QThread, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import QDialog, QMessageBox
 from shiboken6 import isValid
 
-from parsetrail.core.v2_original_document import read_saved_original, read_selected_original
+from parsetrail.core.v2_original_document import read_selected_original
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.gui.v2_document_viewer import V2DocumentView, show_saved_document
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 _ORIGINAL_READERS: set[QThread] = set()
 _ORIGINAL_OPENERS: set[OriginalDocumentOpen] = set()
@@ -43,9 +45,9 @@ atexit.register(_finish_original_readers)
 
 
 class _OriginalReader(QThread):
-    def __init__(self, *, profile, source_sha256, saved, selected_path=None):
+    def __init__(self, *, source_sha256, saved, selected_path=None):
         super().__init__()
-        self.profile, self.source_sha256, self.saved = profile, source_sha256, saved
+        self.source_sha256, self.saved = source_sha256, saved
         self.selected_path = selected_path
         self.result, self.error = None, None
 
@@ -58,7 +60,6 @@ class _OriginalReader(QThread):
                     )
                     if self.selected_path is not None
                     else self.saved
-                    or read_saved_original(self.profile, self.source_sha256, cancelled=self.isInterruptionRequested)
                 )
         except Exception as exc:
             self.error = exc
@@ -81,6 +82,7 @@ class OriginalDocumentOpen(QObject):
         initial_page=None,
         context="",
         embedded_target=None,
+        preferences_path=None,
     ):
         super().__init__()
         self._parent = weakref.ref(parent) if parent is not None else lambda: None
@@ -92,9 +94,14 @@ class OriginalDocumentOpen(QObject):
         self._host_connections = []
         self._delete_pending = False
         self.initial_page, self.context = initial_page, context
-        self._reader = _OriginalReader(
-            profile=profile, source_sha256=source_sha256, saved=saved, selected_path=selected_path
-        )
+        self._reader = self._jobs = None
+        self._profile, self._source_sha256 = profile, source_sha256
+        current = parent
+        while preferences_path is None and current is not None:
+            workspace = getattr(current, "workspace", None)
+            preferences_path = getattr(workspace, "preferences_path", None)
+            current = current.parent()
+        self._preferences_path = preferences_path
         if parent is not None:
             operation_ref = weakref.ref(self)
 
@@ -112,6 +119,12 @@ class OriginalDocumentOpen(QObject):
             app.setProperty("parsetrailEmbeddedOriginalExitHook", True)
             app.aboutToQuit.connect(_finish_original_readers)
         _ORIGINAL_OPENERS.add(self)
+        if selected_path is None and saved is None:
+            # Use the already admitted actor: opening one original must never
+            # open another connection and audit every retained source again.
+            QTimer.singleShot(0, self, self._begin_profile_read)
+            return
+        self._reader = _OriginalReader(source_sha256=source_sha256, saved=saved, selected_path=selected_path)
         _ORIGINAL_READERS.add(self._reader)
         reader = self._reader
         reader.finished.connect(self._complete_read)
@@ -121,6 +134,13 @@ class OriginalDocumentOpen(QObject):
 
     def cancel(self, *_args):
         self._cancelled = True
+        if self._read_pending and self._reader is None:
+            self._read_pending = False
+            if self._jobs is not None:
+                self._jobs.close()
+                self._jobs = None
+            self.status = "Opening original cancelled."
+            self._finish(False)
         if self._read_pending and self._reader is not None and isValid(self._reader):
             self._reader.requestInterruption()
         if self.viewer is not None:
@@ -128,6 +148,27 @@ class OriginalDocumentOpen(QObject):
                 self.viewer.reject()
             except RuntimeError:
                 pass
+
+    @Slot()
+    def _begin_profile_read(self):
+        if self._cancelled or _EXITING:
+            return
+        try:
+            self._jobs = ProfileJobs(self, self._profile, preferences_path=self._preferences_path)
+            self._jobs.completed.connect(self._profile_read)
+            self._jobs.failed.connect(self._profile_failed)
+            if not self._jobs.submit("original", StoreCommand("load_import", args=(self._source_sha256,))):
+                raise RuntimeError("original_request_unavailable")
+        except Exception as exc:
+            self._accept_read(None, exc)
+
+    @Slot(object, object)
+    def _profile_read(self, _key, saved):
+        self._accept_read(saved, None)
+
+    @Slot(object, object)
+    def _profile_failed(self, _key, error):
+        self._accept_read(None, error)
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.Close:
@@ -150,6 +191,9 @@ class OriginalDocumentOpen(QObject):
         if self._read_pending or self.viewer is not None:
             return
         self._release_host()
+        if self._jobs is not None:
+            self._jobs.close()
+            self._jobs = None
         if isinstance(self.error, BaseException):
             clear_exception_tracebacks(self.error)
         _ORIGINAL_OPENERS.discard(self)
@@ -172,6 +216,10 @@ class OriginalDocumentOpen(QObject):
         self._read_pending = False
         saved, error = reader.result, reader.error
         reader.result = reader.saved = reader.error = None
+        self._accept_read(saved, error)
+
+    def _accept_read(self, saved, error):
+        self._read_pending = False
         clear_exception_tracebacks(error)
         if self._cancelled or _EXITING:
             self.status = "Opening original cancelled."
@@ -247,9 +295,16 @@ class OriginalDocumentOpen(QObject):
             self._release_operation()
 
 
-def open_original_document(profile: Path, source_sha256: str, parent=None, *, initial_page=None, context=""):
+def open_original_document(
+    profile: Path, source_sha256: str, parent=None, *, initial_page=None, context="", preferences_path=None
+):
     return OriginalDocumentOpen(
-        profile=Path(profile), source_sha256=source_sha256, parent=parent, initial_page=initial_page, context=context
+        profile=Path(profile),
+        source_sha256=source_sha256,
+        parent=parent,
+        initial_page=initial_page,
+        context=context,
+        preferences_path=preferences_path,
     )
 
 
