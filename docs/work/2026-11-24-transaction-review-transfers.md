@@ -2215,3 +2215,20 @@ fetch chunk size is a cancellation boundary, not a profile-memory cap. This
 headless process peaks at about 385 MiB working set/372 MiB private commit. Raw
 snapshot references are released before later financial work, while Python/OS
 allocators can retain arenas. No immediate resident-memory drop is claimed.
+
+The UI hunk commits as `b147c0c` and the full-audit hunk as `f29560a`, each gated
+by the focused checks above; all hooks pass with writers/tests paused. The same
+launcher now selects `runtime-f29560af`. All 340 public hashes verify, preserving
+the existing catalog, scoped public trust and preferences. Staging never opens
+or relocates the owner database; prior runtime files remain intact for any
+already-running process. No reset or import is required.
+
+Fifty-six final native checks import the actual pinned runtime modules: complete
+batch-audit refusal/cancellation/scope cases, startup/handoff, the all-top-level-
+window frame regression, Review tab focus/selection at both sizes, confirmed
+writes, profile switching and browser closure/reopen. They pass in 19.98 seconds,
+raw child exit 0. Final SHA-256 verification confirms the usability baseline is
+still identical and read-only. The owner can reopen the same launcher to repeat
+the original workflow; the already accepted Review/Transfers responsiveness is
+preserved, while acceptance of this latest startup/frame/tab refinement remains
+for the owner.
