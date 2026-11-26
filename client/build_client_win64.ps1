@@ -136,6 +136,7 @@ try {
         --workpath "$prebuildDir" `
         --distpath "$buildDir" `
         --paths $srcDir `
+        --additional-hooks-dir (Join-Path $PSScriptRoot "pyinstaller_hooks") `
         --add-data "assets;assets" `
         --add-data "src\parsetrail\assets;parsetrail\assets" `
         --add-data "$buildMetadataPath;parsetrail" `

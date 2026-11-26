@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/client-release.yml
       - client/build_client_*
+      - client/pyinstaller_hooks/**
       - client/scripts/client_candidate.py
       - client/scripts/desktop_release.py
       - client/scripts/github_candidate.py

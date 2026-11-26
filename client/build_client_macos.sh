@@ -108,6 +108,7 @@ uv run --no-env-file --no-sync --python "$RELEASE_PYTHON" --no-python-downloads 
     --workpath "prebuild" \
     --distpath "$BUILD_DIR" \
     --paths "$SRC_DIR" \
+    --additional-hooks-dir "${SCRIPT_DIR}/pyinstaller_hooks" \
     --hidden-import=openpyxl.cell._writer \
     --add-data "src/parsetrail/assets:parsetrail/assets" \
     --add-data "${BUILD_METADATA}:parsetrail" \

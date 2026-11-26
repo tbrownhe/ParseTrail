@@ -61,6 +61,7 @@ def check_native_operations() -> None:
 
     from parsetrail.core.v2_catalog_admission import admit_pilot_definition
     from parsetrail.core.v2_data_catalog import CatalogCache, key_id_for_public_key
+    from parsetrail.core.v2_description_clustering import DescriptionClusterInput, cluster_descriptions
     from parsetrail.core.v2_profile_store import V2ProfileStore
     from parsetrail.core.v2_source_import import import_catalog_source
     from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -162,5 +163,18 @@ def check_native_operations() -> None:
     model = MultinomialNB().fit(features, [0, 0, 1, 1])
     if model.predict(vectorizer.transform(["grocery apples"])).tolist() != [0]:
         raise RuntimeError("Categorization-library smoke failed")
+    clusters = cluster_descriptions(
+        tuple(
+            DescriptionClusterInput(str(index), f"Juniper Cafe REF:{reference}", "outlays", frozenset({"expense"}))
+            for index, reference in enumerate(("834729105", "274916830"))
+        )
+    )
+    if (
+        clusters.fallback_reason is not None
+        or len(clusters.groups) != 1
+        or set(clusters.groups[0].member_ids) != {"0", "1"}
+        or clusters.groups[0].method != "similar"
+    ):
+        raise RuntimeError("Offline description-clustering smoke failed")
     if QImage(2, 2, QImage.Format.Format_RGB32).isNull():
         raise RuntimeError("Qt image smoke failed")

@@ -27,3 +27,21 @@ Qt PDF additionally embeds PDFium and its third-party components. Its
 [licensing inventory](https://doc.qt.io/qt-6/qtpdf-licensing.html) links their
 component notices; the corresponding versioned Qt source remains authoritative
 for distributed builds.
+
+## Offline description matching dependencies
+
+The following unmodified Python packages are included for local text processing.
+NLTK uses corpus-free tokenization; no downloaded NLTK corpora are distributed.
+
+| Component | Version | License | Included license |
+| --- | --- | --- | --- |
+| NLTK | 3.10.4 | Apache-2.0 | `licenses/nltk-LICENSE.txt` |
+| Click | 8.5.1 | BSD-3-Clause | `licenses/click-LICENSE.txt` |
+| defusedxml | 0.7.1 | Python Software Foundation License | `licenses/defusedxml-LICENSE.txt` |
+| regex | 2026.11.25 | Apache-2.0 and CNRI-Python | `licenses/regex-LICENSE.txt` |
+| tqdm | 4.70.1 | MPL-2.0 and MIT | `licenses/tqdm-LICENSE.txt` |
+
+The included upstream license texts contain the corresponding copyright notices
+and terms. Package sources: <https://pypi.org/project/nltk/>,
+<https://pypi.org/project/click/>, <https://pypi.org/project/defusedxml/>,
+<https://pypi.org/project/regex/> and <https://pypi.org/project/tqdm/>.

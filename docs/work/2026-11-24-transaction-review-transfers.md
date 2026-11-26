@@ -2488,3 +2488,67 @@ and ordinary exact/ungrouped speed. Resolve material false merges, unusable cont
 or selection/staging drift before closeout. Focused tests gate logical commits;
 pause all writers/test imports before hooks. Update the same pinned launcher only
 after committed code and integrated verification, preserving active financial data.
+
+#### Engine, reference calibration and offline packaging
+
+The pure engine and locked NLTK 3.10.4 dependency are implemented. Importing the
+engine loads no NLTK/numpy/scipy/sklearn/Qt/database modules. Tokenization uses
+Unicode-aware corpus-free NLTK plus the bundled stopwords; amount/date are not
+clustering features. Weighted unique descriptions preserve transaction frequency.
+Deterministic anchor/qualifier/cohort checks, complete-link refinement and a
+whole-group permitted-action intersection prevent weak chains or incompatible
+batch suggestions. All original row IDs survive exactly once. Chunked distances,
+retained-neighbor/refinement/feature/text budgets and cooperative cancellation
+bound work and memory; worst-case pairwise CPU remains quadratic. A limit yields
+an explicit complete exact fallback, never dropped rows or truncated neighbors.
+
+The initial conservative identifier rule is rejected after real-data calibration:
+it produces zero cross-description café groups. A disposable read-only copy of
+the frozen format-32 baseline reveals two useful patterns. Complete payment
+wrappers can identify a printed month/day and a long reference immediately before
+`Card ####`; their merchant/card/branch numbers remain. A cohort-local exact tail
+with at least eight distinct leading four-digit codes and two meaningful words
+can suggest a varying reference; year-only prefixes, thin/generic tails and
+address/account/branch contexts refuse this inference. Unrecognized numbers stay
+informative. Details expose ignored text and label the prefix rule as a
+scope-based suggestion, not a verified identifier or merchant identity.
+
+Exploratory calibration over 18,716 activity rows / 11,721 original descriptions
+improves cross-description coverage from 104 groups / 1,197 rows to 617 groups /
+5,943 rows. The café subset has 1,563 rows / 763 original descriptions: ten groups
+now combine 678 rows, including one family of 359 original variants / 367 rows.
+Overdraft retains its three existing groups. These are utility counts, not
+labelled precision or certified semantic equivalence; ambiguous descriptions can
+remain separate. Every input ID, whole-group action intersection, cohort and
+unmasked numeric signature is checked. Timing samples around two seconds for
+the complete description-only probe are exploratory with concurrent development;
+final integrated timings must be measured separately. No private descriptions,
+amounts or document names enter Git or routine logs.
+
+Independent integrity review finds an impossible-date edge in the payment wrapper
+(`02/31` passed a month/day range regex). Calendar validation now preserves the
+entire malformed wrapper; possible `02/29` remains allowed when no year is given.
+Six invalid-calendar regressions and the leap-day control join the engine gate.
+The combined focused engine/offline-packaging gate passes **83 cases in 6.45 s**,
+raw exit 0, with Ruff formatting. Financial store/schema code remains untouched.
+
+Both authoritative desktop builders now select application NLTK analysis and
+runtime hooks. Analysis packages only NLTK's own VERSION file, never ambient user
+corpora. A nonempty custom runtime-hook registration replaces the contributed
+hook that otherwise imports NLTK at every frozen startup. Tests resolve the actual
+PyInstaller graph and refuse network/corpus access while performing a real match;
+an exact dependency fallback cannot masquerade as success. New dependency license
+texts/notices are included. The ordinary frozen runtime smoke also requires an
+actual cross-reference match.
+
+A separate Windows PyInstaller probe is built and executed locally: controlled
+build exit 0, frozen child exit 0, NLTK absent at startup/engine import, no bundled
+corpora, network/corpus access refused, successful two-variant match, NLTK 3.10.4.
+Source `check_native_operations` also completes its synthetic parser/store/PDF/
+spreadsheet/crypto/scientific/clustering/Qt operations with raw exit 0. Builder
+regressions initially give 122 passes / one skip / one failure because a child
+PowerShell inherits restricted script execution. Its single failing harness then
+passes with a process-only execution-policy override; no machine policy changes.
+The first redirected PowerShell build reports exit 1 despite a functioning probe;
+the controlled Python subprocess rebuild supplies the authoritative raw build/
+execution exits above. These checks do not attest a released installer or macOS.
