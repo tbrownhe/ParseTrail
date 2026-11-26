@@ -265,14 +265,33 @@ The actor's SQLite page cache has a 32 MiB on-demand budget. This is local to
 that connection and reapplied after reopening; it changes neither durability,
 journal mode, foreign-key enforcement nor enabled cache spilling.
 
-Full independent audit occurs at open/admission, explicit audit, backup/recovery
-and relevant evidence access. Normal commands pin a read snapshot or immediate
+Full independent profile audit occurs at open/admission, explicit audit and
+backup/recovery. Selected-original/evidence access verifies its captured source
+through the admitted actor, without another profile connection or archive-wide
+audit. Documents, account statements and default-app original opening share this
+boundary. Normal commands pin a read snapshot or immediate
 write lock, check profile UUID/file identity/revision/preferences generation, and
 use admitted relational facts. Unknown outside commits or replacement require new
 admission. File identity and outside-commit stamps are checked again before a
 write commits. SQLite authorization denies archive content to normal commands,
 mutation to read commands and transaction-control SQL inside handlers. Confirmed
 writes finish during close; canceled or obsolete reads cannot replace newer UI.
+
+Optional standing import automation polls cancellation between consent checkpoints
+and uses that event for SQLite interruption. An engine-initiated transaction
+rollback must preserve its original error rather than attempt to release missing
+savepoints. Known optional cancellation rolls back its effects, retains the
+independently committed source and reuses admission only while file/version/
+preferences remain current. Confirmed source and ordinary manual writes retain
+their completion protocol; post-COMMIT cancellation cannot erase a saved outcome.
+
+Closing-value proofs and bound candidates read bulk source headers and sections;
+they do not construct unrelated transaction observation or binding objects.
+Metadata and exact reconciliation-input digests may be reused only for the same
+owned snapshot and local write count; full audit bypasses the digest memo.
+Post-write dated history can be reused after it has been revalidated in the
+current write epoch, with active-scope/mutation/deferred-proof guards intact.
+Later writes, rollback and new snapshots invalidate affected derived state.
 
 Automatic loan posting reads only the imported source's components, and builds a
 posting-only overlap index once per unchanged verified transaction epoch. A local

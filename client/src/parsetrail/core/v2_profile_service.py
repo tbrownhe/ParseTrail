@@ -682,10 +682,10 @@ class ProfileService:
         operation = self._operations[request.name]
         if operation.preferences:
             return self._execute_preferences(request, operation)
-        cancelled = (lambda: False) if operation.write else request.future.cancellation.is_set
+        control = request.future.control
+        cancelled = (lambda: False) if operation.write and control is None else request.future.cancellation.is_set
         if cancelled():
             raise ProfileCommandCancelled("profile_command_cancelled")
-        control = request.future.control
         if control is not None and not self._admitted and request.future.cancellation.is_set():
             raise ProfileCommandCancelled("profile_command_cancelled")
         self._ensure_admitted(cancelled)
@@ -771,7 +771,17 @@ class ProfileService:
             connection.set_progress_handler(None, 0)
             if connection.in_transaction:
                 connection.execute("ROLLBACK")
-            if control is not None and isinstance(error, ProfileCheckpointRefused):
+            optional_interrupted = (
+                control is not None
+                and request.future.cancellation.is_set()
+                and (
+                    isinstance(error, ProfileCommandCancelled)
+                    or isinstance(error, sqlite3.OperationalError)
+                    and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT
+                )
+            )
+            if control is not None and (isinstance(error, ProfileCheckpointRefused) or optional_interrupted):
+                reason = error.reason if isinstance(error, ProfileCheckpointRefused) else "cancelled"
                 self._store._invalidate_rollback_caches()
                 current = False
                 try:
@@ -787,7 +797,7 @@ class ProfileService:
                     current = False
                 self._admitted = self._admitted and current
                 return ProfileOutcome(
-                    _data(control.refusal_value(error.reason), evidence_access=operation.evidence_access),
+                    _data(control.refusal_value(reason), evidence_access=operation.evidence_access),
                     self._token() if current else token,
                     False,
                     current,

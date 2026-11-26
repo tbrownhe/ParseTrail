@@ -131,6 +131,93 @@ def test_import_cancellation_probe_runs_only_on_the_caller_thread(tmp_path):
         service.close()
 
 
+@pytest.mark.parametrize("validation", ["waiting", "sql", "update"])
+def test_import_caller_cancels_optional_validation_between_policy_checkpoints(tmp_path, monkeypatch, validation):
+    from parsetrail.core import v2_loan_automation
+    from parsetrail.core.v2_profile_imports import profile_import_operations
+
+    from .test_v2_loan_automation import choose_loan, enable, loan_workspace
+
+    workspace, path = loan_workspace(tmp_path)
+    enable(workspace)
+    started, user_cancelled, delivered = threading.Event(), threading.Event(), threading.Event()
+
+    def validate_between_checkpoints(store, _source, *, authorize, **_kwargs):
+        authorize()
+        store.add_category_account("expense:cancelled", "Optional pending work", "expense")
+        started.set()
+        # A real long validation can poll this owned event, and SQLite's
+        # progress hook can observe it without waiting for another consent probe.
+        if validation in {"sql", "update"}:
+            import sqlite3
+
+            try:
+                query = (
+                    "WITH RECURSIVE work(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM work WHERE n<10000000) "
+                    "SELECT sum(n) FROM work"
+                )
+                if validation == "update":
+                    query = "UPDATE Accounts SET name=(" + query + ") WHERE id='expense:cancelled'"
+                store.connection.execute(query).fetchone()
+            except sqlite3.OperationalError as error:
+                assert "interrupted" in str(error)
+                delivered.set()
+                raise
+        elif authorize.__self__.cancellation.wait(2):
+            delivered.set()
+        authorize()
+        raise AssertionError("Cancelled optional validation continued")
+
+    monkeypatch.setattr(v2_loan_automation, "post_imported_loan_payment", validate_between_checkpoints)
+
+    def cancel_after_validation_starts():
+        assert started.wait(5)
+        user_cancelled.set()
+
+    admissions = []
+    original_audit = V2ProfileStore.audit_profile
+
+    def audit(store, **kwargs):
+        admissions.append(True)
+        return original_audit(store, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "audit_profile", audit)
+    observer = threading.Thread(target=cancel_after_validation_starts)
+    service = ProfileService(
+        workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+    )
+    optional_futures = []
+    original_submit = service.submit
+
+    def submit(name, *args, **kwargs):
+        future = original_submit(name, *args, **kwargs)
+        if name == "import.automate":
+            optional_futures.append(future)
+        return future
+
+    monkeypatch.setattr(service, "submit", submit)
+    observer.start()
+    try:
+        result = workspace.import_file(
+            path, review_import=choose_loan, cancelled=user_cancelled.is_set, service=service
+        )
+        assert delivered.is_set(), "Caller cancellation was not delivered between consent checkpoints"
+        assert result.status == "imported" and result.loan_automation.status == "cancelled"
+        assert len(optional_futures) == 1
+        optional = optional_futures[0].result(5)
+        assert not optional.committed and optional.value.loan_automation.status == "cancelled"
+        assert service._admitted
+        assert len(admissions) == 1, "Known rolled-back cancellation caused another full admission audit"
+    finally:
+        observer.join(5)
+        service.close()
+    assert not observer.is_alive()
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert len(store.source_ids()) == 1
+        assert "expense:cancelled" not in {account.id for account in store.category_accounts()}
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0] == 0
+
+
 def test_owned_file_revocation_cannot_be_overridden_by_a_stale_caller_reply(tmp_path):
     from dataclasses import replace
 

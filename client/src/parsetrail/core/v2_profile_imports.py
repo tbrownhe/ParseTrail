@@ -267,7 +267,7 @@ def automation_refusal(result, preferences, reason):
     )
 
 
-def automate(store, identity, control):
+def _automate_current_import(store, identity, control):
     """Standing policy applies only to this actor's just-imported source."""
     from parsetrail.core.v2_loan_automation import LoanAutomationResult, post_imported_loan_payment
     from parsetrail.core.v2_profile_store import ProfileFormatError
@@ -319,10 +319,16 @@ def automate(store, identity, control):
         try:
             outcome = run()
         except ProfileCheckpointRefused:
-            store.connection.execute("ROLLBACK TO import_automation")
-            store._invalidate_rollback_caches()
+            if store.connection.in_transaction:
+                store.connection.execute("ROLLBACK TO import_automation")
+                store._invalidate_rollback_caches()
             raise
         except Exception as error:
+            # An interrupted SQLite write can roll back the entire transaction,
+            # removing its savepoints. Preserve that original error for the
+            # actor's cancellation/authority handling instead of masking it.
+            if not store.connection.in_transaction:
+                raise
             store.connection.execute("ROLLBACK TO import_automation")
             store._invalidate_rollback_caches()
             code = str(error) if isinstance(error, ProfileFormatError) else label + "_auto_failed"
@@ -332,13 +338,25 @@ def automate(store, identity, control):
                 else StatementValueAutomationResult("needs_review", reason_code=code)
             )
         finally:
-            store.connection.execute("RELEASE import_automation")
+            if store.connection.in_transaction:
+                store.connection.execute("RELEASE import_automation")
         if label == "loan":
             loan = outcome
         else:
             value = outcome
     result = replace(result, loan_automation=loan, statement_value_automation=value)
     return result
+
+
+def automate(store, identity, control):
+    """Own one current-fact lifetime across optional policy and financial checks.
+
+    The actor already owns the write transaction. Nested summary/value services
+    share this scope, while each local DML epoch invalidates derived inventories.
+    Source persistence was committed by the separate confirmed import command.
+    """
+    with store._verified_source_operation(retained_sources=frozenset()):
+        return _automate_current_import(store, identity, control)
 
 
 def authorize_manual_import(store, identity, _cancelled):
@@ -391,6 +409,12 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
         try:
             while True:
                 if future.control is not None:
+                    # Checkpoints ask the caller for current policy, but long
+                    # validation between them must receive cancellation too.
+                    # Only optional automation futures accept cancellation once
+                    # running; a confirmed source commit remains uncancellable.
+                    if cancelled is not None and cancelled():
+                        future.request_cancel()
                     future.control.activity.wait(0.05)
                     future.control.activity.clear()
                     while (probe := future.control.take_probe()) is not None:

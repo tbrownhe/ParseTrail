@@ -1880,6 +1880,8 @@ class V2ProfileStore:
         self._source_scope_token = None
         self._audit_in_progress = False
         self._normal_account_bindings = None
+        self._normal_source_metadata = None
+        self._normal_reconciliation_basis = None
 
     @contextmanager
     def _atomic_write(self, savepoint: str):
@@ -1914,6 +1916,8 @@ class V2ProfileStore:
         self._transfer_history_cache = None
         self._transfer_history_epoch = None
         self._normal_fact_inventory = None
+        self._normal_source_metadata = None
+        self._normal_reconciliation_basis = None
         self._normal_transaction_inventory = None
         self._normal_account_bindings = None
         self._normal_journal_index = None
@@ -1969,6 +1973,8 @@ class V2ProfileStore:
         self._dated_inventory_pass_epoch = None
         self._consolidation_identity_cache = None
         self._normal_fact_inventory = None
+        self._normal_source_metadata = None
+        self._normal_reconciliation_basis = None
         self._normal_transaction_inventory = None
         self._normal_account_bindings = None
         self._normal_journal_index = None
@@ -5422,6 +5428,22 @@ class V2ProfileStore:
         if row_id not in rows:
             rows[row_id] = self._transaction_source_claim(raw_sources[source][row_id])
         return rows[row_id]
+
+    def _financial_source_metadata(self):
+        """Bulk header/section proofs without unrelated transaction object graphs."""
+        generation = snapshot_generation(self.connection)
+        key = self.connection.total_changes, generation
+        cached = self._normal_source_metadata
+        if generation is not None and cached is not None and cached[0] == key:
+            return cached[1]
+        headers = {header.source_sha256: header for header in source_facts.read_source_headers(self.connection)}
+        sections = {}
+        for section in source_facts.read_source_sections(self.connection):
+            sections.setdefault(section.source_sha256, []).append(section)
+        result = headers, sections
+        if generation is not None:
+            self._normal_source_metadata = key, result
+        return result
 
     def _financial_source_facts(self):
         """One bulk distilled inventory per unchanged transaction epoch."""
@@ -10606,6 +10628,11 @@ class V2ProfileStore:
 
     def _reconciliation_rule_and_version(self) -> tuple[str, str]:
         """Hash inputs without requiring any source to be ready for reconciliation."""
+        generation = snapshot_generation(self.connection)
+        key = self.connection.total_changes, generation
+        cached = self._normal_reconciliation_basis
+        if not self._audit_in_progress and generation is not None and cached is not None and cached[0] == key:
+            return cached[1]
         if self._audit_in_progress:
             self._validate_journal_retirements()
             self._validate_transfer_history()
@@ -10650,13 +10677,19 @@ class V2ProfileStore:
         digest = hashlib.sha256(rule.encode())
         for table, columns in version_tables:
             digest.update(table.encode())
+            # Default ensure_ascii makes byte ordering identical to the original
+            # JSON string ordering. Serialize each row once, preserving its exact
+            # canonical bytes and the complete version-input table set.
             rows = sorted(
-                self.connection.execute(f"SELECT {columns} FROM {table}").fetchall(),
-                key=lambda row: json.dumps(row, separators=(",", ":")),
+                json.dumps(row, separators=(",", ":")).encode()
+                for row in self.connection.execute(f"SELECT {columns} FROM {table}")
             )
             for row in rows:
-                digest.update(json.dumps(row, separators=(",", ":")).encode())
-        return rule, digest.hexdigest()
+                digest.update(row)
+        result = rule, digest.hexdigest()
+        if not self._audit_in_progress and generation is not None:
+            self._normal_reconciliation_basis = key, result
+        return result
 
     def _statement_reconciliation_checks(self) -> tuple[StatementReconciliationCheck, ...]:
         rule, version = self._reconciliation_rule_and_version()
@@ -11735,17 +11768,20 @@ class V2ProfileStore:
         )
 
     def _validate_dated_source_proof(self, account: FinancialAccount, proof: SourceValueProof) -> None:
-        header = self._financial_source_facts()[0][proof.source_sha256]
+        header = self._financial_source_metadata()[0].get(proof.source_sha256)
+        if header is None:
+            raise ProfileFormatError("account_dated_value_source_proof_invalid")
         self._validate_dated_source_proof_evidence(account, proof, header, header.evidence_sha256)
 
     def _validate_dated_source_proof_evidence(self, account, proof, evidence, digest):
         # The audit independently binds these complete facts to retained evidence.
-        evidence = self._financial_source_facts()[0][proof.source_sha256]
-        if evidence.kind != "statement" or digest != evidence.evidence_sha256:
+        headers, source_sections = self._financial_source_metadata()
+        evidence = headers.get(proof.source_sha256)
+        if evidence is None or evidence.kind != "statement" or digest != evidence.evidence_sha256:
             raise ProfileFormatError("account_dated_value_source_proof_invalid")
         sections = [
             section
-            for section in self._financial_source_facts()[1].get(proof.source_sha256, ())
+            for section in source_sections.get(proof.source_sha256, ())
             if section.section_id == proof.section_id
             and (section.source_identity, section.source_identity_form)
             == (proof.source_identity, proof.source_identity_form)
@@ -11792,7 +11828,6 @@ class V2ProfileStore:
         if (
             not self._source_scope_active
             or not self.connection.in_transaction
-            or self.connection.total_changes != self._source_read_epoch
             or any(
                 (
                     self._account_anchors_mutating,
@@ -12105,12 +12140,12 @@ class V2ProfileStore:
             (account_id,),
         ).fetchall()
         for source_id, identity, form in bindings:
-            evidence = self._financial_source_facts()[0][source_id]
+            evidence = self._financial_source_metadata()[0][source_id]
             if evidence.kind != "statement":
                 continue
             sections = [
                 s
-                for s in self._financial_source_facts()[1].get(source_id, ())
+                for s in self._financial_source_metadata()[1].get(source_id, ())
                 if (s.source_identity, s.source_identity_form) == (identity, form)
             ]
             if len(sections) != 1:

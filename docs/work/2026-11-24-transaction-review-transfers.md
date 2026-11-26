@@ -1830,3 +1830,113 @@ The owner should close/reopen the existing window through the same
 No documents are imported by this repair, and the owner's open window is not
 closed automatically. The cutover contract now requires checking import-enabled
 state before handing off an import-ready workspace.
+
+### November 25 — sustained import, cancellation and original-viewer followup
+
+Owner testing reports import throughput dropping near 300 documents, cancellation
+stalled at 693 attempted files, and Documents/Accounts originals never completing
+loading. The active new format-32 workspace is read-only for investigation;
+bounded aggregate SQL finds 691 committed sources, 12,282 observations and 27
+journals. No reference/old database is opened/copied, no active process is stopped,
+and no profile is reset. Development uses fresh synthetic mixed transaction and
+summary histories. Public/private-data boundaries from the structural phase remain.
+
+Primary owns service cancellation and distilled source-value metadata; ledger
+owns import orchestration and its focused tests; desktop owns the shared original
+opener/browser and native checks. Independent integrity reviews material changes
+after focused gates. Keep captured standing consent, confirmed source completion,
+optional rollback, exact money/provenance and post-COMMIT acknowledgments intact.
+Commit focused-tested logical hunks, then provide a current-format runtime for
+the same new workspace without migrating, copying or resetting its contents.
+
+Exact-source duplicate detection is confirmed: SHA-256 of file bytes indexes
+`Sources`, independent of filename. Identical renamed bytes return already
+imported; changed bytes represent another source. The current retry also loads
+and verifies its selected saved evidence. Separate transaction-occurrence review
+does not define file-level duplication.
+
+Nonblocking, read-only Python stack sampling of the running client later shows
+only an idle profile actor and the GUI event loop. Computer-use inspection then
+finds 698 saved documents, a finished last batch (seven imported, one failed),
+and a displayed original PDF. No permanent completion deadlock is established;
+the earlier operations eventually finish. No batch/window completion code is
+changed speculatively. The live window and database remain untouched during
+investigation; only aggregate counts and public code frames are recorded here.
+
+The original opener did bypass the new architecture: internal Documents/Accounts
+and default-app opening used `read_saved_original`, whose independent store open
+audited the entire profile on each click. They now reuse a retained `ProfileJobs`
+owner and selected-source `evidence.detail`. Native guards forbid another store
+open or audit after admission, cover 24 public PDFs plus a concurrent confirmed
+import, cancellation/retry and both browser paths. Actual PDFs render at 900×672
+and 1280×800. Integrated original/PDF/import/lifetime checks pass 85 tests, plus
+four strict actor/shutdown cases and the guarded external handoff. Raw child
+shutdowns and native processes exit 0 with normal GC; external-app launch is
+substituted in tests rather than opening a real system viewer.
+
+Optional import automation had two cancellation gaps: the caller polled only
+between non-control requests, and the actor suppressed SQLite cancellation for
+every write, including optional standing-policy work. Both now forward the
+optional cancellation event; confirmed source/manual writes keep their existing
+completion behavior. Independent review then reproduces a regression edge:
+interrupted SQLite UPDATE rolls back its transaction/savepoint automatically,
+and unconditional savepoint cleanup masks error 9 with `no such savepoint`.
+The caller's typed result alone hid an extra full admission during cleanup.
+Guarded cleanup preserves the original interruption. The real import-path test
+now inspects the actual optional future and admission count: source kept,
+optional effects rolled back, typed cancellation and zero extra admissions.
+Ten control cases pass, including long recursive SELECT/UPDATE, between-checkpoint
+cancellation, revocation and post-COMMIT acknowledgments.
+
+Summary/value automation also built complete typed observation inventories for
+unrelated transactions. A fresh synthetic comparison with eight existing source
+values and 3,200 unrelated transaction rows records three full inventory reads
+before, two with an outer unchanged-source scope, and zero after dedicated bulk
+header/section reads. Before/scoped CPU is 0.9688/0.7344 seconds; the metadata-only
+case is about 0.1094 CPU seconds. Wall times under concurrent tests are diagnostic
+only. This is measured three/two graph constructions, not an inferred one per
+history proof. Exact 14,000-minor source values, no journals and independent full
+audits pass. Metadata rollback, local tampering and outside-WAL snapshot cases
+pass; the source/value/service focused gate passes 107 tests and the later
+reconciliation/summary/control gate passes 71 (overlapping runs, not summed).
+
+The first real 300-PDF synthetic batch over 12,000 pre-existing unrelated rows
+finishes in 146.247 seconds, first/last 50 rates 2.507/1.754 files per second.
+Optional automation still accounts for 83% of actor CPU. Its exact reconciliation
+input digest serializes every row twice, and unchanged-epoch calls repeat it.
+The implementation now serializes once, sorts the same ASCII JSON bytes and
+memoizes only the exact snapshot/write count, bypassing full audit. All 33 input
+tables/columns and digest preimage remain unchanged. Dated history can reuse a
+freshly revalidated post-write epoch while preserving its existing active-scope,
+current write count, mutation flags and deferred-object identity requirements.
+Eight new metadata/basis cases verify old-digest parity (including Unicode),
+DML/rollback/outside-commit invalidation and changed-proof refusal. Independent
+review passes 65 focused cases and finds no remaining stale-authority issue.
+The final matched 300-document rerun and runtime handoff are recorded below.
+
+The matched final rerun uses the same actual signed public PDFs, 12,000 unrelated
+existing transaction rows, four bounded parser workers, current actor, normal
+account/value writers and 300 source-specific closing points. It finishes in
+**92.146 seconds versus 146.247**, a 37% reduction relative to the already
+metadata-corrected first macro. First/last 50 rates improve from 2.507/1.754 to
+4.087/2.661 documents per second. Automation CPU falls from 95.906 to 44.891
+seconds; commit CPU stays about 14 seconds. Growing-history cost remains, and
+these public synthetic timings do not attest the owner's full real archive rate.
+Normal work constructs zero full-profile observation graphs in both macro runs.
+
+The known-source retry refuses parser construction and still succeeds. A real
+ten-file cancellation stops after three committed sources; restarting returns
+three already-imported results and imports the remaining seven. No preparation
+threads remain. Final independent admission/recovery passes in 8.205 seconds:
+322 sources, 12,620 observations, 310 exact 14,000-minor source values and zero
+journals. The established account point remains 14,000, not the sum of historical
+values. Both macro subprocesses exit 0. Aggregate artifacts are
+`scratch/public-import-scale.json`, `scratch/public-import-scale-after.json` and
+their raw child-exit records. No owner or reference data is used in these tests.
+
+All implementation/test writers are paused for logical commits. The repaired
+runtime remains format 32; updating public code for the same newly populated
+workspace requires no migration, profile copy, financial reset or reimport of
+already committed sources. Its public development catalog/trust configuration
+and existing preferences must be preserved. The actual runtime update and
+same-workspace verification follow below.
