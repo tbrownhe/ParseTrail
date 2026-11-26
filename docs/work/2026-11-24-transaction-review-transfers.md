@@ -1974,3 +1974,107 @@ sources, 27 journals and 176 dated values. The initial sandboxed launch did not
 expose a desktop window and only that agent-created attempt was removed before
 the interactive launch. The updated visible client is left running for the
 owner; `restart-verification.json` records activation and preserved counts.
+
+### Fully imported usability baseline and account/startup follow-up
+
+The owner completed all imports and explicitly requested preserving this current
+format-32 database before manual transaction review. This authorizes a new
+baseline and disposable copies of that baseline for usability/performance work;
+it does not authorize reviving the earlier reference profiles or editing the
+owner's active financial data. The frozen snapshot is
+`scratch/usability-baseline-20261126T051250Z/profile.db`, with its preferences and
+an aggregate manifest alongside it. `scratch/current-usability-baseline.json`
+identifies this fixture. These ignored local artifacts contain private data and
+must remain outside Git.
+
+An online SQLite backup pins a coherent read transaction without modifying the
+source database. The snapshot contains 946 sources, 19,169 observations, 34
+accounts, 27 existing automation journals and 176 dated values; occurrence
+reviews and transfer-resolution links are both zero. The owner's statement that
+manual review has not started does not mean that import automation effects are
+absent. Preserve them exactly. Backup/count equality, SQLite integrity and
+foreign-key checks pass. Independent full read-only admission passes in 40.631
+seconds, and the database SHA-256 remains identical afterward. The baseline
+database is marked read-only; test mutations require separate disposable copies.
+
+The follow-up scope is the launch-time profile check, rapidly flashing account
+edit loading dialogs, and unnecessary work after saving an account. The primary
+owns integration, contracts and the record; ledger owns store/query changes;
+desktop owns account-dialog/request presentation and refresh orchestration;
+integrity independently reviews admission and financial-read boundaries.
+Measure actual baseline-copy costs before choosing optimizations. Keep complete
+independent admission, format refusal, cancellation, snapshot/invalidation and
+exact financial checks; eliminate redundant validation and unnecessarily broad
+reads rather than persisting unverified trust. Account editing must open one
+prepared editor, show honest cancellable progress when slow, save through the
+existing confirmed actor command and request one visible Accounts refresh while
+marking hidden consumers dirty. Focused tests gate logical commits; native UI,
+normal-GC/shutdown and aggregate before/after timings will establish completion.
+
+The first isolated actor measurement on a disposable copy takes 18.928 seconds
+to admit the full baseline. Three format checks consume 3.139 seconds together,
+including 3.090 seconds in SQLite physical/foreign-key scans. The independent
+audit itself takes 16.575 seconds: source-fact parity about 4.250 seconds,
+initial-candidate parity 4.398, common-journal validation 3.971 and occurrence
+inventory 2.040. These nested timings must not be added to the total. Removing
+duplicate physical scans can save about 2.31 seconds; it does not remove the
+necessary complete evidence/financial audit. The standalone baseline audit used
+the default smaller SQLite cache and is not a comparable launcher timing.
+
+The actual 946-document inventory takes 5.573 seconds before a disposable
+account rename and 6.742 seconds afterward. Expanding all source observation and
+location graphs consumes 1.871/2.489 seconds. Account metadata and selected scope
+and identity locks take approximately 1.38/1.06/4.49 milliseconds, and the rename
+write takes 0.450 seconds. Thus the expensive refresh is not the account update
+itself. Optimization targets are a narrow, complete relational summary read,
+avoiding redundant per-section work, and one visible refresh after saving.
+
+Detailed inventory profiling identifies 178 complete observation-graph reads.
+The summary path reads all observations once and again for individual summary
+sections. Loan-setup discovery also validates an existing origination event by
+building a full-profile proof context. The initial hypothesis that this last
+context was created for empty history was incorrect: the baseline contains one
+saved `funding` event. Its proof is necessary; the other documents' observations
+are not. History now builds a read-local context for each event's claimed source,
+retaining active and withdrawn event, binding, journal and allocation validation.
+No audit or historical event is omitted.
+
+Independent verification on a disposable copy finds all fields of all 946
+document-summary DTOs exactly equal to the committed previous algorithm and
+proof method. The actual origination event is also exactly equal under the
+previous full-profile proof context and the new source-specific context. An
+independent actor check confirms cheap/cheap/full admission order, then tampers
+with immutable facts through an external connection: readmission refuses before
+publishing any summary. Service/import-control/store checks pass 37 focused cases.
+The root origination/setup/funding gate passes 32 cases, including a new active
+and withdrawn event check that forbids unrelated-source proof expansion.
+
+A fresh UI-focused reviewer discovers Accounts/Edit without control coaching,
+then renames, reopens, corrects and cancels through keyboard and pointer actions
+at 900×672 and 1280×800 using only public synthetic fixtures. Account, statement
+selection and selected original remain intact; the original also opens separately.
+The initial clipped pending-change message and generic creation wording are
+fixed and visually rechecked: the message fits and the action says “Save changes”.
+Resize assistance is provided by the fixture owner, not inferred as discovery.
+Both native practice processes exit 0 with normal GC. This is agent verification;
+owner acceptance, screen-reader/scaling and other-platform checks remain separate.
+
+The broader native gate exposes a retained-original-browser lease that can
+survive closing the enclosing workspace and delay service shutdown. Embedded
+browsers now borrow the matching window-owned controller. Standalone browsers
+own and explicitly release theirs, keep their owner when hidden, and reacquire
+only after confirmed closure; an actor still draining produces a truthful
+retryable state rather than a second connection. A finally closed workspace
+cannot reacquire an actor. The admission/handoff/original-opening paths still
+forbid another full audit or connection per selection. Native gates pass 67
+account-edit/jobs/startup/lifetime cases, 17 original/admission/switch cases and
+three final hide/reopen/draining-close/final-close cases, all raw exit 0. These
+overlapping runs are not a single summed suite count.
+
+Final independent core review passes 71 focused cases, including the seven new
+physical-check/pre-writable refusal/corruption/scalar-inventory cases. The empty
+occurrence-history scope-lock guard now avoids a per-source binding loop whose
+membership predicate could never succeed, while retaining all nonempty history
+and remaining loan/transfer guards. No actionable financial/admission finding
+remains. Meaningful functional regressions, real-baseline parity, actual native
+behavior and fresh screenshot discovery are recorded separately above.
