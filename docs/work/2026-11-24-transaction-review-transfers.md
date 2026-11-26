@@ -2078,3 +2078,53 @@ membership predicate could never succeed, while retaining all nonempty history
 and remaining loan/transfer guards. No actionable financial/admission finding
 remains. Meaningful functional regressions, real-baseline parity, actual native
 behavior and fresh screenshot discovery are recorded separately above.
+
+Final isolated Windows timings on fresh disposable copies of this same baseline:
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Actor profile admission | 18.928 s | 12.902 s |
+| Inventory before editing | 5.573 s | 0.669 s |
+| Inventory after account rename | 6.742 s | 0.705 s |
+| Account rename write | 0.450 s | 0.420 s |
+| Native save, one inventory refresh and paint | 7.202 s | 1.240 s |
+
+Editor preparation is 25.6 ms in the final native run. All 31 active accounts'
+scope/identity checks together take 0.156 seconds; the slowest scope check is
+0.041 seconds. There is one metadata set, one refresh and one progress surface
+for the slow confirmed save. Hidden positions/reports remain dirty rather than
+loading. The final store gates pass 74 and 53 focused cases in separate overlapping
+runs. A fresh post-rename independent admission passes in 12.813 seconds with
+exact unchanged source/observation/account/journal/dated-value counts. These
+timings use fresh processes but uncontrolled OS file cache; the paired GUI timing
+runs both disable original preview to isolate save/inventory/paint. Actual native
+synthetic UI checks separately cover selected originals and their preservation.
+
+Physical/foreign-key scans now run once, taking about 0.763 seconds together.
+Common-journal validation drops from 3.971 to 0.358 seconds through the finite
+origination source context. Remaining large admission components include complete
+source-fact parity (4.241 seconds), initial-candidate parity (4.292) and full
+occurrence-history inventory (2.092). The full startup audit remains intentional;
+this work does not claim instantaneous startup or a sub-ten-second result.
+`scratch/authorized-startup-after.json`, its raw-exit record and
+`scratch/authorized-account-gui-after.json` hold aggregate evidence. An initial
+post-change harness passed its financial/recovery assertions but failed while
+serializing a mapping proxy, exiting 1; that failed harness is preserved
+separately. The corrected complete rerun exits 0 and supplies the table above.
+
+Logical commits are `f990833` (baseline/work record), `f38f36f` (core) and
+`39f3084` (desktop). All writers/tests pause around hooks. Hooks pass; two desktop
+format-only rewrites preserve the exact Python AST when compared with UTF-8
+decoding. Public code is staged at
+`scratch/transaction-reset-20261125-297faf37/runtime-39f3084e`, selected by the
+same launcher on next start. All 340 public hashes verify; existing catalog,
+public development trust and preferences are preserved. Runtime staging never
+opens, relocates or changes the owner database and performs no schema migration.
+Earlier loaded runtime files remain intact solely for process safety.
+
+Seventeen final native tests import the actual pinned module path, covering
+account editing, admission/refusal/scalar summaries, handoff without a second
+audit, profile switching and standalone browser closure/reopen. They pass in
+12.35 seconds, raw child exit 0. Final SHA-256 verification confirms the baseline
+database remains unchanged and read-only. The owner can reopen the same launcher
+to test these fixes; no active-profile edit or new owner acceptance is inferred.
