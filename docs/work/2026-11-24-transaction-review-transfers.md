@@ -1940,3 +1940,28 @@ workspace requires no migration, profile copy, financial reset or reimport of
 already committed sources. Its public development catalog/trust configuration
 and existing preferences must be preserved. The actual runtime update and
 same-workspace verification follow below.
+
+Core fixes commit as `bfa269f`; original-viewer fixes commit separately as
+`fb7eda8`. Focused checks and independent review above gate both; all hooks pass.
+Windows automation could still enumerate the owner's existing window but twice
+failed to activate it (`failed to activate captured window`). No force-close or
+process termination is attempted. Rather than replace modules used by that
+process, the public fixed runtime is staged at
+`scratch/transaction-reset-20261125-297faf37/runtime-fb7eda8d` and the same
+`Open-ParseTrail.cmd`/launcher selects it on the next start. The previous runtime
+files remain intact solely for the already-running process, without an old-
+format database selector, migration or fallback path.
+
+The launcher still targets exactly the same current workspace database, catalog
+and preferences. Runtime staging never opens/copies the owner database and
+changes no data paths; preference and catalog pointer hashes remain equal.
+The existing explicit development public trust override is preserved. All 340
+active public hashes and the 23-format signed catalog verify under the pinned
+new code. Two native Documents/Accounts original-opening cases run using that
+actual pinned module path, including the no-new-connection/audit guard and a
+concurrent confirmed import: both pass in 9.95 seconds, raw exit 0. Synthetic
+fixtures are used; no second client is opened on the owner's populated database.
+`runtime-update-verification.json` records the runtime-only update. The owner
+must close/reopen the same launcher to load the fixes, then can repeat the folder
+selection: exact saved bytes are skipped and remaining files are retried. Actual
+owner-archive throughput after restart remains for owner verification.
