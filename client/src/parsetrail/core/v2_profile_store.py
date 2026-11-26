@@ -3590,7 +3590,7 @@ class V2ProfileStore:
             )
         )
 
-    def _source_overlap_index(self, *, _posting_only=False):
+    def _source_overlap_index(self, *, _posting_only=False, _with_locations=True):
         """Build the full finite date-window index, retaining supporting rows."""
         scoped = (
             _posting_only
@@ -3635,11 +3635,12 @@ class V2ProfileStore:
         ):
             reviews[left, right] = (revision, decision, retained)
         reviewed_rows = {row_id for pair in reviews for row_id in pair}
-        # Posting needs scalar occurrence identity/capacity, not every printed
-        # field, raw fragment and location in the entire source inventory.
-        # The detail inventory below retains those locations for inspection.
+        # Financial guards need scalar occurrence identity/capacity. Only the
+        # detail inventory needs full printed fragments and their locations.
+        # Location omission never prunes rows: consolidation must retain even
+        # isolated cohorts that could acquire edges after account regrouping.
         all_facts = None
-        if _posting_only:
+        if _posting_only or not _with_locations:
             projected = self.connection.execute(
                 "SELECT row_id,source_sha256,row_role,observed_date,date_role,date_provenance,"
                 "amount_minor,description_text FROM SourceObservations"
@@ -3695,7 +3696,7 @@ class V2ProfileStore:
                 amount,
                 "" if _posting_only else description or "Description not printed",
                 ()
-                if _posting_only
+                if _posting_only or not _with_locations
                 else tuple(
                     dict.fromkeys(fragment.location.model_dump_json() for fragment in all_facts[row_id].fragments)
                 ),

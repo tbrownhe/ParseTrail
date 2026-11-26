@@ -2301,3 +2301,46 @@ tests pass, including persistence, no immediate audit/SQL revision, save failure
 supersession and confirmed-write closure. A final activation/capture failure
 prevents reviewer-driven closure; the fixture owner closes only the identified
 synthetic window normally, with raw exit 0. No owner data/window is acted on.
+
+Consolidation profiling uses the frozen database only as unchanged background in
+disposable copies. Two empty synthetic accounts isolate global overhead; a second
+pair has two public CSV imports of 1,000 rows each, 20 synthetic category journals
+and equal same-date 12,345-minor dated values. Admission and fixture preparation
+are outside the action timings. No real account pair is consolidated or presumed
+to represent one obligation.
+
+The hotspot is full observation/fragment/location object construction in the
+global occurrence index: preview builds it once and confirmed save builds it
+again before and after the write. Consolidation now requests the same unpruned
+scalar index from SQL. Descriptions, all row IDs, current bindings, canonical
+groups, reviewed aliases, components, consumed capacities and history guards
+remain identical. Posting-only cohort pruning is not used. Existing located
+detail/full-audit behavior remains the default, and no UI requests are removed
+because the orchestration already submits one read per changed pair.
+
+| Retained-actor operation | Before | After |
+| --- | ---: | ---: |
+| Empty-pair preview | 2.486 s | 0.438 s |
+| Empty-pair confirmation | 4.687 s | 0.788 s |
+| Populated-pair preview | 2.640 s | 0.595 s |
+| Populated-pair confirmation | 5.379 s | 0.923 s |
+| Populated-pair visible inventory refresh | 0.696–0.738 s | 0.788 s |
+
+The synthetic money oracle preserves 20 journal entries, −3,020-minor recorded
+movement, the 12,345-minor point (not 24,690), and unknown opening. Its full anchor
+report is deliberately outside consolidation timings. Fresh full recovery also
+passes. The structure/scalar/consolidation gate passes 30 cases, covering complete
+index/DTO parity, isolated cohorts acquiring cross-account edges, posted-repeat
+conflicts, ordinary/card clearing, dated-value and expected-destination conflicts,
+stale/retry/profile-change refusals, cancellation and post-write rollback.
+
+The main after-benchmark process completes its measured actions, exact-money and
+full-recovery checks, then exits 1 after an extra diagnostic incorrectly submits
+an explicit audit through the normal financial-operation authorizer. That
+authorizer correctly refuses the diagnostic. Preserve this failed process and
+its valid preceding samples; do not relabel it raw 0. A corrected, separate
+standalone control opens a fresh authorized baseline copy with the setting off
+in **0.890 seconds**, observes zero full-audit calls, then public read-only open
+runs exactly one full audit and preserves all 946/19,169/34/27/176 source/row/
+account/journal/value counts, raw exit 0. `scratch/authorized-consolidation-after.json`
+records both process outcomes; OS file cache and ambient UI are uncontrolled.

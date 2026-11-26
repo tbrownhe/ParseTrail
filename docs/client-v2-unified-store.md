@@ -228,6 +228,14 @@ Stale previews, changed physical profiles, cancellation and failures leave no pa
 membership. Exact retries return the saved decision. Profile initialization performs
 extension creation and validation within one transaction.
 
+Preview and confirmation use the complete scalar occurrence index without
+constructing printed fragments/locations for unrelated transactions. Every row,
+description, reviewed alias, component signature, history and allocation-capacity
+check remains, both before and after the decision. This mode does not apply the
+posting-only cohort pruning: previously isolated rows may become cross-account
+repeat candidates when identities are combined. Detail views and full audits
+retain their located evidence inventory.
+
 ### Account metadata and import
 
 Financial accounts retain nullable managed `product_type` metadata independently

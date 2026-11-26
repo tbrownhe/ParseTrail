@@ -310,7 +310,7 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
     bindings = sum(
         row[0] in member_set for row in store.connection.execute("SELECT ledger_account_id FROM SourceAccountBindings")
     )
-    rows, _index, _reviews, _aliases = store._source_overlap_index()
+    rows, _index, _reviews, _aliases = store._source_overlap_index(_with_locations=False)
     proposed = [replace(row, account_id=kept.id) for row in rows.values() if row.account_id in member_set]
     index = NearbySourceIndex(proposed)
     for left, right in index.pairs():
@@ -431,7 +431,7 @@ def consolidate(
             _cancel(cancelled)
             result = history(store)[-1]
             store._validate_common_journal_read()
-            store._source_overlap_index()
+            store._source_overlap_index(_with_locations=False)
             if before_commit is not None:
                 before_commit()
             _cancel(cancelled)
