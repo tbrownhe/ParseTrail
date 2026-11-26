@@ -2232,3 +2232,35 @@ still identical and read-only. The owner can reopen the same launcher to repeat
 the original workflow; the already accepted Review/Transfers responsiveness is
 preserved, while acceptance of this latest startup/frame/tab refinement remains
 for the owner.
+
+### Optional startup audit and measured account consolidation
+
+The owner explicitly requests making the complete startup audit a Settings
+option, enabled by default, and profiling/optimizing account consolidation using
+the reference database. Here “reference” means the newly frozen, fully imported
+format-32 usability baseline, not an earlier retained profile. Use disposable
+copies for all test mutations; preserve the baseline and active owner data.
+
+Root owns preference serialization, service admission policy, contracts and this
+record; desktop owns Settings presentation and measured GUI orchestration; ledger
+owns structure-check support, consolidation services/store and focused tests;
+integrity independently reviews the changed verification boundary and financial
+optimizations. Commit this scope before implementation, then logical code hunks
+gated by passing focused checks and independent review.
+
+`full_startup_audit` defaults true. Disabling it skips the full original/evidence
+parity audit only on initial service admission; format/schema, SQLite integrity,
+foreign-key/metadata checks and normal financial command guards remain. Import,
+explicit audit, restore/backup verification, outside-change readmission and
+uncertain-write recovery retain full verification. The setting applies on the
+next open and is saved through the existing actor-owned preference path. Pin and
+recheck its file fingerprint so a concurrent policy change cannot publish a
+weaker admission under a newly enabled full-audit setting.
+
+Consolidation investigation must measure list loading, selected-pair preview,
+confirmed-write revalidation and visible refresh separately before choosing
+optimizations. Keep current eligibility/conflict/history/opening/source-overlap
+guards, exact totals, atomicity, retry/supersession and explicit confirmation.
+Benchmark pair choices on copies are technical test scenarios, not assertions
+that the owner's real accounts represent the same obligation. No schema reset,
+compatibility adapter, live-data mutation or release activation is selected.
