@@ -2649,3 +2649,59 @@ These overlapping gate counts are not added together. Ruff and diff checks pass;
 all writers/tests pause for the logical desktop commit. The separate interactive
 practice fixture remains passive and has received no input; its already-loaded
 classes predate the compact fixes and cannot establish their live usability.
+
+The fresh reviewer subsequently closes the active-filter finding after inspecting
+both updated native images. All accepted visual findings are resolved. Its
+24 inspected images across iterations remain separate from the unavailable live
+journey: no uncoached interaction, keyboard/a11y behavior or owner acceptance is
+claimed. The desktop hunk and current contracts are committed as `e5ca67e`.
+
+The same development launcher selects `runtime-e5ca67e1` with **352 verified
+public hashes**, including the new modules, offline hooks and license resources.
+The previous runtime stays intact; staging never opens or relocates the active
+financial database. Catalog/public development trust and owner preferences remain
+identical. This is code delivery to the existing development launcher, without
+an older-database adapter or profile reset.
+
+#### Combined integration and test-harness corrections
+
+The first combined native run imports the actual manifest-selected engine,
+worker, Review and store modules and completes **147 passes / two failures in
+46.44 seconds**, raw child exit 1. The failed result is preserved separately in
+`scratch/description-cluster-pinned/failed-integration-e5ca67e1.json`; it is not
+relabelled as successful shutdown evidence. The new engine/worker/Similar/global
+Review cases pass. Investigation identifies two test-harness defects:
+
+- The preflight cancellation test wraps `OrdinarySourceContext.__init__` with an
+  obsolete signature, rejecting the existing `pending_row_ids` keyword before
+  the tested operation starts. The wrapper now forwards that exact current
+  argument and asserts the selected-row frozenset; original cancellation and
+  disposal-before-first-write checks remain. All twelve preflight cases pass in
+  6.18 seconds. No production store or verification code changes.
+- The multirow category test clicks Add while the modal's initial asynchronous
+  read still disables it, so no creation is submitted. This reproduces alone.
+  Waiting for the enabled Add action makes the intended creation/return pass.
+  The correction strengthens assertions for the saved Meals ID/type, selected
+  rows, shared note, staged set and cancellation. A focused native combination
+  passes sixteen cases in 18.50 seconds, raw exit 0: all thirteen multirow cases
+  and category creation/rename, retained actor reuse and failed-budget return.
+  The shared runtime category implementation remains unchanged.
+
+Two exploratory wider combinations encounter unrelated old fixture defects and
+are retained as limitations rather than reported green: ordinary async
+`test_exact_reveal_during_refresh_overrides_empty_selection_restore` lacks an
+explicit synthetic preferences path (`profile_service_preferences_path_required`,
+13 passes / one failure, 14.18 seconds, raw 1); anchor/category
+`test_saved_manual_value_ack_survives_failed_refresh_and_reopen` immediately
+reopens before the nonblocking reaper finishes (`profile_service_closing`, two
+passes / one failure, 5.68 seconds, raw 1). Their production code and fixtures are
+outside this task's correction. No complete client-suite/release pass is claimed.
+
+After the capture attempt, only the known disposable practice process is cleaned
+up by verifying its Python command line against its exact scratch launch script.
+The initial sandboxed identity query is denied; an approved escalated query and
+guarded process cleanup then succeed. The forced fixture exit is 4294967295
+(wrapper raw 1), explicitly **not** normal shutdown evidence. No blind GUI input,
+owner window closure or financial-data mutation occurs. Independent normal-GC,
+cold-NLP/aboutToQuit child tests and the final combined run supply their own
+process-completion evidence.

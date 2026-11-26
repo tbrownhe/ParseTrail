@@ -163,11 +163,13 @@ def test_cancel_releases_source_indexes_and_success_releases_before_first_write(
     path = tmp_path / "cancelled.db"
     evidence = prepared(path, sources=2, per_source=2)
     contexts = []
+    captured_scopes = []
     constructor = OrdinarySourceContext.__init__
 
-    def capture(self, store):
-        constructor(self, store)
+    def capture(self, store, *, pending_row_ids=None):
+        constructor(self, store, pending_row_ids=pending_row_ids)
         contexts.append(self)
+        captured_scopes.append(pending_row_ids)
 
     monkeypatch.setattr(OrdinarySourceContext, "__init__", capture)
     with V2ProfileStore.open(path) as store:
@@ -183,6 +185,7 @@ def test_cancel_releases_source_indexes_and_success_releases_before_first_write(
                 groups, cancelled=lambda: bool(contexts and contexts[-1].sources), **kwargs
             )
         assert contexts and all(not context.active and context.sources == {} for context in contexts)
+        assert captured_scopes == [frozenset(item.row_id for group in groups for item in group.selections)]
         proposed = store.preview_profile_review_batch(groups, **kwargs)
         apply = V2ProfileStore._apply_ordinary_batch
 

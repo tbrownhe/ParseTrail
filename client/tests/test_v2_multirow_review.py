@@ -360,12 +360,16 @@ def test_multi_category_creation_and_cancel_keep_selection_proposal_and_staged(
     selected = {row.row_id for row in view.navigation.selected()}
     choose_combo(qtbot, view.purpose, "expense")
     enter_text(qtbot, review_reason(view), "Keep this shared draft through category setup")
+    previous_staged = dict(view.batch.staged)
     assert view.category.findData("expense:food") == -1 and view.manage_categories_button.isEnabled()
     assert view.category.findData("builtin:loan-interest") >= 0
     modals = ModalSteps(qtbot)
 
     def add(dialog):
         enter_text(qtbot, dialog.add_name, "Meals")
+        # Visibility precedes the initial service read. Click only when the
+        # current category snapshot authorizes the real Add action.
+        qtbot.waitUntil(dialog.add_button.isEnabled)
         qtbot.mouseClick(dialog.add_button, Qt.LeftButton)
         close_dialog(qtbot, dialog)
 
@@ -374,7 +378,14 @@ def test_multi_category_creation_and_cancel_keep_selection_proposal_and_staged(
     modals.finish()
     qtbot.waitUntil(lambda: not view.review_pending, timeout=15000)
     assert {row.row_id for row in view.navigation.selected()} == selected
-    assert view.purpose.currentData() == "expense" and "Meals" in view.category.currentText()
+    meals_index = view.category.findText("Meals", Qt.MatchContains)
+    assert meals_index >= 0 and view.category.itemData(meals_index) is not None
+    assert view.purpose.currentData() == "expense" and view.category.currentIndex() == meals_index
+    assert any(
+        category.id == view.category.currentData() and category.name == "Meals" and category.kind == "expense"
+        for category in view.categories
+    )
+    assert view.batch.staged == previous_staged
     assert review_reason(view).text() == "Keep this shared draft through category setup"
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     staged, category = dict(view.batch.staged), view.category.currentData()
