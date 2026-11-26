@@ -66,6 +66,12 @@ Accounts exposes vehicle dated values/optional nonposting annual decline estimat
 These [owner-requested refinements](work/2026-11-16-origination-transfer-resolution.md)
 retain the remaining initial-release deferrals and owner/platform/release gates.
 
+Settings → Run full profile audit at startup is checked by default and applies on
+the next profile open. Turning it off trusts saved transaction data after standard
+database checks and defers comparison with originals. Import and explicit
+verification remain unchanged; the single-store contract defines readmission and
+recovery. This is a separate application preference, not a financial review choice.
+
 The guided workspace now embeds ordinary document activity review, qualified
 account positions/history and existing report tabs across Documents / Accounts /
 Review / Transfers / Budget / Reports. Review starts with profile-wide pending

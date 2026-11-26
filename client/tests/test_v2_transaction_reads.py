@@ -103,19 +103,35 @@ def test_bank_side_loan_owns_whole_event_without_evidence_access(tmp_path, monke
 
 
 @pytest.mark.parametrize("committed", [True, False])
-def test_lost_commit_acknowledgment_uses_audited_receipt_without_reposting(tmp_path, committed):
+@pytest.mark.parametrize("startup_audit", [True, False])
+def test_lost_commit_acknowledgment_uses_audited_receipt_without_reposting(
+    tmp_path, monkeypatch, committed, startup_audit
+):
     import sqlite3
 
+    from parsetrail.core.v2_preferences import save_preferences
     from parsetrail.core.v2_profile_commands import StoreCommand, profile_operations
     from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 
-    from .test_v2_profile_review import preview
+    from . import test_v2_profile_review as review
 
     path = tmp_path / "commit-ack.db"
     card, cash = prepared(path)
+    preferences_path = tmp_path / "preferences.json"
+    preferences = V2Preferences(full_startup_audit=startup_audit)
+    save_preferences(preferences_path, preferences)
+    monkeypatch.setattr(review, "V2Preferences", lambda: preferences)
     with V2ProfileStore.open(path) as store:
-        proposal = preview(store, card, cash)
+        proposal = review.preview(store, card, cash)
     fired, armed = [], [False]
+    audits = []
+    original_audit = V2ProfileStore.audit_profile
+
+    def tracked_audit(store, **kwargs):
+        audits.append(True)
+        return original_audit(store, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "audit_profile", tracked_audit)
 
     class LostAcknowledgment:
         def __init__(self, connection):
@@ -137,7 +153,7 @@ def test_lost_commit_acknowledgment_uses_audited_receipt_without_reposting(tmp_p
             store.connection = LostAcknowledgment(store.connection)
         return store
 
-    service = ProfileService(path, profile_operations(), store_factory=factory)
+    service = ProfileService(path, profile_operations(), store_factory=factory, preferences_path=preferences_path)
     try:
         token = service.ready.result(10)
         armed[0] = True
@@ -149,6 +165,9 @@ def test_lost_commit_acknowledgment_uses_audited_receipt_without_reposting(tmp_p
         else:
             with pytest.raises(ProfileCommitUncertain):
                 future.result(10)
+        # Recovery always independently audits, including when the startup
+        # choice skipped that audit and COMMIT's acknowledgment was lost.
+        assert len(audits) == (2 if startup_audit else 1)
     finally:
         assert service.close(10)
     with V2ProfileStore.open(path) as store:

@@ -2264,3 +2264,40 @@ guards, exact totals, atomicity, retry/supersession and explicit confirmation.
 Benchmark pair choices on copies are technical test scenarios, not assertions
 that the owner's real accounts represent the same obligation. No schema reset,
 compatibility adapter, live-data mutation or release activation is selected.
+
+The new setting is implemented through strict preference parsing/serialization
+and the existing actor-owned patch path, without changing the owner's settings.
+Only the first service admission may select structure-only checking; subsequent
+outside-change and uncertain-COMMIT readmission still calls the default full
+audit. A concurrent setting-file change refuses admission before publishing its
+token. The structure primitive pins schema, SQLite quick/FK, identity/revision,
+institution, account-product and consolidation-metadata checks, reads no archive
+or evidence content through SQL, and preserves caller-owned transactions.
+
+Thirteen new default/omission/strict-boolean/persistence/race/readmission/detail/
+backup cases pass, together with ten transaction-read cases (23 total in 8.57
+seconds after formatting). Lost-COMMIT acknowledgment tests now cover both startup
+choices and prove full receipt recovery without reposting. The initial broader
+48-pass gate exposes one test-fixture error: SQLite correctly refuses an invalid
+enum before the intended semantic-metadata check. Using a SQL-valid but
+semantically invalid product fixes the fixture; the ledger's 30-case gate passes.
+Independent review passes 53 combined policy/structure/consolidation/read cases
+and finds no actionable issue.
+
+To check existing posted history independently of the new default, the reviewer
+uses the prior pinned public runtime to produce three fresh synthetic profiles
+with eight-field preference receipts (global, ordinary and transfer-resolution
+reviews). Current full audit accepts all three unchanged; historical raw receipt
+payloads are not reinterpreted using today's expanded preference dataclass.
+No old profile, migration or runtime compatibility layer is used.
+
+Fresh native UI review finds the checked Settings option, changes it with the
+keyboard and pointer, verifies repeated checked/unchecked states and next-open
+feedback at 900×672 and 1280×800. The brief partly cues the Settings entry point;
+tooltip inspection uses actual native test artifacts because the automation API
+cannot hover. The reviewer asks for an explicit default statement; the tooltip
+now starts “Enabled by default”, visually rechecked at both sizes. Six native
+tests pass, including persistence, no immediate audit/SQL revision, save failure,
+supersession and confirmed-write closure. A final activation/capture failure
+prevents reviewer-driven closure; the fixture owner closes only the identified
+synthetic window normally, with raw exit 0. No owner data/window is acted on.

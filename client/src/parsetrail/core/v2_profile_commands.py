@@ -64,6 +64,7 @@ def preferences_command(context, command, _cancelled):
         "preparation_workers",
         "auto_post_loan_payments",
         "auto_record_statement_values",
+        "full_startup_audit",
     }
     if command.kind == "import_options":
         if (

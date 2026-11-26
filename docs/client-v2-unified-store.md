@@ -73,8 +73,9 @@ Complete relational source facts retain sections, observations, components,
 descriptions, dates/provenance, endpoints, qualifications and locations; authored
 accounts/journals remain separate. Ordinary relational readers and preflight use
 these SQL facts, with no full-evidence loader/cache or archive-blob access.
-Full verification belongs to import, admission/open, explicit audit/recovery and
-selected evidence inspection. It is not repeated on ordinary clicks. A candidate
+Full verification belongs to import, default full admission/open, explicit
+audit/recovery and selected evidence inspection. The startup choice described
+below may defer archive parity; it is not repeated on ordinary clicks. A candidate
 is persistent pending work, not an approved or posted financial transaction.
 
 Statement-value automation may construct candidates for its newly imported source
@@ -96,11 +97,23 @@ an application-owned reaper retains the service until its thread terminates.
 Confirmed writes finish before final shutdown releases connections and Qt owners.
 
 Opening first refuses unsupported identity/schema through a read-only probe,
-then checks the actual connection. Complete physical, foreign-key, evidence and
-financial admission runs once in its pinned snapshot; the preliminary format
-checks do not repeat whole-database scans. An internal `audit=False` open is
-unadmitted until the service completes that audit. No durable admission shortcut
-or trusted flag replaces independent verification.
+then checks the actual connection. Physical, foreign-key and metadata checks run
+once in a pinned snapshot; preliminary checks do not repeat whole-database scans.
+By default admission also verifies all evidence/facts and financial histories.
+An internal `audit=False` open remains unadmitted until the service completes its
+selected admission policy. There is no persisted admission certificate.
+
+Settings → Run full profile audit at startup maps to `full_startup_audit`, a
+strict boolean defaulting true, including when omitted from an existing settings
+file. Turning it off applies on the next initial profile open: startup trusts
+stored relational facts after structure/integrity checks and defers complete
+comparison with retained originals. It does not claim those facts were fully
+audited. Normal financial command checks continue; import, selected-source
+verification, explicit full open/audit, backup/restore, outside-change readmission
+and uncertain-write recovery remain strict. Preference publication uses the
+actor-owned path. Admission captures the exact setting fingerprint before mode
+selection and refuses if it changes before publication; file identity and
+same-connection data-version checks still apply.
 
 Full admission collects the complete immutable SQL fact and initial-candidate
 inventories once within that snapshot. Each streamed, strictly decoded original

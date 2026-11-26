@@ -26,6 +26,7 @@ class V2Preferences:
     show_original_for_new_accounts: bool = True
     preparation_workers: int | None = None
     import_intro_profiles: tuple[str, ...] = ()
+    full_startup_audit: bool = True
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ def _parse_preferences(content: bytes | None) -> V2Preferences:
             "show_original_for_new_accounts",
             "preparation_workers",
             "import_intro_profiles",
+            "full_startup_audit",
         }
         or type(raw["allow_abbreviated_account_matching"]) is not bool
         or type(raw.get("allow_assumed_posting_dates", False)) is not bool
@@ -128,6 +130,7 @@ def _parse_preferences(content: bytes | None) -> V2Preferences:
         or type(raw.get("auto_post_loan_payments", False)) is not bool
         or type(raw.get("auto_record_statement_values", False)) is not bool
         or type(raw.get("show_original_for_new_accounts", True)) is not bool
+        or type(raw.get("full_startup_audit", True)) is not bool
         or not _valid_introductions(raw.get("import_intro_profiles", []))
         or (
             raw.get("preparation_workers") is not None
@@ -147,6 +150,7 @@ def _parse_preferences(content: bytes | None) -> V2Preferences:
         raw.get("show_original_for_new_accounts", True),
         raw.get("preparation_workers"),
         tuple(raw.get("import_intro_profiles", [])),
+        raw.get("full_startup_audit", True),
     )
 
 
@@ -160,6 +164,7 @@ def preferences_bytes(preferences: V2Preferences) -> bytes:
         or type(preferences.auto_post_loan_payments) is not bool
         or type(preferences.auto_record_statement_values) is not bool
         or type(preferences.show_original_for_new_accounts) is not bool
+        or type(preferences.full_startup_audit) is not bool
         or type(preferences.import_intro_profiles) is not tuple
         or not _valid_introductions(preferences.import_intro_profiles)
         or (
@@ -181,6 +186,7 @@ def preferences_bytes(preferences: V2Preferences) -> bytes:
             "show_original_for_new_accounts": preferences.show_original_for_new_accounts,
             "preparation_workers": preferences.preparation_workers,
             "import_intro_profiles": list(preferences.import_intro_profiles),
+            "full_startup_audit": preferences.full_startup_audit,
         }
     ).encode("utf-8")
 

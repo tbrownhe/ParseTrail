@@ -474,10 +474,14 @@ class ProfileService:
             self._store = None
         self._admitted = False
 
-    def _admit(self, cancelled=lambda: False):
+    def _admit(self, cancelled=lambda: False, *, startup=False):
+        from parsetrail.core.v2_preferences import load_preferences_snapshot, preferences_file_fingerprint
+
         self._dispose()
         if cancelled():
             raise ProfileCommandCancelled("profile_admission_cancelled")
+        preferences = load_preferences_snapshot(self.preferences_path) if self.preferences_path is not None else None
+        full_audit = not startup or preferences is None or preferences.preferences.full_startup_audit
         instance = _file_instance(self.profile)
         store = self._factory(self.profile)
         self._store = store
@@ -485,7 +489,10 @@ class ProfileService:
         before = store.connection.execute("PRAGMA data_version").fetchone()[0]
         store.connection.set_progress_handler(lambda: int(cancelled()), 1000)
         try:
-            store.audit_profile(cancelled=cancelled)
+            if full_audit:
+                store.audit_profile(cancelled=cancelled)
+            else:
+                store.check_profile_structure(cancelled=cancelled)
         finally:
             store.connection.set_progress_handler(None, 0)
         if store.connection.in_transaction:
@@ -495,8 +502,14 @@ class ProfileService:
             raise ProfileCommandCancelled("profile_admission_cancelled")
         if before != after or instance != _file_instance(self.profile):
             raise ProfileServiceError("profile_changed_during_admission")
+        if preferences is not None and (
+            preferences_file_fingerprint(self.preferences_path) != preferences.file_fingerprint
+        ):
+            raise ProfileServiceError("preferences_changed_during_admission")
         self._instance, self._version = instance, after
-        self._preferences_sha256 = _preferences(self.preferences_path)
+        self._preferences_sha256 = _preferences_digest(
+            preferences.preferences if preferences is not None else V2Preferences()
+        )
         self._generation += 1
         self._admitted = True
         return self._token()
@@ -906,7 +919,7 @@ class ProfileService:
     def _run(self):
         try:
             try:
-                self.ready.set_result(self._admit(self._opening_cancelled.is_set))
+                self.ready.set_result(self._admit(self._opening_cancelled.is_set, startup=True))
             except Exception as exc:
                 self._dispose()
                 self.ready.set_exception(exc)

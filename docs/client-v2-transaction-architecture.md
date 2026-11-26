@@ -180,12 +180,12 @@ ordinary click. It does not promise the old per-operation detection timing.
 | Boundary | Required verification |
 | --- | --- |
 | Import | Hash selected originals/declarations, strictly validate extraction, verify complete relational facts/candidate derivation, and commit source/facts/candidates together. Parser workers return data; they do not own the profile connection. |
-| Profile open/admission | Verify format/DDL/constraints, retained hashes, strict evidence-to-fact equality, complete inventories and authored histories/proofs. Audit all sources, including empty/unbound ones. This need not rerun extraction on every original. Publish no partially verified session. |
+| Profile open/admission | Default full startup audit verifies format/DDL/constraints, retained hashes, strict evidence-to-fact equality, complete inventories and authored histories/proofs, including empty/unbound sources. The owner-requested default-on Settings option may disable complete parity on initial open; that mode pins structure/SQLite/FK/metadata checks and explicitly trusts stored relational facts. Complete the selected checks before publishing the session, without presenting structure-only admission as a full audit. Neither mode reruns extraction. |
 | Normal browsing/preview | Read admitted SQL facts/current state in one snapshot; reuse immutable facts and revision-bound read models. No archive-wide blob read, hash sweep, JSON decode or complete history replay. |
 | Confirmed mutation | Acquire `BEGIN IMMEDIATE`, verify profile/session/revisions and current selected effects plus all competing dependencies. Enforce accounts, dates/consent, ownership, allocations, lifecycle and supported accounting shape. |
 | Selected evidence access | Verify the selected saved source/declaration/evidence and its fact correspondence before exposing its content. Show provenance/unknowns and source locations. |
 | Explicit audit, backup and restore | Independently validate complete evidence/facts and financial histories. Validate the copied/restored artifact itself. Never inherit another file's session authority or silently repair financial history. |
-| Unexpected change | Stop authorization and re-admit or refuse on an unknown outside commit, file replacement, restore, version mismatch or uncertain write outcome. |
+| Unexpected change | Stop authorization and fully re-admit or refuse on an unknown outside commit, file replacement, restore, version mismatch or uncertain write outcome, irrespective of the initial startup setting. |
 
 One headless service thread per open profile owns its persistent connection,
 admitted fact/proof indexes, command queue and memory. GUI adapters submit data

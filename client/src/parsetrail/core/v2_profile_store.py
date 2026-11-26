@@ -1995,6 +1995,36 @@ class V2ProfileStore:
             if facts is not None:
                 facts.close()
 
+    def check_profile_structure(self, *, cancelled=None) -> None:
+        """Check current structure and metadata without auditing saved evidence.
+
+        This is an explicit startup policy boundary, not a financial audit. A
+        caller-owned snapshot is preserved; standalone calls pin their own.
+        """
+        owns_snapshot = not self.connection.in_transaction
+        if owns_snapshot:
+            self.connection.execute("BEGIN")
+        scope = (
+            nullcontext() if owns_transaction(self.connection) else command_transaction(self.connection, write=False)
+        )
+        with scope:
+            try:
+                if cancelled is not None and cancelled():
+                    raise ProfileFormatError("profile_audit_cancelled")
+                _check_format(self.connection)
+                if cancelled is not None and cancelled():
+                    raise ProfileFormatError("profile_audit_cancelled")
+                self.profile_identity()
+                self.profile_revision()
+                if cancelled is not None and cancelled():
+                    raise ProfileFormatError("profile_audit_cancelled")
+                if owns_snapshot:
+                    self.connection.execute("COMMIT")
+            except BaseException:
+                if owns_snapshot and self.connection.in_transaction:
+                    self.connection.execute("ROLLBACK")
+                raise
+
     def audit_profile(self, *, cancelled=None) -> None:
         """Independently verify the complete current profile in one snapshot.
 

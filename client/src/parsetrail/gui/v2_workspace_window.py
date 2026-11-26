@@ -219,6 +219,22 @@ class V2WorkspaceWindow(QMainWindow):
         self.recover_source_action = profile_menu.addAction("Save selected source original…")
         self.recover_source_action.triggered.connect(self._recover_source_original)
         settings_menu = self.menuBar().addMenu("Settings")
+        settings_menu.setToolTipsVisible(True)
+        self.full_startup_audit_action = settings_menu.addAction("Run full profile audit at startup")
+        self.full_startup_audit_action.setCheckable(True)
+        self.full_startup_audit_action.setChecked(workspace.preferences().full_startup_audit)
+        self.full_startup_audit_action.setToolTip(
+            "<qt><p>Enabled by default. On the next profile open, check every saved document and its evidence, "
+            "and cross-check financial records.</p>"
+            "<p>When off, ParseTrail trusts saved transaction data and defers comparison with originals.</p><p>"
+            "File-format, SQLite integrity and normal financial checks still run. "
+            "Import and explicit verification checks stay unchanged.</p></qt>"
+        )
+        self.full_startup_audit_action.setStatusTip(
+            "Applies on the next profile open. Import and explicit verification checks stay unchanged."
+        )
+        self.full_startup_audit_action.toggled.connect(self._set_full_startup_audit)
+        settings_menu.addSeparator()
         self.formats_action = settings_menu.addAction("Manage statement formats…", self._choose_catalog_release)
         preview_menu = settings_menu.addMenu("Import previews")
         self.preview_mode_group = QActionGroup(self)
@@ -2842,6 +2858,21 @@ class V2WorkspaceWindow(QMainWindow):
             QMessageBox.warning(self, "Preference was not saved", str(exc))
         self._sync_preference_controls(error)
 
+    def _set_full_startup_audit(self, enabled: bool) -> None:
+        error = ""
+        try:
+            if update_preference(self.workspace, "full_startup_audit", enabled, self):
+                self.status.setText(
+                    "Full profile audit enabled for the next profile open."
+                    if enabled
+                    else "Saved for next profile open: full audit off; trust saved transaction data "
+                    "and defer comparison with originals. File and normal financial checks still run."
+                )
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+            QMessageBox.warning(self, "Setting was not saved", error)
+        self._sync_preference_controls(error)
+
     def _preview_mode_selected(self, action):
         self._set_import_preview_mode(action.data())
 
@@ -2899,6 +2930,9 @@ class V2WorkspaceWindow(QMainWindow):
         except (OSError, ValueError):
             self.status.setText("Preferences unavailable. Imports require valid settings; reopen after checking them.")
             return
+        self.full_startup_audit_action.blockSignals(True)
+        self.full_startup_audit_action.setChecked(preferences.full_startup_audit)
+        self.full_startup_audit_action.blockSignals(False)
         self.abbreviated_matching_action.blockSignals(True)
         self.abbreviated_matching_action.setChecked(preferences.allow_abbreviated_account_matching)
         self.abbreviated_matching_action.blockSignals(False)

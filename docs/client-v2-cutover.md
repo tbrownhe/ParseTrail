@@ -54,6 +54,10 @@ The new runtime has no launcher/adapter for continuing those older workspaces.
 One cancellable service admission is handed from the chooser to the window;
 ordinary views and financial preflight then read admitted SQL data. Independent
 audit/detail/recovery retain their thorough verification boundaries.
+Settings exposes a default-on full startup audit. Disabling it selects pinned
+structure/integrity checks and trusts saved relational facts on the next initial
+open; complete original parity is deferred. Outside-change readmission, explicit
+verification and recovery remain full, as specified in the single-store contract.
 
 An import-ready disposable handoff includes a verified current statement-format
 catalog and its explicit public trust configuration. Keep development trust
