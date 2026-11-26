@@ -126,6 +126,113 @@ def audit_import_candidates(connection, evidence):
         raise _error("draft_head_integrity")
 
 
+class _InitialCandidateAuditSnapshot:
+    """Read each immutable initial-candidate inventory once per complete audit."""
+
+    def __init__(self, connection, source_ids, *, cancelled=None):
+        from parsetrail.core.v2_transactions import snapshot_generation
+
+        self.connection = connection
+        self.cancelled = cancelled
+        self.generation = snapshot_generation(connection)
+        self.changes = connection.total_changes
+        self.closed = False
+        self.source_ids = frozenset(source_ids)
+        self.remaining = set(source_ids)
+        self.records = {}
+        self.bad_heads = set()
+        try:
+            self.check()
+            self.collect(
+                "DraftTransactions",
+                "SELECT source_sha256," + _SELECTS["DraftTransactions"] + " FROM DraftTransactions",
+            )
+            # LEFT JOIN retains malformed ownership for explicit rejection;
+            # initial rows are never inferred from the facts being audited.
+            self.collect(
+                "SourceCandidateMembership",
+                "SELECT o.source_sha256,m.row_id,m.draft_id,m.noncandidate_reason "
+                "FROM SourceCandidateMembership m LEFT JOIN SourceObservations o ON o.row_id=m.row_id",
+            )
+            for table in ("DraftVersions", "DraftEffects", "DraftSourceClaims", "DraftVersionBlockers"):
+                columns = ",".join("r." + column for column in _SELECTS[table].split(","))
+                self.collect(
+                    table,
+                    f"SELECT d.source_sha256,{columns} FROM {table} r JOIN DraftTransactions d "
+                    "ON r.version_id=d.initial_version_id",
+                )
+            for (source,) in self.rows(
+                "SELECT d.source_sha256 FROM DraftTransactions d LEFT JOIN DraftHeads h USING(draft_id) "
+                "LEFT JOIN DraftVersions v ON v.version_id=h.version_id "
+                "WHERE v.version_id IS NULL OR v.draft_id<>d.draft_id"
+            ):
+                if source not in self.source_ids:
+                    raise _error("draft_candidate_inventory_mismatch")
+                self.bad_heads.add(source)
+            self.check()
+        except BaseException:
+            self.close()
+            raise
+
+    def check(self):
+        from parsetrail.core.v2_transactions import snapshot_generation
+
+        if (
+            self.closed
+            or self.generation is None
+            or not self.connection.in_transaction
+            or self.connection.total_changes != self.changes
+            or snapshot_generation(self.connection) is not self.generation
+        ):
+            raise _error("draft_audit_snapshot_changed")
+        if self.cancelled is not None and self.cancelled():
+            raise _error("profile_audit_cancelled")
+
+    def rows(self, sql):
+        self.check()
+        cursor = self.connection.execute(sql)
+        while True:
+            self.check()
+            batch = cursor.fetchmany(2048)
+            if not batch:
+                return
+            yield from batch
+
+    def collect(self, table, sql):
+        grouped = self.records[table] = {}
+        for source, *row in self.rows(sql):
+            if source not in self.source_ids:
+                raise _error("draft_candidate_inventory_mismatch")
+            grouped.setdefault(source, []).append(tuple(row))
+
+    def audit_verified(self, evidence):
+        self.check()
+        source = evidence.source_sha256
+        if source not in self.remaining:
+            raise _error("draft_candidate_inventory_mismatch")
+        expected = candidate_records(evidence)
+        for table, grouped in self.records.items():
+            self.check()
+            if set(grouped.pop(source, ())) != set(expected[table]):
+                raise _error("draft_candidate_inventory_mismatch")
+        if source in self.bad_heads:
+            raise _error("draft_head_integrity")
+        self.remaining.remove(source)
+
+    def finish(self):
+        self.check()
+        if self.remaining or self.bad_heads or any(self.records.values()):
+            raise _error("draft_candidate_inventory_mismatch")
+
+    def close(self):
+        self.closed = True
+        self.records.clear()
+        self.bad_heads.clear()
+        self.remaining.clear()
+        self.source_ids = frozenset()
+        self.connection = self.cancelled = None
+
+
 @dataclass(frozen=True)
 class DraftCandidate:
     draft_id: str

@@ -1898,6 +1898,8 @@ class V2ProfileStore:
         self._normal_account_bindings = None
         self._normal_source_metadata = None
         self._normal_reconciliation_basis = None
+        self._source_fact_audit_snapshot = None
+        self._initial_candidate_audit_snapshot = None
 
     @contextmanager
     def _atomic_write(self, savepoint: str):
@@ -1958,10 +1960,40 @@ class V2ProfileStore:
 
     def _audit_saved_facts(self, evidence) -> None:
         try:
-            source_facts.audit_source_facts(self.connection, evidence, cancelled=self._source_read_cancelled)
-            transaction_drafts.audit_import_candidates(self.connection, evidence)
+            if self._source_fact_audit_snapshot is not None:
+                self._source_fact_audit_snapshot.audit_verified(evidence)
+                self._initial_candidate_audit_snapshot.audit_verified(evidence)
+            else:
+                source_facts.audit_source_facts(self.connection, evidence, cancelled=self._source_read_cancelled)
+                transaction_drafts.audit_import_candidates(self.connection, evidence)
         except source_facts.SourceFactError as exc:
             raise ProfileFormatError(str(exc)) from None
+
+    @contextmanager
+    def _batched_original_audit(self, cancelled):
+        """Own raw parity inputs only while strict originals are being streamed."""
+        if not self._audit_in_progress or self._source_fact_audit_snapshot is not None:
+            raise ProfileFormatError("profile_audit_snapshot_scope")
+        facts = candidates = None
+        try:
+            facts = source_facts._SourceFactAuditSnapshot(self.connection, cancelled=cancelled)
+            candidates = transaction_drafts._InitialCandidateAuditSnapshot(
+                self.connection, facts.source_ids, cancelled=cancelled
+            )
+            self._source_fact_audit_snapshot = facts
+            self._initial_candidate_audit_snapshot = candidates
+            yield
+            facts.finish()
+            candidates.finish()
+        except source_facts.SourceFactError as exc:
+            raise ProfileFormatError(str(exc)) from None
+        finally:
+            self._source_fact_audit_snapshot = None
+            self._initial_candidate_audit_snapshot = None
+            if candidates is not None:
+                candidates.close()
+            if facts is not None:
+                facts.close()
 
     def audit_profile(self, *, cancelled=None) -> None:
         """Independently verify the complete current profile in one snapshot.
@@ -2003,9 +2035,10 @@ class V2ProfileStore:
                 self.profile_identity()
                 self.profile_revision()
                 with self._verified_source_operation(cancelled):
-                    for _source, _saved in self._iter_verified_imports():
-                        if cancelled is not None and cancelled():
-                            raise ProfileFormatError("profile_audit_cancelled")
+                    with self._batched_original_audit(cancelled):
+                        for _source, _saved in self._iter_verified_imports():
+                            if cancelled is not None and cancelled():
+                                raise ProfileFormatError("profile_audit_cancelled")
                     for check in (
                         self._validate_journal_retirements,
                         self._validate_opening_decision_histories,

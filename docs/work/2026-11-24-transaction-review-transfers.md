@@ -2176,3 +2176,42 @@ blocking tab-style finding. This is static visual critique, not an uncoached
 interactive discovery result. Existing narrow-table clipping/scrolling is noted
 as a separate column-fit limitation; this scoped tab change does not alter table
 column sizing or claim to resolve that broader layout issue.
+
+Startup query plans confirm repeated full scans of draft candidates and their
+initial-version joins for each original, plus unindexed component/fragment fact
+scans. The complete audit now collects raw SQL inventories once, grouped by their
+declared source, then independently derives expected facts and initial candidates
+from each strictly decoded original. Every column, canonical evidence hash,
+extra/missing row, empty/unbound source and invalid-head check remains. Leftover
+groups are refused. The original public/import parity functions remain unchanged;
+only the private verified-original stream avoids a duplicate JSON dump/reparse.
+There are no new indexes, schema changes, persisted trust or compatibility paths.
+
+Inputs are bound to one connection, owned snapshot generation and local write
+count. Reads check cancellation between 2,048-row fetches and between comparisons;
+the actor's SQLite progress handler remains active. Both raw snapshots close and
+clear before financial-history checks and on cancellation, failure or completion.
+The new 36-case gate covers corruption, inventory completeness, current heads,
+scope/epoch changes, cancellation and cleanup; it passes in 3.92 seconds after the
+existing 78-case gate passes in 17.12 seconds. Independent review reruns all 36
+cases and compares complete new and previous per-source audits on a unique
+current-baseline copy: both pass, hashes stay unchanged and store snapshot fields
+are empty afterward. No actionable integrity finding remains.
+
+The final isolated actor measurement reduces admission from 12.902 to **6.863
+seconds**, retaining all 946 independent fact and candidate comparisons. Raw fact
+collection takes 0.639 seconds and original-derived comparisons 1.503; candidate
+collection takes 0.268 and comparisons 0.167. Full physical/schema checks take
+0.816 seconds, common financial validation 0.356 and the unchanged complete
+occurrence inventory 2.097. Fresh post-rename recovery passes in 6.784 seconds;
+source/observation/account/journal/dated-value counts remain exactly
+946/19,169/34/27/176. Inventory remains about 0.7 seconds. Both measurement and
+recovery finish with raw child exit 0. Aggregate evidence is
+`scratch/authorized-startup-batched.json` and its raw-exit record; OS file cache
+is uncontrolled, so this is not an owner-launch wall-clock guarantee.
+
+The SQL inventories retain raw tuples proportional to total relational facts;
+fetch chunk size is a cancellation boundary, not a profile-memory cap. This
+headless process peaks at about 385 MiB working set/372 MiB private commit. Raw
+snapshot references are released before later financial work, while Python/OS
+allocators can retain arenas. No immediate resident-memory drop is claimed.

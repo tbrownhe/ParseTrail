@@ -491,6 +491,111 @@ def audit_source_facts(connection: sqlite3.Connection, evidence: SourceEvidence,
             raise SourceFactError("source_fact_parity:" + table)
 
 
+class _SourceFactAuditSnapshot:
+    """Raw SQL parity inputs for one pinned, complete original-source audit.
+
+    This private owner never supplies expected facts and never survives an
+    audit. Only the store's freshly validated original stream may call
+    ``audit_verified``; public/import audits retain their defensive validation.
+    """
+
+    def __init__(self, connection: sqlite3.Connection, *, cancelled=None):
+        from parsetrail.core.v2_transactions import snapshot_generation
+
+        self.connection = connection
+        self.cancelled = cancelled
+        self.generation = snapshot_generation(connection)
+        self.changes = connection.total_changes
+        self.closed = False
+        self.sources, self.snapshots, self.records = {}, {}, {}
+        self.remaining = set()
+        self.source_ids = frozenset()
+        try:
+            self.check()
+            self.sources = dict(self.rows("SELECT sha256,suffix FROM Sources"))
+            self.snapshots = {
+                source: (definition, evidence)
+                for source, definition, evidence in self.rows(
+                    "SELECT source_sha256,definition_sha256,sha256 FROM EvidenceSnapshots"
+                )
+            }
+            self.source_ids = frozenset(self.sources)
+            if self.snapshots.keys() != self.sources.keys():
+                raise SourceFactError("source_fact_snapshot_identity")
+            self.remaining = set(self.source_ids)
+            for table, columns in TABLES.items():
+                source_column = next(index for index, column in enumerate(columns) if column[0] == "source_sha256")
+                grouped = self.records[table] = {}
+                for row in self.rows("SELECT * FROM " + table):
+                    source = row[source_column]
+                    if source not in self.source_ids:
+                        raise SourceFactError("source_fact_parity:" + table)
+                    grouped.setdefault(source, []).append(row)
+            self.check()
+        except BaseException:
+            self.close()
+            raise
+
+    def check(self):
+        from parsetrail.core.v2_transactions import snapshot_generation
+
+        if (
+            self.closed
+            or self.generation is None
+            or not self.connection.in_transaction
+            or self.connection.total_changes != self.changes
+            or snapshot_generation(self.connection) is not self.generation
+        ):
+            raise SourceFactError("source_fact_audit_snapshot_changed")
+        if self.cancelled is not None and self.cancelled():
+            raise SourceFactError("source_fact_audit_cancelled")
+
+    def rows(self, sql):
+        self.check()
+        cursor = self.connection.execute(sql)
+        while True:
+            self.check()
+            batch = cursor.fetchmany(2048)
+            if not batch:
+                return
+            yield from batch
+
+    def audit_verified(self, evidence: SourceEvidence):
+        """Compare every SQL field to the store's strict original-byte decode."""
+        self.check()
+        if type(evidence) is not SourceEvidence or evidence.source_sha256 not in self.remaining:
+            raise SourceFactError("source_fact_audit_source_inventory")
+        source = evidence.source_sha256
+        expected = _projection(evidence, self.sources[source])
+        # _projection computes the canonical evidence hash from this original
+        # model. A rehashed, noncanonical saved envelope cannot bypass parity.
+        header = expected["SourceFacts"][0]
+        if self.snapshots[source] != (header[1], header[2]):
+            raise SourceFactError("source_fact_snapshot_identity")
+        for table, rows in expected.items():
+            self.check()
+            actual = self.records[table].pop(source, ())
+            if set(actual) != set(rows):
+                raise SourceFactError("source_fact_parity:" + table)
+        self.remaining.remove(source)
+        self.sources.pop(source)
+        self.snapshots.pop(source)
+
+    def finish(self):
+        self.check()
+        if self.remaining or self.sources or self.snapshots or any(self.records.values()):
+            raise SourceFactError("source_fact_audit_source_inventory")
+
+    def close(self):
+        self.closed = True
+        self.sources.clear()
+        self.snapshots.clear()
+        self.records.clear()
+        self.remaining.clear()
+        self.source_ids = frozenset()
+        self.connection = self.cancelled = None
+
+
 @dataclass(frozen=True)
 class SourceFacts:
     source_sha256: str

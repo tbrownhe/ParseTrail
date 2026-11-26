@@ -102,6 +102,16 @@ checks do not repeat whole-database scans. An internal `audit=False` open is
 unadmitted until the service completes that audit. No durable admission shortcut
 or trusted flag replaces independent verification.
 
+Full admission collects the complete immutable SQL fact and initial-candidate
+inventories once within that snapshot. Each streamed, strictly decoded original
+still independently determines every expected field and candidate; extra/missing
+rows, empty/unbound sources and invalid heads remain refusal cases. These private
+inputs require the same connection, owned snapshot generation and write count,
+support cancellation, and are discarded before financial-history checks or on
+failure. They never supply ordinary view data or survive admission. Standalone
+and import parity APIs retain their original defensive validation; final file
+identity/data-version checks still gate publication of admission.
+
 Current tokens bind profile/file/session identity, persistent mutation revision
 and the independent preferences fingerprint. Outside commits and replacement
 invalidate admission. Confirmed writes repeat the physical-file check before
