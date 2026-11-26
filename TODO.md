@@ -6,6 +6,12 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Similar-description Review groups](docs/work/2026-11-24-transaction-review-transfers.md#similar-description-implementation)
+are owner-approved for implementation: local offline clustering, stable visible-row
+selection, preserved staging and responsive native controls. Algorithm, independent
+financial, reference quality/performance and fresh UI verification are required.
+This presentation feature uses the current format-32 profile without a reset.
+
 [Transaction architecture roadmap](docs/client-v2-transaction-architecture.md)
 is implemented and agent-verified: durable complete transaction candidates,
 separate posted journals, set-based SQL and profile-owned revision-bound reads.

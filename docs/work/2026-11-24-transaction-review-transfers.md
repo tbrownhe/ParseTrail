@@ -2442,3 +2442,49 @@ acceptance or measured clustering performance is asserted by this proposal.
 
 Primary technical references: [NLTK regular-expression tokenizer](https://www.nltk.org/api/nltk.tokenize.RegexpTokenizer.html)
 and [the project's pinned scikit-learn 1.7 DBSCAN documentation](https://scikit-learn.org/1.7/modules/generated/sklearn.cluster.DBSCAN.html).
+
+### Similar-description implementation
+
+The owner accepts the proposal and requests implementation plus UI/UX testing
+through the ParseTrail workflow. The source-based design review above establishes
+the journey before code changes. The current format-32 database, existing staging
+and posting protocols stay intact; no database reset or old-profile adapter is
+needed. Development uses public synthetic fixtures and disposable copies of the
+new frozen 946-document baseline. Owner data/settings and the baseline stay
+unchanged. Commit this execution plan before implementation.
+
+Ownership: a ledger specialist owns the new pure description-clustering engine
+and focused algorithm tests; desktop owns Review controls/model, a separate
+data-only worker and native interaction/lifetime tests; UI/UX reviews implemented
+screens; root owns dependencies/lock/packaging, contracts, reference quality and
+performance integration, runtime staging and this record. Independent integrity
+review covers membership, eligibility, exact totals, filter/selection/staging and
+stale-result boundaries. A fresh code-blind reviewer exercises the integrated
+journey after implementation, with capture/coaching limits recorded honestly.
+
+The frozen interface uses `DescriptionClusterInput(row_id, description, cohort,
+allowed_actions)`, `ClusterConfig(preset)`, immutable variant/group/result DTOs
+and `cluster_descriptions(..., cancelled=Event.is_set)`. IDs remain original
+strings. Presets start at 0.2/0.3/0.5 for Stricter/Standard/Broader; two transactions,
+description-only features and no recurrence filters remain fixed. Similar-mode
+cohorts separate queues, pending/saved, blocked/ready and required card-date
+decisions, while ready cash/card rows may group when all members share a permitted
+action. Exact mode retains its current behavior. Deduplication preserves scoped
+transaction multiplicity. Core limits produce visible exact fallback, not dropped
+rows or truncated similarity results.
+
+The grouping row contains Descriptions, Matching options and Group details.
+Details expose original variants/counts and factual matching reasons. Partial
+selection is explicit; a keyboard/context deselection action excludes an outlier
+from selection. Search/sort project stable memberships without refitting; changing
+financial scope or applying a strength may recompute while retaining only explicit
+visible selected IDs and the staged set. Mode/strength persist as local view
+presentation, independently of financial authorization preferences.
+
+Implement in cohesive hunks: locked offline NLP support and headless engine;
+native worker/model/journey integration; then independent financial, reference
+quality/scale and native/fresh UI verification. Lazy imports must preserve startup
+and ordinary exact/ungrouped speed. Resolve material false merges, unusable controls
+or selection/staging drift before closeout. Focused tests gate logical commits;
+pause all writers/test imports before hooks. Update the same pinned launcher only
+after committed code and integrated verification, preserving active financial data.
