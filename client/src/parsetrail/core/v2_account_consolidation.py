@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from types import MappingProxyType
 
 TABLE = "AccountConsolidations"
 COLUMNS = (
@@ -150,17 +152,46 @@ def identity_map(store):
     return mapping
 
 
-def numbers(store, account_id):
-    members = set(store.account_members(account_id))
-    values = {account.full_account_number for account in store.financial_accounts() if account.id in members}
-    values.update(
-        identity
-        for identity, form, bound in store.connection.execute(
-            "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
+@dataclass(frozen=True)
+class AccountLookup:
+    numbers: Mapping[str, tuple[str, ...]]
+    bindings: Mapping[tuple[str, str], tuple[tuple[str, str], ...]]
+
+
+def account_lookup(store):
+    """One immutable identity projection for an owned unchanged read epoch.
+
+    Remembered associations remain claims, not verified institution identities.
+    Their callers still verify source facts and trusted context before suggesting.
+    """
+
+    def build():
+        mapping = identity_map(store)
+        values, bindings = {}, {}
+        for account in store.financial_accounts():
+            if account.full_account_number:
+                values.setdefault(mapping[account.id], set()).add(account.full_account_number)
+        for source, identity, form, bound in store.connection.execute(
+            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
+        ):
+            canonical = mapping.get(bound, bound)
+            bindings.setdefault((identity, form), []).append((source, canonical))
+            if bound in mapping and form == "full" and identity:
+                values.setdefault(canonical, set()).add(identity)
+        return AccountLookup(
+            MappingProxyType({key: tuple(sorted(value)) for key, value in values.items()}),
+            MappingProxyType({key: tuple(value) for key, value in bindings.items()}),
         )
-        if bound in members and form == "full"
-    )
-    return tuple(sorted(value for value in values if value))
+
+    return store._read_snapshot_cached("account_identity_lookup", build)
+
+
+def numbers(store, account_id):
+    from parsetrail.core.v2_transactions import transaction_scope
+
+    with transaction_scope(store):
+        lookup = account_lookup(store)
+        return lookup.numbers.get(store.canonical_account_id(account_id), ())
 
 
 def _cancel(cancelled):

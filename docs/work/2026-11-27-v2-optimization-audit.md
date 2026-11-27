@@ -810,6 +810,26 @@ changed-file Ruff passes. A pre-existing queued scrollbar layout is settled in t
 input-boundary test before measuring the actual press/release geometry boundary.
 Native integrated discovery and final performance verification remain pending.
 
+P2/P4/P6/P7-account foundation verification is in progress. The cache ownership
+matrix implemented for this boundary is:
+
+| Value | Owner / boundary | Invalidation and authority |
+| --- | --- | --- |
+| Complete account/opening/review/lifecycle reads, canonical number/binding/name indexes | Store on its owning thread; current owned transaction snapshot | Local write count, savepoint rollback, new snapshot or audit namespace replaces the dictionary. Failed builders publish nothing. No preferences-dependent policy or write authority retained. |
+| Import-account exact content basis | Same transaction/read-index cache | Initial review and confirmation remain separate. Within confirmation its explicit freshness check and complete rebuilt review share one seven-table pass before DML. |
+| Exact reconciliation content digest | One store value; optional profile-actor certified read identity | Actor certificate is supplied only after snapshot/admission checks and only for read-only commands. Exact ProfileToken plus local write count distinguishes state. Writes get snapshot-local reuse only; rollback/readmission/replacement clears state; full audit bypasses it. |
+| Presentation summaries and prepared adjacency | GUI result owner | Per accepted result plus manual-pair/shown-projection changes; no financial write authority. P8 implementation and native checks pending. |
+
+P2 synthetic positions now issues **97 SELECTs at 1/10/20 accounts**, versus
+143/368/618, with one retirement read and 1/10/20 canonical calls. Twenty-account
+reconciliation falls from 290 to 77 SELECTs. Ledger focused core/consolidation
+checks: **90 passed**, one known coverage-dialog setup test awaiting its explicit
+preferences fix. Root read-reuse/import/matching/batch-assignment/consolidation/
+service checks: **96 passed**. Additional certificate audit-mode bypass and
+failed-write/rollback recomputation checks pass in the seven-test reuse module.
+Independent integrity checks pass (17 financial/cache and 16 evidence/cancel).
+These counts precede scoped report and batch changes; integrated claims remain pending.
+
 ### Checks that already follow the rules / rejected suspicions
 
 - The profile-owned service retains a thread-owned connection, a bounded page

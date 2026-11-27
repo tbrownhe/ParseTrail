@@ -730,10 +730,14 @@ class ProfileService:
             connection.set_authorizer(self._authorizer(operation))
             connection.set_progress_handler(lambda: int(cancelled()), 1000)
             try:
+                from parsetrail.core.v2_read_certificates import certified_read_scope
                 from parsetrail.core.v2_transactions import command_transaction
 
-                with command_transaction(
-                    connection, write=operation.write, authorization_generation=self._preferences_sha256
+                with (
+                    command_transaction(
+                        connection, write=operation.write, authorization_generation=self._preferences_sha256
+                    ),
+                    certified_read_scope(connection, None if operation.write else (token, connection.total_changes)),
                 ):
                     value = _data(
                         operation.handler(

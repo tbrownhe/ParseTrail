@@ -332,8 +332,25 @@ their completion protocol; post-COMMIT cancellation cannot erase a saved outcome
 
 Closing-value proofs and bound candidates read bulk source headers and sections;
 they do not construct unrelated transaction observation or binding objects.
-Metadata and exact reconciliation-input digests may be reused only for the same
-owned snapshot and local write count; full audit bypasses the digest memo.
+Metadata, complete account/history read results and identity/name/number indexes
+are shared only within the same owning transaction snapshot and local write count.
+Account association uses one immutable canonical binding projection rather than
+per-account binding scans. Import account review hashes its complete seven-table
+basis once per unchanged epoch; confirmation computes a fresh basis, then shares
+it with the complete rebuilt review before any writes.
+
+The exact reconciliation-input digest additionally permits a bounded actor-owned
+read certificate across unchanged read transactions. The actor pins the SQLite
+snapshot and verifies admitted file/profile/session identity, persistent revision,
+preferences generation and same-connection outside-change guard before supplying
+the certificate. Local write count participates in its identity. Read-only command
+authorization prevents writes; write commands never receive this certificate.
+Standalone stores retain transaction-local memoization. Rollback explicitly clears
+derived state, outside changes require readmission, and full audit bypasses the
+digest memo. The complete dependency set, canonical digest bytes and saved current/
+stale semantics are unchanged; overall profile revision is a cache guard, not a
+replacement saved input digest. Reconciliation saves do not change their own
+input digest even when their writes conservatively evict reuse.
 Post-write dated history can be reused after it has been revalidated in the
 current write epoch, with active-scope/mutation/deferred-proof guards intact.
 Later writes, rollback and new snapshots invalidate affected derived state.

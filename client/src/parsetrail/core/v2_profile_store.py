@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date
 from functools import cached_property, wraps
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal
 
 from pydantic import ValidationError
@@ -86,6 +87,7 @@ from parsetrail.core.v2_loan_payments import (
 )
 from parsetrail.core.v2_pending_transfers import PendingTransferReview, PendingTransferState
 from parsetrail.core.v2_preferences import V2Preferences
+from parsetrail.core.v2_read_indexes import group_rows, snapshot_read
 from parsetrail.core.v2_resolution_schema import FOREIGN_KEYS as RESOLUTION_FOREIGN_KEYS
 from parsetrail.core.v2_resolution_schema import SQL as RESOLUTION_SQL
 from parsetrail.core.v2_resolution_schema import TABLES as RESOLUTION_TABLES
@@ -1900,6 +1902,28 @@ class V2ProfileStore:
         self._normal_reconciliation_basis = None
         self._source_fact_audit_snapshot = None
         self._initial_candidate_audit_snapshot = None
+        self._snapshot_read_cache = None
+
+    def _read_snapshot_cached(self, name, build):
+        """Reuse a complete read only within its owned, unchanged SQLite snapshot.
+
+        Never retain authority across transactions. Writes change total_changes;
+        explicit savepoint rollback also replaces the snapshot token. An audit
+        has its own namespace and still builds independently of ordinary reads.
+        """
+        token = snapshot_generation(self.connection)
+        if token is None:
+            return build()
+        key = self.connection.total_changes, token, self._audit_in_progress
+        cached = self._snapshot_read_cache
+        if cached is None or cached[0] != key:
+            cached = self._snapshot_read_cache = key, {}
+        if name not in cached[1]:
+            value = build()
+            if (self.connection.total_changes, snapshot_generation(self.connection), self._audit_in_progress) == key:
+                cached[1][name] = value
+            return value
+        return cached[1][name]
 
     @contextmanager
     def _atomic_write(self, savepoint: str):
@@ -1940,6 +1964,7 @@ class V2ProfileStore:
         self._normal_account_bindings = None
         self._normal_journal_index = None
         self._consolidation_identity_cache = None
+        self._snapshot_read_cache = None
 
     def profile_revision(self) -> int:
         row = self.connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()
@@ -2784,6 +2809,7 @@ class V2ProfileStore:
         except BaseException:
             raise
 
+    @snapshot_read
     def financial_accounts(self) -> tuple[FinancialAccount, ...]:
         self._validate_builtin_categories()
         return tuple(
@@ -2792,6 +2818,12 @@ class V2ProfileStore:
                 "SELECT id,name,kind,institution_key,full_account_number,tracking_scope,product_type FROM Accounts "
                 "WHERE role='financial' ORDER BY name,id"
             )
+        )
+
+    def _financial_account_index(self):
+        return self._read_snapshot_cached(
+            "financial_account_index",
+            lambda: MappingProxyType({account.id: account for account in self.financial_accounts()}),
         )
 
     def account_consolidation_history(self):
@@ -2811,8 +2843,10 @@ class V2ProfileStore:
 
     def effective_account_name(self, account_id):
         canonical = self.canonical_account_id(account_id)
-        row = self.connection.execute("SELECT name FROM Accounts WHERE id=?", (canonical,)).fetchone()
-        return row[0] if row else account_id
+        names = self._read_snapshot_cached(
+            "all_account_names", lambda: dict(self.connection.execute("SELECT id,name FROM Accounts"))
+        )
+        return names.get(canonical, account_id)
 
     def account_numbers(self, account_id):
         return consolidation.numbers(self, account_id)
@@ -3098,10 +3132,7 @@ class V2ProfileStore:
         return False
 
     def _require_financial_account(self, account_id: str) -> None:
-        if (
-            self.connection.execute("SELECT 1 FROM Accounts WHERE id=? AND role='financial'", (account_id,)).fetchone()
-            is None
-        ):
+        if account_id not in self._financial_account_index():
             raise ProfileFormatError("financial_account_missing")
 
     def _require_statement_account(self, account_id: str) -> None:
@@ -3131,6 +3162,7 @@ class V2ProfileStore:
             (account_id, name, kind),
         )
 
+    @snapshot_read
     def category_accounts(self) -> tuple[CategoryAccount, ...]:
         self._validate_builtin_categories()
         return tuple(
@@ -3155,6 +3187,7 @@ class V2ProfileStore:
         )
         return CategoryAccount(category.account_id, category.name, category.kind)
 
+    @snapshot_read
     def _validate_builtin_categories(self) -> None:
         present = set()
         for row in self.connection.execute("SELECT * FROM Accounts"):
@@ -3307,6 +3340,11 @@ class V2ProfileStore:
         )
 
     def _ledger_accounts(self) -> dict[str, LedgerAccount]:
+        # Callers may add provisional code-owned accounts during preflight.
+        return dict(self._ledger_account_index())
+
+    @snapshot_read
+    def _ledger_account_index(self):
         self._validate_builtin_categories()
         self._validate_transfer_clearing()
         account_rows = self.connection.execute("SELECT id,name,kind,currency,role,purpose FROM Accounts").fetchall()
@@ -3383,11 +3421,13 @@ class V2ProfileStore:
                     result[row_id] = result.get(row_id, 0) - amount
         return result
 
+    @snapshot_read
     def _inactive_journal_keys(self) -> frozenset[str]:
         return frozenset(
             key for (key,) in self.connection.execute("SELECT entry_key FROM CurrentJournalEntries WHERE active=0")
         )
 
+    @snapshot_read
     def _validate_journal_retirements(self) -> None:
         """A persisted retirement is exactly its original's reviewed inverse."""
         rows = self.connection.execute("SELECT original_key,reversal_key,reason FROM JournalRetirements").fetchall()
@@ -7736,6 +7776,14 @@ class V2ProfileStore:
 
         accounts = self.active_financial_accounts()
         entries = tuple(sorted(journal_index(self).entries.values(), key=lambda entry: (entry.posting_date, entry.key)))
+        canonical = consolidation.identity_map(self)
+        by_account = {}
+        for entry in entries:
+            grouped = {}
+            for posting in entry.postings:
+                grouped.setdefault(canonical.get(posting.account_id, posting.account_id), []).append(posting)
+            for account_id, postings in grouped.items():
+                by_account.setdefault(account_id, []).append((entry, tuple(postings)))
         originals, reversals, replacements = set(), set(), set()
         for original, reversal, replacement in self.connection.execute(
             "SELECT original_key,reversal_key,replacement_key FROM JournalCorrections"
@@ -7751,24 +7799,24 @@ class V2ProfileStore:
         latest_activity: dict[str, date] = {}
         unbound = 0
         bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
-        canonical = consolidation.identity_map(self)
-        for row in source_facts.read_source_observations(self.connection):
-            if row.row_role != "activity":
-                continue
-            account_id = canonical.get(bindings.get(row.row_id))
+        for row_id, observed_day, amount in self.connection.execute(
+            "SELECT row_id,observed_date,amount_minor FROM SourceObservations WHERE row_role='activity'"
+        ):
+            account_id = canonical.get(bindings.get(row_id))
             if account_id not in pending:
                 unbound += 1
                 continue
-            if row.date.iso is not None:
-                observed = date.fromisoformat(row.date.iso)
+            if observed_day is not None:
+                observed = date.fromisoformat(observed_day)
                 latest_activity[account_id] = max(latest_activity.get(account_id, observed), observed)
-            if row.row_id not in consumed or consumed[row.row_id] != row.amount.minor:
+            if row_id not in consumed or consumed[row_id] != amount:
                 pending[account_id] += 1
         coverage = self.statement_coverage()
         checks, reconciliation_unavailable = self._available_reconciliation_checks()
         saved_checks = self._reconciliation_history(checks)
         result = []
         for account in accounts:
+            account_entries = by_account.get(account.id, ())
             decision = self.opening_decision(self.effective_opening_account_id(account.id))
             if decision is None:
                 status = "missing"
@@ -7782,8 +7830,7 @@ class V2ProfileStore:
                 entry.key != decision.entry_key
                 and entry.key not in inactive
                 and entry.posting_date <= decision.cutoff_date
-                and any(self.canonical_account_id(posting.account_id) == account.id for posting in entry.postings)
-                for entry in entries
+                for entry, _postings in account_entries
             ):
                 status = "conflict"
             elif any(
@@ -7797,13 +7844,8 @@ class V2ProfileStore:
             history = []
             recorded = 0
             excluded = 0
-            for entry in entries:
+            for entry, postings in account_entries:
                 if entry.posting_date > as_of:
-                    continue
-                postings = tuple(
-                    posting for posting in entry.postings if self.canonical_account_id(posting.account_id) == account.id
-                )
-                if not postings:
                     continue
                 if not entry.reviewed:
                     excluded += 1
@@ -7835,7 +7877,7 @@ class V2ProfileStore:
                     )
                 )
             sections = tuple(
-                section for section in coverage if self.canonical_account_id(section.account_id) == account.id
+                section for section in coverage if canonical.get(section.account_id, section.account_id) == account.id
             )
             source_cutoff = max((section.period_end for section in sections), default=None)
             warnings = []
@@ -7868,7 +7910,7 @@ class V2ProfileStore:
                     check.period_end
                     for check in checks
                     if status == "valid"
-                    and self.canonical_account_id(check.account_id) == account.id
+                    and canonical.get(check.account_id, check.account_id) == account.id
                     and check.reconciled
                     and check.posted_interpretations_reviewed
                     and check.period_end <= as_of
@@ -7900,7 +7942,8 @@ class V2ProfileStore:
                         (
                             saved.cutoff_date
                             for saved in saved_checks
-                            if self.canonical_account_id(saved.account_id) == account.id and saved.cutoff_date <= as_of
+                            if canonical.get(saved.account_id, saved.account_id) == account.id
+                            and saved.cutoff_date <= as_of
                         ),
                         default=None,
                     ),
@@ -7908,7 +7951,7 @@ class V2ProfileStore:
                         (
                             saved.cutoff_date
                             for saved in saved_checks
-                            if self.canonical_account_id(saved.account_id) == account.id
+                            if canonical.get(saved.account_id, saved.account_id) == account.id
                             and saved.cutoff_date <= as_of
                             and not saved.stale
                         ),
@@ -10746,7 +10789,9 @@ class V2ProfileStore:
 
     def _reconciliation_rule_and_version(self) -> tuple[str, str]:
         """Hash inputs without requiring any source to be ready for reconciliation."""
-        generation = snapshot_generation(self.connection)
+        from parsetrail.core.v2_read_certificates import certified_read_generation
+
+        generation = certified_read_generation(self.connection) or snapshot_generation(self.connection)
         key = self.connection.total_changes, generation
         cached = self._normal_reconciliation_basis
         if not self._audit_in_progress and generation is not None and cached is not None and cached[0] == key:
@@ -11203,6 +11248,16 @@ class V2ProfileStore:
             )
         return tuple(result)
 
+    @snapshot_read
+    def _statement_review_bindings(self):
+        result = {}
+        for source, account, identity, form in self.connection.execute(
+            "SELECT source_sha256,ledger_account_id,source_identity,source_identity_form FROM SourceAccountBindings"
+        ):
+            result.setdefault((source, account), []).append((identity, form))
+        return result
+
+    @snapshot_read
     def statement_source_reviews(self, account_id: str) -> tuple[StatementSourceReview, ...]:
         """Latest assertions whose exact section is currently unambiguously bound."""
         self._require_financial_account(account_id)
@@ -11210,21 +11265,25 @@ class V2ProfileStore:
         for review in self.statement_source_review_history(account_id):
             if review.source_sha256 in latest:
                 continue
-            bindings = self.connection.execute(
-                "SELECT source_identity,source_identity_form FROM SourceAccountBindings WHERE source_sha256=? AND ledger_account_id=?",
-                (review.source_sha256, account_id),
-            ).fetchall()
+            bindings = self._statement_review_bindings().get((review.source_sha256, account_id), [])
             if bindings == [(review.source_identity, review.source_identity_form)]:
                 latest[review.source_sha256] = review
         return tuple(latest[source] for source in sorted(latest))
 
+    @snapshot_read
+    def _statement_review_inputs(self):
+        result = {}
+        for row in self.connection.execute(
+            "SELECT revision_id,account_id,source_sha256,opening_origin,closing_origin,timing_confirmed,posting_dates,source_reference,note,source_identity,source_identity_form,created_at FROM StatementSourceReviews ORDER BY revision_id DESC"
+        ):
+            result.setdefault(row[1], []).append(row)
+        return result
+
+    @snapshot_read
     def statement_source_review_history(self, account_id: str) -> tuple[StatementSourceReview, ...]:
         self._require_financial_account(account_id)
         result = []
-        for row in self.connection.execute(
-            "SELECT revision_id,account_id,source_sha256,opening_origin,closing_origin,timing_confirmed,posting_dates,source_reference,note,source_identity,source_identity_form,created_at FROM StatementSourceReviews WHERE account_id=? ORDER BY revision_id DESC",
-            (account_id,),
-        ):
+        for row in self._statement_review_inputs().get(account_id, ()):
             revision, account, source, opening, closing, timing, dates, reference, note, identity, form, created = row
             try:
                 if (
@@ -11580,6 +11639,7 @@ class V2ProfileStore:
         }
         return _digest(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
 
+    @snapshot_read
     def opening_decision(self, account_id: str) -> OpeningDecision | None:
         self._require_financial_account(account_id)
         history = self.opening_decision_history(account_id)
@@ -11648,19 +11708,29 @@ class V2ProfileStore:
     def _manual_opening_basis(account_id, amount, cutoff, scope, reference):
         return _transfer_record_digest("manual-opening-1", account_id, amount, cutoff, scope, reference)
 
+    @snapshot_read
+    def _opening_history_inputs(self):
+        initial = {
+            row[0]: row[1:]
+            for row in self.connection.execute(
+                "SELECT account_id,basis_sha256,amount_minor,cutoff_date,entry_key,reason,decision_sha256,created_at,origin,state,tracking_scope,reference,request_basis FROM OpeningDecisions"
+            )
+        }
+        revisions = group_rows(
+            self.connection.execute(
+                "SELECT account_id,revision_id,prior_version,basis_sha256,amount_minor,cutoff_date,entry_key,reason,decision_sha256,created_at,origin,state,tracking_scope,reference,request_basis FROM OpeningDecisionRevisions ORDER BY revision_id"
+            )
+        )
+        return initial, revisions
+
+    @snapshot_read
     def opening_decision_history(self, account_id: str) -> tuple[OpeningDecisionHistoryRow, ...]:
         """One immutable source/manual/withdrawal chain; zero and unknown remain distinct."""
         self._validate_journal_retirements()
         self._require_financial_account(account_id)
-        account = next(a for a in self.financial_accounts() if a.id == account_id)
-        saved = self.connection.execute(
-            "SELECT basis_sha256,amount_minor,cutoff_date,entry_key,reason,decision_sha256,created_at,origin,state,tracking_scope,reference,request_basis FROM OpeningDecisions WHERE account_id=?",
-            (account_id,),
-        ).fetchone()
-        revisions = self.connection.execute(
-            "SELECT revision_id,prior_version,basis_sha256,amount_minor,cutoff_date,entry_key,reason,decision_sha256,created_at,origin,state,tracking_scope,reference,request_basis FROM OpeningDecisionRevisions WHERE account_id=? ORDER BY revision_id",
-            (account_id,),
-        ).fetchall()
+        account = self._financial_account_index()[account_id]
+        initial, revised = self._opening_history_inputs()
+        saved, revisions = initial.get(account_id), revised.get(account_id, ())
         if saved is None:
             if revisions:
                 raise ProfileFormatError("opening_decision_history_invalid")
@@ -12147,6 +12217,16 @@ class V2ProfileStore:
         return result
 
     def _read_account_lifecycle(self, account_id: str | None = None) -> tuple[AccountLifecycleDecision, ...]:
+        if account_id is None:
+            return self._all_account_lifecycle()
+        grouped = self._read_snapshot_cached(
+            "account_lifecycle_by_account",
+            lambda: group_rows((item.account_id, item) for item in self._all_account_lifecycle()),
+        )
+        return tuple(row[0] for row in grouped.get(account_id, ()))
+
+    @snapshot_read
+    def _all_account_lifecycle(self) -> tuple[AccountLifecycleDecision, ...]:
         values = []
         latest = {}
         phases = {}
@@ -12179,7 +12259,7 @@ class V2ProfileStore:
                 values.append(item)
             except (ProfileFormatError, TypeError, ValueError):
                 raise ProfileFormatError("account_lifecycle_history_integrity") from None
-        return tuple(item for item in reversed(values) if account_id is None or item.account_id == account_id)
+        return tuple(reversed(values))
 
     def _account_lifecycle_at(self, account_id: str, as_of: date) -> AccountLifecycleDecision | None:
         return next(
@@ -12187,6 +12267,7 @@ class V2ProfileStore:
             None,
         )
 
+    @snapshot_read
     def _account_lifecycle_phases(self, account_id: str) -> tuple[AccountLifecycleDecision, ...]:
         phases = []
         for item in reversed(self._read_account_lifecycle(account_id)):
@@ -12806,6 +12887,7 @@ class V2ProfileStore:
             raise ProfileFormatError("financial_account_missing")
         return self._opening_basis(candidate, self.statement_source_reviews(account_id))
 
+    @snapshot_read
     def earliest_source_openings(self) -> tuple[EarliestSourceOpening, ...]:
         """Inventory earliest explicitly bound statement openings without posting them."""
         sections: dict[str, list[tuple[str, date | None, StatementAccount]]] = {}

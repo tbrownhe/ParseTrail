@@ -102,6 +102,10 @@ def _profile_identity(store):
 
 
 def _basis(store):
+    return store._read_snapshot_cached("import_account_basis", lambda: _uncached_basis(store))
+
+
+def _uncached_basis(store):
     values = []
     for table, columns in (
         ("Institutions", "*"),
@@ -134,11 +138,9 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
     account_ids = {account.id for account in eligible}
     expected = (candidate.institution_key, candidate.account_kind, section.source_scope)
     found = set()
-    for source, account_id in store.connection.execute(
-        "SELECT source_sha256,ledger_account_id FROM SourceAccountBindings WHERE source_identity=? AND source_identity_form=?",
-        (identity, form),
-    ):
-        account_id = store.canonical_account_id(account_id)
+    from parsetrail.core.v2_account_consolidation import account_lookup
+
+    for source, account_id in account_lookup(store).bindings.get((identity, form), ()):
         if account_id not in account_ids or account_id in found:
             continue
         facts = read_source_facts(store.connection, source)
