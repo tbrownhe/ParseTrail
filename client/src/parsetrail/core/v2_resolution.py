@@ -13,6 +13,7 @@ from parsetrail.core.v2_loan_payments import CLEARING, digest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_settlements import TransferMovement, validate_movement
 from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
+from parsetrail.core.v2_transfer_date_index import TransferCandidateBudget, TransferDateIndex, TransferDateLimit
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,8 @@ class ResolutionSnapshot:
     links: tuple[ResolutionLink, ...]
     basis_sha256: str
     max_day_gap: int = 7
+    candidate_limit_reason: str | None = None
+    pending_raw_item_ids: tuple[str, ...] = ()
 
 
 def error(code):
@@ -370,9 +373,13 @@ def require_unmatched(store, event_id):
     return next((item for item in items if item.id == event_id), None)
 
 
-def snapshot(store, *, preferences, max_day_gap=7):
+def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
+    from parsetrail.core.v2_ordinary_batch import check_cancelled
+
     if type(preferences) is not V2Preferences or type(max_day_gap) is not int or not 0 <= max_day_gap <= 31:
         raise error("resolution_preferences_invalid")
+    budget = TransferCandidateBudget(check_cancelled=lambda: check_cancelled(cancelled))
+    budget.check()
     items, history = validate_history(store)
     matched = {i for link in history if link.status == "active" for i in (link.outgoing_id, link.incoming_id)}
     items = tuple(replace(item, status="matched") if item.id in matched else item for item in items)
@@ -393,6 +400,7 @@ def snapshot(store, *, preferences, max_day_gap=7):
         and review.action == "pending"
         and _context(store, replace(movement, date_allowed=True)) == review.context_sha256
     }
+    pending_raw_item_ids = tuple(sorted("row:" + identity for identity in pending))
     raw = tuple(
         ResolutionItem(
             "row:" + m.row_id,
@@ -422,6 +430,7 @@ def snapshot(store, *, preferences, max_day_gap=7):
     incoming_by_amount, posted_incoming_by_amount = defaultdict(list), defaultdict(list)
     accounts, date_bounds, canonical_accounts = {}, {}, {}
     for item in all_items:
+        budget.check()
         if item.account_id not in canonical_accounts:
             canonical_accounts[item.account_id] = store.canonical_account_id(item.account_id)
         accounts[item.id] = canonical_accounts[item.account_id]
@@ -441,26 +450,74 @@ def snapshot(store, *, preferences, max_day_gap=7):
             incoming_by_amount[item.gross_minor].append(item)
             if item.kind != "source":
                 posted_incoming_by_amount[item.gross_minor].append(item)
+    expected_keys = {
+        (item.gross_minor, canonical_accounts[item.expected_destination_account_id])
+        for item in all_items
+        if item.direction == "outgoing"
+        and item.status in {"unmatched", "unposted"}
+        and item.expected_destination_account_id is not None
+    }
+
+    def prepare_indexes(by_amount):
+        indexes, account_sets, expected_indexes = {}, {}, {}
+        for amount, pool in by_amount.items():
+            indexes[amount] = TransferDateIndex.prepare(
+                ((item, *date_bounds[item.id]) for item in pool), check_cancelled=budget.check
+            )
+            account_sets[amount] = frozenset(accounts[item.id] for item in pool)
+            expected_pools = defaultdict(list)
+            for item in pool:
+                budget.check()
+                key = amount, accounts[item.id]
+                if key in expected_keys:
+                    expected_pools[key].append(item)
+            for key, members in expected_pools.items():
+                expected_indexes[key] = TransferDateIndex.prepare(
+                    ((item, *date_bounds[item.id]) for item in members), check_cancelled=budget.check
+                )
+        return indexes, account_sets, expected_indexes
+
+    incoming_indexes = prepare_indexes(incoming_by_amount)
+    posted_indexes = prepare_indexes(posted_incoming_by_amount)
     candidates = []
     for outgoing in all_items:
+        budget.check()
         if outgoing.direction != "outgoing" or outgoing.status not in {"unmatched", "unposted"}:
             continue
-        pool = posted_incoming_by_amount if outgoing.kind == "source" else incoming_by_amount
-        for incoming in pool.get(outgoing.gross_minor, ()):
-            if accounts[outgoing.id] == accounts[incoming.id] or (
-                outgoing.expected_destination_account_id is not None
-                and canonical_accounts[outgoing.expected_destination_account_id] != accounts[incoming.id]
-            ):
+        indexes, account_sets, expected_indexes = posted_indexes if outgoing.kind == "source" else incoming_indexes
+        expected = (
+            canonical_accounts[outgoing.expected_destination_account_id]
+            if outgoing.expected_destination_account_id is not None
+            else None
+        )
+        if expected is not None:
+            if expected == accounts[outgoing.id]:
+                continue
+            index = expected_indexes.get((outgoing.gross_minor, expected))
+        else:
+            if account_sets.get(outgoing.gross_minor) == {accounts[outgoing.id]}:
+                continue
+            index = indexes.get(outgoing.gross_minor)
+        if index is None:
+            continue
+        out_min, out_max = date_bounds[outgoing.id]
+        try:
+            peers = index.eligible(out_min, out_max, max_day_gap, budget=budget)
+        except TransferDateLimit:
+            return ResolutionSnapshot(
+                all_items, (), history, store._source_overlap_basis(), max_day_gap, budget.reason, pending_raw_item_ids
+            )
+        for incoming in peers:
+            budget.check()
+            if accounts[outgoing.id] == accounts[incoming.id]:
                 continue
             # A component bundle can contain several independently dated legs.
             # Every retained date must fit the selected window; row/hash order
             # cannot choose one convenient date and hide an outlying component.
-            out_min, out_max = date_bounds[outgoing.id]
             in_min, in_max = date_bounds[incoming.id]
             gap = max(abs(out_min - in_max), abs(out_max - in_min))
-            if gap > max_day_gap:
-                continue
             automatic = all(item.kind != "source" or item.row_ids[0] in pending for item in (outgoing, incoming))
+            budget.check()
             candidates.append(
                 ResolutionCandidate(
                     outgoing.id, incoming.id, gap, outgoing.posting_allowed and incoming.posting_allowed, automatic
@@ -473,7 +530,14 @@ def snapshot(store, *, preferences, max_day_gap=7):
     # a later import or decision must invalidate this plan even if isolated.
     endpoints = {identity for pair in candidates for identity in (pair.outgoing_id, pair.incoming_id)}
     relevant_items = items + tuple(item for item in raw if item.id in endpoints)
-    return ResolutionSnapshot(relevant_items, tuple(candidates), history, store._source_overlap_basis(), max_day_gap)
+    return ResolutionSnapshot(
+        relevant_items,
+        tuple(candidates),
+        history,
+        store._source_overlap_basis(),
+        max_day_gap,
+        pending_raw_item_ids=pending_raw_item_ids,
+    )
 
 
 def insert_leg(store, movement, *, reason, basis):
@@ -578,6 +642,8 @@ def resolve(store, outgoing_id, incoming_id, *, preferences, expected_basis_sha2
                         if link.status != "active":
                             raise error("resolution_link_retired")
                         return link
+            if current.candidate_limit_reason is not None:
+                raise error("resolution_candidate_preparation_incomplete")
             store._require_source_interpretation_basis(expected_basis_sha256, required=True)
             candidate = next(
                 (c for c in current.candidates if (c.outgoing_id, c.incoming_id) == (outgoing_id, incoming_id)), None

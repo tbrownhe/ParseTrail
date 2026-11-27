@@ -1887,6 +1887,7 @@ class V2ProfileStore:
         self._source_read_periods = None
         self._source_read_epoch = None
         self._source_read_cancelled = None
+        self._transfer_read_cancelled = None
         self._source_read_retained_sources = None
         self._source_read_posting_overlap = None
         self._source_read_dated_values = None
@@ -2210,12 +2211,15 @@ class V2ProfileStore:
 
             raise TransferBatchCancelled("transfer_batch_cancelled")
         previous_epoch = self._transfer_history_epoch
+        previous_cancelled = self._transfer_read_cancelled
         self._transfer_history_epoch = self.connection.total_changes
+        self._transfer_read_cancelled = cancelled or previous_cancelled
         try:
             yield
         finally:
             self._transfer_history_cache = None
             self._transfer_history_epoch = previous_epoch
+            self._transfer_read_cancelled = previous_cancelled
 
     @classmethod
     def create(cls, path: Path) -> V2ProfileStore:
@@ -5156,6 +5160,9 @@ class V2ProfileStore:
         require_pending_intents: bool = False,
     ) -> tuple[TransferCandidate, ...]:
         """Suggest equal, opposite owned-account movements; never infer a link."""
+        from parsetrail.core.v2_transfer_batch import TransferBatchCancelled
+        from parsetrail.core.v2_transfer_date_index import TransferCandidateBudget, TransferDateIndex, TransferDateLimit
+
         if type(max_day_gap) is not int or not 0 <= max_day_gap <= 31:
             raise ProfileFormatError("transfer_window_invalid")
         movements = self._transfer_movements(preferences, releasing_entry_keys, _overlap_blocks_out=_overlap_blocks_out)
@@ -5180,28 +5187,59 @@ class V2ProfileStore:
             )
             if revision not in invalidated
         }
+
+        def check_candidate_cancelled():
+            cancelled = self._transfer_read_cancelled or self._source_read_cancelled
+            if cancelled is not None and cancelled():
+                raise TransferBatchCancelled("transfer_batch_cancelled")
+
+        budget = TransferCandidateBudget(check_cancelled=check_candidate_cancelled)
         receiving: dict[int, list[TransferMovement]] = {}
+        receiving_accounts: dict[int, set[str]] = {}
+        canonical_accounts, days = {}, {}
         for movement in movements:
+            budget.check()
+            if movement.account_id not in canonical_accounts:
+                canonical_accounts[movement.account_id] = self.canonical_account_id(movement.account_id)
+            days[movement.row_id] = date.fromisoformat(movement.posting_date).toordinal()
             if movement.amount_minor > 0:
                 receiving.setdefault(movement.amount_minor, []).append(movement)
+                receiving_accounts.setdefault(movement.amount_minor, set()).add(canonical_accounts[movement.account_id])
+        indexes = {
+            amount: TransferDateIndex.prepare(
+                ((item, days[item.row_id], days[item.row_id]) for item in pool), check_cancelled=budget.check
+            )
+            for amount, pool in receiving.items()
+        }
         candidates = []
         for outgoing in movements:
+            budget.check()
             if outgoing.account_kind != "asset" or outgoing.amount_minor >= 0:
                 continue
-            for incoming in receiving.get(-outgoing.amount_minor, ()):
-                if self.canonical_account_id(outgoing.account_id) == self.canonical_account_id(incoming.account_id):
+            amount = -outgoing.amount_minor
+            index = indexes.get(amount)
+            if index is None or receiving_accounts[amount] == {canonical_accounts[outgoing.account_id]}:
+                continue
+            day = days[outgoing.row_id]
+            try:
+                peers = index.eligible(day, day, max_day_gap, budget=budget)
+            except TransferDateLimit as exc:
+                raise ProfileFormatError("transfer_candidate_preparation_incomplete: " + budget.reason) from exc
+            for incoming in peers:
+                budget.check()
+                if canonical_accounts[outgoing.account_id] == canonical_accounts[incoming.account_id]:
                     continue
-                gap = abs((date.fromisoformat(outgoing.posting_date) - date.fromisoformat(incoming.posting_date)).days)
-                if gap <= max_day_gap:
-                    pair = TransferCandidate(
-                        outgoing,
-                        incoming,
-                        "liability payment" if incoming.account_kind == "liability" else "asset transfer",
-                        gap,
-                        outgoing.date_allowed and incoming.date_allowed,
-                    )
-                    if include_dismissed or decisions.get(_transfer_pair_context(pair)) != "dismiss":
-                        candidates.append(pair)
+                gap = abs(day - days[incoming.row_id])
+                pair = TransferCandidate(
+                    outgoing,
+                    incoming,
+                    "liability payment" if incoming.account_kind == "liability" else "asset transfer",
+                    gap,
+                    outgoing.date_allowed and incoming.date_allowed,
+                )
+                if include_dismissed or decisions.get(_transfer_pair_context(pair)) != "dismiss":
+                    budget.check()
+                    candidates.append(pair)
         return tuple(
             sorted(
                 candidates, key=lambda pair: (pair.outgoing.posting_date, pair.outgoing.row_id, pair.incoming.row_id)

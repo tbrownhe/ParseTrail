@@ -1,8 +1,10 @@
 """Relationship resolution uses posted sides without creating another payment."""
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core import v2_transfer_date_index
 from parsetrail.core.v2_preferences import save_preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_workspace import V2Workspace
@@ -175,6 +177,90 @@ def test_prepared_set_limit_is_visible_and_never_silently_splits(qtbot, tmp_path
     view._update_batch_actions()
     assert not view.batch_button.isEnabled() and "2,000" in view.batch_summary.text()
     assert len(view._included_pairs) == 2001
+    assert view.shutdown()
+
+
+@pytest.mark.parametrize("size", [(900, 672), (1280, 800)], ids=["900", "1280"])
+@pytest.mark.parametrize("include", [True, False], ids=["included", "excluded"])
+def test_incomplete_preparation_retains_pending_sides_and_explicit_choices(
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size, include
+):
+    workspace, _loan, bank = prepared(tmp_path, posted_bank=False)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        frame = store.pending_transfer_snapshot()
+        store.set_pending_transfer(bank, reason="Saved transfer intent", expected_basis_sha256=frame.basis_sha256)
+    view = V2TransferWorkspace(workspace)
+    qtbot.addWidget(view)
+    view.resize(*size)
+    view.show()
+    wait_for_jobs(view)
+    assert len(view.plan.ready_pairs) == 1
+    if not include:
+        view.ready_table.item(0, 0).setCheckState(Qt.Unchecked)
+    choices = set(view._included_pairs)
+    before = workspace.profile_path.read_bytes()
+    original_limit = v2_transfer_date_index.MAX_TRANSFER_PAIR_VISITS
+    monkeypatch.setattr(v2_transfer_date_index, "MAX_TRANSFER_PAIR_VISITS", 0)
+    qtbot.mouseClick(view.prepare_button, Qt.LeftButton)
+    wait_for_jobs(view)
+    assert view.snapshot.candidate_limit_reason
+    assert not view.snapshot.candidates
+    assert view.tabs.currentIndex() == 1 and view.tabs.tabText(1) == "Unresolved sides"
+    assert not view.tabs.isTabEnabled(0) and not view.tabs.isTabEnabled(2)
+    assert "counts are unknown" in view.prepared_counts.text()
+    assert {item.id for item in view._visible} == {item.id for item in view.snapshot.items}
+    assert "row:" + bank in {item.id for item in view._visible}
+    assert view._included_pairs == choices
+    assert "retained" in view.batch_summary.text() and not view.batch_button.isEnabled()
+    for row, item in enumerate(view._visible):
+        view.table.selectRow(row)
+        assert not view.match_button.isEnabled()
+        assert not view.counterpart.isEnabled() and not view.manual_candidates_button.isEnabled()
+        assert view.source_button.isEnabled()
+        assert "have not been classified" in view.status.text()
+        assert "narrower date window" in view.status.text()
+        if item.id == "row:" + bank:
+            assert "not posted" in view.table.item(row, 4).text()
+            assert "not posted" in view.saved_context.text()
+            with qtbot.waitSignal(view.source_requested) as emitted:
+                qtbot.mouseClick(view.source_button, Qt.LeftButton)
+            assert emitted.args == [item.source_sha256, bank]
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    artifacts.capture("incomplete-preparation-retained-pending-and-posted", view)
+    assert workspace.profile_path.read_bytes() == before
+    # A saved return context from a formerly available tab cannot hide fallback rows.
+    context = list(view.capture_return_context())
+    context[0] = 0
+    view.restore_return_context(tuple(context))
+    assert view.tabs.currentIndex() == 1
+    monkeypatch.setattr(v2_transfer_date_index, "MAX_TRANSFER_PAIR_VISITS", original_limit)
+    qtbot.mouseClick(view.prepare_button, Qt.LeftButton)
+    wait_for_jobs(view)
+    assert view.snapshot.candidate_limit_reason is None
+    assert view.tabs.tabText(1) == "Conflicts" and view.tabs.isTabEnabled(0)
+    assert view._included_pairs == choices
+    assert view.batch_button.isEnabled() == include
+    assert workspace.profile_path.read_bytes() == before
+    assert view.shutdown()
+
+
+def test_incomplete_preparation_preserves_history_inspection(qtbot, tmp_path):
+    workspace, _loan, _bank = prepared(tmp_path, posted_bank=True)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        plan = store.prepare_transfer_resolutions(preferences=PREFERENCES)
+        pairs = tuple((pair.outgoing_id, pair.incoming_id) for pair in plan.ready_pairs)
+        preview = store.preview_transfer_resolutions(plan, pairs, reason="Public synthetic match")
+        store.post_transfer_resolutions(preview)
+    view = V2TransferWorkspace(workspace)
+    qtbot.addWidget(view)
+    wait_for_jobs(view)
+    limited = replace(view.plan, snapshot=replace(view.snapshot, candidate_limit_reason="Synthetic work limit"))
+    view._completed("snapshot", (limited, view._account_names))
+    view.tabs.setCurrentIndex(3)
+    assert len(view._visible) == 2 and all(item.status == "matched" for item in view._visible)
+    assert view.source_button.isEnabled() and view.counterpart_source.isEnabled()
+    assert "Matched:" in view.saved_context.text()
+    assert not view.batch_button.isEnabled() and not view.manual_candidates_button.isEnabled()
     assert view.shutdown()
 
 

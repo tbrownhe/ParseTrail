@@ -257,6 +257,16 @@ is independent. The user reviews and explicitly confirms an exact compatible
 selection before atomic posting; planning and checkbox selection make no ledger
 entries. The planning rule and selection identity remain in reviewed history.
 
+Candidate discovery indexes compatible amounts and date bounds before inspecting
+peers. Component bundles retain the cross-endpoint date rule for every dated leg;
+account exclusion and expected destinations do not weaken it. Preparation has a
+shared 100,000-peer-visit work limit and cooperative cancellation. Exceeding the
+limit retains unresolved sides and saved history, publishes no partial candidate
+graph, and leaves ready/conflict/missing classifications unknown. Candidate-based
+preview and new posting require a complete preparation. The desktop explains the
+limit and supports reducing the date window and retrying; a previously confirmed
+receipt remains a saved outcome independently of a later preparation limit.
+
 Unknown purpose can remain a draft; where representing a known account movement
 requires a posted entry, use an explicitly identified suspense account with an
 unresolved review state. The 2.x accounting policy must specify its account class

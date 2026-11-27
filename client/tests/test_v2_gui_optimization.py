@@ -10,7 +10,7 @@ from parsetrail.gui.v2_report_drilldown import _EntryModel
 from parsetrail.gui.v2_review_navigation import ReviewNavigation
 from parsetrail.gui.v2_transfer_workspace import V2TransferWorkspace
 from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtWidgets import QLabel, QTableView, QTableWidget, QWidget
+from PySide6.QtWidgets import QLabel, QTabBar, QTableView, QTableWidget, QWidget
 
 
 def _cash_row(identifier, description, *, status="Ready for purpose review"):
@@ -94,6 +94,7 @@ def test_transfer_tab_and_side_indexes_visit_each_edge_once():
         snapshot=SimpleNamespace(items=(), candidates=edges, links=(active,)),
         plan=SimpleNamespace(conflicts=conflicts),
         tabs=SimpleNamespace(currentIndex=lambda: 1),
+        _limit_reason=lambda: None,
     )
     V2TransferWorkspace._index_snapshot(context)
     assert edges.visits == conflicts.visits == 1000
@@ -141,6 +142,8 @@ def test_transfer_prepared_union_is_built_once_and_manual_change_keeps_focus(qtb
         _included_pairs={("o0", "i0")},
         _items=items,
         prepared_counts=QLabel(owner),
+        tabs=QTabBar(owner),
+        _limit_reason=lambda: None,
         ready_table=QTableWidget(0, 5, owner),
         _update_batch_actions=lambda: None,
         _ready_selected=lambda: None,

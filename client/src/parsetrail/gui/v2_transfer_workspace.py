@@ -60,6 +60,7 @@ class V2TransferWorkspace(QWidget):
         self.plan = None
         self._included_pairs = set()
         self._manual_pairs = set()
+        self._complete_ready_keys = set()
         self._items = {}
         self._conflict_side_ids = frozenset()
         self._candidates_by_side = {}
@@ -228,6 +229,7 @@ class V2TransferWorkspace(QWidget):
         note_row.addWidget(QLabel("Prepared match note"))
         removed_reason = self.form.takeRow(self.reason)
         if removed_reason.labelItem is not None:
+            removed_reason.labelItem.widget().hide()
             removed_reason.labelItem.widget().deleteLater()
         self.batch_reason = self.reason
         self.batch_reason.setAccessibleName("Prepared transfer match note")
@@ -269,7 +271,11 @@ class V2TransferWorkspace(QWidget):
         self._focus_row = row_id
         if self.snapshot is not None:
             target = next(
-                (item for item in self.snapshot.items if row_id in item.row_ids and not item.id.startswith("row:")),
+                (
+                    item
+                    for item in self.snapshot.items
+                    if row_id in item.row_ids and (not item.id.startswith("row:") or item.id in self._pending_raw_ids)
+                ),
                 None,
             )
             current_filter = self.filter.currentData()
@@ -314,6 +320,8 @@ class V2TransferWorkspace(QWidget):
         if self._return_context is None or self.jobs.pending:
             return
         tab, selected_filter, pair_key, item_id, ready_y, ready_x, detail_y, detail_x = self._return_context
+        if self._limit_reason() and tab in (0, 2):
+            tab = 1
         self._return_context = None
         self._focus_row = ""
         self.tabs.setCurrentIndex(tab)
@@ -340,21 +348,16 @@ class V2TransferWorkspace(QWidget):
 
     def _completed(self, key, result):
         if key == "snapshot":
-            previous_ready = (
-                {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
-                if self.plan is not None
-                else set()
-            )
-            excluded = previous_ready - self._included_pairs
+            excluded = self._complete_ready_keys - self._included_pairs
             included, manual = set(self._included_pairs), set(self._manual_pairs)
             self.plan, self._account_names = result
             self.snapshot = self.plan.snapshot
             self._index_snapshot()
             available = {(pair.outgoing_id, pair.incoming_id) for pair in self.snapshot.candidates}
-            self._manual_pairs = manual & available
-            self._included_pairs = (
-                {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs} - excluded
-            ) | (included & self._manual_pairs)
+            if not self._limit_reason():
+                self._complete_ready_keys = {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
+                self._manual_pairs = manual & available
+                self._included_pairs = (self._complete_ready_keys - excluded) | (included & self._manual_pairs)
             self._dirty = False
             self._refresh_error = ""
             self._render_prepared()
@@ -362,7 +365,7 @@ class V2TransferWorkspace(QWidget):
                 self.focus_row(self._focus_row)
             else:
                 self._render()
-            if included - available:
+            if not self._limit_reason() and included - available:
                 self.status.setText(
                     f"{len(included - available)} previously selected matches are no longer available. Review the current prepared set."
                 )
@@ -381,6 +384,7 @@ class V2TransferWorkspace(QWidget):
     def _index_snapshot(self):
         """Presentation indexes belong only to this immutable prepared result."""
         self._items = {item.id: item for item in self.snapshot.items}
+        self._pending_raw_ids = frozenset(getattr(self.snapshot, "pending_raw_item_ids", ()))
         self._conflict_side_ids = frozenset(
             identifier for pair in self.plan.conflicts for identifier in (pair.outgoing_id, pair.incoming_id)
         )
@@ -394,6 +398,9 @@ class V2TransferWorkspace(QWidget):
             if getattr(link, "status", "active") == "active":
                 for identifier in (link.outgoing_id, link.incoming_id):
                     self._links_by_side.setdefault(identifier, link)
+
+    def _limit_reason(self):
+        return getattr(self.snapshot, "candidate_limit_reason", None)
 
     def _render(self, *_args):
         if self.snapshot is None:
@@ -409,8 +416,10 @@ class V2TransferWorkspace(QWidget):
         self._visible = tuple(
             item
             for item in self.snapshot.items
-            if not item.id.startswith("row:")
-            and (selected_status == "all" or item.status == selected_status)
+            if (
+                (not item.id.startswith("row:") and (selected_status == "all" or item.status == selected_status))
+                or (self._limit_reason() and item.id in self._pending_raw_ids and self.tabs.currentIndex() == 1)
+            )
             and self._in_tab(item)
         )
         self.table.setRowCount(len(self._visible))
@@ -419,6 +428,7 @@ class V2TransferWorkspace(QWidget):
                 "unmatched": "Posted · counterpart unresolved",
                 "matched": "Posted · matched",
                 "withdrawn": "Withdrawn",
+                "unposted": "Transfer saved · not posted",
             }.get(item.status, item.status)
             for column, text in enumerate(
                 (item.account_name, _dates(item, compact=True), _money(item.gross_minor), item.direction.title(), state)
@@ -467,6 +477,8 @@ class V2TransferWorkspace(QWidget):
         mode = self.tabs.currentIndex()
         if mode == 3:
             return item.status == "matched"
+        if self._limit_reason():
+            return mode == 1 and (item.status == "unmatched" or item.id in self._pending_raw_ids)
         if item.status != "unmatched":
             return False
         if mode == 2:
@@ -493,9 +505,19 @@ class V2TransferWorkspace(QWidget):
             (previous[position].outgoing_id, previous[position].incoming_id) if 0 <= position < len(previous) else None
         )
         scroll = self.ready_table.verticalScrollBar().value()
+        limited = self._limit_reason()
+        self.tabs.setTabText(0, "Ready · unavailable" if limited else "Ready matches")
+        self.tabs.setTabText(1, "Unresolved sides" if limited else "Conflicts")
+        self.tabs.setTabText(2, "Missing · unavailable" if limited else "Missing or blocked")
+        self.tabs.setTabEnabled(0, not limited)
+        self.tabs.setTabEnabled(2, not limited)
         self.prepared_counts.setText(
-            f"{len(self.plan.ready_pairs)} ready pairs · {len(self.plan.conflicts)} competing alternatives · {len(self.plan.missing_item_ids)} sides missing a permitted counterpart"
+            "Preparation incomplete · Ready, competing and missing counts are unknown. " + limited
+            if limited
+            else f"{len(self.plan.ready_pairs)} ready pairs · {len(self.plan.conflicts)} competing alternatives · {len(self.plan.missing_item_ids)} sides missing a permitted counterpart"
         )
+        if limited and self.tabs.currentIndex() in (0, 2):
+            self.tabs.setCurrentIndex(1)
         ready_keys = {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
         shown_keys = ready_keys | self._manual_pairs
         self._prepared_rows = tuple(
@@ -572,13 +594,22 @@ class V2TransferWorkspace(QWidget):
             return
         count = len(self._included_pairs)
         self.batch_summary.setText(
-            f"{count} pairs prepared · no matches saved until confirmation"
+            f"Preparation incomplete · {count} included pairs retained; matching unavailable"
+            if self._limit_reason()
+            else f"{count} pairs prepared · no matches saved until confirmation"
             if count <= 2000
             else f"{count} pairs included · At most 2,000 pairs can be confirmed together. Exclude pairs explicitly before reviewing this set."
         )
         note = self.batch_reason.text().strip() if hasattr(self, "batch_reason") else "Initial Review"
         self.batch_button.setEnabled(
-            bool(self.plan is not None and not self._dirty and 0 < count <= 2000 and note and not self.jobs.pending)
+            bool(
+                self.plan is not None
+                and not self._limit_reason()
+                and not self._dirty
+                and 0 < count <= 2000
+                and note
+                and not self.jobs.pending
+            )
         )
         set_field_state(self.batch_button, "ready" if self.batch_button.isEnabled() else "neutral")
         self.prepare_button.setEnabled(not self.jobs.pending)
@@ -694,7 +725,11 @@ class V2TransferWorkspace(QWidget):
                     text += " · date permission required"
                 self._candidates[other_id] = candidate
                 self.counterpart.addItem(text, other_id)
-            self.saved_context.setText(f"{item.account_name} · saved note: {user_review_note(item.reason)}")
+            self.saved_context.setText(
+                f"{item.account_name} · Transfer designation saved; source side is not posted."
+                if item.id in self._pending_raw_ids
+                else f"{item.account_name} · saved note: {user_review_note(item.reason)}"
+            )
             self.saved_context.setToolTip(item.reason)
             if item.kind == "origination":
                 destination = self._account_names.get(item.expected_destination_account_id, "Not established")
@@ -721,6 +756,8 @@ class V2TransferWorkspace(QWidget):
         self._update_actions()
 
     def _show_manual_candidates(self):
+        if self._limit_reason():
+            return
         self._manual_candidates = not self._manual_candidates
         self.manual_candidates_button.setText(
             "Hide unreviewed alternatives" if self._manual_candidates else "Choose an unreviewed counterpart manually…"
@@ -733,19 +770,20 @@ class V2TransferWorkspace(QWidget):
         item = self._current()
         candidate = getattr(self, "_candidates", {}).get(self.counterpart.currentData())
         usable = item is not None and not self.jobs.pending and not self._dirty
+        matching = usable and not self._limit_reason()
         self.source_button.setEnabled(usable)
         self.counterpart_source.setEnabled(bool(usable and self._other_item() is not None))
         self.match_button.setEnabled(
             bool(
-                usable
+                matching
                 and item.status == "unmatched"
                 and candidate
                 and candidate.posting_allowed
                 and self.reason.text().strip()
             )
         )
-        self.counterpart.setEnabled(bool(usable and item.status == "unmatched"))
-        self.manual_candidates_button.setEnabled(bool(usable and item.status == "unmatched"))
+        self.counterpart.setEnabled(bool(matching and item.status == "unmatched"))
+        self.manual_candidates_button.setEnabled(bool(matching and item.status == "unmatched"))
         self.withdraw_button.setEnabled(bool(usable and self._link(item) and self.correction_reason.text().strip()))
         self.withdraw_posting_button.setEnabled(
             bool(
@@ -764,6 +802,12 @@ class V2TransferWorkspace(QWidget):
         )
         if self.jobs.pending:
             self.status.setText("Saving confirmed changes…" if self.jobs.writing else "Loading transfer relationships…")
+        elif self._limit_reason():
+            self.status.setText(
+                "Preparation incomplete · counterparts have not been classified. Inspect a source below, retry Refresh "
+                "matches, or use Other transfer workflows to prepare a narrower date window. Saved postings and "
+                "relationships are retained."
+            )
         elif item is None:
             self.status.setText("No transfers in this view. Review statement payments and mark transfers there first.")
         elif item.status == "unmatched" and self.counterpart.count() == 1:

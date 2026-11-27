@@ -92,7 +92,7 @@ def preview_digest(preview):
 
 def _prepare(store, *, preferences, max_day_gap, cancelled):
     check_cancelled(cancelled)
-    current = snapshot(store, preferences=preferences, max_day_gap=max_day_gap)
+    current = snapshot(store, preferences=preferences, max_day_gap=max_day_gap, cancelled=cancelled)
     degrees = Counter(identity for pair in current.candidates for identity in pair_key(pair))
     ready = tuple(
         pair
@@ -101,7 +101,11 @@ def _prepare(store, *, preferences, max_day_gap, cancelled):
     )
     ready_keys = {pair_key(pair) for pair in ready}
     conflicts = tuple(pair for pair in current.candidates if pair_key(pair) not in ready_keys)
-    missing = tuple(item.id for item in current.items if item.status == "unmatched" and not degrees[item.id])
+    missing = (
+        tuple(item.id for item in current.items if item.status == "unmatched" and not degrees[item.id])
+        if current.candidate_limit_reason is None
+        else ()
+    )
     result = ResolutionPlan(current, ready, conflicts, missing, profile_identity(store), preferences, "")
     check_cancelled(cancelled)
     return replace(result, plan_sha256=_plan_digest(result))
@@ -126,6 +130,8 @@ def _validate_plan(plan):
 
 
 def _selection(plan, keys, manual_keys):
+    if plan.snapshot.candidate_limit_reason is not None:
+        raise ProfileFormatError("resolution_candidate_preparation_incomplete")
     if (
         type(keys) is not tuple
         or not 1 <= len(keys) <= 2000
