@@ -135,6 +135,7 @@ class ProfileReviewModel(QAbstractItemModel):
         self._sort_orders = {}
         self._group_summaries = {}
         self._next_group_summaries = {}
+        self._projection_key = None
 
     def prepare(self, rows):
         """Bound reusable sort/group facts to one immutable source snapshot."""
@@ -147,6 +148,7 @@ class ProfileReviewModel(QAbstractItemModel):
         }
         self._sort_orders.clear()
         self._group_summaries.clear()
+        self._projection_key = None
 
     def _group(self, name, rows, definition=None):
         member_ids = frozenset(item.row_id for item in rows)
@@ -231,7 +233,7 @@ class ProfileReviewModel(QAbstractItemModel):
         if any(self._prepared_by_id.get(item.row_id) is not item for item in rows):
             self.prepare(rows)
         if self._staged_values != self.staged:
-            self._sort_orders = {key: values for key, values in self._sort_orders.items() if key[0] != 6}
+            self.sync_staging()
 
         def key(item):
             if column == 0:
@@ -262,6 +264,20 @@ class ProfileReviewModel(QAbstractItemModel):
             )
         shown = {item.row_id for item in rows}
         rows = tuple(item for item in self._sort_orders[sort_key] if item.row_id in shown)
+        # prepare() invalidates on every accepted snapshot, even when IDs are
+        # unchanged. Immutable item identity is checked above; fit definitions,
+        # ordering and labels remain separate presentation dependencies.
+        projection_key = (
+            tuple(item.row_id for item in rows),
+            grouped,
+            clusters,
+            column,
+            order,
+            tuple(self.category_labels.items()),
+            tuple(self.staged.items()) if column == 6 else None,
+        )
+        if self._projection_key == projection_key:
+            return False
         self.beginResetModel()
         self._parents = {}
         self._staged_values = dict(self.staged)
@@ -320,6 +336,8 @@ class ProfileReviewModel(QAbstractItemModel):
         # search subset. Sorts/queries showing the same members reuse its facts.
         self._group_summaries, self._next_group_summaries = self._next_group_summaries, {}
         self.endResetModel()
+        self._projection_key = projection_key
+        return True
 
     def index(self, row, column, parent=QModelIndex()):
         if not self.hasIndex(row, column, parent):
@@ -1153,14 +1171,15 @@ class V2GlobalReview(QWidget):
         self._restoring_selection = True
         try:
             self.table.setUniformRowHeights(clusters is None)
-            self.model.replace(
+            changed = self.model.replace(
                 rows,
                 grouped=self._description_mode != "ungrouped",
                 clusters=clusters,
                 column=self._sort_column,
                 order=self._sort_order,
             )
-            self._select_ids(selected)
+            if changed:
+                self._select_ids(selected)
         finally:
             self._restoring_selection = restoring
         self.purpose.setCurrentIndex(max(0, self.purpose.findData(previous_purpose)))
@@ -1208,10 +1227,33 @@ class V2GlobalReview(QWidget):
         if self._selection_items is not None:
             return self._selection_items
         selected = {}
-        for index in self.table.selectionModel().selectedRows():
-            node = index.internalPointer()
-            for item in node.rows if isinstance(node, _Group) else (node,):
-                selected[item.row_id] = item
+        # QItemSelection stores rectangles: project their row intervals against
+        # the immutable nodes rather than asking Qt to create a QModelIndex for
+        # every selected cell/child. Authority requires all visible row columns
+        # selected; a fully selected header covers only its shown members. Qt's
+        # selectedRows() can omit fully selected cells in mixed tree scopes.
+        scopes = {}
+        columns = self.model.columnCount()
+        for span in self.table.selectionModel().selection():
+            parent = span.parent()
+            node = parent.internalPointer() if parent.isValid() else None
+            nodes = node.rows if node is not None else self.model.nodes
+            _nodes, edges = scopes.setdefault(id(node), (nodes, defaultdict(list)))
+            left, right = max(0, span.left()), min(columns, span.right() + 1)
+            edges[span.top()].append((left, right, 1))
+            edges[span.bottom() + 1].append((left, right, -1))
+        for nodes, edges in scopes.values():
+            coverage = [0] * columns
+            previous = 0
+            for boundary in sorted(edges):
+                if all(coverage):
+                    for node in nodes[previous:boundary]:
+                        for item in node.rows if isinstance(node, _Group) else (node,):
+                            selected[item.row_id] = item
+                for left, right, delta in edges[boundary]:
+                    for column in range(left, right):
+                        coverage[column] += delta
+                previous = boundary
         self._selection_items = tuple(selected.values())
         return self._selection_items
 
@@ -1222,6 +1264,8 @@ class V2GlobalReview(QWidget):
         node = index.internalPointer()
         if not isinstance(node, _Group) or self._selecting_group:
             return
+        previous = self.selected_items()
+        context = self.snapshot, self._loaded_revision, self.jobs.pending, dict(self.staged), self._date_selection
         self._selecting_group = True
         try:
             parent = index.siblingAtColumn(0)
@@ -1235,7 +1279,22 @@ class V2GlobalReview(QWidget):
                 )
         finally:
             self._selecting_group = False
-        self._selected()
+        rows = self.selected_items()
+        previous_by_id = {item.row_id: item for item in previous}
+        if (
+            context[0] is self.snapshot
+            and context[1:] == (self._loaded_revision, self.jobs.pending, self.staged, self._date_selection)
+            and self._date_selection == tuple(sorted(item.row_id for item in rows))
+            and len(previous) == len(rows)
+            and all(previous_by_id.get(item.row_id) is item for item in rows)
+        ):
+            # Header selection and its explicit child-range representation have
+            # the same authorized scope. The first signal already built the
+            # form; preserve it while updating focus-dependent presentation.
+            self._update_selection_label(rows, self._date_selection)
+            self._update_group_actions()
+        else:
+            self._selected()
 
     def _selected(self, *_args):
         self._invalidate_selection()
@@ -1263,19 +1322,7 @@ class V2GlobalReview(QWidget):
                 self.purpose.addItem(PURPOSE_LABELS[value], value)
         self.purpose.setCurrentIndex(max(0, self.purpose.findData(previous)))
         self.purpose.blockSignals(False)
-        self.selection_label.setText(
-            f"{len(rows)} selected · {len({item.source_sha256 for item in rows})} statements"
-            if rows
-            else "Select transactions or a description group."
-        )
-        group = self._focused_group()
-        if group is not None:
-            shown_ids = group.member_ids
-            count = len(shown_ids & set(selection))
-            self.selection_label.setText(
-                ("Partly selected · " if 0 < count < len(shown_ids) else "")
-                + f"{count} of {len(shown_ids)} shown selected in this group · {len(rows)} selected in total"
-            )
+        self._update_selection_label(rows, selection)
         states = Counter(
             (
                 0
@@ -1304,6 +1351,21 @@ class V2GlobalReview(QWidget):
             and self.status.text().startswith(("Review canceled.", "Removed ", "Staged set cleared."))
         ):
             self.status.setText(_STAGED_CHOICE_GUIDANCE)
+
+    def _update_selection_label(self, rows, selection):
+        self.selection_label.setText(
+            f"{len(rows)} selected · {len({item.source_sha256 for item in rows})} statements"
+            if rows
+            else "Select transactions or a description group."
+        )
+        group = self._focused_group()
+        if group is not None:
+            shown_ids = group.member_ids
+            count = len(shown_ids & set(selection))
+            self.selection_label.setText(
+                ("Partly selected · " if 0 < count < len(shown_ids) else "")
+                + f"{count} of {len(shown_ids)} shown selected in this group · {len(rows)} selected in total"
+            )
 
     def _purposes_changed(self, *_args):
         previous = self.category.currentData()

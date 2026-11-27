@@ -479,14 +479,14 @@ def test_selection_is_enumerated_once_until_native_selection_or_model_changes(qt
     qtbot.addWidget(view)
     wait_for_jobs(view)
     selection = view.table.selectionModel()
-    original = selection.selectedRows
+    original = selection.selection
     enumerations = []
 
-    def selected_rows(*args):
+    def selected_ranges(*args):
         enumerations.append(True)
         return original(*args)
 
-    monkeypatch.setattr(selection, "selectedRows", selected_rows)
+    monkeypatch.setattr(selection, "selection", selected_ranges)
     choose(view, (view.model.index(0, 0),))
     selected = view.selected_items()
     assert len(selected) == 1
