@@ -227,6 +227,7 @@ def test_compatible_tabs_keep_one_set_with_readable_selection_and_required_choic
     assert view.stage_button.property("formState") == "ready"
     view._stage()
     assert len(view.staged) == 3
+    staged = dict(view.staged)
     assert view.model.data(view.model.index(0, 0), Qt.BackgroundRole).name() == STAGED_FILL.lower()
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     artifacts.capture("compatible-cafe-outlays-staged", view)
@@ -235,7 +236,12 @@ def test_compatible_tabs_keep_one_set_with_readable_selection_and_required_choic
     select_all(view)
     assert view.purpose.findData("expense_refund") >= 0 and view.purpose.findData("expense") == -1
     view.queue_tabs.setCurrentIndex(view._queue_keys.index("outlays"))
-    assert len(view.selected_items()) == 3 and view.category.currentData() == "expense:food"
+    assert len(view.selected_items()) == 3 and view.staged == staged
+    # Returning to staged rows displays the saved local proposal in the table;
+    # the neutral editor requires an explicit new choice before replacing it.
+    assert all(choice.category_id == "expense:food" for choice in view.staged.values())
+    assert view.purpose.currentData() is None and view.category.currentData() is None
+    assert not view.stage_button.isEnabled()
     view._clear()
     view.search.setText("Overdraft")
     select_all(view)

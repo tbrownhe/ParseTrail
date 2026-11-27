@@ -346,7 +346,7 @@ def test_register_category_correction_keeps_fixed_date_and_new_reason(qtbot, qap
     )
     repayment = next(row for row in evidence.payload.accounts[0].rows if row.amount.minor > 0)
     click_table_text(qtbot, view.table, repayment.description.text)
-    choose_combo(qtbot, view.purpose, "repayment")
+    choose_combo(qtbot, view.purpose, "transfer")
     assert not view.saved_review_note.isVisible() and view.reason.text() == ""
     assert not view.withdraw_button.isEnabled()
 

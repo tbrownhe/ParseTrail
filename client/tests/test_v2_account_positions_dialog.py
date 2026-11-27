@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from parsetrail.core.v2_preferences import V2Preferences
+from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_table_card_source_output import from_anchored_card
@@ -39,7 +39,9 @@ def app(monkeypatch):
 def _dialog(profile: Path):
     from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 
-    dialog = V2ReviewedReportsDialog(profile)
+    preferences = profile.with_suffix(".preferences.json")
+    save_preferences(preferences, V2Preferences())
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=preferences)
     wait_for_reports(dialog)
     dialog.tabs.setCurrentIndex(4)
     wait_for_reports(dialog)
@@ -122,7 +124,8 @@ def test_positions_pending_and_unbound_scope_is_independent_of_period_range(tmp_
         wait_for_reports(dialog)
         assert dialog.model.rowCount() == 0
         assert dialog.positions_model.rowCount() == 1
-        assert "As of 2026-10-01" in dialog.total.text()
+        assert dialog.positions_report.as_of == QDate(2026, 10, 1).toPython()
+        assert "Oct 01, 2026 (inclusive)" in dialog.total.text()
         assert not dialog.export_button.isEnabled()
         dialog.as_of.setDate(QDate(2026, 9, 30))
         wait_for_reports(dialog)
@@ -287,14 +290,14 @@ def test_different_date_payment_displays_clearing_and_preserves_selected_account
     try:
         dialog.as_of.setDate(QDate(2026, 1, 3))
         wait_for_reports(dialog)
-        assert "Transfer clearing recorded total: $20.00" in dialog.total.text()
+        assert "Transfer clearing recorded total: $20.00" in dialog.scope.text()
         card_index = next(index for index, row in enumerate(dialog.positions_model.rows) if row.account_id == "card")
         dialog.positions_table.selectRow(card_index)
         assert _cell(dialog.positions_model, card_index, 2) == "$0.00"
         assert dialog.history_model.rowCount() == 0
         dialog.as_of.setDate(QDate(2026, 1, 5))
         wait_for_reports(dialog)
-        assert "Transfer clearing recorded total: $0.00" in dialog.total.text()
+        assert "Transfer clearing recorded total: $0.00" in dialog.scope.text()
         assert dialog.positions_model.rows[dialog.positions_table.currentIndex().row()].account_id == "card"
         assert _cell(dialog.positions_model, card_index, 2) == "-$20.00"
         assert _cell(dialog.positions_model, card_index, 3) == "Unknown"

@@ -5,6 +5,7 @@ from datetime import date
 from threading import Event
 
 import pytest
+from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_account_anchors import V2AccountAnchors
@@ -17,6 +18,13 @@ from shiboken6 import isValid
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo
 from .test_v2_account_consolidation import _confirm, _profile
 from .test_v2_document_browser import wait_for_inventory
+from .v2_job_wait import wait_for_jobs
+
+
+def _preferences(tmp_path):
+    path = tmp_path / "prefs.json"
+    save_preferences(path, V2Preferences(False, True))
+    return path
 
 
 def settled(qtbot, dialog):
@@ -51,7 +59,7 @@ def test_accounts_entrypoint_previews_confirms_and_selects_kept_record(qtbot, qa
                 )
             )
         before = store.connection.execute("SELECT * FROM JournalEntries ORDER BY key").fetchall()
-    workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=_preferences(tmp_path))
     window = V2WorkspaceWindow(workspace)
     qtbot.addWidget(window)
     window.resize(*size)
@@ -118,7 +126,7 @@ def test_duplicate_openings_block_confirmation_and_show_recovery(qtbot, qapp, tm
                 expected_basis_sha256=frame.basis_sha256,
                 expected_decision_version=None,
             )
-    dialog = V2AccountConsolidation(path, "kept")
+    dialog = V2AccountConsolidation(path, "kept", preferences_path=_preferences(tmp_path))
     qtbot.addWidget(dialog)
     dialog.show()
     settled(qtbot, dialog)
@@ -150,9 +158,10 @@ def test_combined_history_and_old_member_value_withdrawal_remain_available(
             expected_basis_sha256=frame.basis_sha256,
         )
         _confirm(store)
-    view = V2AccountAnchors(path, "old", initial_tab="values")
+    view = V2AccountAnchors(path, "old", initial_tab="values", preferences_path=_preferences(tmp_path))
     try:
         view.show()
+        wait_for_jobs(view)
         assert view.account.currentData() == "kept" and view.account.count() == 1
         assert view.snapshot.latest_dated_value.value_id == value.value_id
         view.tabs.setCurrentWidget(view.consolidation_history)
@@ -164,6 +173,7 @@ def test_combined_history_and_old_member_value_withdrawal_remain_available(
         view.value_withdraw_reason.setText("Withdraw old-number estimate after consolidation")
         assert view.value_withdraw.isEnabled()
         qtbot.mouseClick(view.value_withdraw, Qt.LeftButton)
+        wait_for_jobs(view)
         assert view.snapshot.latest_dated_value is None
         with V2ProfileStore.open(path, read_only=True) as store:
             row = next(
@@ -177,7 +187,7 @@ def test_combined_history_and_old_member_value_withdrawal_remain_available(
 def test_changed_basis_requires_reload_and_confirmed_close_waits(qtbot, tmp_path, monkeypatch):
     path = tmp_path / "stale.db"
     _profile(path)
-    dialog = V2AccountConsolidation(path, "kept")
+    dialog = V2AccountConsolidation(path, "kept", preferences_path=_preferences(tmp_path))
     qtbot.addWidget(dialog)
     dialog.show()
     settled(qtbot, dialog)

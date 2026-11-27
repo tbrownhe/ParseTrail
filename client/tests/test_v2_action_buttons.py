@@ -94,6 +94,6 @@ def test_use_account_button_is_blue_with_full_text_and_does_not_assign_on_select
         assert store.source_account_bindings(source)[0].ledger_account_id == "cash"
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
     qtbot.mouseClick(dialog.assign_button, Qt.LeftButton)
-    assert "Saved" in dialog.choice_status.text()
+    qtbot.waitUntil(lambda: "Saved" in dialog.choice_status.text(), timeout=10000)
     assert_label_fits(dialog.assign_button)
     artifacts.capture("02-saved-assignment-button-neutral", dialog)

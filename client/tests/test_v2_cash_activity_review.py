@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_table_bank_source_output import from_anchored_bank
@@ -27,6 +28,12 @@ SOURCE = (
 )
 
 
+def _preferences(profile):
+    path = profile.with_suffix(".preferences.json")
+    save_preferences(path, V2Preferences())
+    return path
+
+
 def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path, monkeypatch) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
@@ -42,12 +49,17 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:travel", "Travel", "expense")
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
-    dialog = V2CashActivityReview(profile, evidence.source_sha256)
+    dialog = V2CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
         previews = []
-        monkeypatch.setattr(V2EvidencePreview, "exec", lambda view: previews.append(view.rows_model.rowCount()))
+
+        def inspect_preview(view):
+            previews.append(view.rows_model.rowCount())
+            return 0
+
+        monkeypatch.setattr(V2EvidencePreview, "exec", inspect_preview)
         before_preview = profile.read_bytes()
         dialog.preview_source_button.click()
         wait_for_review(dialog)
@@ -55,6 +67,7 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         assert profile.read_bytes() == before_preview
         assert dialog.model.rows[0].status == "Assign a financial account first"
         dialog.table.selectRow(0)
+        wait_for_review(dialog)
         assert not review_action(dialog).isEnabled()
         with V2ProfileStore.open(profile) as store:
             store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
@@ -65,11 +78,13 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
             "Ready for purpose review",
         ]
         dialog.table.selectRow(1)
+        wait_for_review(dialog)
         assert dialog.purpose.currentData() is None and dialog.category.currentData() is None
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("income"))
         assert not review_action(dialog).isEnabled()
         assert "add an income category first" in dialog.status.text()
         dialog.table.selectRow(0)
+        wait_for_review(dialog)
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("expense"))
         dialog.category.setCurrentIndex(dialog.category.findData("expense:food"))
         review_reason(dialog).setText("Reviewed purchase")
@@ -126,11 +141,12 @@ def test_cash_activity_dialog_explicitly_posts_and_corrects_income(tmp_path: Pat
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = V2CashActivityReview(profile, evidence.source_sha256)
+    dialog = V2CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
         dialog.table.selectRow(1)
+        wait_for_review(dialog)
         assert dialog.purpose.currentData() is None and dialog.category.currentData() is None
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("income"))
         assert dialog.category.count() == 3
@@ -179,13 +195,14 @@ def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, mon
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = V2CashActivityReview(profile, evidence.source_sha256)
+    dialog = V2CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
         assert [row.status for row in dialog.model.rows] == ["Ready for purpose review", "Ready for purpose review"]
         assert "account-total scope" in dialog.note.text()
         dialog.table.selectRow(0)
+        wait_for_review(dialog)
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("income"))
         dialog.category.setCurrentIndex(dialog.category.findData("income:interest"))
         review_reason(dialog).setText("Confirmed interest")
@@ -194,6 +211,7 @@ def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, mon
         assert dialog.model.rows[0].status == "Posted: Interest"
         assert any("Income /" in message and "reviewed income change:" in message for message in confirmations)
         dialog.table.selectRow(1)
+        wait_for_review(dialog)
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("expense"))
         dialog.category.setCurrentIndex(dialog.category.findData("expense:other"))
         review_reason(dialog).setText("Reviewed withdrawal")

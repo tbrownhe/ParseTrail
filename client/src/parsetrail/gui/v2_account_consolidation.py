@@ -62,7 +62,7 @@ class V2AccountConsolidation(QDialog):
 
     consolidated = Signal(str)
 
-    def __init__(self, profile: Path, account_id: str | None = None, parent=None):
+    def __init__(self, profile: Path, account_id: str | None = None, parent=None, *, preferences_path=None):
         super().__init__(parent)
         self.profile = Path(profile)
         self._preferred = account_id
@@ -142,7 +142,7 @@ class V2AccountConsolidation(QDialog):
         self.close_button.clicked.connect(self.reject)
         actions.addWidget(self.close_button)
         layout.addLayout(actions)
-        self.jobs = ProfileJobs(self, self.profile)
+        self.jobs = ProfileJobs(self, self.profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy)

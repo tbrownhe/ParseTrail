@@ -3,11 +3,20 @@
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_workspace import V2Workspace
 
+from .test_v2_document_browser import wait_for_inventory
 from .test_v2_reports_responsiveness import wait_for_reports
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
+
+
+def _preferences(tmp_path):
+    path = tmp_path / "preferences.json"
+    save_preferences(path, V2Preferences())
+    return path
 
 
 @pytest.fixture
@@ -90,10 +99,14 @@ def test_positions_show_manual_zero_and_closed_residual_without_overriding_books
     opening = _loan(profile)
     before = profile.read_bytes()
     seen = []
-    monkeypatch.setattr(
-        V2AccountAnchors, "exec", lambda dialog: seen.append((dialog.profile, dialog.account.currentData())) or 0
-    )
-    dialog = V2ReviewedReportsDialog(profile)
+
+    def inspect_anchors(view):
+        wait_for_jobs(view)
+        seen.append((view.profile, view.account.currentData()))
+        return 0
+
+    monkeypatch.setattr(V2AccountAnchors, "exec", inspect_anchors)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=_preferences(tmp_path))
     wait_for_reports(dialog)
     try:
         dialog.tabs.setCurrentIndex(4)
@@ -145,12 +158,13 @@ def test_accounts_menu_opens_authored_review_for_current_profile_and_failures_di
     profile = tmp_path / "profile.db"
     _loan(profile)
     workspace = V2Workspace.open(
-        profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_path=_preferences(tmp_path)
     )
     seen = []
     monkeypatch.setattr(V2AccountAnchors, "exec", lambda dialog: seen.append(dialog.profile) or 0)
     window = V2WorkspaceWindow(workspace)
-    reports = V2ReviewedReportsDialog(profile)
+    wait_for_inventory(window)
+    reports = V2ReviewedReportsDialog(profile, preferences_path=workspace.preferences_path)
     reports.tabs.setCurrentIndex(4)
     wait_for_reports(reports)
     try:
@@ -183,7 +197,7 @@ def test_edit_account_choice_shows_component_scope_and_refuses_unavailable_detai
                 store, FinancialAccount(account_id, "HSA", "asset", "synthetic", "11112222", scope)
             )
     workspace = V2Workspace.open(
-        profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_path=_preferences(tmp_path)
     )
     choices, warnings = [], []
 
@@ -194,7 +208,9 @@ def test_edit_account_choice_shows_component_scope_and_refuses_unavailable_detai
     monkeypatch.setattr(QInputDialog, "getItem", cancel_selection)
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, message: warnings.append((title, message)))
     window = V2WorkspaceWindow(workspace)
+    wait_for_inventory(window)
     try:
+        window.accounts_list.setCurrentRow(-1)
         before = profile.read_bytes()
         window._edit_account()
         assert len(set(choices)) == 2

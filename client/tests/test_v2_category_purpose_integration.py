@@ -67,12 +67,14 @@ def test_refunds_and_income_adjustments_agree_across_cash_budget_history_export_
         position = store.account_positions(as_of=date(2026, 10, 31)).accounts[0]
         journal = store.reviewed_journal_export(start=START, end=END)
         assert expense.total_minor == -600 and income.total_minor == -200
-        assert [(row.category_id, row.amount_minor) for row in expense.categories] == [
-            ("expense:food", 400),
-            ("expense:travel", -1000),
-        ]
+        assert {row.category_id: row.amount_minor for row in expense.categories} == {
+            "builtin:loan-interest": 0,
+            "expense:food": 400,
+            "expense:travel": -1000,
+        }
         assert budget.total_reviewed_spending_minor == -600
-        assert sum(row.remaining_minor for row in budget.categories) == 1600
+        remaining = {row.category_id: row.remaining_minor for row in budget.categories}
+        assert remaining == {"builtin:loan-interest": None, "expense:food": 600, "expense:travel": 1000}
         assert movement.accounts[0].nonopening_change_minor == position.recorded_debit_minor == 400
         assert position.position_debit_minor is None and position.opening_status == "missing"
         assert journal.activity_rows_without_full_allocation == position.pending_activity_rows == 1
@@ -104,7 +106,7 @@ def test_refunds_and_income_adjustments_agree_across_cash_budget_history_export_
     assert read_cash_movement(backup, ("cash",), start=START, end=END) == cash
 
 
-def test_builtin_discovery_and_reports_preserve_empty_profile_until_explicit_addition(tmp_path):
+def test_builtin_discovery_and_reports_preserve_seeded_profile_until_explicit_addition(tmp_path):
     profile = tmp_path / "builtin.db"
     with V2ProfileStore.create(profile):
         pass
@@ -112,8 +114,10 @@ def test_builtin_discovery_and_reports_preserve_empty_profile_until_explicit_add
     loan_interest = builtin_category("builtin:loan-interest")
     assert loan_interest in BUILTIN_CATEGORIES and builtin_category("builtin:future") is None
     with V2ProfileStore.open(profile, read_only=True) as store:
-        assert store.category_accounts() == ()
-        assert store.reviewed_category_summary(kind="expense", start=START, end=END).categories == ()
+        assert [account.id for account in store.category_accounts()] == [loan_interest.account_id]
+        report = store.reviewed_category_summary(kind="expense", start=START, end=END)
+        assert [(row.category_id, row.amount_minor) for row in report.categories] == [(loan_interest.account_id, 0)]
+        assert report.reviewed_entry_count == 0 and report.total_minor == 0
     assert profile.read_bytes() == before
     with V2ProfileStore.open(profile) as store:
         store.ensure_builtin_category(loan_interest.account_id)
@@ -126,7 +130,7 @@ def test_builtin_discovery_and_reports_preserve_empty_profile_until_explicit_add
         assert store.category_accounts() == accounts
 
 
-def test_first_builtin_post_uses_the_selected_source_basis_before_atomic_materialization(tmp_path):
+def test_first_seeded_builtin_post_uses_selected_source_basis_without_extra_categories(tmp_path):
     profile = tmp_path / "first-builtin-post.db"
     evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
     with V2ProfileStore.create(profile) as store:
@@ -134,7 +138,7 @@ def test_first_builtin_post_uses_the_selected_source_basis_before_atomic_materia
         add_test_financial_account(store, FinancialAccount("cash", "Checking", "asset", "synthetic"))
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
         selected = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
-        assert store.category_accounts() == ()
+        assert [category.id for category in store.category_accounts()] == ["builtin:loan-interest"]
         key = store.post_reviewed_cash_category(
             evidence.payload.rows[0].row_id,
             "builtin:loan-interest",
@@ -157,9 +161,9 @@ def test_report_dialogs_keep_negative_net_spending_and_income_visible(tmp_path, 
     profile = tmp_path / "display.db"
     _profile(profile)
     before = profile.read_bytes()
-    reports = V2ReviewedReportsDialog(profile)
+    reports = V2ReviewedReportsDialog(profile, preferences_path=profile.with_suffix(".preferences.json"))
     wait_for_reports(reports)
-    cash = V2CashMovementDialog(profile)
+    cash = V2CashMovementDialog(profile, preferences_path=profile.with_suffix(".preferences.json"))
     wait_for_jobs(cash)
     try:
         reports.start.setDate(QDate(2026, 10, 1))
@@ -172,11 +176,16 @@ def test_report_dialogs_keep_negative_net_spending_and_income_visible(tmp_path, 
         reports.tabs.setCurrentIndex(3)
         wait_for_reports(reports)
         assert reports.income_report.total_minor == -200
-        assert reports.model.data(reports.model.index(1, 1)) == "-$10.00"
+        travel = next(index for index, row in enumerate(reports.model.rows) if row.category_id == "expense:travel")
+        assert reports.model.data(reports.model.index(travel, 1)) == "-$10.00"
         assert reports.income_model.data(reports.income_model.index(0, 1)) == "-$2.00"
         reports.tabs.setCurrentIndex(2)
         wait_for_reports(reports)
-        assert sum(row.remaining_minor for row in reports.budget_model.rows) == 1600
+        assert {row.category_id: row.remaining_minor for row in reports.budget_model.rows} == {
+            "builtin:loan-interest": None,
+            "expense:food": 600,
+            "expense:travel": 1000,
+        }
         cash.start.setDate(QDate(2026, 10, 1))
         wait_for_jobs(cash)
         cash.end.setDate(QDate(2026, 11, 1))
@@ -248,7 +257,9 @@ def test_builtin_and_custom_same_name_remain_distinct_in_reports_and_selected_dr
         ):
             store.post_reviewed_cash_category(row.row_id, category_id, purpose=purpose, reason="Explicit category")
             store.set_category_budget_rate(category_id, START, 1000)
-    reports = v2_reviewed_reports.V2ReviewedReportsDialog(profile)
+    reports = v2_reviewed_reports.V2ReviewedReportsDialog(
+        profile, preferences_path=profile.with_suffix(".preferences.json")
+    )
     wait_for_reports(reports)
     inspected = []
 
@@ -288,9 +299,11 @@ def test_builtin_and_custom_same_name_remain_distinct_in_reports_and_selected_dr
         for account_id, (label, amount) in expected.items():
             detail = V2ReviewedEntryDrilldown(profile, account_id, start=START, end=END)
             try:
-                assert detail.scope.text().startswith(label + ":")
+                wait_for_jobs(detail)
+                assert detail.scope.text().startswith(label)
                 assert account_id in detail.scope.toolTip()
-                assert f"ID {account_id}" in detail.details.toPlainText()
+                assert detail.drilldown.account.id == account_id
+                assert (detail.drilldown.report.start, detail.drilldown.report.end) == (START, END)
                 assert detail.drilldown.total_minor == amount
             finally:
                 detail.close()
