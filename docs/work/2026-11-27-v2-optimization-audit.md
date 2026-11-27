@@ -932,6 +932,19 @@ tests**: it preserves the exact cross-endpoint date rule, duplicates and origina
 pool order. Disjoint 40-by-40 inputs visit zero peer records; dense eligible pairs
 remain complete. Integration, caller cancellation and overflow policy remain P7 work.
 
+P5 / F05 implements complete-set single-source category/transfer/zero preflight,
+shared exact pending-context inventories and independent selected-ID receipt reads.
+The context exits before DML; complete saved transfer legs are validated once
+after append, with exact requested IDs/consumption. Focused tests: **135 passed**;
+independent financial subset: **28 passed**. Cases include 1/40/400 rows, card/
+register dates, competing sources, exact retries, stale/missing/tampered records,
+original context-digest parity/order, cancellation and complete post-append rollback.
+Forty-row category preview falls from 192 to **25 SELECTs**, posting from 204 to
+**38**, with one account catalog construction instead of 41. Eight transfer rows
+fall from 199 to **106 SELECTs**, with five consumption reads instead of 19 and
+two catalogs for independent pre/post checks instead of nine. Request identities,
+financial policy and the schema are unchanged.
+
 ### Checks that already follow the rules / rejected suspicions
 
 - The profile-owned service retains a thread-owned connection, a bounded page

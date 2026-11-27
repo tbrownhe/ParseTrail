@@ -188,6 +188,14 @@ they do not acquire the digest-only cross-snapshot certificate.
 
 Ordinary row preflight lazily materializes finite transaction claims from scalar
 columns, without constructing location/fragment proof trees for every source.
+Single-document batches use the same complete-set preflight/append protocol as
+profile-wide review. Pending and zero decisions share validated inventories and
+preserve their exact row-local context digests. Preflight contexts are disposed
+before DML; all saved transfer legs are validated once after the complete append,
+including exact requested IDs and consumption. Receipt effects are independently
+read from persistent selected-ID sets in the fresh write snapshot, never from
+prepared presentation or preflight caches. Failure/cancellation rolls back the set;
+exact retries retain the original request/receipt identity.
 Occurrence detection may omit cohorts containing only one distinct source, while
 retaining all saved decision endpoints and evaluating full cross-source cohorts.
 Transfer matching evaluates the complete graph first, including manual and

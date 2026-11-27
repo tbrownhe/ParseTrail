@@ -462,8 +462,15 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
                 raise ValueError
         if result.get("resolution_event_ids", []) != expected_events:
             raise ValueError
-        for event in expected_events:
-            if connection.execute("SELECT 1 FROM UnresolvedTransferLegs WHERE event_id=?", (event,)).fetchone() is None:
+        if expected_events:
+            saved_events = {
+                event
+                for (event,) in connection.execute(
+                    "SELECT event_id FROM UnresolvedTransferLegs WHERE event_id IN (SELECT value FROM json_each(?))",
+                    (_canonical(expected_events),),
+                )
+            }
+            if set(expected_events) != saved_events:
                 raise ValueError
         pending_ids = result.get("pending_transfer_revision_ids", [])
         zero_ids = result.get("zero_review_revision_ids", [])
@@ -473,12 +480,34 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             raise ValueError
         if len(set(pending_ids)) != len(pending_ids) or len(set(zero_ids)) != len(zero_ids):
             raise ValueError
+        # These maps are read independently from authoritative saved rows after
+        # the write. They never reuse a preview or preflight source context.
+        pending_rows = (
+            {
+                row[0]: row[1:]
+                for row in connection.execute(
+                    "SELECT revision_id,row_id,source_sha256,account_id,movement_payload,prior_revision_id,action,request_basis,reason "
+                    "FROM PendingTransferReviews WHERE revision_id IN (SELECT value FROM json_each(?))",
+                    (_canonical(pending_ids),),
+                )
+            }
+            if pending_ids
+            else {}
+        )
+        zero_rows = (
+            {
+                row[0]: row[1:]
+                for row in connection.execute(
+                    "SELECT revision_id,row_id,source_sha256,account_id,category_id,purpose,prior_revision_id,action,request_basis,reason "
+                    "FROM ZeroAmountReviews WHERE revision_id IN (SELECT value FROM json_each(?))",
+                    (_canonical(zero_ids),),
+                )
+            }
+            if zero_ids
+            else {}
+        )
         for identity, (draft, child) in zip(pending_ids, expected_pending, strict=True):
-            saved = connection.execute(
-                "SELECT row_id,source_sha256,account_id,movement_payload,prior_revision_id,action,request_basis,reason "
-                "FROM PendingTransferReviews WHERE revision_id=?",
-                (identity,),
-            ).fetchone()
+            saved = pending_rows.get(identity)
             movement = draft["movement"]
             expected = (
                 draft["row_id"],
@@ -492,11 +521,7 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             if saved is None or (*saved[:3], *saved[4:]) != expected or json.loads(saved[3]) != movement:
                 raise ValueError
         for identity, (draft, child) in zip(zero_ids, expected_zeros, strict=True):
-            saved = connection.execute(
-                "SELECT row_id,source_sha256,account_id,category_id,purpose,prior_revision_id,action,request_basis,reason "
-                "FROM ZeroAmountReviews WHERE revision_id=?",
-                (identity,),
-            ).fetchone()
+            saved = zero_rows.get(identity)
             if saved != (
                 draft["row_id"],
                 draft["source_sha256"],

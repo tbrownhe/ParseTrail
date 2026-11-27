@@ -88,6 +88,7 @@ class OrdinarySourceContext:
         self.basis = None
         self.movements = {}
         self.latest_pending = None
+        self.latest_zeros = None
         self.pending_row_ids = pending_row_ids
         self.consumed = self.inactive = self.saved_transfer_legs = None
         self.active = True
@@ -159,6 +160,14 @@ class OrdinarySourceContext:
             self.consumed = store._active_consumed()
         return dict(self.consumed)
 
+    def zero_reviews(self, store):
+        self.check(store)
+        if self.latest_zeros is None:
+            from parsetrail.core.v2_review_decisions import zero_history
+
+            self.latest_zeros = {review.row_id: review for review in zero_history(store)}
+        return self.latest_zeros
+
     def inactive_keys(self, store):
         self.check(store)
         if self.inactive is None:
@@ -193,6 +202,7 @@ class OrdinarySourceContext:
             self.active = False
             self.sources = self.movements = {}
             self.accounts = self.financial = self.basis = self.latest_pending = None
+            self.latest_zeros = None
             self.consumed = self.inactive = self.saved_transfer_legs = None
             self.pending_row_ids = None
             self.store = self.connection = self.snapshot_token = None

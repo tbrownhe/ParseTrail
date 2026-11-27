@@ -154,33 +154,51 @@ def read_history(store, *, row_ids=None):
     return tuple(history)
 
 
+def _pending_context_inputs(store):
+    """Complete row-local digest inputs, shared within one unchanged snapshot."""
+
+    def build():
+        accounts = {
+            account: (kind, currency, scope)
+            for account, kind, currency, scope in store.connection.execute(
+                "SELECT id,kind,currency,tracking_scope FROM Accounts"
+            )
+        }
+        allocations, overlaps, corrections = {}, {}, {}
+        for row, key, amount in store.connection.execute(
+            "SELECT row_id,entry_key,amount_minor FROM JournalAllocations ORDER BY entry_key"
+        ):
+            allocations.setdefault(row, []).append((key, amount))
+        for left, right, revision, decision, retained in store.connection.execute(
+            "SELECT left_row_id,right_row_id,revision_id,decision,retained_row_id "
+            "FROM SourceOverlapReviews ORDER BY revision_id"
+        ):
+            value = revision, decision, retained
+            overlaps.setdefault(left, []).append(value)
+            if right != left:
+                overlaps.setdefault(right, []).append(value)
+        for source, correction in store.connection.execute(
+            "SELECT source_sha256,correction_id FROM BindingCorrections ORDER BY correction_id"
+        ):
+            corrections.setdefault(source, []).append((correction,))
+        return accounts, allocations, overlaps, corrections
+
+    return store._read_snapshot_cached("pending_transfer_context_inputs", build)
+
+
 def _context(store, movement, releasing_entry_keys=()):
     """Row-local review facts survive unrelated imports, but never a rebound/repair."""
     row_id = movement.row_id
+    accounts, allocations, overlaps, corrections = _pending_context_inputs(store)
     return _digest(
         [
             asdict(movement),
-            store.connection.execute(
-                "SELECT kind,currency,tracking_scope FROM Accounts WHERE id=?", (movement.account_id,)
-            ).fetchone(),
-            [
-                r
-                for r in store.connection.execute(
-                    "SELECT entry_key,amount_minor FROM JournalAllocations WHERE row_id=? ORDER BY entry_key", (row_id,)
-                )
-                if r[0] not in releasing_entry_keys
-            ],
-            store.connection.execute(
-                "SELECT revision_id,decision,retained_row_id FROM SourceOverlapReviews "
-                "WHERE left_row_id=? OR right_row_id=? ORDER BY revision_id",
-                (row_id, row_id),
-            ).fetchall(),
+            accounts.get(movement.account_id),
+            [r for r in allocations.get(row_id, ()) if r[0] not in releasing_entry_keys],
+            overlaps.get(row_id, ()),
             # Corrections are source-scoped: even a later restoration of the original
             # assignment cannot silently revive a prior authored intent.
-            store.connection.execute(
-                "SELECT correction_id FROM BindingCorrections WHERE source_sha256=? ORDER BY correction_id",
-                (movement.source_sha256,),
-            ).fetchall(),
+            corrections.get(movement.source_sha256, ()),
         ]
     )
 

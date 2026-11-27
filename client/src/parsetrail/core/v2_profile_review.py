@@ -213,7 +213,9 @@ def preview(store, groups, *, reason, expected_basis_sha256, preferences, expect
                         basis=expected_basis_sha256,
                         _source_context=source_context,
                     )
-                    zeros = store._ordinary_zero_effects(group.source_sha256, group.selections)
+                    zeros = store._ordinary_zero_effects(
+                        group.source_sha256, group.selections, _source_context=source_context
+                    )
                     child = OrdinaryBatchPreview(
                         group.source_sha256,
                         group.kind,
@@ -398,4 +400,20 @@ def _append_transfer_leg_set(store, legs, *, cancelled):
         raise ProfileFormatError("ordinary_batch_unexpected_write")
     # This is a fresh full mutable-history read after the complete append phase. No preflight
     # consumption/history result is reused across the first write.
-    store._active_consumed()
+    from parsetrail.core.v2_resolution import transfer_legs
+
+    saved = {item.id: item for item in transfer_legs(store)}
+    consumed = store._active_consumed()
+    for movement, entry, _reason, _basis in legs:
+        item = saved.get(entry.event_id)
+        if (
+            item is None
+            or item.status == "withdrawn"
+            or item.entry_keys != (entry.key,)
+            or item.row_ids != (movement.row_id,)
+            or consumed.get(movement.row_id) != movement.amount_minor
+        ):
+            raise ProfileFormatError("ordinary_batch_transfer_changed")
+    check_cancelled(cancelled)
+    if store.connection.total_changes != epoch:
+        raise ProfileFormatError("ordinary_batch_unexpected_write")

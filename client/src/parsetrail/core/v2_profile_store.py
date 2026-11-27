@@ -3523,6 +3523,15 @@ class V2ProfileStore:
         return selected_journal_entries(self, (key,)).get(key)
 
     @snapshot_read
+    def _journal_entry_keys(self):
+        return frozenset(
+            key
+            for (key,) in self.connection.execute(
+                "SELECT e.entry_key FROM JournalEntryFacts e JOIN CurrentJournalEntries c ON c.entry_key=e.entry_key"
+            )
+        )
+
+    @snapshot_read
     def _journal_event_keys(self):
         return group_rows(
             self.connection.execute(
@@ -8301,9 +8310,7 @@ class V2ProfileStore:
             if _source_context is None
             else None
         )
-        from parsetrail.core.v2_journal_reads import journal_index
-
-        saved_entries = journal_index(self).entries
+        saved_entries = self._journal_entry_keys()
         entries = []
         for item in selections:
             check_cancelled(cancelled)
@@ -8363,9 +8370,15 @@ class V2ProfileStore:
             key = f"review:{kind}:{item.purpose}:{item.row_id}"
             if key in saved_entries:
                 if key in inactive:
-                    generation = self.connection.execute(
-                        "SELECT MAX(action_id) FROM SourceInterpretationActions WHERE row_id=?", (item.row_id,)
-                    ).fetchone()[0]
+                    heads = self._read_snapshot_cached(
+                        "source_interpretation_action_heads",
+                        lambda: dict(
+                            self.connection.execute(
+                                "SELECT row_id,MAX(action_id) FROM SourceInterpretationActions GROUP BY row_id"
+                            )
+                        ),
+                    )
+                    generation = heads.get(item.row_id)
                     if generation is None:
                         raise ProfileFormatError("ordinary_batch_row_already_reviewed")
                     key += f":repost:{generation}"
@@ -8447,12 +8460,14 @@ class V2ProfileStore:
                 raise ProfileFormatError("pending_transfer_withdrawal_required")
         return tuple(pending), tuple(withdrawals)
 
-    def _ordinary_zero_effects(self, source_sha256, selections, *, retry=False):
+    def _ordinary_zero_effects(self, source_sha256, selections, *, retry=False, _source_context=None):
         from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection
         from parsetrail.core.v2_review_decisions import ZeroReviewDraft, zero_draft, zero_history
 
         result = []
-        latest = {r.row_id: r for r in zero_history(self)}
+        latest = (
+            {r.row_id: r for r in zero_history(self)} if _source_context is None else _source_context.zero_reviews(self)
+        )
         for selected in selections:
             if type(selected) is not OrdinaryCategorySelection:
                 continue
@@ -8472,7 +8487,11 @@ class V2ProfileStore:
                     )
                 )
             else:
-                result.append(zero_draft(self, selected.row_id, selected.category_id, selected.purpose))
+                result.append(
+                    zero_draft(
+                        self, selected.row_id, selected.category_id, selected.purpose, _source_context=_source_context
+                    )
+                )
         return tuple(result)
 
     def _ordinary_transfer_entries(self, pending, *, preferences, reason, basis, retry=False, _source_context=None):
@@ -8527,7 +8546,7 @@ class V2ProfileStore:
         cancelled=None,
     ):
         """Preview only explicitly selected eligible rows; author no account or money."""
-        from parsetrail.core.v2_ordinary_batch import OrdinaryBatchPreview, preview_digest
+        from parsetrail.core.v2_ordinary_batch import OrdinaryBatchPreview, OrdinarySourceContext, preview_digest
         from parsetrail.core.v2_transaction_posting import ordinary_request_digest
         from parsetrail.core.v2_transfer_batch import profile_identity
 
@@ -8535,8 +8554,13 @@ class V2ProfileStore:
         require_transaction_start(self, "source_interpretation_requires_committed_snapshot")
         with transaction_scope(self, write=False):
             try:
-                with self._verified_source_operation(cancelled):
-                    self._require_source_interpretation_basis(expected_basis_sha256, required=True)
+                with (
+                    self._verified_source_operation(cancelled),
+                    OrdinarySourceContext(
+                        self, pending_row_ids=frozenset(item.row_id for item in selections)
+                    ) as source_context,
+                ):
+                    source_context.require_basis(self, expected_basis_sha256)
                     if len(reason.strip()) > 410:
                         raise ProfileFormatError("ordinary_batch_reason_required")
                     profile = profile_identity(self)
@@ -8556,13 +8580,25 @@ class V2ProfileStore:
                     request = ordinary_request_digest(request_fields, user_reason=reason.strip())
                     saved_reason = f"{reason.strip()}\n[Ordinary review set {request}]"
                     entries = self._ordinary_batch_entries(
-                        source_sha256, kind, selections, saved_reason, preferences, cancelled
+                        source_sha256,
+                        kind,
+                        selections,
+                        saved_reason,
+                        preferences,
+                        cancelled,
+                        _source_context=source_context,
                     )
-                    pending, withdrawals = self._ordinary_pending_effects(source_sha256, kind, selections, saved_reason)
+                    pending, withdrawals = self._ordinary_pending_effects(
+                        source_sha256, kind, selections, saved_reason, _source_context=source_context
+                    )
                     transfers = self._ordinary_transfer_entries(
-                        pending, preferences=preferences, reason=saved_reason, basis=expected_basis_sha256
+                        pending,
+                        preferences=preferences,
+                        reason=saved_reason,
+                        basis=expected_basis_sha256,
+                        _source_context=source_context,
                     )
-                    zeros = self._ordinary_zero_effects(source_sha256, selections)
+                    zeros = self._ordinary_zero_effects(source_sha256, selections, _source_context=source_context)
                     preview = OrdinaryBatchPreview(
                         source_sha256,
                         kind,
@@ -8668,7 +8704,9 @@ class V2ProfileStore:
             if _source_context is None
             else _source_context.pending_reviews(self)
         )
-        latest_zeros = {r.row_id: r for r in zero_history(self)}
+        latest_zeros = (
+            {r.row_id: r for r in zero_history(self)} if _source_context is None else _source_context.zero_reviews(self)
+        )
 
         def saved_effect(item):
             saved = latest.get(item.row_id)
@@ -8726,7 +8764,9 @@ class V2ProfileStore:
             retry=retry,
             _source_context=_source_context,
         )
-        zeros = self._ordinary_zero_effects(preview.source_sha256, preview.selections, retry=retry)
+        zeros = self._ordinary_zero_effects(
+            preview.source_sha256, preview.selections, retry=retry, _source_context=_source_context
+        )
         if transfers != preview.transfer_entries or zeros != preview.zero_reviews:
             raise ProfileFormatError("ordinary_batch_preview_changed")
         entries = self._ordinary_batch_entries(
@@ -8801,6 +8841,9 @@ class V2ProfileStore:
     def post_reviewed_ordinary_batch(self, preview, *, cancelled=None):
         """Revalidate the exact preview and commit every selected entry atomically."""
         self._require_writable()
+        from parsetrail.core.v2_ordinary_batch import OrdinarySourceContext
+        from parsetrail.core.v2_profile_review import _append_transfer_leg_set, _prepare_transfer_leg_set
+
         require_transaction_start(self, "source_interpretation_requires_committed_snapshot")
         with transaction_scope(self, write=True):
             try:
@@ -8821,8 +8864,16 @@ class V2ProfileStore:
                     saved = read_request_receipt(
                         self.connection, request_id, request_payload, authorization_generation=generation
                     )
-                    prepared = self._prepare_ordinary_batch(preview, cancelled=cancelled)
-                    result = self._apply_ordinary_batch(preview, prepared, cancelled=cancelled)
+                    with OrdinarySourceContext(self) as source_context:
+                        prepared = self._prepare_ordinary_batch(
+                            preview, cancelled=cancelled, _source_context=source_context
+                        )
+                        legs = _prepare_transfer_leg_set(self, (preview,), (prepared,), source_context)
+                    result = self._apply_ordinary_batch(
+                        preview, prepared, cancelled=cancelled, _defer_transfer_legs=bool(legs)
+                    )
+                    if legs:
+                        _append_transfer_leg_set(self, legs, cancelled=cancelled)
                     effects = asdict(result)
                     effects.pop("already_posted")
                     effects = json.loads(json.dumps(effects))

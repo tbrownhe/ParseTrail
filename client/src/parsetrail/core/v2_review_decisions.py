@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from parsetrail.core.v2_loan_payments import digest
+from parsetrail.core.v2_read_indexes import snapshot_read
 from parsetrail.core.v2_resolution import error, now, reason_text
 from parsetrail.core.v2_source_facts import read_source_facts
 from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
@@ -97,16 +98,24 @@ def lock_pdf_account(store, account_id, source_sha256):
     return AccountIdentityLock(*record)
 
 
-def zero_source(store, row_id, *, active=True):
+def zero_source(store, row_id, *, active=True, _source_context=None):
     from parsetrail.core.v2_cash_source_policy import cash_tracking_scope
+    from parsetrail.core.v2_profile_store import ProfileFormatError
 
-    source = store.connection.execute(
-        "SELECT source_sha256,row_role,date_role,observed_date,amount_minor FROM SourceObservations WHERE row_id=?",
-        (row_id,),
-    ).fetchone()
-    if source is None:
-        raise error("zero_review_source_unavailable")
-    header, rows, bindings, cash, card, register = store.transaction_source_context(source[0])
+    if _source_context is not None:
+        _source_context.check(store)
+    try:
+        claim = store.transaction_source_row(row_id)
+    except ProfileFormatError as exc:
+        if str(exc) == "source_observation_missing":
+            raise error("zero_review_source_unavailable") from None
+        raise
+    source = claim.source_sha256, claim.row_role, claim.date_role, claim.date.iso, claim.amount.minor
+    header, rows, bindings, cash, card, register = (
+        store.transaction_source_context(source[0])
+        if _source_context is None
+        else _source_context.source(store, source[0])
+    )
     row = rows.get(row_id)
     card = {**card, **register}
     if (
@@ -123,9 +132,12 @@ def zero_source(store, row_id, *, active=True):
     if active and account is None:
         raise error("zero_review_account_required")
     if active:
-        financial = store.connection.execute(
-            "SELECT kind,role,tracking_scope,product_type FROM Accounts WHERE id=?", (account,)
-        ).fetchone()
+        metadata = store._financial_account_index().get(account)
+        financial = (
+            (metadata.kind, "financial", metadata.tracking_scope, metadata.product_type)
+            if metadata is not None
+            else None
+        )
         expected = (
             ("asset", "financial", cash_tracking_scope(header.parser_id))
             if cash.get(row_id, False)
@@ -137,9 +149,21 @@ def zero_source(store, row_id, *, active=True):
 
 
 def zero_history(store, row_id=None):
+    return tuple(review for review in _all_zero_history(store) if row_id is None or review.row_id == row_id)
+
+
+@snapshot_read
+def _all_zero_history(store):
     from parsetrail.core.v2_profile_store import CATEGORY_PURPOSE_KINDS
 
     result, latest = [], {}
+    categories = store._read_snapshot_cached(
+        "zero_review_account_kind_role",
+        lambda: {
+            account: (kind, role)
+            for account, kind, role in store.connection.execute("SELECT id,kind,role FROM Accounts")
+        },
+    )
     for saved in store.connection.execute("SELECT * FROM ZeroAmountReviews ORDER BY revision_id"):
         number, row, source, account, category, purpose, prior, action, reason, basis, version, created = saved
         if (
@@ -151,16 +175,11 @@ def zero_history(store, row_id=None):
             or version != digest(list(saved[:-2]) + [created])
             or prior != (latest[row].revision_id if row in latest else None)
             or (action == "withdrawn" and (row not in latest or latest[row].action != "reviewed"))
-            or store.connection.execute("SELECT kind,role FROM Accounts WHERE id=?", (category,)).fetchone()
-            != (CATEGORY_PURPOSE_KINDS[purpose], "category")
+            or categories.get(category) != (CATEGORY_PURPOSE_KINDS[purpose], "category")
         ):
             raise error("zero_review_history_integrity")
         actual_source, _evidence, _binding = zero_source(store, row, active=False)
-        if (
-            actual_source != source
-            or store.connection.execute("SELECT 1 FROM Accounts WHERE id=? AND role='financial'", (account,)).fetchone()
-            is None
-        ):
+        if actual_source != source or account not in store._financial_account_index():
             raise error("zero_review_history_integrity")
         review = ZeroReview(*saved)
         if action == "withdrawn" and (source, account, category, purpose) != (
@@ -171,20 +190,24 @@ def zero_history(store, row_id=None):
         ):
             raise error("zero_review_history_integrity")
         latest[row] = review
-        if row_id is None or row == row_id:
-            result.append(review)
+        result.append(review)
     for review in latest.values():
         if review.action == "reviewed" and zero_source(store, review.row_id)[2] != review.account_id:
             raise error("zero_review_history_integrity")
     return tuple(result)
 
 
-def zero_draft(store, row_id, category_id, purpose, *, expected_revision_id=None, action="reviewed"):
+def zero_draft(
+    store, row_id, category_id, purpose, *, expected_revision_id=None, action="reviewed", _source_context=None
+):
     from parsetrail.core.v2_profile_store import CATEGORY_PURPOSE_KINDS
 
-    source, _row, account = zero_source(store, row_id)
-    history = zero_history(store, row_id)
-    prior = history[-1] if history else None
+    source, _row, account = zero_source(store, row_id, _source_context=_source_context)
+    if _source_context is None:
+        history = zero_history(store, row_id)
+        prior = history[-1] if history else None
+    else:
+        prior = _source_context.zero_reviews(store).get(row_id)
     if expected_revision_id != (prior.revision_id if prior else None) or (
         action == "withdrawn" and (prior is None or prior.action != "reviewed")
     ):
@@ -195,7 +218,12 @@ def zero_draft(store, row_id, category_id, purpose, *, expected_revision_id=None
         raise error("zero_review_category_invalid")
     from parsetrail.core.v2_builtin_categories import builtin_category
 
-    category = store.connection.execute("SELECT kind,role FROM Accounts WHERE id=?", (category_id,)).fetchone()
+    metadata = (
+        store.connection.execute("SELECT kind,role FROM Accounts WHERE id=?", (category_id,)).fetchone()
+        if _source_context is None
+        else _source_context.financial_account(store, category_id)
+    )
+    category = metadata[:2] if metadata is not None else None
     builtin = builtin_category(category_id)
     if category is None and builtin:
         category = (builtin.kind, "category")
