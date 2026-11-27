@@ -223,6 +223,7 @@ def read_recent_citi(
         opening_minor=header.previous_balance.ledger_minor,
         closing_minor=header.new_balance.ledger_minor,
         occurrence_rule=definition.channel_occurrences,
+        cancelled=cancelled,
     )
     if any(not header.start_date <= row.representative.posting_date <= header.end_date for row in resolution.rows):
         raise CitiEvidenceError("posting_date_outside_statement")

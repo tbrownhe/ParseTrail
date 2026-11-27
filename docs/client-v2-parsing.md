@@ -14,6 +14,14 @@ read-only parser evidence. Ordinary financial documents and analysis stay local.
 
 ## Target and distribution
 
+Parent-side channel occurrence matching shares immutable coarse peer inventories
+and indexes exact descriptions, preserving one-to-one copies and ambiguous/additional
+occurrences. It checks cooperative cancellation and a conservative 64 MiB matcher
+allocation reservation before constructing matching indexes/results. This is not
+an OS limit or a whole-process RSS guarantee; fixed decoder limits remain separate.
+Exhaustion reports the safe `occurrence_work_limit` refusal and imports no partial
+source. Complete source strings, locations and output evidence remain unchanged.
+
 The client ships a finite engine and accepts versioned parser definitions as
 signed data. Normal V2 parsing does not load the 1.x downloaded `.pyc` catalog.
 Routine layout changes can use admitted definition revisions; new operations or

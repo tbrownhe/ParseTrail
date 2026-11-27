@@ -58,3 +58,62 @@ def test_strict_rule_and_source_locations_refuse_ambiguous_input() -> None:
         match_occurrences(RULE, [row("A", "table", 1), row("B", "table", 1)], [])
     with pytest.raises(OccurrenceError, match="invalid_candidate"):
         match_occurrences(RULE, [], [row(" A", "text", 1)])
+
+
+@pytest.mark.parametrize("count", (100, 500, 1000, 5000))
+def test_dense_occurrences_share_one_immutable_inventory_and_keep_every_copy(count) -> None:
+    primary = [row("SAME", "table", index + 1) for index in range(count)]
+    secondary = [row("SAME", "text", index + 1) for index in range(count)]
+    matches = match_occurrences(RULE, primary, secondary)
+    assert len(matches) == count
+    assert [match.primary_index for match in matches] == list(range(count))
+    assert all(match.status == "exact_copy" for match in matches)
+    assert matches[0].peer_indices == tuple(range(count))
+    assert all(match.peer_indices is matches[0].peer_indices for match in matches)
+
+
+def test_shared_inventory_keeps_extra_exact_and_ambiguous_occurrences() -> None:
+    matches = match_occurrences(
+        RULE,
+        [row("SAME", "table", 1), row("OTHER", "table", 2)],
+        [row("SAME", "text", 1), row("SAME", "text", 2), row("DIFFERENT", "text", 3)],
+    )
+    assert [match.status for match in matches] == ["exact_copy", "additional_exact", "coarse_overlap"]
+    assert all(match.peer_indices is matches[0].peer_indices for match in matches)
+    assert matches[0].peer_indices == (0, 1)
+
+
+def test_work_reservation_refuses_before_index_allocation(monkeypatch) -> None:
+    from parsetrail.core import v2_channel_occurrences as operation
+
+    monkeypatch.setattr(operation, "MAX_MATCH_WORK_BYTES", 1)
+
+    def unexpected_index(_row):
+        raise AssertionError("a refused operation must allocate no matching index")
+
+    monkeypatch.setattr(operation, "_coarse_key", unexpected_index)
+    with pytest.raises(OccurrenceError, match="occurrence_work_limit"):
+        match_occurrences(RULE, [row("SAME", "table", 1)], [row("SAME", "text", 1)])
+
+
+def test_dense_matching_cancels_cooperatively() -> None:
+    checks = 0
+
+    def cancelled():
+        nonlocal checks
+        checks += 1
+        return checks >= 100
+
+    with pytest.raises(OccurrenceError, match="cancelled"):
+        match_occurrences(
+            RULE,
+            [row("SAME", "table", index + 1) for index in range(5000)],
+            [row("SAME", "text", index + 1) for index in range(5000)],
+            cancelled=cancelled,
+        )
+    assert checks == 100
+
+
+def test_excess_candidate_count_refuses_without_a_partial_result() -> None:
+    with pytest.raises(OccurrenceError, match="candidate_limit"):
+        match_occurrences(RULE, [], [row("SAME", "text", index + 1) for index in range(10001)])

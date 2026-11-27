@@ -830,6 +830,17 @@ failed-write/rollback recomputation checks pass in the seven-test reuse module.
 Independent integrity checks pass (17 financial/cache and 16 evidence/cancel).
 These counts precede scoped report and batch changes; integrated claims remain pending.
 
+P9 / F13 implemented and independently reviewed: shared immutable occurrence peer
+tuples, exact-description membership and indexed fee overlaps remove repeated
+copies/scans. The active pipeline propagates cooperative cancellation and the fixed
+safe work-limit reason; neither imports a partial source. Initial focused parser/
+client checks: **48 passed**; complete synthetic Citi evidence is byte-identical
+(3,438 bytes). At 10,000 candidates, dense 5,000/5,000 matching retains 5,000
+physical peer references with 925,432-byte traced matching peak; unique primary
+rows use 11,374,764 bytes. Instrumented Windows process peak working sets are
+32.27/51.20 MB respectively. The 64 MiB work reservation is conservative matcher
+allocation accounting, not a measured total-process or OS memory guarantee.
+
 ### Checks that already follow the rules / rejected suspicions
 
 - The profile-owned service retains a thread-owned connection, a bounded page

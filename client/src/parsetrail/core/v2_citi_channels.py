@@ -14,6 +14,7 @@ from parsetrail.core.v2_channel_occurrences import (
     Candidate,
     OccurrenceError,
     OccurrenceRule,
+    _check_cancelled,
     match_occurrences,
     validate_candidates,
 )
@@ -44,12 +45,13 @@ def resolve(
     opening_minor: int,
     closing_minor: int,
     occurrence_rule: OccurrenceRule,
+    cancelled=None,
 ) -> CitiResolution:
     """Apply Citi artifact rules and a printed balance check to matched evidence."""
     if sum(map(len, (table, text, fees))) > MAX_CANDIDATES:
         raise OccurrenceError("candidate_limit")
-    matches = match_occurrences(occurrence_rule, table, text)
-    validate_candidates(fees, "fee")
+    matches = match_occurrences(occurrence_rule, table, text, cancelled=cancelled)
+    validate_candidates(fees, "fee", cancelled=cancelled)
     sources = [[row] for row in table]
     representatives = list(table)
 
@@ -57,6 +59,7 @@ def resolve(
     incomplete: list[Candidate] = []
     corrected = 0
     for match in matches:
+        _check_cancelled(cancelled)
         row = match.secondary
         if match.status == "exact_copy":
             assert match.primary_index is not None
@@ -91,16 +94,18 @@ def resolve(
         for representative, evidence in zip(representatives, sources, strict=True)
     ]
     rows.extend(extras)
+    occupied = {
+        (item.representative.page, item.representative.posting_date, item.representative.amount_minor) for item in rows
+    }
     for fee in fees:
+        _check_cancelled(cancelled)
         # A fee with the same date and amount as another row needs source review.
-        if any(
-            existing.representative.page == fee.page
-            and existing.representative.posting_date == fee.posting_date
-            and existing.representative.amount_minor == fee.amount_minor
-            for existing in rows
-        ):
+        key = (fee.page, fee.posting_date, fee.amount_minor)
+        if key in occupied:
             raise OccurrenceError("fee_overlap")
+        occupied.add(key)
         rows.append(ResolvedRow(fee, (fee,), "fee"))
+    _check_cancelled(cancelled)
     if opening_minor + sum(row.representative.amount_minor for row in rows) != closing_minor:
         raise OccurrenceError("balance_mismatch")
     return CitiResolution(tuple(rows), tuple(incomplete), corrected, True)

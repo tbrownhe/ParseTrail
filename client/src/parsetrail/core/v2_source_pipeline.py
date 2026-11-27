@@ -18,6 +18,7 @@ from parsetrail.core.v2_bounded_wells import extract_bounded_wells
 from parsetrail.core.v2_card_lines import parse_card_lines
 from parsetrail.core.v2_card_source_output import from_card
 from parsetrail.core.v2_catalog_admission import admit_pilot_definition
+from parsetrail.core.v2_channel_occurrences import OccurrenceError
 from parsetrail.core.v2_citi_benefits import legacy_citi_benefit_candidate
 from parsetrail.core.v2_citi_evidence import read_recent_citi
 from parsetrail.core.v2_citi_source_output import from_citi
@@ -192,9 +193,11 @@ def build_source_evidence(
         return SourceEvidence.model_validate_json(saved)
     except SourcePipelineError:
         raise
-    except (EngineError, WorkerError) as error:
+    except (EngineError, WorkerError, OccurrenceError) as error:
         if (isinstance(error, EngineError) and error.code == "cancelled") or str(error) == "cancelled":
             raise SourcePipelineError("cancelled") from None
+        if isinstance(error, OccurrenceError) and str(error) == "occurrence_work_limit":
+            raise SourcePipelineError("occurrence_work_limit") from None
         raise SourcePipelineError("source_evidence_failed") from None
     except Exception:
         raise SourcePipelineError("source_evidence_failed") from None

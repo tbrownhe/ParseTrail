@@ -67,3 +67,16 @@ def test_refuses_duplicate_location_and_fee_overlap() -> None:
         resolve(table, [row("STORE", -100, "text", 2)] * 2, [], opening_minor=0, closing_minor=-100)
     with pytest.raises(OccurrenceError, match="fee_overlap"):
         resolve(table, [], [row("FEE", -100, "fee", 3)], opening_minor=0, closing_minor=-200)
+
+
+def test_fee_index_keeps_distinct_occurrences_and_refuses_a_repeated_fee() -> None:
+    fees = [row("FEE", -index, "fee", index) for index in range(1, 10001)]
+    result = resolve([], [], fees, opening_minor=0, closing_minor=-50005000)
+    assert tuple(item.representative for item in result.rows) == tuple(fees)
+    with pytest.raises(OccurrenceError, match="fee_overlap"):
+        resolve([], [], [row("FEE", -100, "fee", 1), row("FEE", -100, "fee", 2)], opening_minor=0, closing_minor=-200)
+
+
+def test_cancelled_resolution_publishes_no_partial_rows() -> None:
+    with pytest.raises(OccurrenceError, match="cancelled"):
+        resolve([row("STORE", -100, "table", 1)], [], [], opening_minor=0, closing_minor=-100, cancelled=lambda: True)

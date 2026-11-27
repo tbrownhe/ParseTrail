@@ -6,6 +6,7 @@ This operation identifies copies and overlaps. It never admits a transaction.
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
@@ -18,6 +19,12 @@ MAX_DESCRIPTION_CHARS = 512
 MAX_PAGE = 100
 MAX_POSITION = 20_000
 MAX_MONEY_MINOR = 9_000_000_000_000_000
+# Conservative parent-side allocation reservation, checked before constructing
+# indexes/results. It includes 2 KiB per candidate for containers/keys/results
+# and four bytes per description character. The fixed candidate/string limits
+# fit this budget; future limits must not silently enlarge parent intermediates.
+MAX_MATCH_WORK_BYTES = 64 * 1024 * 1024
+_CANDIDATE_WORK_BYTES = 2048
 
 
 class OccurrenceError(ValueError):
@@ -68,11 +75,17 @@ class OccurrenceMatch:
     peer_indices: tuple[int, ...]
 
 
-def validate_candidates(rows: list[Candidate], channel: str) -> None:
+def _check_cancelled(cancelled: Callable[[], bool] | None) -> None:
+    if cancelled is not None and cancelled():
+        raise OccurrenceError("cancelled")
+
+
+def validate_candidates(rows: list[Candidate], channel: str, *, cancelled=None) -> None:
     if len(rows) > MAX_CANDIDATES:
         raise OccurrenceError("candidate_limit")
     locations = set()
     for row in rows:
+        _check_cancelled(cancelled)
         if (
             row.channel != channel
             or type(row.transaction_date) is not date
@@ -108,31 +121,52 @@ def _coarse_key(row: Candidate) -> tuple[int, date, date, int]:
 
 
 def match_occurrences(
-    rule: OccurrenceRule, primary: list[Candidate], secondary: list[Candidate]
+    rule: OccurrenceRule, primary: list[Candidate], secondary: list[Candidate], *, cancelled=None
 ) -> tuple[OccurrenceMatch, ...]:
     """Pair exact copies one to one and label all other occurrences for review."""
     if len(primary) + len(secondary) > MAX_CANDIDATES:
         raise OccurrenceError("candidate_limit")
-    validate_candidates(primary, rule.primary_channel)
-    validate_candidates(secondary, rule.secondary_channel)
+    _check_cancelled(cancelled)
+    validate_candidates(primary, rule.primary_channel, cancelled=cancelled)
+    validate_candidates(secondary, rule.secondary_channel, cancelled=cancelled)
+    work_bytes = _CANDIDATE_WORK_BYTES * (len(primary) + len(secondary))
+    for rows in (primary, secondary):
+        for row in rows:
+            _check_cancelled(cancelled)
+            work_bytes += 4 * len(row.description)
+            if work_bytes > MAX_MATCH_WORK_BYTES:
+                raise OccurrenceError("occurrence_work_limit")
     coarse: dict[tuple[int, date, date, int], list[int]] = defaultdict(list)
     exact: dict[tuple[tuple[int, date, date, int], str], deque[int]] = defaultdict(deque)
     for index, row in enumerate(primary):
+        _check_cancelled(cancelled)
         key = _coarse_key(row)
         coarse[key].append(index)
         exact[(key, row.description)].append(index)
 
+    # Every bucket is frozen once. All matching occurrences share its immutable
+    # inventory, including exact copies; tuple equality and ambiguity proof stay
+    # unchanged while total stored peer references are bounded by primary rows.
+    peers_by_key = {}
+    for key, indices in coarse.items():
+        _check_cancelled(cancelled)
+        peers_by_key[key] = tuple(indices)
+    coarse.clear()
+
     matches = []
     for row in secondary:
+        _check_cancelled(cancelled)
         key = _coarse_key(row)
-        available = exact[(key, row.description)]
-        peers = tuple(coarse[key])
+        exact_key = (key, row.description)
+        available = exact.get(exact_key)
+        peers = peers_by_key.get(key, ())
         if available:
             matches.append(OccurrenceMatch(row, "exact_copy", available.popleft(), peers))
-        elif any(primary[index].description == row.description for index in peers):
+        elif exact_key in exact:
             matches.append(OccurrenceMatch(row, "additional_exact", None, peers))
         elif peers:
             matches.append(OccurrenceMatch(row, "coarse_overlap", None, peers))
         else:
             matches.append(OccurrenceMatch(row, "secondary_only", None, ()))
+    _check_cancelled(cancelled)
     return tuple(matches)
