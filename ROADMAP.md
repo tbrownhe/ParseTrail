@@ -41,19 +41,21 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 The [whole-V2 audit and remediation plan](docs/work/2026-11-27-v2-optimization-audit.md#remediation-plan)
 addresses fifteen gaps against the root design rules across V2-3/4/5/6/UX.
-**Approved, in progress:** P0–P10 establish realistic baselines, preserve explicit selection,
-bulk-read account/history state, project reports in SQL, reuse exact certified
-digests, share atomic batch preflight, remove duplicate import-basis work, index
-transfer discovery/presentation and bound evidence intermediates. Presentation
-caches and refreshes follow explicit dependencies. Every finding has a correction
-chunk and financial, scaling and interaction exit gates in the single work record.
+**Implemented and measured:** all fifteen findings have tested implementation
+commits, including bulk/scalar financial reads, scoped exact SQL reports, certified
+digest reuse, shared atomic preflight, import-basis reuse, bounded transfer/evidence
+work and snapshot-owned presentation. Format 33 is verified by a fresh 946-original
+reimport with no reference-row copy or compatibility layer. The isolated test
+launcher is prepared; the owner's runtime/profile and frozen baseline are unchanged.
 
-Planning is complete; implementation is underway. Preserve required mutable-
-history checks, complete qualifiers and stale/refusal semantics. Any schema change
-uses a clean fresh profile and original-document reimport, with no reference-row
-copy or compatibility layer. Agent verification, fresh screenshot-driven UI review,
-owner acceptance and runtime/profile activation remain distinct. The audit's
-unmeasured candidates do not expand this plan's scope.
+Focused and independent financial/evidence checks, 118-module integration and
+Windows native scale/journey checks are recorded in the single work record.
+Measured p95 targets pass, including a 1,562-row confirmed save through paint below
+one second and 10,000-row search/selection below 100 ms. Full legacy GUI tests retain
+documented fixture/cancellation limits; uncoached discovery remains blocked by the
+automation surface despite fresh screenshot critique and scripted native passes.
+Other-platform checks, owner acceptance, daily-profile activation and release are
+separate. Audit candidates outside the fifteen findings do not expand this scope.
 
 ## Initial 2.0 milestones
 

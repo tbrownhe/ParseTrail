@@ -262,8 +262,9 @@ and coverage remain separate. V2 source imports use the finite
 These implemented slices do not establish 2.0 release readiness.
 
 Fresh format 33 stores complete typed source facts, durable unposted candidates,
-normalized posted journals and an indexed journal date/key projection. Import/open/audit/recovery verifies retained
-objects; ordinary browsing and financial preflight query SQL without rebuilding
+normalized posted journals and an indexed journal date/key projection.
+Import/open/audit/recovery verifies retained objects; ordinary browsing and
+financial preflight query SQL without rebuilding
 evidence. One service thread owns each open profile connection and revisions.
 Startup admits it once with cancellable progress and hands it to the window.
 Hidden views preserve choices and refresh on activation. Confirmed actions enter

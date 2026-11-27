@@ -5,8 +5,9 @@ Reviewed baseline: `34c8ca31389dc5dec6b6386fd2f937bd37e48f91`.
 Original authorization: owner requests a whole-V2 review against the new root
 optimization rules. The initial audit identifies findings and recommendations;
 application changes were outside that initial phase.
-Implementation: all fifteen source fixes implemented; approved P10 verification in progress.
-Follow-on: owner approved P0–P10 implementation; no runtime/profile activation performed.
+Implementation: all fifteen fixes committed; focused, scale, financial and native automation verified with limits below.
+Follow-on: owner-approved P0–P10 implementation includes a fresh format-33 reimport
+and isolated test runtime; no daily-profile activation performed.
 Original audit verification: three targeted synthetic probe scripts complete, raw exits 0.
 Implementation verification: focused/core/native checks and independent financial,
 evidence and UI review are recorded below; broad-suite/discovery limits remain explicit.
@@ -14,6 +15,11 @@ Owner acceptance: not requested or attested.
 Release authorization: not applicable.
 
 ## Scope and method
+
+This section and the findings describe the initial read-only audit at the reviewed
+baseline. The subsequently approved write scope, ownership, data permissions and
+verification are recorded in [Remediation plan](#remediation-plan) and
+[Implementation progress](#implementation-progress).
 
 The controlling criteria are the twelve
 [performance and optimization rules](../../AGENTS.md#performance-and-optimization).
@@ -1008,6 +1014,220 @@ is stopped at the external 240-second bound and its remaining headless modules
 are rerun successfully. No full 2,820-node passing result is claimed. Targeted
 native journeys, cleanup and measurements are recorded separately. The independent
 final category recheck passes both delayed recovery cases with no material finding.
+
+Read-only acceptance diagnosis retrieves those three general-journey child logs:
+both spending sizes and refused import stop at an unhandled `V2GettingStarted`
+dialog, each with normal failed-test exit 1 after roughly 21 seconds. Their fresh
+fixture, scenario functions and first-import/introduction guards are AST-identical
+between `43ee648` and `78a88bd`. Static control-flow comparison establishes the
+older fixture/first-use-guide mismatch before optimized review is reached. The
+cancellation child contains only its started node: its exact blockage remains
+unclassified, rather than being asserted to have the same cause. The permitted
+synthetic logs are under `pytest-of-tbrow/pytest-3274` process-log directories.
+
+### Final populated actor measurements
+
+At application-source commit `78a88bd`, the read-only actor benchmark runs five
+new service admissions and twenty warm samples per case on the newly reimported
+946-source / 19,169-observation / 176-value format-33 profile. Other test/import
+workers are stopped. Windows / CPython 3.13.15; SQL tracing is included, native
+painting is excluded. Five default-on full-audit admissions range from **6,426 to
+6,544 ms**; these are new services in one process, not OS-cache-flushed process
+starts. Full audit remains an optional Settings policy, not a routine-click cost.
+
+| Actor operation | Warm p50 | Warm p95 | SELECTs |
+| --- | --- | --- | --- |
+| Global Review | 344.8 ms | 356.0 ms | 29 |
+| Transfers preparation | 288.6 ms | 300.3 ms | 31 |
+| Account positions | 504.1 ms | 530.0 ms | 90 first, 57 subsequent |
+| Reconciliation | 472.2 ms | 514.9 ms | 37 |
+| Empty-period category report | 5.7 ms | 7.5 ms | 20 |
+| Empty-period entry detail | 152.7 ms | 168.1 ms | 58 |
+
+Each case has one result hash across twenty samples. Peak process working set is
+**415.3 MiB** across admission/audit and the complete measured series, not a
+steady-state retained-object count. The artifact is
+`scratch/v2-optimization-audit-ledger/fresh-final-actor20.json`, raw exit 0.
+The old pinned-reference diagnostic numbers above use a different authored state
+and concurrent load; they are not a controlled financial-state latency comparison.
+Complete scalar/full-reader output parity and query-growth assertions establish
+the structural correction independently of that before/after stopwatch.
+
+### Native journey measurements and presentation follow-up
+
+The first complete native series at `78a88bd` uses five fresh-process cold
+admissions, twenty warm samples and twenty independent 1,562-row confirmed saves:
+**28/28 child exits are 0**. At 1280×800 on native Windows Qt, warm Review p95
+through paint is 144.1 ms for 1,562 rows and 332.3 ms for 10,000; Transfers is
+188.0 ms, transfer tabs 16.6 ms. Exact-set preview through modal paint is 136.7 ms;
+confirmation through saved inventory/current queue/native paint is **945.5 ms**.
+Every saved clone has 1,562 exact journals/consumptions and 231,891 minor units of
+expense, with unknown opening positions preserved. Ordinary timed reads/saves
+select zero archive contents and perform zero full-evidence verification; admission
+positive controls remain. Workers/services finish, native objects invalidate on
+the GUI thread, normal GC stays enabled, and all processes exit normally.
+
+This first series also exposes missed 100 ms companion targets: group selection
+p95 **112.4 ms** at 1,562 rows / **347.8 ms** at 10,000, and 10,000-row equivalent
+search p95 **138.1 ms**. A separate bounded native profile identifies ten
+`selectedRows()` calls producing roughly 402,000 model-index callbacks across
+five clicks; those calls dominate selection cost. Equivalent-result searches
+also reset/re-layout the same model. P10 keeps these performance outcomes open
+and selects a narrow exact-selection-range / unchanged-projection follow-up;
+the saved series remains unchanged evidence, not a final-source claim after that
+follow-up. Artifact: `scratch/v2-optimization-audit-desktop/performance-final-01`.
+
+The follow-up projects full-column selection ranges against current immutable
+shown nodes, reuses unchanged table projections and coalesces only the identical
+group-header/child representation of one explicit scope. Accepted snapshots,
+changed item objects, groups/clusters, sort, category labels and staged sorting
+invalidate presentation reuse. Form dependencies still refresh independently.
+
+Independent review initially finds disagreement with Qt's `selectedRows()` API.
+Further per-cell checks in an offscreen Qt model show that API omits fully selected scope:
+the range reader matches all seven `isSelected()` cells for every header/child
+across **1,500 mixed Select/Deselect/Toggle checks**, while `selectedRows()` differs
+in 45 cases. The primary deliberately defines authority as complete Qt cell
+selection plus the existing explicit shown-group-header meaning. This corrects
+those omissions; it does **not** claim API parity or authorize hidden cluster
+members. The current model has seven all-selectable columns. Independent review
+finds no material authority/cache defect under that criterion; **10 focused
+checks pass**. Caches retain data/items, never Qt indexes or posting authority.
+
+A new test's QObject monkeypatch initially restores after its native owner has
+been deleted, producing an access-violation report and raw exit 1. Restoring that
+instrumentation inside a local context before disposal fixes the test lifetime;
+the same ordered **15-case native combined sequence passes**, raw exit 0, with
+normal GC and lifetime guards preserved. Production runtime lifetime is unchanged.
+
+At final application-source commit **`4a8c670`**, the additional minimized partial/
+full-row cases and an actual native mouse/Ctrl-deselect/filter journey pass.
+They preserve exact visible selected IDs and independently staged choices without
+database writes. Final focused group: **55 passed**; native projection group:
+**9 passed**, raw exit 0, in addition to the earlier combined 15-case recheck.
+
+The official repeated series is then rerun on that committed source with a single
+stable core/GUI fingerprint: five fresh-process cold samples, twenty warm samples
+per case and twenty independently confirmed 1,562-row batches. **28/28 child exits
+are 0**. Timings include actual worker delivery, presentation and exposed Windows
+Qt repaint/window grab at 1280×800; they do not measure compositor presentation.
+
+| Final native operation | Warm p50 | Warm p95 |
+| --- | --- | --- |
+| Review read through paint, 1,562 rows | 100.9 ms | 148.7 ms |
+| Review read through paint, 10,000 rows | 270.8 ms | 334.2 ms |
+| Description filter, 1,562 rows | 50.9 ms | 53.0 ms |
+| Group selection, 1,562 rows | 73.3 ms | 80.6 ms |
+| Description filter, 10,000 rows | 63.0 ms | 67.2 ms |
+| Group selection, 10,000 rows | 91.0 ms | 94.2 ms |
+| Transfers read through paint | 173.4 ms | 186.5 ms |
+| Transfers tab change | 11.4 ms | 17.1 ms |
+| Exact 1,562-row preview through modal paint | 134.6 ms | 137.9 ms |
+| Confirm 1,562 rows through saved/current queue paint | 906.1 ms | 919.9 ms |
+
+All measured p95 budgets pass. Samples are retained, including one 10,000-row read
+at **1,604.4 ms**; p95 is the nearest-rank nineteenth of twenty, not a maximum
+guarantee. Cold admission/window paint ranges **3,154–3,315 ms** on the synthetic
+10,000-row profile, including **2,529–2,691 ms** explicit admission. OS file caches
+are not flushed. The real 946-document actor audit remains the separate 6.4–6.5
+second measurement above.
+
+A separate current-source read-only actor check uses the final saved public clone
+with **1,562 posted journals** and a nonempty February period containing exactly
+**28 entries / 4,046 minor units**. Across twenty samples, category summary p95 is
+**6.6 ms / 20 SELECTs**, selected entry detail **12.8 ms / 59 SELECTs**. Every result
+retains the exact total/count and selects zero archive content. These are actor
+reads, not native report-table paint measurements. Artifact:
+`scratch/v2-optimization-audit-ledger/posted-report-final20.json`, raw exit 0.
+
+Reference-fixture working set moves from **180.6 to 181.9 MB**, 10,000-row from
+**320.9 to 321.5 MB**, and transfer from **294.3 to 294.6 MB** (decimal MB).
+Peak working sets, including admission and harness metadata, are **186.0 / 426.7 /
+427.2 MB** respectively; batch maximum peak is **205.0 MB**. These are observed
+high-water measurements, not a strict total-process memory guarantee. The transfer
+fixture has six posted sides and one ready/two conflicting/one missing case;
+dense-graph resource/cancellation behavior has the separate P7 scaling checks.
+
+All twenty saved clones retain exact 1,562 IDs/journals/consumptions, 231,891 minor
+units of expense and unknown opening/absolute positions. There are zero ordinary
+archive-content/evidence-verification events, zero store operations on the GUI
+thread, 208 Qt-exposed paint markers, and successful GUI-thread destruction,
+zero-job/service and normal-GC assertions in every child. Representative final
+captures are inspected and readable with truthful saved/current counts. Artifacts:
+`scratch/v2-optimization-audit-desktop/performance-final-02/{summary,detailed-summary}.json`.
+
+The public synthetic harness is retained as `client/scripts/v2_native_benchmark.py`
+for reproducibility, with repository formatting/import normalization and unchanged
+application behavior. A further confirmed 1,562-row native smoke run passes its
+exact-money/ID/consumption/unknown/zero-evidence/cleanup assertions, raw exit 0.
+Its single timing is not mixed into the twenty-sample official series. On Windows,
+using new scratch directories and the locked interpreter:
+
+```powershell
+client/.venv/Scripts/python.exe client/scripts/v2_native_benchmark.py prepare --directory scratch/new-native-inputs
+client/.venv/Scripts/python.exe client/scripts/v2_native_benchmark.py orchestrate --inputs scratch/new-native-inputs --output scratch/new-native-results --cold 5 --warm 20 --batches 20 --size 1280x800
+```
+
+This helper uses only explicitly prepared public synthetic templates and closed
+same-format clones; it does not discover or copy reference/owner data.
+
+One fresh acceptance agent retries uncoached discovery after the final interaction
+checks on a new public synthetic profile. Two supported CUA inventories expose
+only VS Code/File Explorer and no targetable synthetic ParseTrail window; the
+installed-app entry incorrectly reports no running window. Root independently
+verifies the live owned process/window title, then closes only that helper:
+application/process exit **0**, native window invalidated, jobs/services **0**,
+normal GC enabled. No fresh discovery input or screenshot occurs. Thus task
+discovery/comprehension remains **unverified**, separate from earlier fresh visual
+critique and scripted native checks. Host artifacts:
+`scratch/v2-optimization-audit-desktop/public-final-discovery-03`.
+
+### Isolated handoff and remaining limits
+
+`scratch/v2-remediation-fresh-20261127/Open-ParseTrail.cmd` now opens only the
+original-document reimport in that directory using public source pinned to
+`4a8c670d46cf31f8d3873222cafc9b8e123a90fa`. Its manifest pins **348 public files**,
+including the explicitly declared existing public development trust asset and
+signed installed catalog. The repository production trust asset is unchanged.
+Headless verification checks all hashes, catalog signatures/configuration, strict
+format 33 and the 946-source/19,169-observation/176-value/zero-journal inventory;
+the profile's byte hash is unchanged by that read-only check. No database is
+copied by packaging. Account choices/preferences remain newly created test intent,
+not copied owner state. The launcher is prepared, **not launched or activated**.
+
+All fifteen implementation findings are addressed and the stated p95/scaling
+targets pass. The full legacy GUI suite is not claimed green; its identified
+first-use/deferred-selection fixture mismatches and unclassified cancellation
+child remain recorded above. Live uncoached discovery is blocked by the tool
+surface. These limits, other supported-platform native checks, owner acceptance,
+daily-profile activation and release remain separate from implemented/automated
+verification. The frozen reference, owner's current launcher/profile/settings and
+original documents are unchanged; no compatibility layer or reference-row
+transfer is introduced.
+
+### Finding-to-implementation coverage
+
+| Finding | Implementation commits | Verified correction |
+| --- | --- | --- |
+| F01 | `1f0f0ea`, `4a8c670` | Filters preserve explicit visible selected IDs; focus cannot authorize a deselected row; full-cell selection matches actual Qt selection state. |
+| F02 | `70aa2f6`, `ec6fee4` | Bulk snapshot metadata, scalar financial facts and canonical coverage grouping; full-reader parity oracle. |
+| F03 | `9edc7bb` | Format-33 indexed SQL period projections and selected detail; exact overflow and related-history checks. |
+| F04 | `70aa2f6` | Exact reconciliation digest reuse only under a verified read certificate; audit/rollback invalidation. |
+| F05 | `2df6017` | Shared complete-set preflight and independently read saved effects; atomic rollback/retry checks. |
+| F06 | `70aa2f6` | One unchanged-snapshot import basis inventory per confirmation; separate stale confirmation checks. |
+| F07 | `70aa2f6`, `ec6fee4` | Shared canonical identity/binding lookup removes account-count query growth without weakening context checks. |
+| F08 | `ae72b19`, `25c5a9f` | Exact amount/date indexes, linear disjoint-account lookups and bounded complete-graph refusal/cancellation. |
+| F09 | `9f376ed`, `25c5a9f` | Prepared membership/adjacency indexes and truthful incomplete-workspace state; native limited-state checks. |
+| F10 | `9f376ed`, `4a8c670` | Shown-group aggregates, selection/staging deltas, exact range projection and unchanged-model reuse; final native interaction budgets pass. |
+| F11 | `9f376ed` | Snapshot-owned report/detail lookup and display preparation; exact financial output retained. |
+| F12 | `9f376ed` | Unchanged modal returns retain views; explicit reload/external or real writes invalidate current dependencies. |
+| F13 | `0cf0b0d` | Shared occurrence peers, exact indexes, conservative allocation reservation and cancellation; no partial import. |
+| F14 | `ec8a334` | One bounded page-line index; complete-output parity including line-boundary variants. |
+| F15 | `ec8a334` | Operation-local headless/archive PDF decode reuse with distinct modes and failure/cancel cleanup. |
+
+Integrated dependency/recovery follow-ups are `e99e159` and `78a88bd`. Focused
+test counts, independent review, native checks and measurement qualifications are
+recorded above; this table does not replace the remaining P10 limits.
 
 ### Checks that already follow the rules / rejected suspicions
 
