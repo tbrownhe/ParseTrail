@@ -29,8 +29,10 @@ Work in either profile is not synchronized or backported. A return to 1.4.2
 opens only its retained 1.x profile; it never reads a 2.x database.
 
 Unknown, damaged, newer and earlier disposable pilot formats are refused before
-writable schema initialization. Pre-release approved schema changes recreate
-pilots; released 2.x evolution follows its migration contract. The
+writable schema initialization. Schema 33 is the owner-adopted Alembic baseline:
+small forward changes migrate existing work, including during development.
+Difficult restructuring/reset requires separate explicit owner authorization;
+migration failure never authorizes a reset. The
 [single-store contract](client-v2-unified-store.md) defines lifecycle and storage.
 Keep the application version unchanged during pilots. A version bump, production
 signing, live-profile activation, installation/release, deployment or publication
@@ -46,11 +48,13 @@ entry does not initialize legacy settings, auth or the 1.x window. The separatel
 retained published application remains the independent 1.x runtime; this cutover
 does not authorize daily-profile activation or release.
 
-Current development uses fresh format 33 with complete typed source facts,
-durable unposted candidates and separate normalized posted journals. Earlier
-development profiles are refused. The structural reset transfers no database
-content, accounts, preferences or reviews from a retained/reference workspace.
-The new runtime has no launcher/adapter for continuing those older workspaces.
+Current development uses format 33 as the Alembic baseline, with complete typed
+source facts, durable unposted candidates and separate normalized posted journals.
+Earlier development profiles are refused. Existing exact format-33 profiles may
+receive verified migration metadata without transferring or reconstructing their
+authored data; read-only access never stamps them. The earlier structural reset
+transferred no database content, accounts, preferences or reviews from a retained/
+reference workspace. No adapter for continuing pre-baseline workspaces is added.
 One cancellable service admission is handed from the chooser to the window;
 ordinary views and financial preflight then read admitted SQL data. Independent
 audit/detail/recovery retain their thorough verification boundaries.

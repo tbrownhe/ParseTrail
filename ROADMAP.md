@@ -37,6 +37,17 @@ acceptance. **Partial** means useful slices exist and named work remains.
 a scope decision; **deferred** is outside the current release. Only TODO marks a
 packet active. Tests, platform evidence and human acceptance live in linked records.
 
+## V2 review stability and migration baseline
+
+The [current stability packet](docs/work/2026-11-27-review-stability-and-migrations.md)
+adopts schema 33 as the forward Alembic baseline, preserves existing authored work
+for small changes, and requires explicit owner authorization for difficult resets.
+Shared ordinary bulk changes and discoverable category management must work at
+statement and full-profile scope. Native new-profile/catalog/import/cancellation/
+save/reopen/backup/restore checks precede one empty import-ready handoff; the owner
+will import and configure accounts. No automatic checkpoint or disposable-workspace
+product feature is selected. Implementation and independent verification are active.
+
 ## V2 optimization remediation
 
 The [whole-V2 audit and remediation plan](docs/work/2026-11-27-v2-optimization-audit.md#remediation-plan)

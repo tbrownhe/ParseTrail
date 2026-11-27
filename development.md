@@ -74,8 +74,9 @@ and populated-data scaling; identify query, decoding, construction, computation
 and UI costs. Verify invalidation, exact effects, stale-result rejection,
 cancellation, resource bounds and recovery alongside the measured gain. Record
 relevant latency, memory and query/decode counts with actual platform limits in
-the same work record. Greenfield schema redesign follows the
-[fresh-profile lifecycle](docs/client-v2-cutover.md) and existing data permissions.
+the same work record. V2 uses schema 33 as its forward Alembic baseline. Small
+schema changes migrate existing work; a difficult restructuring/reset requires
+explicit owner authorization under the [profile lifecycle](docs/client-v2-cutover.md).
 
 ## Prerequisites
 

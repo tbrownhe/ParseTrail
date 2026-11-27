@@ -21,9 +21,9 @@ Period-overlap warnings describe source coverage independently of row review.
 The inventory displays up to 2,000 pairs and prioritizes unresolved work so a
 refresh exposes later pending candidates. Posting checks inspect the full
 candidate index independently of that display limit.
-The current desktop database format is 32. Earlier development formats are
-refused before history is decoded; start a fresh database and reimport sources.
-There is no migration or earlier-policy relationship validator. Development uses
+The current desktop baseline is format 33; forward schema evolution uses Alembic.
+Pre-baseline development formats are refused before history is decoded. No
+earlier-policy relationship validator is introduced. Development uses
 fresh synthetic profiles; the structural reset does not read/copy the frozen
 reference database or transfer its accounts, preferences or review history.
 

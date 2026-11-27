@@ -8,8 +8,8 @@ evidence belong in [packet records](work/README.md).
 **Current architecture:** the owner-agreed
 [transaction roadmap](client-v2-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
-changed verification boundaries. Format 32 implements this model and the shared
-service/consumer/desktop cutover. Normal paths use admitted SQL facts. There is
+changed verification boundaries. First implemented in format 32, the current
+format-33 model is the forward Alembic baseline. Normal paths use admitted SQL facts. There is
 no fallback to per-click archive replay. Populated/native verification and the
 empty disposable handoff are recorded with their latency/platform qualifications
 in the linked work record; this is not owner acceptance or a shipped release.
@@ -44,8 +44,12 @@ The current development profile schema is revision 33; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
-are refused. Earlier pilot profiles are recreated without migration or aliases.
-Ordinary migrations apply only between released 2.x revisions.
+are refused. Format 33 is the owner-adopted forward Alembic baseline: small changes
+preserve existing work through migrations. Exact unstamped 33 receives migration
+metadata only after verified writable adoption; read-only opens never stamp.
+Pre-33 and 1.x profiles remain refused without migrations or aliases. Difficult
+restructuring/reset requires explicit owner authorization, never an automatic
+fallback. V2 migrations are independent of the retained 1.x migration environment.
 
 Current imports/readers require evidence-envelope version 3, including explicit
 graphic provenance. Earlier development envelopes and profile formats are
@@ -57,8 +61,8 @@ candidates, normalized journal postings/current consumption and transactional
 revisions. Required triggers maintain authored draft versions/current heads with
 all source-consumption paths. Independent admission audits compare evidence,
 fact/candidate inventories, journal projections and exact authored histories.
-No compatibility path opens an earlier database. The owner's
-latest reset instruction supersedes earlier captured-account replay: no data,
+No compatibility path opens a pre-baseline database. The earlier structural
+reset superseded captured-account replay: no data,
 account setup, preferences or history from an old/reference DB populates the new
 workspace. Development uses fresh synthetic profiles and fresh settings.
 

@@ -105,6 +105,9 @@ New development follows the [optimization rules in AGENTS.md](AGENTS.md#performa
 - Preserve exact money, unknowns, confirmation and truthful recovery states.
   Measure complete user journeys on realistic isolated data, then verify the
   actual interface and recovery behavior.
+- Preserve V2 user work through forward Alembic migrations from schema 33.
+  A difficult restructuring/reset requires explicit owner authorization; earlier
+  experimental and 1.x databases remain outside that baseline.
 
 The [transaction architecture](docs/client-v2-transaction-architecture.md) and
 [single-store contract](docs/client-v2-unified-store.md) describe the current V2
