@@ -75,6 +75,62 @@ and release authorization separately.
 This policy supersedes earlier first-functional-UI and per-feature human-review
 wording for ongoing development; historical acceptance remains evidence.
 
+## Performance and optimization
+
+Apply these rules when designing or optimizing data access, computation and UI
+journeys. The [transaction architecture](docs/client-v2-transaction-architecture.md)
+and [single-store contract](docs/client-v2-unified-store.md) give concrete desktop
+examples; component contracts still govern verification and ownership boundaries.
+
+1. **Measure the complete journey.** Separate query, decoding, object construction,
+   computation, refresh and painting costs. Establish a representative populated
+   baseline and optimize the largest measured cost; report cold and warm behavior.
+2. **Let SQL perform relational work.** Prefer set-based queries, appropriate
+   indexes and explicit projections. Fetch related records together; inspect query
+   counts/plans before adding per-row reads or repeated Python joins.
+3. **Distill data at phase boundaries.** Import produces queryable source facts,
+   review produces saved interpretations, and posting produces atomic journals.
+   Materialize commonly needed facts and provenance so downstream consumers can
+   read them directly while retaining links to originals for audit and inspection.
+4. **Reuse work within a verified revision.** Retain intentionally owned
+   connections, immutable snapshots and scoped indexes. Define invalidation for
+   writes, preferences, profile changes and external mutations. Respect thread,
+   transaction and resource lifetimes; cached presentation grants no write authority.
+5. **Separate admission, audit and routine access.** Routine reads use admitted
+   facts and scoped revision/consistency guards. Import, recovery, explicit audits
+   and selected evidence inspection retain their required deeper verification.
+   Rebuild invalidated caches from authoritative facts; re-admit when the
+   component contract requires it.
+6. **Recompute only when dependencies change.** Search and sorting should project
+   existing results; changed scope/configuration may refit. Preserve explicit
+   selected IDs and staged choices; a new result cannot implicitly select hidden
+   or newly grouped members.
+7. **Apply confirmed changes precisely.** Batch compatible mutations into explicit
+   atomic operations. Update exact committed rows immediately, then reconcile in
+   the background. Coalesce refreshes and reject stale completions; uncertain
+   outcomes require reconciliation before presenting a confirmed result.
+8. **Keep expensive work off the GUI thread.** Use data-only worker snapshots,
+   cooperative cancellation, bounded resources and explicit completion/cleanup.
+   Lazy-load optional heavy dependencies at the operation that needs them.
+9. **Preserve financial and security guarantees.** Exact money, typed dates,
+   unknowns, provenance, explicit confirmation and atomicity remain required.
+   Keep imported evidence, reviewed decisions and derived presentation distinct;
+   performance changes must preserve the project boundaries below.
+10. **Make degraded behavior explicit.** Resource limits and unavailable work must
+    preserve rows and explain the fallback. Keep saved, unsaved, refused and
+    unconfirmed outcomes accurate through filtering, cancellation, removal and
+    refresh; show material limits beside affected results.
+11. **Verify scale and interaction together.** Use synthetic profiles or authorized
+    disposable reference copies, meaningful correctness assertions and relevant
+    integration checks. For UI changes, inspect the integrated native/browser
+    result and use fresh discovery for substantial journey changes. Record latency,
+    memory, query/decode counts and tested limits proportionately; protect live
+    profiles and private data.
+12. **Fix structural waste at its source.** During greenfield desktop development,
+    prefer a clean schema and fresh reimport under the current profile lifecycle
+    contract. Avoid compatibility layers added merely to retain earlier development
+    workspaces. Preserve live-data and activation authorization boundaries.
+
 ## PySide6 engineering rules
 
 Apply these rules to desktop UI development. They are engineering conventions

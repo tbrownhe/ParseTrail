@@ -90,6 +90,27 @@ ROUTING_RULE = {
 Extracted statement text and PDF metadata values stay in memory and are excluded
 from routing diagnostics.
 
+## Performance design
+
+New development follows the [optimization rules in AGENTS.md](AGENTS.md#performance-and-optimization):
+
+- Distill data through explicit import, review and posting phases: queryable
+  source facts, reviewed interpretations and atomic journals, with provenance to
+  the originals.
+- Use set-based SQL and reusable snapshots with explicit revision invalidation.
+  Routine downstream reads consume admitted facts; audit and evidence inspection
+  keep their separate verification responsibilities.
+- Recompute when dependencies change, keep expensive work in cancellable bounded
+  workers, and reconcile exact confirmed changes without stale refreshes.
+- Preserve exact money, unknowns, confirmation and truthful recovery states.
+  Measure complete user journeys on realistic isolated data, then verify the
+  actual interface and recovery behavior.
+
+The [transaction architecture](docs/client-v2-transaction-architecture.md) and
+[single-store contract](docs/client-v2-unified-store.md) describe the current V2
+application of these principles. [Contributor setup](development.md) covers
+isolation and verification; component contracts govern implementation details.
+
 ## Repository map
 
 - `client/` — PySide6 desktop application, SQLite schema, parsers, artifact release tooling

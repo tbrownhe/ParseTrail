@@ -67,6 +67,16 @@ decisions and verification. Update affected contracts and roadmap/TODO entries
 when applicable; keep validation details in the record and historical archives
 unchanged. Small edits can use a concise existing entry.
 
+Optimization work follows the [performance design rules](AGENTS.md#performance-and-optimization).
+Establish a representative isolated baseline and a budget for the complete user
+journey before changing implementation. Separate cold startup, warm repeated work
+and populated-data scaling; identify query, decoding, construction, computation
+and UI costs. Verify invalidation, exact effects, stale-result rejection,
+cancellation, resource bounds and recovery alongside the measured gain. Record
+relevant latency, memory and query/decode counts with actual platform limits in
+the same work record. Greenfield schema redesign follows the
+[fresh-profile lifecycle](docs/client-v2-cutover.md) and existing data permissions.
+
 ## Prerequisites
 
 - Git
