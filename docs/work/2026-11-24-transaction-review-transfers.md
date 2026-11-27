@@ -2808,3 +2808,39 @@ cases plus the explicit counterexample recheck, with no remaining finding. Ruff,
 format and diff checks pass; all writers/test imports pause for the logical fix
 commit. The first completed live journey remains evidence for `e5ca67e`; a brief
 targeted live recheck of the newly pinned presentation is the next step.
+
+The bounded fix is committed as `8789bac`. The existing development launcher now
+selects `runtime-8789bacd`, preserving its database, catalog, public trust and owner
+preferences. All 352 manifest hashes and current public-source byte parity verify;
+the frozen baseline remains byte-identical and read-only. A final actual-pinned
+global/Similar native gate passes **27 cases in 22.21 seconds**, normal GC enabled,
+stderr empty and raw child exit **0**. The earlier 149-case integrated gate remains
+recorded for `e5ca67e`; this presentation-only delta does not repeat unchanged engine
+and financial service tests or imply an entire client-suite/release pass.
+
+The same UI/UX owner then performs the targeted live correction check on
+`runtime-8789bacd`, using a newly created public synthetic profile. At both 900×672
+and 1280×800, the Food classification remains visible beside neutral empty New
+choice fields and the complete replacement instruction. An incomplete Expense
+replacement highlights its missing category while preserving both captured Food
+transactions; the complete preview still contains exactly November 1/3. Mixed
+staged/unstaged selection never claims all rows are already staged. At 900, Cancel
+reports two retained, Unstage reports one removed/one remaining, and Clear reports
+set cleared/nothing saved beside zero staged. There are no new findings.
+
+This is an informed targeted follow-up, **not a second uncoached discovery attempt**;
+the earlier code-blind journey supplies discovery evidence. Geometry JSON remains
+explicit test assistance. Screenshots are under
+`scratch/live-description-polish-recheck/`. Synthetic work is explicitly discarded;
+the exact practice window closes normally and disappears from inventory. The
+application and supervisor both observe exit **0**, without posting or owner-data
+access. No practice process is left running.
+
+The live-discovery limitation from the prior closeout is now resolved. All selected
+implementation and agent verification work is complete, with all accepted UI
+findings closed. Available evidence includes independent integrity, frozen-reference
+utility/scale, offline/frozen dependency checks, native functional/lifetime tests,
+fresh screenshot-driven discovery and targeted live correction checks. Owner
+acceptance, screen-reader/other-scaling/platform coverage, live posting and a final
+released installer remain separate; the unrelated broader fixture defects above
+are not silently labelled passing. No additional work is selected by those limits.

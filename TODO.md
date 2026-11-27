@@ -10,8 +10,9 @@ queue position does not authorize a candidate. Keep it short and link details.
 are implemented with offline clustering, explicit visible-row selection, preserved
 staging and responsive native controls. Independent integrity, frozen-reference
 scale, native integration and fresh screenshot critique pass; accepted visual
-findings are resolved. Live uncoached discovery remains pending working capture
-after black frames at both sizes. The same development launcher is updated;
+findings are resolved. Fresh live discovery subsequently completes after desktop
+availability; recovery/editor cues are fixed and rechecked across both sizes.
+The same development launcher is updated;
 its format-32 database, catalog and preferences are preserved. Broader fixture
 limitations and separate owner/platform/release gates remain in the work record.
 

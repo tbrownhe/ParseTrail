@@ -220,8 +220,9 @@ The [similar-description review groups](docs/work/2026-11-24-transaction-review-
 are implemented with offline approximate matching, exact source-row selection and
 preserved staging/financial checks. Frozen-reference scale, independent integrity,
 native integration and fresh screenshot critique pass; compact decision/date and
-active-filter findings are resolved. Live uncoached discovery remains pending
-capture availability. The existing development launcher is updated without a
+active-filter findings are resolved. Fresh live discovery completes after desktop
+availability; captured-versus-new-choice and recovery feedback fixes pass targeted
+live recheck at both sizes. The existing development launcher is updated without a
 financial schema reset; owner acceptance and platform/release gates stay separate.
 
 The [document browsing and sustained-import follow-up](docs/work/2026-11-23-document-browsing-import-followup.md)
