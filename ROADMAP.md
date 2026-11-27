@@ -41,14 +41,14 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 The [whole-V2 audit and remediation plan](docs/work/2026-11-27-v2-optimization-audit.md#remediation-plan)
 addresses fifteen gaps against the root design rules across V2-3/4/5/6/UX.
-**Planned:** P0–P10 establish realistic baselines, preserve explicit selection,
+**Approved, in progress:** P0–P10 establish realistic baselines, preserve explicit selection,
 bulk-read account/history state, project reports in SQL, reuse exact certified
 digests, share atomic batch preflight, remove duplicate import-basis work, index
 transfer discovery/presentation and bound evidence intermediates. Presentation
 caches and refreshes follow explicit dependencies. Every finding has a correction
 chunk and financial, scaling and interaction exit gates in the single work record.
 
-Planning is complete; implementation has not begun. Preserve required mutable-
+Planning is complete; implementation is underway. Preserve required mutable-
 history checks, complete qualifiers and stale/refusal semantics. Any schema change
 uses a clean fresh profile and original-document reimport, with no reference-row
 copy or compatibility layer. Agent verification, fresh screenshot-driven UI review,

@@ -5,8 +5,8 @@ Reviewed baseline: `34c8ca31389dc5dec6b6386fd2f937bd37e48f91`.
 Authorization: owner requests a whole-V2 review against the new root optimization
 rules. This task identifies findings and recommendations; application fixes,
 schema changes, profile resets and runtime activation are outside this audit.
-Implementation: audit complete; production code unchanged.
-Follow-on: owner requests a concrete remediation plan; implementation remains planned.
+Implementation: audit complete; approved remediation in progress.
+Follow-on: owner approved P0–P10 implementation; no runtime/profile activation performed.
 Automated verification: three targeted synthetic probe scripts complete, raw exits 0.
 Design verification: code-path review; no new UI implementation selected.
 Independent review: financial/evidence findings challenged independently; qualifications incorporated.
@@ -446,12 +446,12 @@ owner's dataset.
 
 ## Remediation plan
 
-Status: **planned, not implemented**. Requested 2026-11-27 after the audit.
+Status: **approved, implementation in progress**. Requested and approved 2026-11-27 after the audit.
 This section is the single implementation plan and future verification record
 for these fifteen findings; do not create competing per-finding plans. The audit
-evidence above remains the before-state. The request selects planning, not runtime
-activation, a profile reset now, or release. Future implementation should follow
-the chunks below and record actual outcomes here.
+evidence above remains the before-state. Approval selects implementation and
+isolated verification, not owner-profile activation or release. Follow the chunks
+below and record actual outcomes here.
 
 ### Outcome, data and ownership
 
@@ -479,7 +479,7 @@ by reimporting authorized original documents; recreate only explicit synthetic
 review histories for posted-state tests. Do not copy old DB rows, accounts,
 preferences or authored decisions into the new format, migrate it, or add an
 old-workspace adapter. Same-format disposable copies are test isolation, not a
-schema-upgrade mechanism. This planning task performs no data access or reset.
+schema-upgrade mechanism. Implementation verification follows these boundaries.
 
 ### Sequence and finding coverage
 

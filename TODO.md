@@ -13,7 +13,7 @@ financial/evidence review and a concrete [remediation plan](docs/work/2026-11-27
 P0–P10 cover baseline/certificates, selection, bulk account reads, SQL reports,
 exact digest reuse, atomic batches, import basis, transfer indexes, presentation/
 refresh, bounded evidence and integrated verification. Planning is complete;
-implementation is planned, with no runtime/profile change performed. Required
+implementation is approved and in progress, with no runtime/profile change performed. Required
 validation, fresh-reimport rules and performance/UI gates remain explicit.
 
 [Similar-description Review groups](docs/work/2026-11-24-transaction-review-transfers.md#similar-description-implementation)
