@@ -6,6 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[V2 optimization-rule audit](docs/work/2026-11-27-v2-optimization-audit.md)
+is selected for read-only review of the active V2 codebase and shared dependencies.
+Identify concrete violations, verify representative causes and prioritize fixes;
+implementation and runtime/profile changes are outside this audit.
+
 [Similar-description Review groups](docs/work/2026-11-24-transaction-review-transfers.md#similar-description-implementation)
 are implemented with offline clustering, explicit visible-row selection, preserved
 staging and responsive native controls. Independent integrity, frozen-reference
