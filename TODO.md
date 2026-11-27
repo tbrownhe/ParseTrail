@@ -9,9 +9,12 @@ queue position does not authorize a candidate. Keep it short and link details.
 [V2 optimization-rule audit](docs/work/2026-11-27-v2-optimization-audit.md)
 is complete: 187 V2 modules and shared dependencies received breadth review;
 15 findings have source locations, targeted synthetic evidence, independent
-financial/evidence review and proposed correction order. The report distinguishes
-required validation and unmeasured candidates. No implementation packet or
-runtime/profile change is selected by the audit recommendations.
+financial/evidence review and a concrete [remediation plan](docs/work/2026-11-27-v2-optimization-audit.md#remediation-plan).
+P0–P10 cover baseline/certificates, selection, bulk account reads, SQL reports,
+exact digest reuse, atomic batches, import basis, transfer indexes, presentation/
+refresh, bounded evidence and integrated verification. Planning is complete;
+implementation is planned, with no runtime/profile change performed. Required
+validation, fresh-reimport rules and performance/UI gates remain explicit.
 
 [Similar-description Review groups](docs/work/2026-11-24-transaction-review-transfers.md#similar-description-implementation)
 are implemented with offline clustering, explicit visible-row selection, preserved

@@ -1,4 +1,4 @@
-# V2 optimization-rule audit
+# V2 optimization-rule audit and remediation plan
 
 Date: 2026-11-27. Scope: active V2 desktop runtime and its shared dependencies.
 Reviewed baseline: `34c8ca31389dc5dec6b6386fd2f937bd37e48f91`.
@@ -6,6 +6,7 @@ Authorization: owner requests a whole-V2 review against the new root optimizatio
 rules. This task identifies findings and recommendations; application fixes,
 schema changes, profile resets and runtime activation are outside this audit.
 Implementation: audit complete; production code unchanged.
+Follow-on: owner requests a concrete remediation plan; implementation remains planned.
 Automated verification: three targeted synthetic probe scripts complete, raw exits 0.
 Design verification: code-path review; no new UI implementation selected.
 Independent review: financial/evidence findings challenged independently; qualifications incorporated.
@@ -418,7 +419,7 @@ from the fifteen straightforward findings rather than labelled unnecessary audit
   `core/v2_profile_commands.py:468`; compare immutable command serialization while
   preserving independent receipt derivation and exact request bytes.
 
-### Recommended correction order
+### Initial audit recommendation
 
 1. Fix explicit selection preservation (F01) with focused search/status/multi-select
    regressions. Separate current focus from authorizing selection.
@@ -438,11 +439,360 @@ from the fifteen straightforward findings rather than labelled unnecessary audit
    Put parent intermediate limits before allocation and preserve exact occurrence
    semantics and all raw source locations.
 
-This is a proposed order for discussion, not a newly selected implementation
-roadmap. Before fixing a group, establish a representative populated end-to-end
-baseline and budget, including actor/worker delivery, model/paint and cold/warm
-behavior. Synthetic operation counts demonstrate structural cost, not seconds
-saved on the owner's dataset.
+This was the audit's initial correction order. The owner's subsequent planning
+request is addressed by the concrete [remediation plan](#remediation-plan) below.
+Synthetic operation counts demonstrate structural cost, not seconds saved on the
+owner's dataset.
+
+## Remediation plan
+
+Status: **planned, not implemented**. Requested 2026-11-27 after the audit.
+This section is the single implementation plan and future verification record
+for these fifteen findings; do not create competing per-finding plans. The audit
+evidence above remains the before-state. The request selects planning, not runtime
+activation, a profile reset now, or release. Future implementation should follow
+the chunks below and record actual outcomes here.
+
+### Outcome, data and ownership
+
+Make routine Review, Transfers, Accounts and Reports consume indexed/distilled
+facts and revision-bound results with predictable work. Preserve every explicit
+selection and confirmed effect. Admission, explicit audit, recovery and selected
+evidence inspection keep their deeper checks. Do not bypass mutable financial
+history checks to obtain a timing result.
+
+The primary owns integration, shared contracts, this record and planning status.
+Assign one ledger writer to `v2_profile_store.py` and shared schema/read helpers;
+serialize chunks touching that write set. Desktop owns GUI models/refresh paths;
+evidence owns parser/import decoder work. Assign import-account helpers explicitly
+between ledger/evidence rather than giving both write ownership. Integrity reviews
+financial/persistence/evidence diffs independently. UI design review precedes any
+substantial changed interaction; a fresh UI-focused reviewer discovers the final
+integrated journeys from screenshots/native interaction without a walkthrough.
+Specialists do not recursively delegate or commit independently.
+
+Use public synthetic profiles first and the authorized frozen reference only as
+read-only input to disposable, same-format test copies. Never run mutation probes
+against the baseline or owner profile. If a new index/table/projection requires a
+format change, update the schema/lifecycle contracts and create a fresh database
+by reimporting authorized original documents; recreate only explicit synthetic
+review histories for posted-state tests. Do not copy old DB rows, accounts,
+preferences or authored decisions into the new format, migrate it, or add an
+old-workspace adapter. Same-format disposable copies are test isolation, not a
+schema-upgrade mechanism. This planning task performs no data access or reset.
+
+### Sequence and finding coverage
+
+Each implementation row is a cohesive commit boundary after focused checks pass;
+split larger rows into tested logical commits rather than combining unrelated work.
+P0 establishes measurements and proof boundaries; P10 closes the integrated result.
+All findings retain their existing financial guarantees and rule 9. Rules 1 and
+11 apply to every chunk; the table lists additional principal rules.
+
+| Chunk | Findings / principal rules | Dependencies | Primary writer / outcome |
+| --- | --- | --- | --- |
+| P0. Baselines and cache contracts | All; 4, 5, 8, 12 | None | Integrator + ledger/desktop/evidence: reproducible scale and invalidation criteria |
+| P1. Explicit selection | F01; 6, 7 | P0 | Desktop: filters never authorize a new target |
+| P2. Shared account/history indexes | F02, F07; 2, 3, 4, 12 | P0 | Ledger: bulk reads, snapshot indexes and indexed remembered identities |
+| P3. SQL report projections | F03; 2, 3, 4, 6 | P2 | Ledger: scoped money/detail reads with complete qualifications |
+| P4. Reconciliation input identity reuse | F04; 4, 5, 12 | P2 | Ledger + integrity: reuse the exact digest across certified unchanged read snapshots |
+| P5. Single-source atomic batches | F05; 2, 4, 7, 12 | P2 | Ledger: shared preflight and complete-set append |
+| P6. Import basis reuse | F06; 2, 4, 5, 12 | P2; coordinate P4 certificate design | Assigned import-account writer: one basis per unchanged commit snapshot |
+| P7. Transfer candidate and presentation indexes | F08, F09; 2, 4, 6, 8, 10 | P2, P5 | Ledger then desktop: indexed dates and prepared adjacency |
+| P8. Presentation and refresh dependencies | F10, F11, F12; 4, 6, 7, 8 | P1; report portions after P3; transfer integration after P7 | Desktop: constant-cost cells and revision-gated refresh |
+| P9. Bounded evidence intermediates and decoding | F13, F14, F15; 4, 8, 10, 12 | P0 | Evidence: shared peers, page indexes and operation-local decoding |
+| P10. Integrated verification and convergence | All; 1–12 | P1–P9 | Integrator + integrity + fresh UI reviewer: parity, scale, native journeys and current contracts |
+
+P1 and P9 can proceed independently after P0. Serialize the shared ledger writer
+through P2, P3–P6 and the service half of P7; their logical dependencies need not
+force unrelated GUI/evidence work to wait. Assign a separate writer only to disjoint
+files. No optional candidate in the audit becomes a new feature in this plan.
+
+### P0 — Establish measurements and ownership contracts
+
+Promote the useful scratch recipes into small committed synthetic fixtures and
+operation-count regressions beside the affected suites, avoiding a new general
+benchmark framework. Record the source/runtime revision and actual profile counts.
+Exercise account count, source count, posted history, group size and equal-amount
+transfer density independently; include 1x/2x/4x synthetic growth and adversarial
+same-amount/date-disjoint and duplicate-description inputs.
+
+Measure the complete journeys: open Accounts/positions; reconciliation preview;
+narrow period report and related detail; single-document and global batch preview/
+confirm/save/paint; account-association import and sustained batch; transfer prepare/
+confirm/refresh; group search/select/stage; dialog Cancel and reopen. Attribute SQL
+count/plans/rows, object construction, digest/decode calls, worker queue/run/delivery,
+GUI refresh/paint and peak process memory. Separate cold admission and warm reuse;
+use at least five cold runs and twenty warm runs for final comparison, reporting
+sample count, warm p50/p95, cold range and memory high-water. Keep deterministic
+work-count checks in CI; use same-machine native latency as integration evidence.
+
+For each cache, record owner/thread, immutable value, complete dependency token,
+population boundary, DML/savepoint/rollback invalidation, external WAL/file-change
+handling, preference/profile/session changes, size bound and disposal. Verify the
+token after acquiring the owning read/write snapshot; a pre-snapshot token is not
+proof of snapshot contents. Presentation caches never certify a financial write.
+
+Exit: fixtures match the audit's counts/semantics, baseline timings are recorded
+without promising savings, and integrity agrees the invalidation matrix before
+cross-transaction reuse is implemented. Make the earliest schema/index decision
+here; consolidate known schema needs in P2 rather than adding compatibility code.
+
+### P1 — Preserve authorizing selection (F01)
+
+Change `ReviewNavigation._filter` to capture all explicitly selected row IDs and
+restore only their intersection with shown rows. Preserve a visible current row
+as keyboard/inspection focus independently; when it disappears, no automatic row
+selection may authorize staging. Keep existing staged decisions keyed by ID when
+temporarily filtered out, with accurate shown/selected/staged counts. A sole-row
+convenience must never replace an existing explicit set during filtering.
+
+Extend `test_v2_multirow_review.py`, `test_v2_review_advance.py` and ordinary cash/
+card review coverage. Reproduce `[0,1] -> alpha -> [0,1]`, then `beta -> []`; cover
+sort/status filters, clear search, keyboard focus, empty results, staged hidden
+rows and changed-source reload. Exit: no new target is selected implicitly, batch
+effects exactly match explicit IDs and native keyboard/mouse inspection agrees.
+
+### P2 — Read account state once (F02, F07)
+
+Create a transaction-owned immutable account/read index from bulk current accounts,
+canonical membership, effective names, retained numbers and source bindings.
+Bulk-read complete opening/review/lifecycle heads and index postings/history by
+canonical account and date. Keep authority-sensitive history validation at its
+required boundary, then share the validated result within that unchanged epoch.
+Use it across positions, reconciliation, import suggestions, batch assignment and
+compound account/name commands; avoid one independent cache per consumer.
+
+Add the remembered identity/form lookup index or equivalent indexed projection
+and verify `EXPLAIN QUERY PLAN` selects it on realistic cardinality. If this changes
+the profile schema, bump its fresh-format identity and require reimport; update
+[single-store](../client-v2-unified-store.md) and
+[cutover](../client-v2-cutover.md) contracts in the same tested schema hunk.
+
+Extend account positions, anchors, consolidation, matching, import-account and
+statement-reconciliation suites. Assert bulk query families stay constant as
+account count increases (returned rows may grow), each relevant inventory is
+scanned once per epoch, and account × bindings rescans disappear. Preserve exact
+balances, scope, missing/stale/future/conflicting openings, all-date pending rows,
+consolidated IDs, masked identities, live/saved cutoff distinctions and unknowns.
+Test local writes, rollback/savepoints, external commits and profile switching.
+Exit: measured positions/reconciliation and suggestions improve without moving
+the same work into a hidden eager refresh.
+
+### P3 — Query monetary scope before constructing detail (F03)
+
+Introduce explicit set-based scalar projections and scoped entry-key queries for
+period/account totals. Read detail with `entry_keys` only when requested. Build
+complete related correction/reversal/replacement/event closure by stable keys,
+including off-period records, without rereading the whole journal graph. Retain a
+separate complete qualification/history path where required; never date-filter
+away pending evidence or malformed-history refusal.
+Use checked integer aggregation; if valid exact totals exceed SQLite `SUM`'s
+integer capacity, fetch scoped integers into an exact accumulator. Never use
+floating `TOTAL` or casts as a performance shortcut.
+
+Extend category/report, reviewed-journal, report-drilldown, cash-movement and
+reporting-service tests. Compare the new projections with an independently
+computed exact ledger oracle over dated originals/inverses/replacements, mixed
+scopes and unknowns. Empty-period totals must construct zero monetary detail
+objects; empty detail must not load the journal twice. Test indexed date/account
+plans, related off-period provenance, full pending disclosures and required corrupt
+history refusal. Exit: returned financial values/qualifications match, and work
+for narrow monetary reads follows selected rows plus required qualifications,
+rather than total journal object count. Do not promise all global checks become O(1).
+
+### P4 — Reuse the exact reconciliation digest safely (F04)
+
+Keep the current profile-wide input set, canonical digest bytes, rule/version and
+saved-decision stale semantics. First compute the exact digest in a verified owned
+snapshot. Permit a bounded profile-service certificate to carry that exact value
+across subsequent read transactions only when admission/file identity, connection
+continuity, external-change guard, persistent mutation revision and local write/
+rollback epoch prove the same dependencies. Update the currently snapshot-local
+contract with this proof before enabling reuse. Do not replace the digest with a
+revision number or quietly narrow its 33-table dependency set.
+
+Relevant input DML, rollback/savepoint, outside commits, replacement, switch and
+failed admission invalidate the certificate conservatively. Full audit recomputes
+independently. Preserve the existing exclusion of reconciliation saves from their
+own input version; only proven input-neutral writes may retain an equivalent
+certificate. If continuity cannot be established, recompute rather than reuse.
+
+Extend reconciliation-history, statement-reconciliation, profile-service and
+common-journal-integrity suites. Compare exact digest bytes with the uncached
+implementation; enumerate every included table's insert/update/delete and rollback,
+unrelated saved-decision writes, WAL changes, file replacement and audit bypass.
+Exit: an unchanged second read performs zero full digest inventory passes, while
+every relevant change produces the same current/stale/refused result as before.
+Independent integrity must review certificate failure paths, not only cache hits.
+
+### P5 — Share complete-set single-source preflight (F05)
+
+Route single-document preview/post through `OrdinarySourceContext` and the existing
+profile-review complete-set preparation/append pattern. Build accounts, active
+consumption and selected history once for the whole confirmed set; eliminate
+unused full-account return construction in per-row cash/card helpers. Apply the
+same set-oriented approach to pending-transfer consumption inserts.
+
+The confirmed write still starts a fresh authoritative transaction, validates
+request/source/account/decision revisions and the complete competitor set, checks
+intra-batch overlaps, and appends atomically. Retire preflight authority before DML;
+perform the required complete post-write validation once, with no stale result
+surviving a write or rollback. Preserve exact receipt/retry/uncertain-commit behavior.
+
+Extend cash/card activity, multirow, pending-transfer, profile-review-preflight
+and common-journal-integrity tests. Assert account/consumption inventory reads are
+per batch rather than per row for 1/40/large sets. Inject failure mid-append,
+overlapping selections, stale confirmation, already-consumed rows and exact retry;
+verify all-or-none effects and balanced money. Native review must show only exact
+committed IDs removed immediately, with no obsolete follow-up table publication.
+
+### P6 — Reuse import review basis within certified context (F06)
+
+Let commit review construction accept the basis already computed by its explicit
+freshness check, bound to the same unchanged transaction. Share P2's account index
+and a single identity/matching context while rebuilding the complete review.
+Initial review and later confirmation remain distinct verification boundaries.
+Do not treat the earlier UI basis as commit authority.
+
+First remove the adjacent duplicate: one seven-table basis pass per unchanged
+commit snapshot, not two. Then measure sustained import after P2. If full hashing
+still dominates, reuse the exact basis under the P4-style dependency certificate,
+with an explicit import-table/catalog/plan dependency set and equivalent stale
+refusal. Do not introduce an unproved generation-only substitute or cache reuse
+after each import mutation; growing batches must be measured with real writes.
+
+Extend import-accounts, batch-account-assignment, catalog-import, prepared-import
+integration and import queue/automation tests. Cover source/binding/assignment/
+account mutations between preview and confirm, catalog drift, nickname edits,
+rollback, cancellation, exact duplicates and stale refusal. Exit: the duplicate
+pass is absent, account suggestions preserve meaning, and the 300/600/900-source
+import segments have attributed costs with no unexplained repeat scans. A remaining
+linear full-basis cost is recorded explicitly, not declared fixed by memoization.
+
+### P7 — Index transfer candidates and prepared membership (F08, F09)
+
+Service: canonicalize sides once, bucket compatible amounts/accounts, sort dated
+sides and range-search the configured eligible date window before expensive pair
+validation. Keep unknown/assumed-date rules explicit; retain all competitors,
+dismissals, exclusions, expected destinations, the complete multi-leg date-span
+rule and deterministic solver input. Dense genuinely eligible
+graphs remain potentially quadratic: check parent candidate budgets/cancellation
+before large allocation and explain refusal/fallback without silently truncating
+competitors or calling a partial graph unambiguous.
+
+GUI: compute ready/manual union, conflict-side membership and side-to-candidate
+adjacency once per immutable prepared result. Separate those indexes from the
+small mutable inclusion set. Reuse through selection/tab changes; rebuild on new
+preparation revision or relevant manual-pair changes. Preserve focused side/pair,
+explicit exclusions and return position. Worker preparation carries data only;
+stale or cancelled preparation completions cannot replace current choices or be
+presented as a save. Confirmed-write outcomes still reach delivery/reconciliation
+after cancellation or supersession; preserve their exact historical acknowledgment.
+
+Extend transfers, transfer-planning/batch/history-performance and transfer-workspace
+tests. The 40-by-40 date-disjoint case must avoid visiting all 1,600 equal-amount
+pairs; count bucket-pair visits/date checks, not just surviving candidates. Compare
+all resulting candidates with an exhaustive small-input oracle, including date
+boundaries, unknown dates, conflicts and dense same-day matches. GUI work for the
+1,000-item probes must use one union and linear membership construction, not a
+million revisits. Test limits, cancel, reprepare, profile/preferences changes,
+prepare-all/confirm-once, stale confirmation and exact receipt. Exit: candidate
+completeness and user inclusion survive, and prepare/confirm/refresh meet the
+recorded native budget or remain explicitly incomplete.
+
+### P8 — Cache presentation and refresh by dependency (F10–F12)
+
+Prepare immutable shown-group aggregates and account/category/source/event lookup
+maps when accepting a result. Model `data()` reads only the requested column/role
+in constant time; selection/staging changes update counters for affected groups.
+Search/sort projects existing exact/Similar results and preserves staged/selected
+IDs, shown totals, unknowns and partial-group counts; it must not refit NLP or
+count hidden members as selected. Bound retained presentation state to the active
+profile/result, clearing it on failure or invalidation.
+
+Split explicit forced refresh from modal-return reconciliation. Use actual data,
+preferences and view-scope dependency tokens to invalidate only affected views;
+unchanged Cancel neither reloads inventory nor discards good report snapshots.
+Confirmed effects update exact rows immediately and coalesce background reads;
+late completions never restore saved rows. Explicit reload still checks external
+changes/admission; uncertain writes reconcile before claiming success.
+
+Extend global/similar-description review, bulk-review-followup, report-drilldown,
+reports-responsiveness, accountless-workspace-refresh and reporting-service tests.
+Assert no group-member/account inventory traversal in repeated model cell calls,
+one-time linear group/index creation, accurate delta counts, no query on unchanged
+modal Cancel, required reload after writes/preferences/external changes, and shared
+failure clearing. Exercise long labels, 10,000-row groups, keyboard navigation,
+filter/remove/clear, staged hidden rows and reopening Reports. Exit includes actual
+native paint/selection measurements and fresh review of any changed interaction.
+
+### P9 — Bound intermediate evidence work (F13–F15)
+
+Occurrence matcher: retain shared immutable bucket inventories or compact matched
+references, avoiding a new identical peer tuple for each secondary row. Keep exact
+one-to-one matching and all ambiguity/additional-occurrence semantics. Check a
+parent memory/work budget before materializing dense intermediate state and add
+cooperative cancellation; a limit returns explicit refused/qualified work, never
+silently drops evidence rows. Finite input size alone is not a memory bound.
+
+Citi adapter: split each bounded page once per operation and reuse a line index,
+preserving raw strings, hashes, page/line locations and dispositions. Headless
+import/fixture verification/archive audit: wrap route/parse in the same operation-
+local `pdf_decode_operation()` scope as interactive preparation; retain distinct
+mode/limit/source keys, trust checks and deterministic cleanup on failure/cancel.
+
+Extend parser-engine channel-occurrences, Citi-channels/source-output/dispositions,
+source-pipeline and client source-import/pdf-decode-operation/prepared-import tests.
+Compare complete evidence output, duplicates/ambiguities and raw provenance, not
+only transaction counts. At 100/500/1,000 same-bucket occurrences, peer storage must
+grow linearly rather than N²; exercise the maximum admitted shape with measured
+parent RSS and cancellation. A page splits once and a same-mode route/parse invokes
+one worker; different modes remain separate. Exit: no evidence drift, leaked worker,
+late callback or hidden unbounded parent allocation; limits are truthful.
+
+### P10 — Verify the integrated result and converge contracts
+
+Re-run the P0 journeys on the same input shapes and hardware. Carry forward the
+[existing performance targets](../client-v2-transaction-architecture.md#integrated-completion-criteria):
+warm Review/Transfers reads/previews below 1s p95 and a 1,562-row confirmed batch
+through visible refresh below 2s p95. Proposed companion targets are warm Accounts/
+positions and common narrow Reports below 1s p95, and search/selection/tab changes
+below 100ms p95 on the recorded populated native fixture. Record cold audit/import
+separately; do not hide admission time inside a warm number or promise a fixed
+whole-archive rate before measuring decoding versus database work.
+
+These are completion targets, not current measurements. If they are missed, profile
+the remaining stage and keep the affected performance outcome incomplete. Record
+peak memory and growth ratios; the targeted N² patterns must disappear even if a
+small-input stopwatch passes. Exercise sustained import through at least the
+900-source scale, larger posted histories and dense transfers, not just unposted
+data. If a new format is introduced, reimport originals to reach the equivalent
+input scale; do not populate it by copying reference rows.
+
+Independently compare exact money, postings/allocations, current consumption,
+review/decision histories, reconciliation digests/staleness, pending/unknown
+qualifications and provenance. Routine views/preflight must access zero raw source
+blobs or full evidence decoders, with audit/detail positive controls. Exercise
+rollback/savepoints, stale reads, outside WAL commits, file replacement, receipt
+retries, uncertain writes, cancellation and independent backup/restore. Full
+audits remain default-on optional startup behavior and independent verification.
+
+Run affected client and parser integration suites after focused chunk checks;
+broaden only for changed consumers or unresolved risks. Native Windows combined
+sequences must confirm GUI-thread object disposal, joined workers, normal GC and
+raw process exit. A fresh UI-focused reviewer gets goals and disposable data,
+uses screenshots to discover Statement/Global Review, filters/groups, Transfers
+and report return/recovery, and records wrong turns or assistance separately.
+Resolve significant findings and recheck; offscreen passes are not usability proof.
+
+Update current single-store, accounting, parsing and lifecycle contracts only for
+actual implemented changes; retire superseded helpers/caches and avoid parallel
+query paths. Map every F01–F15 to its implementation commit, focused evidence and
+integrated result in this record before marking it resolved. Keep remaining limits
+explicit. Commit logical hunks only after their focused checks pass. A disposable
+handoff, owner acceptance, daily-profile activation and release are distinct:
+this plan does not activate or replace the owner's runtime/profile.
 
 ### Checks that already follow the rules / rejected suspicions
 
@@ -509,12 +859,17 @@ the source locations, compact recipes, counts and limits above are the durable
 committed report. Optional future private-reference probes require the existing
 authorization and disposable-copy boundaries; none was necessary for these findings.
 
-Only this work record, its index and selected-work status are changed. Application
+The audit changed only this work record, its index and selected-work status.
+The follow-on plan also updates the root roadmap pointer. Application
 source, schema, catalog, pinned launcher/runtime, owner preferences, original
 archives and financial databases remain unchanged. Findings are not authorization
 to bypass financial verification or implement/activate a new database.
 
-Documentation closeout checks confirm fifteen unique ordered findings, existing
+Audit documentation closeout checks confirm fifteen unique ordered findings, existing
 relative link targets and in-bounds source line anchors, UTF-8 integrity and clean
 diff whitespace. The diff from the reviewed baseline contains only these three
-documentation files.
+documentation files. Follow-on planning checks cover the four current documentation
+files, all fifteen finding-to-chunk assignments, dependency order, source/test
+targets and internal/relative links. Planning receives independent financial and
+desktop review; proposed performance gates remain unmeasured and implementation
+has not begun.
