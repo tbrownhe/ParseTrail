@@ -2,14 +2,14 @@
 
 Date: 2026-11-27. Scope: active V2 desktop runtime and its shared dependencies.
 Reviewed baseline: `34c8ca31389dc5dec6b6386fd2f937bd37e48f91`.
-Authorization: owner requests a whole-V2 review against the new root optimization
-rules. This task identifies findings and recommendations; application fixes,
-schema changes, profile resets and runtime activation are outside this audit.
-Implementation: audit complete; approved remediation in progress.
+Original authorization: owner requests a whole-V2 review against the new root
+optimization rules. The initial audit identifies findings and recommendations;
+application changes were outside that initial phase.
+Implementation: all fifteen source fixes implemented; approved P10 verification in progress.
 Follow-on: owner approved P0–P10 implementation; no runtime/profile activation performed.
-Automated verification: three targeted synthetic probe scripts complete, raw exits 0.
-Design verification: code-path review; no new UI implementation selected.
-Independent review: financial/evidence findings challenged independently; qualifications incorporated.
+Original audit verification: three targeted synthetic probe scripts complete, raw exits 0.
+Implementation verification: focused/core/native checks and independent financial,
+evidence and UI review are recorded below; broad-suite/discovery limits remain explicit.
 Owner acceptance: not requested or attested.
 Release authorization: not applicable.
 
@@ -863,7 +863,8 @@ Both previously incomplete statement-dialog test setups now supply explicit
 disposable preferences and pass. Full populated F02 and batch/transfer work remain.
 
 A fresh disposable format-33 profile reimports **946/946 originals successfully**
-in **281.233 seconds**, retaining **19,169 observations and 176 source-derived
+in **281.233 seconds** through the last import (**289.126 seconds** including final
+inventory/count verification), retaining **19,169 observations and 176 source-derived
 dated values**. All account choices and default preferences are new test intent;
 no reference rows, accounts, preferences or authored decisions are copied. The
 new defaults enable import automation; the fixture has zero journals versus 27
@@ -930,7 +931,28 @@ posted-history/native budgets remain separate P10 gates.
 The pure transfer-date index is also independently reviewed with **26 focused
 tests**: it preserves the exact cross-endpoint date rule, duplicates and original
 pool order. Disjoint 40-by-40 inputs visit zero peer records; dense eligible pairs
-remain complete. Integration, caller cancellation and overflow policy remain P7 work.
+remain complete.
+
+P7 / F08–F09 now integrates the date index into both candidate paths. Amount-wide
+date-window lookup precedes canonical-account exclusion, so distinct-account,
+date-disjoint inputs perform one lookup per outgoing item rather than a lookup
+for every account pair. Ten/twenty/forty-account regressions assert linear lookup
+counts and zero peer visits. Dense eligible matches remain complete: a 40-by-40
+fixture retains all 1,600 edges. A shared 100,000-peer-visit budget and periodic
+cancellation checks bound enumeration; exceeding it publishes no partial graph or
+ready/missing/conflict classification. Input/index construction still uses linear
+memory and is not a whole-process memory limit.
+
+Limited snapshots retain posted history and validated pending transfer IDs. The
+workspace explains the limitation, disables candidate-dependent actions, retains
+explicit included/excluded choices for a subsequent complete result, and offers
+reducing the date window and retrying. Source/history inspection remains available.
+New saves refuse incomplete candidate authority; already-confirmed receipt retries
+retain their saved-result semantics. Focused integrated/core checks: **119 passed**;
+GUI checks: **27 passed**; native limited-state checks: **5 passed**, raw exit 0.
+A fresh reviewer inspects four native screenshots at 900/1280 widths, closes the
+material visual findings and requests precise retained-selection wording, which
+is fixed and rechecked. Live uncoached discovery retains the tool limitation above.
 
 P5 / F05 implements complete-set single-source category/transfer/zero preflight,
 shared exact pending-context inventories and independent selected-ID receipt reads.
@@ -944,6 +966,48 @@ Forty-row category preview falls from 192 to **25 SELECTs**, posting from 204 to
 fall from 199 to **106 SELECTs**, with five consumption reads instead of 19 and
 two catalogs for independent pre/post checks instead of nine. Request identities,
 financial policy and the schema are unchanged.
+
+P10 integration also corrects explicit dependencies in standalone account/source
+review entrypoints and isolated tests: settings paths are supplied by the caller,
+never inferred and never bypassed through a global test hook. Category/report
+tests distinguish the pre-existing standard loan-interest category and unknown
+budgets from custom categories and known zero. Native service-reopen checks wait
+for actual termination rather than racing the existing closing guard.
+
+Independent review of failed category refreshes catches two recovery defects.
+The final dialog retains separately confirmed category/save results, clears
+unavailable budget targets/history, and offers **Retry current state**. A fresh
+successful read restores the selected category and unsaved draft. Amount/month
+controls stay disabled through delayed or repeatedly failed recovery; no new write
+is made by retry. Integrity failures clear category authority as well. Focused
+category/anchor integration: **27 passed**; native failure/retry groups: **6 + 2
+passed**, raw exits 0. Earlier account/settings focused groups pass **15** and
+**27**, with native account checks **5 passed**. Root rechecks corrected review,
+action and correction-note fixtures: **22 passed**; category-purpose integration:
+**6 passed**. Existing financial, corruption and saved-outcome assertions remain.
+
+The initial 2,820-node V2 run is not a passing suite: it exposes older missing-
+settings/seeded-category fixtures and stalls during GUI cleanup. A bounded
+independent diagnostic identifies the exact stop: the negative-card funding test
+expects one staged row immediately after a queued selection change, then failed
+test teardown opens an unanswered discard-draft confirmation. The profile worker
+is idle. Its test/staging/close code is AST-identical to the approved-plan base
+`43ee648`; that revision's runtime was not rerun, so this is source parity rather
+than a baseline runtime pass. Owned test trees are stopped after identity checks;
+the owner application is untouched. Further integration runs separate headless
+modules from process-contained GUI wrappers and retain failures/timeouts explicitly.
+
+The completed isolated headless/wrapper groups cover **118 modules**: 411, 365,
+300, 337 and 257 passes, with three skips. One obsolete register UI key
+(`repayment` versus the existing `transfer`) initially fails; the corrected
+seven-case correction-note wrapper passes within the 22-test root recheck above.
+This gives **1,671 distinct passing nodes after targeted rerun**, without counting
+the interrupted duplicate groups. The separate old four-case general Qt journey
+wrapper has three failures and a timed-out cancellation child; its aggregate group
+is stopped at the external 240-second bound and its remaining headless modules
+are rerun successfully. No full 2,820-node passing result is claimed. Targeted
+native journeys, cleanup and measurements are recorded separately. The independent
+final category recheck passes both delayed recovery cases with no material finding.
 
 ### Checks that already follow the rules / rejected suspicions
 

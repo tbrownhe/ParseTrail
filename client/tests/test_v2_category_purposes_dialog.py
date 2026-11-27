@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from datetime import date
+from threading import Event
 
 import pytest
 from parsetrail.core.v2_card_lines import parse_card_lines
 from parsetrail.core.v2_card_source_output import from_card
 from parsetrail.core.v2_pdf_lines import page_lines
+from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_workspace import V2Workspace
@@ -18,22 +20,28 @@ from devtools.parser_engine_pilot.test_card_lines import pages
 from devtools.parser_engine_pilot.test_card_source_output import DEFINITION as CARD_DEFINITION
 
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .qt_journey_helpers import JourneyArtifacts
 from .test_v2_cash_activity_review import DEFINITION, SOURCE
 from .v2_institution_helpers import add_test_financial_account
 from .v2_job_wait import wait_for_jobs
 
 
+def _preferences(profile, *, assumed=False):
+    path = profile.with_suffix(".preferences.json")
+    save_preferences(path, V2Preferences(False, assumed))
+    return path
+
+
 @pytest.fixture
-def app(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMessageBox
+def app(monkeypatch, qapp):
+    from PySide6.QtWidgets import QMessageBox
 
     def unexpected(_parent, title, message):
         pytest.fail(f"{title}: {message}")
 
     monkeypatch.setattr(QMessageBox, "warning", unexpected)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    return QApplication.instance() or QApplication([])
+    return qapp
 
 
 def _profile(profile, kind="cash", *, categories=True):
@@ -71,14 +79,14 @@ def _dialog(profile, evidence, kind):
     if kind == "cash":
         from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
 
-        view = V2CashActivityReview(profile, evidence.source_sha256)
+        view = V2CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
         wait_for_jobs(view)
         view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
         return view
     from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
 
     workspace = V2Workspace.open(
-        profile, profile.parent / "catalog", trusted_keys={}, preferences_path=profile.parent / "preferences.json"
+        profile, profile.parent / "catalog", trusted_keys={}, preferences_path=_preferences(profile, assumed=True)
     )
     workspace.set_allow_assumed_posting_dates(True)
     view = V2CardPurchaseReview(workspace, evidence.source_sha256)
@@ -246,7 +254,7 @@ def test_stale_purpose_form_refreshes_without_posting_and_retains_authored_choic
         app.processEvents()
 
 
-def test_builtin_is_explicit_fixed_and_custom_same_name_remains_distinct(tmp_path, app):
+def test_seeded_builtin_is_fixed_and_custom_same_name_remains_distinct(tmp_path, app):
     from parsetrail.gui.v2_categories import V2CategoryDialog
     from PySide6.QtCore import Qt
 
@@ -254,18 +262,24 @@ def test_builtin_is_explicit_fixed_and_custom_same_name_remains_distinct(tmp_pat
     with V2ProfileStore.create(profile) as store:
         store.add_category_account("expense:custom-interest", "Loan interest", "expense")
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = V2CategoryDialog(profile)
+    dialog = V2CategoryDialog(profile, preferences_path=_preferences(profile))
+    wait_for_jobs(dialog)
     try:
-        assert dialog.categories.count() == 1 and dialog.builtin.currentData() is None
+        assert dialog.categories.count() == 2 and dialog.builtin.currentData() is None
         assert not dialog.add_builtin_button.isEnabled()
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
-        assert "Custom:" in dialog.categories.item(0).text()
+        items = {
+            dialog.categories.item(index).data(Qt.UserRole): dialog.categories.item(index)
+            for index in range(dialog.categories.count())
+        }
+        assert "Custom:" in items["expense:custom-interest"].text()
         dialog.begin_add()
         dialog.builtin.setCurrentIndex(dialog.builtin.findData("builtin:loan-interest"))
-        assert dialog.add_builtin_button.isEnabled()
+        assert not dialog.add_builtin_button.isEnabled()
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
-        dialog.add_builtin_button.click()
-        assert dialog.categories.count() == 2
+        dialog.cancel_add_button.click()
+        dialog.categories.setCurrentItem(items["builtin:loan-interest"])
+        wait_for_jobs(dialog)
         assert dialog.categories.currentItem().data(Qt.UserRole) == "builtin:loan-interest"
         assert "Built-in" in dialog.categories.currentItem().text()
         assert not dialog.rename_button.isEnabled() and dialog.rename_name.isReadOnly()
@@ -277,6 +291,7 @@ def test_builtin_is_explicit_fixed_and_custom_same_name_remains_distinct(tmp_pat
             if dialog.categories.item(index).data(Qt.UserRole) == "expense:custom-interest"
         )
         dialog.categories.setCurrentItem(custom)
+        wait_for_jobs(dialog)
         assert not dialog.rename_button.isEnabled() and not dialog.rename_name.isReadOnly()
         assert dialog.rename_name.text() == "Loan interest"
         assert dialog.rename_name.property("formState") == "saved"
@@ -332,7 +347,8 @@ def test_builtin_corruption_after_show_clears_budget_target_and_controls(tmp_pat
     with V2ProfileStore.create(profile) as store:
         store.ensure_builtin_category("builtin:loan-interest")
         store.set_category_budget_rate("builtin:loan-interest", date(2026, 1, 1), 2500)
-    dialog = V2CategoryDialog(profile)
+    dialog = V2CategoryDialog(profile, preferences_path=_preferences(profile))
+    wait_for_jobs(dialog)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
     try:
@@ -344,6 +360,7 @@ def test_builtin_corruption_after_show_clears_budget_target_and_controls(tmp_pat
             if dialog.categories.item(index).data(Qt.UserRole) == "builtin:loan-interest"
         )
         dialog.categories.setCurrentItem(item)
+        wait_for_jobs(dialog)
         assert dialog.budget_history.count() == 1 and "$25.00" in dialog.budget_current.text()
         dialog.budget_amount.setText("99.00")
         with sqlite3.connect(profile) as connection:
@@ -352,6 +369,8 @@ def test_builtin_corruption_after_show_clears_budget_target_and_controls(tmp_pat
             dialog.budget_month.setDate(dialog.budget_month.date().addMonths(1))
         else:
             dialog.budget_save.click()
+        wait_for_jobs(dialog)
+        if trigger == "save":
             assert warnings
         assert dialog.budget_history.count() == 0
         assert "unavailable" in dialog.budget_current.text()
@@ -362,5 +381,205 @@ def test_builtin_corruption_after_show_clears_budget_target_and_controls(tmp_pat
         assert not dialog.add_builtin_button.isEnabled() and not dialog._readable
         assert "could not be read" in dialog.status.text()
     finally:
+        dialog.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("failure", ["current-read", "before-save"])
+def test_budget_failure_distinguishes_confirmed_save_and_retained_unsaved_draft(
+    tmp_path, app, monkeypatch, failure, journey_artifacts
+):
+    from parsetrail.gui.v2_categories import V2CategoryDialog
+    from PySide6.QtWidgets import QMessageBox
+
+    profile = tmp_path / "budget-outcome.db"
+    month = date(2026, 1, 1)
+    with V2ProfileStore.create(profile) as store:
+        store.add_category_account("expense:food", "Food", "expense")
+        store.set_category_budget_rate("expense:food", month, 2500)
+    dialog = V2CategoryDialog(
+        profile, initial_month=month, selected_category_id="expense:food", preferences_path=_preferences(profile)
+    )
+    dialog.resize(900, 672)
+    dialog.show()
+    wait_for_jobs(dialog)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("Synthetic current budget read unavailable")
+
+    def refused(*_args, **_kwargs):
+        raise ValueError("Synthetic budget refused before saving")
+
+    try:
+        dialog.budget_amount.setText("63.00")
+        assert dialog.budget_save.isEnabled()
+        with monkeypatch.context() as patch:
+            if failure == "current-read":
+                patch.setattr(V2ProfileStore, "category_budget_history", unavailable)
+            else:
+                patch.setattr(V2ProfileStore, "set_category_budget_rate", refused)
+            dialog.budget_save.click()
+            wait_for_jobs(dialog)
+        with V2ProfileStore.open(profile, read_only=True) as store:
+            target = next(item for item in store.category_budget_targets(month) if item.category_id == "expense:food")
+            assert target.amount_minor == (6300 if failure == "current-read" else 2500)
+            assert not store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0]
+        if failure == "current-read":
+            assert "Budget saved from January 2026" in dialog.status.text()
+            assert "could not refresh" in dialog.status.text()
+            assert dialog.budget_amount.text() == "" and dialog.budget_history.count() == 0
+            assert not dialog.budget_save.isEnabled() and dialog._readable
+            assert not warnings
+        else:
+            assert warnings and "refused before saving" in warnings[0]
+            assert dialog.budget_amount.text() == "63.00"
+            assert "$25.00" in dialog.budget_current.text()
+            assert dialog._readable and dialog.budget_save.isEnabled()
+            assert "Budget saved" not in dialog.status.text()
+        JourneyArtifacts(journey_artifacts, app, (900, 672)).capture("budget-" + failure, dialog)
+        if failure == "current-read":
+            with V2ProfileStore.open(profile, read_only=True) as store:
+                history = store.category_budget_history("expense:food")
+            dialog.retry_button.click()
+            wait_for_jobs(dialog)
+            assert "Budget saved from January 2026" in dialog.status.text()
+            assert "could not refresh" not in dialog.status.text()
+            assert "$63.00" in dialog.budget_current.text() and not dialog.retry_button.isVisible()
+            with V2ProfileStore.open(profile, read_only=True) as store:
+                assert store.category_budget_history("expense:food") == history
+    finally:
+        dialog.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("failure", ["budget-only", "category-list"])
+def test_retry_current_state_recovers_selected_category_and_unsaved_draft_without_writing(
+    tmp_path, app, monkeypatch, qtbot, failure, journey_artifacts
+):
+    from parsetrail.gui.v2_categories import V2CategoryDialog
+    from PySide6.QtCore import Qt
+
+    profile = tmp_path / "budget-retry.db"
+    month = date(2026, 1, 1)
+    with V2ProfileStore.create(profile) as store:
+        store.add_category_account("expense:food", "Food", "expense")
+        store.set_category_budget_rate("expense:food", month, 2500)
+    dialog = V2CategoryDialog(
+        profile, initial_month=month, selected_category_id="expense:food", preferences_path=_preferences(profile)
+    )
+    dialog.resize(900, 672)
+    dialog.show()
+    wait_for_jobs(dialog)
+    before = hashlib.sha256(profile.read_bytes()).hexdigest()
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("Synthetic transient read failure")
+
+    try:
+        dialog.budget_amount.setText("63.00")
+        assert dialog.budget_save.isEnabled()
+        with monkeypatch.context() as patch:
+            if failure == "budget-only":
+                patch.setattr(V2ProfileStore, "category_budget_history", unavailable)
+                dialog.budget_month.setDate(dialog.budget_month.date().addMonths(1))
+            else:
+                patch.setattr(V2ProfileStore, "category_accounts", unavailable)
+                dialog.refresh()
+            wait_for_jobs(dialog)
+        assert dialog.retry_button.isVisible() and dialog.retry_button.isEnabled()
+        assert dialog.budget_amount.text() == "" and dialog.budget_history.count() == 0
+        assert not dialog.budget_amount.isEnabled() and not dialog.budget_month.isEnabled()
+        assert "unavailable" in dialog.budget_current.text() and not dialog.budget_save.isEnabled()
+        artifacts = JourneyArtifacts(journey_artifacts, app, (900, 672))
+        artifacts.capture(f"{failure}-retry-available", dialog)
+        qtbot.mouseClick(dialog.retry_button, Qt.LeftButton)
+        wait_for_jobs(dialog)
+        assert not dialog.retry_button.isVisible()
+        assert dialog.categories.currentItem().data(Qt.UserRole) == "expense:food"
+        assert dialog.budget_amount.text() == "63.00" and dialog.budget_save.isEnabled()
+        assert dialog.budget_amount.isEnabled() and dialog.budget_month.isEnabled()
+        assert "$25.00" in dialog.budget_current.text() and dialog.budget_history.count() == 1
+        assert "Loading" not in dialog.status.text() and dialog._readable
+        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        with V2ProfileStore.open(profile, read_only=True) as store:
+            assert len(store.category_budget_history("expense:food")) == 1
+            assert not store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0]
+        artifacts.capture(f"{failure}-draft-recovered-without-save", dialog)
+    finally:
+        dialog.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("trigger", ["retry", "category-switch"])
+def test_repeated_slow_budget_failure_keeps_recovered_draft_disabled_until_success(
+    tmp_path, app, monkeypatch, qtbot, trigger, journey_artifacts
+):
+    from parsetrail.gui.v2_categories import V2CategoryDialog
+    from PySide6.QtCore import Qt
+
+    profile = tmp_path / "repeated-budget-read.db"
+    month = date(2026, 1, 1)
+    with V2ProfileStore.create(profile) as store:
+        for category in ("food", "travel"):
+            store.add_category_account("expense:" + category, category.title(), "expense")
+        store.set_category_budget_rate("expense:food", month, 2500)
+    dialog = V2CategoryDialog(
+        profile, initial_month=month, selected_category_id="expense:food", preferences_path=_preferences(profile)
+    )
+    dialog.resize(900, 672)
+    dialog.show()
+    wait_for_jobs(dialog)
+    before = hashlib.sha256(profile.read_bytes()).hexdigest()
+    entered, release = Event(), Event()
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("Synthetic first budget read failure")
+
+    def delayed_failure(*_args, **_kwargs):
+        entered.set()
+        assert release.wait(5)
+        raise OSError("Synthetic repeated budget read failure")
+
+    try:
+        dialog.budget_amount.setText("63.00")
+        with monkeypatch.context() as patch:
+            patch.setattr(V2ProfileStore, "category_budget_history", unavailable)
+            dialog.budget_month.setDate(dialog.budget_month.date().addMonths(1))
+            wait_for_jobs(dialog)
+        with monkeypatch.context() as patch:
+            patch.setattr(V2ProfileStore, "category_budget_history", delayed_failure)
+            if trigger == "retry":
+                qtbot.mouseClick(dialog.retry_button, Qt.LeftButton)
+            else:
+                items = {
+                    dialog.categories.item(index).data(Qt.UserRole): dialog.categories.item(index)
+                    for index in range(dialog.categories.count())
+                }
+                dialog.categories.setCurrentItem(items["expense:travel"])
+                assert not dialog.budget_amount.isEnabled() and not dialog.budget_month.isEnabled()
+                dialog.categories.setCurrentItem(items["expense:food"])
+            qtbot.waitUntil(entered.is_set, timeout=5000)
+            assert dialog.budget_amount.text() == "63.00"
+            assert not dialog.budget_amount.isEnabled() and not dialog.budget_month.isEnabled()
+            assert not dialog.budget_save.isEnabled()
+            JourneyArtifacts(journey_artifacts, app, (900, 672)).capture(
+                trigger + "-draft-disabled-during-read", dialog
+            )
+            release.set()
+            wait_for_jobs(dialog)
+        assert dialog.budget_amount.text() == "" and not dialog.budget_amount.isEnabled()
+        qtbot.mouseClick(dialog.retry_button, Qt.LeftButton)
+        wait_for_jobs(dialog)
+        assert dialog.categories.currentItem().data(Qt.UserRole) == "expense:food"
+        assert dialog.budget_amount.text() == "63.00" and dialog.budget_amount.isEnabled()
+        assert "$25.00" in dialog.budget_current.text() and dialog.budget_save.isEnabled()
+        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        with V2ProfileStore.open(profile, read_only=True) as store:
+            assert len(store.category_budget_history("expense:food")) == 1
+            assert not store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0]
+    finally:
+        release.set()
         dialog.close()
         app.processEvents()

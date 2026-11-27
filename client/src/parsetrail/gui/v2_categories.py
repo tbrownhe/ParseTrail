@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from parsetrail.core.v2_builtin_categories import BUILTIN_CATEGORIES, builtin_category
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
+from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_cash_activity_review import _category_labels
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
@@ -58,6 +59,8 @@ class V2CategoryDialog(QDialog):
         self._initial_loading = True
         self._explicit_add = self._close_after_job = False
         self._saved_notice = ""
+        self._budget_unavailable = False
+        self._retry_category_id = selected_category_id
         self._category_accounts = ()
         self.setWindowTitle("Categories and budgets")
         self.resize(600, 570)
@@ -172,6 +175,10 @@ class V2CategoryDialog(QDialog):
         self.status = QLabel()
         layout.addWidget(self.status)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        self.retry_button = buttons.addButton("Retry current state", QDialogButtonBox.ActionRole)
+        self.retry_button.setAutoDefault(False)
+        self.retry_button.clicked.connect(self._retry_current_state)
+        self.retry_button.hide()
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.add_name.textChanged.connect(self._update_cues)
@@ -295,7 +302,7 @@ class V2CategoryDialog(QDialog):
 
     def _selected(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None = None) -> None:
         category_id = current.data(Qt.UserRole) if current is not None else None
-        if self._selected_category_id is not None:
+        if self._selected_category_id is not None and not self._budget_unavailable:
             self._budget_drafts[self._selected_category_id] = self.budget_amount.text()
         self._selected_category_id = category_id
         self.budget_amount.setText(self._budget_drafts.get(category_id, ""))
@@ -321,8 +328,8 @@ class V2CategoryDialog(QDialog):
             if category_id
             else ""
         )
-        self.budget_month.setEnabled(current is not None)
-        self.budget_amount.setEnabled(current is not None)
+        self.budget_month.setEnabled(current is not None and not self._budget_unavailable)
+        self.budget_amount.setEnabled(current is not None and not self._budget_unavailable)
         self.budget_save.setEnabled(current is not None)
         self.budget_clear.setEnabled(current is not None)
         self._refresh_budget()
@@ -372,6 +379,10 @@ class V2CategoryDialog(QDialog):
             self._failed(key, ValueError("category_budget_target_missing"))
             return
         self._budget_ready = True
+        self._budget_unavailable = False
+        self.budget_amount.setEnabled(True)
+        self.budget_month.setEnabled(True)
+        self.retry_button.hide()
         self._saved_budget_draft = (
             (category_id, month, target.amount_minor) if target.effective_month == month else None
         )
@@ -413,10 +424,14 @@ class V2CategoryDialog(QDialog):
         self._readable = False
         self.jobs.submit(("categories", selected_id), StoreCommand("category_accounts"))
         self.status.setText((self._saved_notice + " " if self._saved_notice else "") + "Loading saved categories...")
+
+    def _retry_current_state(self):
+        if not self.jobs.pending:
+            self.refresh(selected_id=self._retry_category_id)
         self._update_cues()
 
     def _apply_categories(self, accounts, selected_id):
-        if self._selected_category_id is not None:
+        if self._selected_category_id is not None and not self._budget_unavailable:
             self._budget_drafts[self._selected_category_id] = self.budget_amount.text()
         self._readable = True
         self._category_accounts = accounts
@@ -487,23 +502,41 @@ class V2CategoryDialog(QDialog):
             )
             self.refresh(selected_id=key[2])
             self._close_after_job = False
-        elif key[0] == "budget":
-            self._budget_ready = False
-            self.budget_current.setText("Monthly budget unavailable. Reopen or change the month to retry.")
-            self.status.setText(
-                (self._saved_notice + " " if self._saved_notice else "") + "The budget view could not refresh."
-            )
         else:
-            self._readable = False
+            self._retry_category_id = self._selected_category_id or self._retry_category_id
+            if self._selected_category_id is not None and not self._budget_unavailable:
+                self._budget_drafts[self._selected_category_id] = self.budget_amount.text()
+            self._budget_unavailable = True
+            self._budget_ready = False
+            # A budget-only read failure does not undo a separately confirmed
+            # category result. Integrity failures or unavailable category reads
+            # invalidate that presentation as well.
+            if key[0] != "budget" or isinstance(exc, ProfileFormatError):
+                self._readable = False
+                self._category_accounts = ()
+                self.categories.clear()
+            self.budget_history.clear()
+            self.budget_amount.clear()
+            self.budget_amount.setEnabled(False)
+            self.budget_month.setEnabled(False)
+            self._saved_budget_draft = None
+            self.budget_current.setText("Monthly budget unavailable. Retry current state to reload.")
             self.status.setText(
                 (self._saved_notice + " " if self._saved_notice else "")
-                + "Category state unavailable. Reopen to retry."
+                + (
+                    "The budget view could not refresh. Retry current state; unsaved budget choices are retained."
+                    if self._readable
+                    else "Category state could not be read. Retry current state; unsaved budget choices are retained."
+                )
             )
+            self.retry_button.show()
         self._update_cues()
+        self._update_builtin()
 
     def _busy_changed(self, _busy):
         self._update_cues()
         self._update_builtin()
+        self.retry_button.setEnabled(not self.jobs.pending)
 
     def done(self, result):
         if not self.jobs.close():

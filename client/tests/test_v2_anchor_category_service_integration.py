@@ -82,7 +82,10 @@ def test_saved_manual_value_ack_survives_failed_refresh_and_reopen(qtbot, tmp_pa
     assert written.is_set()
     assert "action is recorded" in anchors.status.text() and "unavailable" in anchors.status.text()
     assert anchors.snapshot is None and not anchors.value_save.isEnabled()
+    service = anchors.jobs.service
     anchors.close()
+    qtbot.waitUntil(lambda: not service._thread.is_alive(), timeout=5000)
+    assert service._store is None
     monkeypatch.setattr(V2ProfileStore, "account_anchor_snapshot", original_read)
     reopened = V2AccountAnchors(profile, "cash", preferences_path=preferences)
     qtbot.addWidget(reopened)
