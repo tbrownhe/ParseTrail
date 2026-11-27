@@ -794,6 +794,22 @@ explicit. Commit logical hunks only after their focused checks pass. A disposabl
 handoff, owner acceptance, daily-profile activation and release are distinct:
 this plan does not activate or replace the owner's runtime/profile.
 
+## Implementation progress
+
+P0 baseline artifacts are captured from the pre-change synthetic probes. Desktop
+warm20 p50/p95 for 21 grouped model requests: 312.86/326.57 ms; 1,000 prepared
+transfer items: 50.62/56.50 ms; million conflict visits: 88.20/96.22 ms. These are
+instrumented helper/model timings, not native painting or populated journey results.
+Ledger before-state reproduces the audit counts. Evidence retains a complete
+synthetic Citi output digest for byte-for-byte comparison.
+
+P1 / F01 implemented: filtering retains explicit visible selected IDs independently
+of current focus; it never selects a replacement. Hidden staged IDs remain staged.
+Focused multirow/advance/input-boundary/new optimization checks: **22 passed**;
+changed-file Ruff passes. A pre-existing queued scrollbar layout is settled in the
+input-boundary test before measuring the actual press/release geometry boundary.
+Native integrated discovery and final performance verification remain pending.
+
 ### Checks that already follow the rules / rejected suspicions
 
 - The profile-owned service retains a thread-owned connection, a bounded page

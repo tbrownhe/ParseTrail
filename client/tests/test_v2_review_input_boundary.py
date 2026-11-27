@@ -22,6 +22,10 @@ def test_tail_press_does_not_reflow_table_or_apply_previous_rows_draft(qtbot, qa
     )
     row_id = view.model.rows[view.navigation.proxy.mapToSource(index).row()].row_id
     view.table.scrollTo(index)
+    # Settle the setup's queued form/scrollbar layout before measuring the
+    # native press boundary. Otherwise its pre-existing width change can be
+    # mistaken for a reflow caused by selecting the tail row.
+    qapp.processEvents()
     point = view.table.visualRect(index).center()
     geometry = view.table.viewport().geometry()
     qtbot.mousePress(view.table.viewport(), Qt.LeftButton, pos=point)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QItemSelectionModel, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
 
@@ -200,14 +200,22 @@ class ReviewNavigation(QWidget):
         return super().eventFilter(watched, event)
 
     def _filter(self, *_args):
-        selected = self.current()
+        selected_ids = {row.row_id for row in self.selected()}
+        selection = self.table.selectionModel()
+        # A Ctrl-deselected anchor can still own keyboard focus. It must never
+        # become an authorizing selection merely because the projection changes.
+        current = self.proxy.mapToSource(selection.currentIndex())
         self.proxy.words = tuple(self.search.text().casefold().split())
         self.proxy.status = self.status_filter.currentData()
         self.proxy.invalidate()
-        if selected is not None:
-            self.select_id(selected.row_id)
-        if not self.table.currentIndex().isValid() and self.proxy.rowCount():
-            self.table.selectRow(0)
+        restored = QItemSelection()
+        for position, row in enumerate(self.model.rows):
+            if row.row_id in selected_ids:
+                index = self.proxy.mapFromSource(self.model.index(position, 0))
+                if index.isValid():
+                    restored.select(index, index)
+        selection.setCurrentIndex(self.proxy.mapFromSource(current), QItemSelectionModel.NoUpdate)
+        selection.select(restored, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
         self.update_count()
 
         self.scope_changed.emit()
