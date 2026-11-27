@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_global_review import _Group
@@ -212,6 +213,144 @@ def test_modes_and_strength_are_local_and_failure_falls_back_without_hiding_rows
     assert workspace.preferences_path.read_bytes() == preferences
     state = json.loads(view._description_presentation.read_bytes())
     assert state == {"mode": "similar", "preset": "standard"}
+    close_window(window, qtbot)
+
+
+@pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
+def test_captured_choices_are_neutral_until_replacement_and_set_feedback_tracks_changes(
+    qtbot, qapp, tmp_path, journey_artifacts, size
+):
+    workspace = merchant_workspace(tmp_path)
+    window, view = open_global(qtbot, workspace, size)
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    similar(qtbot, view)
+    orchard = sorted(
+        (row for row in view.snapshot.rows if row.description.casefold().startswith("orchard market ref ")),
+        key=lambda row: row.posting_date,
+    )
+    first, excluded, last = orchard
+    view.reason.setText("Reviewed the original descriptions; leave November 2 out")
+    note = view.reason.text()
+    for item in (first, last):
+        view._select_ids({item.row_id})
+        view.purpose.setCurrentIndex(view.purpose.findData("expense"))
+        view.category.setCurrentIndex(view.category.findData("expense:food"))
+        view.stage_button.click()
+    staged = dict(view.staged)
+    before = workspace.profile_path.read_bytes()
+
+    # Search changes visible selection, never the captured choices or note.
+    view.purpose.setCurrentIndex(0)
+    view.search.setText("Ridge")
+    assert "2 hidden" in view.summary.text()
+    view.search.setText("100001")
+    view._select_ids({first.row_id})
+    assert view.purpose.currentData() is None and view.category.currentData() is None
+    assert view.purpose.property("formState") == view.category.property("formState") == "neutral"
+    assert "Already staged. To replace" in view.status.text()
+    assert "Staged choices are shown in the table" in view.purpose.accessibleDescription()
+    assert not view.stage_button.isEnabled() and view.reason.text() == note
+    assert all(view.staged[row_id] is choice for row_id, choice in staged.items())
+    artifacts.capture("09-captured-choice-neutral-replacement-editor", window)
+
+    # Starting a replacement restores validation; regrouping retains the draft.
+    view.purpose.setCurrentIndex(view.purpose.findData("expense"))
+    assert view.purpose.property("formState") == "ready"
+    assert view.category.property("formState") == "required" and not view.stage_button.isEnabled()
+    view.descriptions.setCurrentIndex(view.descriptions.findData("exact"))
+    assert view.purpose.currentData() == "expense" and view.category.currentData() is None
+    view.category.setCurrentIndex(view.category.findData("expense:food"))
+    assert not view.stage_button.isEnabled()  # The same choice needs no replacement.
+    assert view.staged == staged and view.reason.text() == note
+
+    # A partly staged selection must still ask for the missing choices.
+    view.search.setText("Orchard")
+    view._select_ids({first.row_id, excluded.row_id})
+    view.purpose.setCurrentIndex(0)
+    assert view.purpose.property("formState") == view.category.property("formState") == "required"
+    assert "Already staged" not in view.status.text()
+    assert view.staged == staged
+
+    modals = ModalSteps(qtbot)
+    modals.arm((QDialog, lambda dialog: dialog.reject()))
+    view.preview_button.click()
+    wait_for_jobs(view)
+    modals.finish()
+    assert "Your 2 staged transactions are retained" in view.status.text()
+    assert view.staged == staged and view.reason.text() == note
+    view._select_ids({first.row_id})
+    assert "Already staged. To replace" in view.status.text()
+    view.remove_button.click()
+    assert view.status.text() == "Removed 1 transaction from staged set. 1 remains. Nothing saved."
+    assert view.staged == {last.row_id: staged[last.row_id]}
+    artifacts.capture("10-unstage-replaces-canceled-preview-feedback", window)
+    modals.arm((QDialog, lambda dialog: dialog.reject()))
+    view.preview_button.click()
+    wait_for_jobs(view)
+    modals.finish()
+    assert "Your 1 staged transaction is retained" in view.status.text()
+    view.clear_button.click()
+    assert not view.staged and view.status.text() == "Staged set cleared. Nothing saved."
+    assert "0 staged" in view.summary.text() and view.reason.text() == note
+    assert workspace.profile_path.read_bytes() == before
+    artifacts.capture("11-clear-replaces-canceled-preview-feedback", window)
+    close_window(window, qtbot)
+    assert gc.isenabled()
+
+
+def test_mixed_captured_choices_never_prefill_or_replace_each_other(qtbot, tmp_path):
+    workspace = merchant_workspace(tmp_path)
+    window, view = open_global(qtbot, workspace)
+    rows = [row for row in view._visible_items() if row.description.casefold().startswith("orchard market ref ")]
+    choices = (("expense", "expense:food"), ("expense", "builtin:loan-interest"), ("transfer", None))
+    for row, (purpose, category) in zip(rows, choices, strict=True):
+        view._select_ids({row.row_id})
+        view.purpose.setCurrentIndex(view.purpose.findData(purpose))
+        if category is not None:
+            view.category.setCurrentIndex(view.category.findData(category))
+        assert view.stage_button.isEnabled()
+        view.stage_button.click()
+    captured = dict(view.staged)
+    view.purpose.setCurrentIndex(0)
+    view._select_ids(set(captured))
+    assert view.purpose.property("formState") == view.category.property("formState") == "neutral"
+    assert view.purpose.currentData() is None and view.category.currentData() is None
+    assert not view.stage_button.isEnabled()
+    view.purpose.setCurrentIndex(view.purpose.findData("transfer"))
+    assert view.category.currentData() is None and view.category.property("formState") == "neutral"
+    assert view.stage_button.isEnabled()  # Only this explicit action could replace the mixed choices.
+    assert all(view.staged[row_id] is choice for row_id, choice in captured.items())
+    view._clear()
+    close_window(window, qtbot)
+
+
+@pytest.mark.parametrize("error", [ProfileCommitUncertain("synthetic uncertain save"), ValueError("synthetic refusal")])
+def test_staged_editor_and_removal_keep_unconfirmed_or_refused_save_notice(qtbot, tmp_path, error):
+    workspace = merchant_workspace(tmp_path)
+    window, view = open_global(qtbot, workspace)
+    rows = tuple(row for row in view._visible_items() if row.description.casefold().startswith("orchard market ref "))[
+        :2
+    ]
+    view._select_ids({row.row_id for row in rows})
+    view.purpose.setCurrentIndex(view.purpose.findData("expense"))
+    view.category.setCurrentIndex(view.category.findData("expense:food"))
+    view.stage_button.click()
+    captured = dict(view.staged)
+    view._failed("save", error)
+    notice = view.status.text()
+    assert "Reload" in notice
+    if isinstance(error, ProfileCommitUncertain):
+        assert "unconfirmed" in notice
+    view.purpose.setCurrentIndex(0)
+    view._select_ids({rows[0].row_id})
+    assert view.status.text() == notice and view.staged == captured
+    view.remove_button.click()
+    assert set(view.staged) == {rows[1].row_id} and view.status.text().endswith(notice)
+    assert "Removed 1 transaction" in view.status.text() and "Nothing saved" not in view.status.text()
+    assert not view.stage_button.isEnabled() and not view.preview_button.isEnabled()
+    view.clear_button.click()
+    assert not view.staged and view.status.text() == "Staged set cleared. " + notice
+    assert not view.stage_button.isEnabled() and not view.preview_button.isEnabled()
     close_window(window, qtbot)
 
 

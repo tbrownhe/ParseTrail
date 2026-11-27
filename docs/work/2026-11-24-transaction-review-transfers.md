@@ -2734,3 +2734,77 @@ above remain outside the passing focused gate. Owner acceptance, macOS/other
 platform native behavior, a final released installer and release authorization
 are not asserted. All accepted in-scope visual findings are resolved, and no
 additional implementation work is selected by those separate limits.
+
+#### Live follow-up after desktop availability
+
+The owner subsequently confirms the desktop is ready. A new code-blind UI/UX
+reviewer receives only the goal, public synthetic fixture and geometry assistance,
+without implementation/test/artifact coaching. The fixture imports the actual
+`runtime-e5ca67e1` modules and starts at Documents with a new temporary profile.
+Live Sky captures work. The reviewer discovers Documents → Review activity →
+Statement review → Pending transactions → Similar descriptions, briefly exploring
+the Statement review menus first. One coordinate choice selects Exact instead;
+keyboard selection recovers. Right-click/Return attempts are inconclusive, then
+the discovered Ctrl+Shift+D shortcut excludes November 2 successfully.
+
+The reviewer explains preserved original descriptions, ignored labelled references,
+shared words and Standard strength, including the explicit limits on payee/category,
+repeat and posting identity. November 1/3 are staged as Expense/Food with an authored
+synthetic note. A Ridge filter clearly shows two staged/two hidden/not saved.
+The complete preview still contains those two Orchard rows, checking −4/−8 and
+Food +4/+8, with the note. Cancel twice retains the set and saves nothing. Changing
+Standard to Broader retains both staged rows and the note. The reviewer unstages
+one independently, clears the remainder and normally closes the exact fixture;
+window inventory confirms its absence, the application reports exit 0 and the
+supervisor observes raw process exit **0**. No posting or owner-data access occurs.
+
+This is a completed screenshot-driven agent journey, distinct from the earlier
+artifact-only critique and from owner acceptance. Geometry changes through the
+declared JSON control are assistance, not control coaching. Keyboard combo/Tab,
+deselection, Escape cancellation and normal close work. Screen-reader behavior,
+other native scaling/platforms, live posting and long real descriptions are not
+tested by this synthetic attempt. At 900×672, a short table requires scrolling and
+long cells truncate; 1280×800 is clearer, with full originals also discoverable in
+group details. No task-blocking discovery/comprehension finding is observed.
+
+Two minor recovery findings are selected for a bounded follow-up: Clear set leaves
+an obsolete “staged set retained” cancellation footer beside zero staged rows;
+selecting a captured staged row can show red empty replacement fields, obscuring
+the distinction between its existing choice and a new proposal. UI/UX approves
+the compact label “New choice · Type” with full accessible context, neutral empty
+fields for a wholly staged selection without a new proposal, and concise explicit
+replacement guidance. Editing or selecting unstaged/mixed rows keeps ordinary
+validation. There is no automatic prefill, restaging or mutation of captured choices.
+Clear/Unstage/Cancel feedback must describe current counts. Independent review
+also guards the new feedback against overwriting an uncertain-save outcome with
+an unqualified “Nothing saved”; source/financial services remain unchanged.
+
+The follow-up keeps captured choices in the table and labels the editor
+“New choice · Type,” with full accessible replacement context. Wholly staged,
+blank editor selections are neutral and show “Already staged. To replace: choose
+type and category, then Stage selected.” Authored incomplete replacements and
+unstaged/mixed selections retain validation. Captured mixed purposes/categories,
+supported card dates, selected IDs, notes and staged record identity remain
+unchanged until an explicit action. No category/date prefill or automatic restage
+is introduced. Clear/Unstage show truthful current counts; Cancel reports the
+actual retained count. Six native images pass UI-owner recheck at both sizes,
+including readable replacement guidance and zero staged without a retained-set
+claim. The compact caption adds no permanent vertical row.
+
+A latched outcome notice preserves unconfirmed-save/refusal context through
+editor help and explicit proposal removal; only an accepted fresh snapshot clears
+it. Independent review catches two bypassing writers: invalid-date filter returns
+and cancellation of a queued reload. Both now retain the unconfirmed outcome and
+reload instruction. A real synthetic-card reproduction independently checks date
+editing/filtering → queued reload cancellation → removal/clear, preserving the
+captured supported-date object, custom note, exact IDs and profile bytes until
+explicit draft removal. Stage/Preview remain unavailable; uncertain outcomes never
+become “Nothing saved.” There is no financial/service/schema change.
+
+Final focused native global/Similar verification passes **27 cases in 21.98 s**,
+raw process exit 0 after teardown, including six added regressions across sizes,
+mixed captured choices and warning priority. Independent bounded checks pass six
+cases plus the explicit counterexample recheck, with no remaining finding. Ruff,
+format and diff checks pass; all writers/test imports pause for the logical fix
+commit. The first completed live journey remains evidence for `e5ca67e`; a brief
+targeted live recheck of the newly pinned presentation is the next step.

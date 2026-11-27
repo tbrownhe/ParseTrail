@@ -52,6 +52,13 @@ from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
 
+_CHOICE_GUIDANCE = "Select rows, choose a type and category, then stage them. Review the complete set before saving."
+_STAGED_CHOICE_GUIDANCE = "Already staged. To replace: choose type and category, then Stage selected."
+_DATE_CHOICE_GUIDANCE = (
+    "Your date decision is ready. Stage the selected choices, then review their exact effects before saving."
+)
+_STAGE_GUIDANCE = "Choices staged. Review the exact set before saving."
+
 
 def _pending(item):
     return item.pending and not item.row.status.startswith("Repeated supporting")
@@ -331,6 +338,7 @@ class V2GlobalReview(QWidget):
         self._pending_save_rows = frozenset()
         self._saved_rows = frozenset()
         self._saved_notice = ""
+        self._outcome_notice = ""
         self._initial_queue = True
         self._description_presentation = workspace.preferences_path.with_name("v2-review-descriptions.json")
         self._description_mode, self._matching_preset = self._read_description_presentation()
@@ -494,9 +502,14 @@ class V2GlobalReview(QWidget):
         details.addWidget(self.repeat_button)
         layout.addLayout(details)
         editor = QHBoxLayout()
-        editor.addWidget(QLabel("Type"))
+        choice_label = QLabel("New choice · Type")
+        choice_label.setToolTip("New choice for selected transactions. Staged choices are shown in the table.")
+        editor.addWidget(choice_label)
         self.purpose = QComboBox()
         self.purpose.setAccessibleName("Selected transactions type")
+        self.purpose.setAccessibleDescription(
+            "New choice for selected transactions. Staged choices are shown in the table."
+        )
         self.purpose.currentIndexChanged.connect(self._purposes_changed)
         editor.addWidget(self.purpose, 1)
         editor.addWidget(QLabel("Category"))
@@ -621,6 +634,7 @@ class V2GlobalReview(QWidget):
                 self.refresh(force=True)
                 return
             self._loaded_revision = (after, snapshot.preferences)
+            self._outcome_notice = ""
             self._dirty = False
             result = snapshot
             self.snapshot = result
@@ -653,8 +667,7 @@ class V2GlobalReview(QWidget):
             self._initial_queue = False
             self._filter()
             self.status.setText(
-                (self._saved_notice + " Current queue checked. " if self._saved_notice else "")
-                + "Select rows, choose a type and category, then stage them. Review the complete set before saving."
+                (self._saved_notice + " Current queue checked. " if self._saved_notice else "") + _CHOICE_GUIDANCE
             )
             self._saved_notice = ""
         elif key == "preview":
@@ -984,7 +997,8 @@ class V2GlobalReview(QWidget):
                 raise ValueError
         except ValueError:
             self.status.setText(
-                "Use YYYY-MM-DD dates with From no later than Through. The current rows and staged set are retained."
+                "Use YYYY-MM-DD dates with From no later than Through. "
+                + (self._outcome_notice or "The current rows and staged set are retained.")
             )
             return
         active_filters = int(bool(start)) + int(bool(end)) + int(kind is not None)
@@ -1131,7 +1145,8 @@ class V2GlobalReview(QWidget):
                     self.model.index(position, 6),
                     [Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole],
                 )
-        if selection != self._date_selection:
+        selection_changed = selection != self._date_selection
+        if selection_changed:
             self._date_selection = selection
             self.accounting_date.clear()
         previous = self.purpose.currentData()
@@ -1164,6 +1179,14 @@ class V2GlobalReview(QWidget):
             )
         self._update_group_actions()
         self._purposes_changed()
+        if (
+            selection_changed
+            and self._viewing_staged_choice(rows)
+            and not self.jobs.pending
+            and self._loaded_revision is not None
+            and self.status.text().startswith(("Review canceled.", "Removed ", "Staged set cleared."))
+        ):
+            self.status.setText(_STAGED_CHOICE_GUIDANCE)
 
     def _purposes_changed(self, *_args):
         previous = self.category.currentData()
@@ -1231,6 +1254,15 @@ class V2GlobalReview(QWidget):
             if _pending(item)
         }
 
+    def _viewing_staged_choice(self, selected):
+        return (
+            bool(selected)
+            and all(item.row_id in self.staged for item in selected)
+            and self.purpose.currentData() is None
+            and self.category.currentData() is None
+            and not self.accounting_date.text().strip()
+        )
+
     def _update_actions(self, *_args):
         if not hasattr(self, "preview_button"):
             return
@@ -1239,10 +1271,20 @@ class V2GlobalReview(QWidget):
         selected = self.selected_items()
         applicable = bool(selected) and all(_pending(item) for item in selected) and self.purpose.count() > 1
         purpose = self.purpose.currentData()
+        viewing_staged = self._viewing_staged_choice(selected)
+        choice_guidance = _STAGED_CHOICE_GUIDANCE if viewing_staged else "New choice for selected transactions."
+        self.purpose.setToolTip(choice_guidance)
+        self.category.setToolTip(choice_guidance)
         set_field_state(
-            self.purpose, "ready" if applicable and purpose is not None else "required" if applicable else "neutral"
+            self.purpose,
+            "ready"
+            if applicable and purpose is not None
+            else "required"
+            if applicable and not viewing_staged
+            else "neutral",
+            choice_guidance,
         )
-        category_applicable = applicable and purpose != "transfer"
+        category_applicable = applicable and purpose != "transfer" and not viewing_staged
         set_field_state(
             self.category,
             "ready"
@@ -1250,6 +1292,7 @@ class V2GlobalReview(QWidget):
             else "required"
             if category_applicable
             else "neutral",
+            choice_guidance,
         )
         proposed = self._proposed() if not busy and current else {}
         self.stage_button.setEnabled(
@@ -1278,16 +1321,27 @@ class V2GlobalReview(QWidget):
         self.reload_button.setEnabled(not busy)
         self.cancel_button.setVisible(busy and not self.jobs.writing)
         self.cancel_button.setEnabled(busy and not self.jobs.writing)
-        issue = self._date_issue() if not busy and self.snapshot is not None and selected else None
+        issue = (
+            self._date_issue() if not busy and self.snapshot is not None and selected and not viewing_staged else None
+        )
         if issue and not busy:
             self.status.setText(issue)
             set_field_state(self.accounting_date, "required" if self.accounting_date.isEnabled() else "blocked")
         else:
             set_field_state(self.accounting_date, "optional")
             if not busy and self.status.text().startswith(("Posting date needs", "Enter a valid card accounting")):
-                self.status.setText(
-                    "Your date decision is ready. Stage the selected choices, then review their exact effects before saving."
-                )
+                self.status.setText(_STAGED_CHOICE_GUIDANCE if viewing_staged else _DATE_CHOICE_GUIDANCE)
+            # Contextual editor help may replace only ordinary help. A known
+            # save, cancellation, refusal or uncertain outcome keeps priority.
+            if (
+                not busy
+                and current
+                and self.status.text()
+                in {_CHOICE_GUIDANCE, _STAGED_CHOICE_GUIDANCE, _DATE_CHOICE_GUIDANCE, _STAGE_GUIDANCE}
+            ):
+                self.status.setText(_STAGED_CHOICE_GUIDANCE if viewing_staged else _CHOICE_GUIDANCE)
+        if self._outcome_notice and not busy and not self.status.text().endswith(self._outcome_notice):
+            self.status.setText(self._outcome_notice)
 
     def _stage(self):
         if not self.stage_button.isEnabled():
@@ -1300,15 +1354,26 @@ class V2GlobalReview(QWidget):
             return
         self.staged.update(proposed)
         self._update_staging()
+        self.status.setText(_STAGE_GUIDANCE)
 
     def _unstage(self):
+        previous = len(self.staged)
         for item in self.selected_items():
             self.staged.pop(item.row_id, None)
         self._update_staging()
+        removed = previous - len(self.staged)
+        self._staging_feedback(
+            f"Removed {removed} {'transaction' if removed == 1 else 'transactions'} from staged set. "
+            f"{len(self.staged)} {'remains' if len(self.staged) == 1 else 'remain'}."
+        )
 
     def _clear(self):
         self.staged.clear()
         self._update_staging()
+        self._staging_feedback("Staged set cleared.")
+
+    def _staging_feedback(self, action):
+        self.status.setText(action + " " + (self._outcome_notice or "Nothing saved."))
 
     def _update_staging(self):
         self.table.viewport().update()
@@ -1400,7 +1465,11 @@ class V2GlobalReview(QWidget):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         if exec_disposable(dialog) != QDialog.Accepted:
-            self.status.setText("Review cancelled · nothing saved. Your staged set is retained.")
+            count = len(self.staged)
+            self.status.setText(
+                f"Review canceled. Nothing saved. Your {count} staged "
+                + ("transaction is retained." if count == 1 else "transactions are retained.")
+            )
             return
         if (
             preview.preferences != self.workspace.preferences()
@@ -1491,7 +1560,9 @@ class V2GlobalReview(QWidget):
         if self.jobs.cancel_reads():
             self._active_read = None
             self.status.setText(
-                self._saved_notice + " Current-queue refresh cancelled; reload to continue."
+                "Current-queue loading canceled. " + self._outcome_notice
+                if self._outcome_notice
+                else self._saved_notice + " Current-queue refresh cancelled; reload to continue."
                 if self._saved_notice
                 else "Preparation cancelled · nothing saved. Your staged review set is retained; reload or review it again when ready."
             )
@@ -1503,19 +1574,19 @@ class V2GlobalReview(QWidget):
         self._cluster_key = self._cluster_result = None
         self._pending_save_rows = frozenset()
         if isinstance(error, ProfileCommitUncertain):
-            self.status.setText(
+            self._outcome_notice = (
                 "The saved outcome is unconfirmed. Reload saved history before confirming this review set again."
             )
+            self.status.setText(self._outcome_notice)
             self._update_actions()
             return
-        self.status.setText(
-            (
-                self._saved_notice + " The updated queue is unavailable; reload to continue. "
-                if self._saved_notice
-                else "Review could not be confirmed. Saved work and your staged set are retained. Reload and retry. "
-            )
-            + str(error)
-        )
+        self._outcome_notice = (
+            self._saved_notice + " The updated queue is unavailable; reload to continue. "
+            if self._saved_notice
+            else "Review could not be confirmed. Saved work is retained. Reload and retry. "
+        ) + str(error)
+        self.status.setText(self._outcome_notice)
+        self._update_actions()
 
     def has_unsaved_draft(self):
         return bool(self.staged)

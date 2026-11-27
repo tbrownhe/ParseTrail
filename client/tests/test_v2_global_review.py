@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_workspace import V2Workspace
@@ -289,9 +290,57 @@ def test_assumed_card_dates_need_visible_decision_and_explicit_supported_overrid
     assert view.stage_button.isEnabled()
     view._stage()
     assert next(iter(view.staged.values())).accounting_date.isoformat() == "2026-03-17"
+    captured = dict(view.staged)
+    view.purpose.setCurrentIndex(0)
+    view.accounting_date.clear()
+    assert view.purpose.property("formState") == view.category.property("formState") == "neutral"
+    assert "Already staged. To replace" in view.status.text()
+    assert not view.stage_button.isEnabled()
+    assert all(view.staged[row_id] is choice for row_id, choice in captured.items())
+    assert next(iter(view.staged.values())).accounting_date.isoformat() == "2026-03-17"
     view._clear()
     view.purpose.setCurrentIndex(view.purpose.findData("transfer"))
     assert not view.stage_button.isEnabled() and "Transfers keep" in view.status.text()
+    assert view.shutdown()
+
+
+def test_unknown_card_save_notice_survives_invalid_filter_and_canceled_reload(qtbot, tmp_path):
+    path = tmp_path / "card.db"
+    evidence = _chase_profile(path)
+    section = evidence.payload.accounts[0]
+    with V2ProfileStore.open(path) as store:
+        store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
+    workspace = V2Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+    )
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    wait_for_jobs(view)
+    choose(view, (view.model.index(0, 0),))
+    view.purpose.setCurrentIndex(view.purpose.findData("expense"))
+    view.category.setCurrentIndex(view.category.findData("expense:food"))
+    view.accounting_date.setText("2026-03-17")
+    view.reason.setText("Reviewed the original card date")
+    view.stage_button.click()
+    captured = dict(view.staged)
+    assert captured and next(iter(captured.values())).accounting_date.isoformat() == "2026-03-17"
+    view._failed("save", ProfileCommitUncertain("synthetic unknown outcome"))
+    notice = view.status.text()
+    assert "unconfirmed" in notice and "Reload saved history" in notice
+    view.start.setText("not-a-filter-date")
+    assert "YYYY-MM-DD" in view.status.text() and view.status.text().endswith(notice)
+    assert not view.stage_button.isEnabled() and not view.preview_button.isEnabled()
+    view.start.clear()
+    view.refresh()
+    assert view.jobs.pending
+    view._cancel_read()
+    assert "loading canceled" in view.status.text() and view.status.text().endswith(notice)
+    assert "nothing saved" not in view.status.text().lower()
+    assert not view.stage_button.isEnabled() and not view.preview_button.isEnabled()
+    assert all(view.staged[row_id] is choice for row_id, choice in captured.items())
+    assert view.accounting_date.text() == "2026-03-17" and view.reason.text() == "Reviewed the original card date"
+    view._clear()
+    assert not view.staged and view.status.text().endswith(notice)
     assert view.shutdown()
 
 
