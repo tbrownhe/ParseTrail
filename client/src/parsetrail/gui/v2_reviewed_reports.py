@@ -41,6 +41,7 @@ from parsetrail.core.v2_profile_store import (
     ReviewedCategorySummary,
     ReviewedCategoryTotal,
 )
+from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
@@ -1026,10 +1027,12 @@ class V2ReviewedReportsDialog(QDialog):
 
         options = {"initial_tab": initial_tab} if initial_tab is not None else {}
         options["as_of"] = self.as_of.date().toPython()
+        before = profile_revision(self.profile)
         exec_disposable(
             V2AccountAnchors(self.profile, self.positions_model.rows[index.row()].account_id, self, **options)
         )
-        self._refresh_all_reports()
+        if profile_revision(self.profile) != before:
+            self._refresh_all_reports()
 
     def _clear_unavailable_reports(self, exc: Exception) -> None:
         """A shared profile failure invalidates every previously displayed total."""

@@ -24,7 +24,12 @@ from PySide6.QtWidgets import (
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_evidence_preview import _money
-from parsetrail.gui.v2_form_state import install_form_styles, install_table_selection, set_field_state
+from parsetrail.gui.v2_form_state import (
+    install_form_styles,
+    install_review_tabs,
+    install_table_selection,
+    set_field_state,
+)
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_notes import user_review_note
@@ -56,6 +61,9 @@ class V2TransferWorkspace(QWidget):
         self._included_pairs = set()
         self._manual_pairs = set()
         self._items = {}
+        self._conflict_side_ids = frozenset()
+        self._candidates_by_side = {}
+        self._links_by_side = {}
         self._focus_row = ""
         self._rendering = False
         self._draft_identity = None
@@ -90,6 +98,8 @@ class V2TransferWorkspace(QWidget):
         preparation.addWidget(self.cancel_button)
         outer.addLayout(preparation)
         self.tabs = QTabBar()
+        self.tabs.setAccessibleName("Transfer review views")
+        install_review_tabs(self.tabs)
         for label in ("Ready matches", "Conflicts", "Missing or blocked", "History"):
             self.tabs.addTab(label)
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -339,7 +349,7 @@ class V2TransferWorkspace(QWidget):
             included, manual = set(self._included_pairs), set(self._manual_pairs)
             self.plan, self._account_names = result
             self.snapshot = self.plan.snapshot
-            self._items = {item.id: item for item in self.snapshot.items}
+            self._index_snapshot()
             available = {(pair.outgoing_id, pair.incoming_id) for pair in self.snapshot.candidates}
             self._manual_pairs = manual & available
             self._included_pairs = (
@@ -367,6 +377,23 @@ class V2TransferWorkspace(QWidget):
             self.status.setText("Saved. Existing source amounts and dates are retained.")
             self.refresh()
             self.changed.emit()
+
+    def _index_snapshot(self):
+        """Presentation indexes belong only to this immutable prepared result."""
+        self._items = {item.id: item for item in self.snapshot.items}
+        self._conflict_side_ids = frozenset(
+            identifier for pair in self.plan.conflicts for identifier in (pair.outgoing_id, pair.incoming_id)
+        )
+        adjacent = {}
+        for candidate in self.snapshot.candidates:
+            for identifier in (candidate.outgoing_id, candidate.incoming_id):
+                adjacent.setdefault(identifier, []).append(candidate)
+        self._candidates_by_side = {identifier: tuple(values) for identifier, values in adjacent.items()}
+        self._links_by_side = {}
+        for link in self.snapshot.links:
+            if getattr(link, "status", "active") == "active":
+                for identifier in (link.outgoing_id, link.incoming_id):
+                    self._links_by_side.setdefault(identifier, link)
 
     def _render(self, *_args):
         if self.snapshot is None:
@@ -444,7 +471,7 @@ class V2TransferWorkspace(QWidget):
             return False
         if mode == 2:
             return item.id in self.plan.missing_item_ids
-        return any(item.id in (pair.outgoing_id, pair.incoming_id) for pair in self.plan.conflicts)
+        return item.id in self._conflict_side_ids
 
     def _tab_changed(self, *_args):
         if not hasattr(self, "detail_panel"):
@@ -460,16 +487,23 @@ class V2TransferWorkspace(QWidget):
     def _render_prepared(self):
         if self.plan is None:
             return
+        position = self.ready_table.currentRow()
+        previous = getattr(self, "_prepared_rows", ())
+        selected_key = (
+            (previous[position].outgoing_id, previous[position].incoming_id) if 0 <= position < len(previous) else None
+        )
+        scroll = self.ready_table.verticalScrollBar().value()
         self.prepared_counts.setText(
             f"{len(self.plan.ready_pairs)} ready pairs · {len(self.plan.conflicts)} competing alternatives · {len(self.plan.missing_item_ids)} sides missing a permitted counterpart"
         )
         ready_keys = {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
+        shown_keys = ready_keys | self._manual_pairs
         self._prepared_rows = tuple(
-            pair
-            for pair in self.snapshot.candidates
-            if (pair.outgoing_id, pair.incoming_id) in ready_keys | self._manual_pairs
+            pair for pair in self.snapshot.candidates if (pair.outgoing_id, pair.incoming_id) in shown_keys
         )
         self.ready_table.blockSignals(True)
+        self.ready_table.clearSelection()
+        self.ready_table.setCurrentCell(-1, -1)
         self.ready_table.setRowCount(len(self._prepared_rows))
         for row, pair in enumerate(self._prepared_rows):
             outgoing, incoming = self._items[pair.outgoing_id], self._items[pair.incoming_id]
@@ -494,6 +528,12 @@ class V2TransferWorkspace(QWidget):
                 self.ready_table.setItem(row, column, cell)
         self.ready_table.resizeRowsToContents()
         self.ready_table.blockSignals(False)
+        if selected_key is not None:
+            for row, pair in enumerate(self._prepared_rows):
+                if (pair.outgoing_id, pair.incoming_id) == selected_key:
+                    self.ready_table.selectRow(row)
+                    break
+        self.ready_table.verticalScrollBar().setValue(scroll)
         self._update_batch_actions()
         self._ready_selected()
 
@@ -627,14 +667,7 @@ class V2TransferWorkspace(QWidget):
     def _link(self, item):
         if item is None or self.snapshot is None:
             return None
-        return next(
-            (
-                link
-                for link in self.snapshot.links
-                if getattr(link, "status", "active") == "active" and item.id in (link.outgoing_id, link.incoming_id)
-            ),
-            None,
-        )
+        return self._links_by_side.get(item.id)
 
     def _selected(self):
         if self._rendering:
@@ -645,9 +678,7 @@ class V2TransferWorkspace(QWidget):
         self.counterpart.addItem("Choose a counterpart when evidence is available", None)
         self._candidates = {}
         if item is not None:
-            for candidate in self.snapshot.candidates:
-                if item.id not in (candidate.outgoing_id, candidate.incoming_id):
-                    continue
+            for candidate in self._candidates_by_side.get(item.id, ()):
                 if not candidate.automatic and not self._manual_candidates:
                     continue
                 other_id = candidate.incoming_id if item.id == candidate.outgoing_id else candidate.outgoing_id

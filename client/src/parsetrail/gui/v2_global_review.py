@@ -73,11 +73,6 @@ def _date(item):
     return str(effective or item.posting_date or item.source_date or "Unknown")
 
 
-def _group_key(item):
-    # Keep digits and original text: grouping is a visible text aid, not a rule.
-    return re.sub(r"\s+", " ", _description(item)).strip().casefold()
-
-
 def _group_total(rows):
     return sum(row.amount_minor for row in rows) if all(row.amount_minor is not None for row in rows) else None
 
@@ -103,6 +98,12 @@ class _Group:
     name: str
     rows: tuple
     definition: object = None
+    values: tuple = ()
+    total_minor: int | None = None
+    scope_count: int = 0
+    selected_count: int = 0
+    staged_count: int = 0
+    member_ids: frozenset = frozenset()
 
 
 class _ReviewTree(QTreeView):
@@ -125,13 +126,118 @@ class ProfileReviewModel(QAbstractItemModel):
         self.category_labels = {}
         self._parents = {}
         self.selected_ids = frozenset()
+        self._staged_values = {}
+        self._prepared_rows = ()
+        self._prepared_by_id = {}
+        self._dates = {}
+        self._descriptions = {}
+        self._exact_keys = {}
+        self._sort_orders = {}
+        self._group_summaries = {}
+        self._next_group_summaries = {}
+
+    def prepare(self, rows):
+        """Bound reusable sort/group facts to one immutable source snapshot."""
+        rows = self._prepared_rows = tuple(rows)
+        self._prepared_by_id = {item.row_id: item for item in rows}
+        self._dates = {item.row_id: _date(item) for item in rows}
+        self._descriptions = {item.row_id: _description(item) for item in rows}
+        self._exact_keys = {
+            identifier: re.sub(r"\s+", " ", text).strip().casefold() for identifier, text in self._descriptions.items()
+        }
+        self._sort_orders.clear()
+        self._group_summaries.clear()
+
+    def _group(self, name, rows, definition=None):
+        member_ids = frozenset(item.row_id for item in rows)
+        scope_count = len(definition.member_ids) if definition is not None else len(rows)
+        key = name, definition is not None, scope_count, member_ids
+        summary = self._group_summaries.get(key)
+        if summary is None:
+            summary = self._group_summary(name, rows, definition, scope_count)
+        self._next_group_summaries[key] = summary
+        values, total = summary
+        return _Group(
+            name,
+            rows,
+            definition,
+            values,
+            total,
+            scope_count,
+            len(member_ids & self.selected_ids),
+            len(member_ids & self.staged.keys()),
+            member_ids,
+        )
+
+    def _group_summary(self, name, rows, definition, scope_count):
+        accounts = {item.financial_account for item in rows}
+        dates = sorted({self._dates[item.row_id] for item in rows})
+        kinds = {item.kind for item in rows}
+        variants = len({item.description for item in rows})
+        total = _group_total(rows)
+        values = (
+            dates[0]
+            if len(dates) == 1
+            else f"{dates[0]}\n– {dates[-1]}"
+            if definition is not None
+            else f"{dates[0]} – {dates[-1]}",
+            f"{name} · {len(rows)} rows"
+            if definition is None
+            else f"{name}\n{len(rows)} of {scope_count} shown · {variants} descriptions",
+            f"{_money(total)} total" if total is not None else "Unknown total",
+            rows[0].financial_account if len(accounts) == 1 else f"{len(accounts)} accounts",
+            rows[0].kind.title() if len(kinds) == 1 else "Mixed",
+            "Suggested wording group" if definition is not None else "Exact description group",
+        )
+        return values, total
+
+    def set_selected_ids(self, identifiers):
+        identifiers = frozenset(identifiers)
+        changed = self.selected_ids ^ identifiers
+        self.selected_ids = identifiers
+        affected = set()
+        for identifier in changed:
+            position = self._parents.get(identifier)
+            if position is not None:
+                self.nodes[position].selected_count += 1 if identifier in identifiers else -1
+                affected.add(position)
+        self._notify_groups(affected)
+
+    def sync_staging(self):
+        previous, current = self._staged_values, dict(self.staged)
+        self._staged_values = current
+        changed = {key for key in previous.keys() | current.keys() if previous.get(key) != current.get(key)}
+        affected = set()
+        for identifier in changed:
+            position = self._parents.get(identifier)
+            if position is not None:
+                self.nodes[position].staged_count += int(identifier in current) - int(identifier in previous)
+                affected.add(position)
+        for key in tuple(self._sort_orders):
+            if key[0] == 6:
+                self._sort_orders.pop(key)
+        self._notify_groups(affected)
+
+    def _notify_groups(self, positions):
+        for position in sorted(positions):
+            self.dataChanged.emit(
+                self.index(position, 0),
+                self.index(position, 6),
+                [Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole],
+            )
 
     def replace(self, rows, *, grouped=False, clusters=None, column=0, order=Qt.AscendingOrder):
+        rows = tuple(rows)
+        if any(self._prepared_by_id.get(item.row_id) is not item for item in rows):
+            self.prepare(rows)
+        if self._staged_values != self.staged:
+            self._sort_orders = {key: values for key, values in self._sort_orders.items() if key[0] != 6}
+
         def key(item):
             if column == 0:
-                value = _date(item)
+                value = self._dates[item.row_id]
             elif column == 1:
-                value = _description(item).casefold()
+                value = self._descriptions[item.row_id].casefold()
             elif column == 2:
                 value = item.amount_minor
             elif column == 3:
@@ -149,9 +255,17 @@ class ProfileReviewModel(QAbstractItemModel):
                 )
             return value is None, value if value is not None else ""
 
-        rows = tuple(sorted(rows, key=key, reverse=order == Qt.DescendingOrder))
+        sort_key = column, order
+        if sort_key not in self._sort_orders:
+            self._sort_orders[sort_key] = tuple(
+                sorted(self._prepared_rows, key=key, reverse=order == Qt.DescendingOrder)
+            )
+        shown = {item.row_id for item in rows}
+        rows = tuple(item for item in self._sort_orders[sort_key] if item.row_id in shown)
         self.beginResetModel()
         self._parents = {}
+        self._staged_values = dict(self.staged)
+        self._next_group_summaries = {}
         if clusters is not None:
             by_id = {item.row_id: item for item in rows}
             position = {item.row_id: index for index, item in enumerate(rows)}
@@ -164,7 +278,7 @@ class ProfileReviewModel(QAbstractItemModel):
                 nodes.append(
                     members[0]
                     if definition.method == "singleton"
-                    else _Group(definition.label or _description(members[0]), members, definition)
+                    else self._group(definition.label or self._descriptions[members[0].row_id], members, definition)
                 )
             self.nodes = tuple(
                 sorted(
@@ -179,8 +293,10 @@ class ProfileReviewModel(QAbstractItemModel):
         elif grouped:
             groups = {}
             for item in rows:
-                groups.setdefault(_group_key(item), []).append(item)
-            self.nodes = tuple(_Group(_description(items[0]), tuple(items)) for items in groups.values())
+                groups.setdefault(self._exact_keys[item.row_id], []).append(item)
+            self.nodes = tuple(
+                self._group(self._descriptions[items[0].row_id], tuple(items)) for items in groups.values()
+            )
         else:
             self.nodes = rows
         if grouped or clusters is not None:
@@ -189,8 +305,8 @@ class ProfileReviewModel(QAbstractItemModel):
                     sorted(
                         self.nodes,
                         key=lambda node: (
-                            _group_total(node.rows if isinstance(node, _Group) else (node,)) is None,
-                            _group_total(node.rows if isinstance(node, _Group) else (node,)) or 0,
+                            (node.total_minor if isinstance(node, _Group) else node.amount_minor) is None,
+                            (node.total_minor if isinstance(node, _Group) else node.amount_minor) or 0,
                         ),
                         reverse=order == Qt.DescendingOrder,
                     )
@@ -200,6 +316,9 @@ class ProfileReviewModel(QAbstractItemModel):
                     continue
                 for item in group.rows:
                     self._parents[item.row_id] = position
+        # Retain at most the current shown projection, not every historical
+        # search subset. Sorts/queries showing the same members reuse its facts.
+        self._group_summaries, self._next_group_summaries = self._next_group_summaries, {}
         self.endResetModel()
 
     def index(self, row, column, parent=QModelIndex()):
@@ -244,36 +363,19 @@ class ProfileReviewModel(QAbstractItemModel):
         if role not in {Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole}:
             return None
         if group:
-            accounts = {row.financial_account for row in rows}
-            dates = sorted({_date(row) for row in rows})
-            total = _group_total(rows)
-            selected = sum(row.row_id in self.selected_ids for row in rows)
-            variants = len({row.description for row in rows})
-            scope_count = len(node.definition.member_ids) if node.definition is not None else len(rows)
-            values = (
-                dates[0]
-                if len(dates) == 1
-                else f"{dates[0]}\n– {dates[-1]}"
+            choice = (
+                f"{node.selected_count} of {len(rows)} shown selected\n{node.staged_count} staged"
                 if node.definition is not None
-                else f"{dates[0]} – {dates[-1]}",
-                f"{node.name} · {len(rows)} rows"
-                if node.definition is None
-                else f"{node.name}\n{len(rows)} of {scope_count} shown · {variants} descriptions",
-                f"{_money(total)} total" if total is not None else "Unknown total",
-                first.financial_account if len(accounts) == 1 else f"{len(accounts)} accounts",
-                first.kind.title() if len({row.kind for row in rows}) == 1 else "Mixed",
-                "Suggested wording group" if node.definition is not None else "Exact description group",
-                f"{selected} of {len(rows)} shown selected\n{sum(row.row_id in self.staged for row in rows)} staged"
-                if node.definition is not None
-                else f"{selected} of {len(rows)} shown selected · {sum(row.row_id in self.staged for row in rows)} staged",
+                else f"{node.selected_count} of {len(rows)} shown selected · {node.staged_count} staged"
             )
             if role == Qt.ToolTipRole:
                 return (
-                    "\n".join(str(value) for value in values)
-                    + f"\n{len(rows)} shown of {scope_count} in this group’s fit scope."
-                    + ("\nPartly selected." if 0 < selected < len(rows) else "")
+                    "\n".join(str(value) for value in (*node.values, choice))
+                    + f"\n{len(rows)} shown of {node.scope_count} in this group’s fit scope."
+                    + ("\nPartly selected." if 0 < node.selected_count < len(rows) else "")
                     + "\nSource-row amount total. Grouping does not establish a single transaction or posted totals."
                 )
+            return str(node.values[column] or "") if column < 6 else choice
         else:
             selection = self.staged.get(first.row_id)
             saved = first.row.entry_key is not None or first.row.status == "Reviewed zero amount"
@@ -357,7 +459,7 @@ class V2GlobalReview(QWidget):
         self.jobs.busy_changed.connect(self._busy)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        heading = QLabel("Pending transactions")
+        heading = self.heading = QLabel("Transaction review")
         heading.setStyleSheet("font-size: 16px; font-weight: 600")
         layout.addWidget(heading)
         scope = QLabel(
@@ -366,7 +468,7 @@ class V2GlobalReview(QWidget):
         scope.setWordWrap(True)
         layout.addWidget(scope)
         self.queue_tabs = QTabBar()
-        self.queue_tabs.setAccessibleName("Pending transaction queues")
+        self.queue_tabs.setAccessibleName("Transaction review queues")
         install_review_tabs(self.queue_tabs)
         self._queue_keys = ("outlays", "receipts", "zero", "other", "attention")
         for label in ("Outlays & reductions", "Receipts & credits", "Zero amounts", "Other", "Needs attention"):
@@ -501,6 +603,12 @@ class V2GlobalReview(QWidget):
         self.repeat_button.clicked.connect(self._repeat)
         details.addWidget(self.repeat_button)
         layout.addLayout(details)
+        self.selection_status = QLabel("Select a transaction to see its kind and review status.")
+        self.selection_status.setWordWrap(True)
+        self.selection_status.setTextFormat(Qt.PlainText)
+        self.selection_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.selection_status.setAccessibleName("Selected transaction kind and review status")
+        layout.addWidget(self.selection_status)
         editor = QHBoxLayout()
         choice_label = QLabel("New choice · Type")
         choice_label.setToolTip("New choice for selected transactions. Staged choices are shown in the table.")
@@ -638,6 +746,7 @@ class V2GlobalReview(QWidget):
             self._dirty = False
             result = snapshot
             self.snapshot = result
+            self.model.prepare(result.rows)
             self._saved_rows = frozenset()
             self.model.category_labels = category_labels(
                 (category.id, category.name, category.kind) for category in result.categories
@@ -855,13 +964,10 @@ class V2GlobalReview(QWidget):
             parent = self.model.parent(index)
             if parent.isValid():
                 return parent.internalPointer()
-        selected = {item.row_id for item in self.selected_items()}
-        groups = [
-            node
-            for node in self.model.nodes
-            if isinstance(node, _Group) and any(row.row_id in selected for row in node.rows)
-        ]
-        return groups[0] if len(groups) == 1 else None
+        groups = {
+            self.model._parents[item.row_id] for item in self.selected_items() if item.row_id in self.model._parents
+        }
+        return self.model.nodes[next(iter(groups))] if len(groups) == 1 else None
 
     def _update_group_actions(self, *_args):
         if not hasattr(self, "table"):
@@ -892,7 +998,7 @@ class V2GlobalReview(QWidget):
             return
         definition = group.definition
         ids = set(definition.member_ids) if definition is not None else {row.row_id for row in group.rows}
-        shown = {row.row_id for row in group.rows}
+        shown = group.member_ids
         selected = {row.row_id for row in self.selected_items()}
         title = (
             "Similar description suggestion"
@@ -1137,14 +1243,7 @@ class V2GlobalReview(QWidget):
             return
         rows = self.selected_items()
         selection = tuple(sorted(item.row_id for item in rows))
-        self.model.selected_ids = frozenset(selection)
-        for position, node in enumerate(self.model.nodes):
-            if isinstance(node, _Group):
-                self.model.dataChanged.emit(
-                    self.model.index(position, 0),
-                    self.model.index(position, 6),
-                    [Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole],
-                )
+        self.model.set_selected_ids(selection)
         selection_changed = selection != self._date_selection
         if selection_changed:
             self._date_selection = selection
@@ -1171,12 +1270,30 @@ class V2GlobalReview(QWidget):
         )
         group = self._focused_group()
         if group is not None:
-            shown_ids = {row.row_id for row in group.rows}
+            shown_ids = group.member_ids
             count = len(shown_ids & set(selection))
             self.selection_label.setText(
                 ("Partly selected · " if 0 < count < len(shown_ids) else "")
                 + f"{count} of {len(shown_ids)} shown selected in this group · {len(rows)} selected in total"
             )
+        states = Counter(
+            (
+                0
+                if _pending(item) and item.status not in {"Ready for purpose review", "Description needs review"}
+                else 1,
+                f"{item.kind.title()} · {review_status_label(item.status)}",
+            )
+            for item in rows
+        )
+        status_lines = [f"{label} · {count} selected" for (_priority, label), count in sorted(states.items())]
+        self.selection_status.setText(
+            status_lines[0]
+            + (f" · {len(status_lines) - 1} other review states (hover for details)" if len(status_lines) > 1 else "")
+            if status_lines
+            else "Select a transaction to see its kind and review status."
+        )
+        self.selection_status.setToolTip("\n".join(status_lines))
+        self.selection_status.setAccessibleDescription("\n".join(status_lines))
         self._update_group_actions()
         self._purposes_changed()
         if (
@@ -1376,6 +1493,7 @@ class V2GlobalReview(QWidget):
         self.status.setText(action + " " + (self._outcome_notice or "Nothing saved."))
 
     def _update_staging(self):
+        self.model.sync_staging()
         self.table.viewport().update()
         self._update_actions()
 

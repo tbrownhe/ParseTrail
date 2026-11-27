@@ -61,11 +61,37 @@ class _EntryModel(QAbstractTableModel):
         super().__init__(parent)
         self.result: ReviewedEntryDrilldown | None = None
         self.relationships = {}
+        self.accounts = {}
+        self.labels = {}
+        self.source_rows = {}
+        self._display_rows = ()
 
     def replace(self, result):
         self.beginResetModel()
         self.result = result
         self.relationships = _relationship_map(result.report) if result is not None else {}
+        self.accounts = {item.id: item for item in result.report.accounts} if result is not None else {}
+        self.labels = category_labels((item.id, item.name, item.kind) for item in self.accounts.values())
+        self.source_rows = dict(result.report.source_rows) if result is not None else {}
+        self._display_rows = (
+            tuple(
+                (
+                    entry.posting_date.isoformat(),
+                    _entry_title(entry, self.relationships),
+                    _money(result.effect_minor(entry)),
+                    ", ".join(
+                        dict.fromkeys(
+                            self.accounts[posting.account_id].name
+                            for posting in entry.postings
+                            if self.accounts[posting.account_id].kind in {"asset", "liability"}
+                        )
+                    ),
+                )
+                for entry in result.entries
+            )
+            if result is not None
+            else ()
+        )
         self.endResetModel()
 
     def rowCount(self, _parent=QModelIndex()):
@@ -80,21 +106,7 @@ class _EntryModel(QAbstractTableModel):
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid() or self.result is None or role != Qt.DisplayRole:
             return None
-        entry = self.result.entries[index.row()]
-        accounts = {item.id: item for item in self.result.report.accounts}
-        values = (
-            entry.posting_date.isoformat(),
-            _entry_title(entry, self.relationships),
-            _money(self.result.effect_minor(entry)),
-            ", ".join(
-                dict.fromkeys(
-                    accounts[p.account_id].name
-                    for p in entry.postings
-                    if accounts[p.account_id].kind in {"asset", "liability"}
-                )
-            ),
-        )
-        return values[index.column()]
+        return self._display_rows[index.row()][index.column()]
 
 
 class V2ReviewedEntryDrilldown(QDialog):
@@ -232,7 +244,7 @@ class V2ReviewedEntryDrilldown(QDialog):
         }
         self.model.replace(result)
         report = result.report
-        labels = category_labels((account.id, account.name, account.kind) for account in report.accounts)
+        labels = self.model.labels
         self.scope.setToolTip(f"Account ID: {result.account.id}")
         through = report.end - timedelta(days=1)
         self.scope.setText(f"{labels[result.account.id]} · {report.start:%b %d, %Y}–{through:%b %d, %Y} · USD")
@@ -280,14 +292,14 @@ class V2ReviewedEntryDrilldown(QDialog):
         if self.drilldown is None or not index.isValid() or index.row() >= len(self.drilldown.entries):
             return
         result, entry = self.drilldown, self.drilldown.entries[index.row()]
-        accounts = {account.id: account for account in result.report.accounts}
+        accounts = self.model.accounts
         reason = entry.reason if len(entry.reason) <= 180 else entry.reason[:180] + "…"
         self.entry_summary.setText(
             f"{_entry_title(entry, self.model.relationships)} · Accounting date {entry.posting_date}\nSaved reason: {reason}"
         )
         self.entry_summary.setToolTip(entry.reason)
-        labels = category_labels((account.id, account.name, account.kind) for account in accounts.values())
-        source_rows = dict(result.report.source_rows)
+        labels = self.model.labels
+        source_rows = self.model.source_rows
         lines = [
             f"Saved posting description: {entry.description}\nAccounting date: {entry.posting_date}; origin: {entry.origin}.",
             f"Review reason: {entry.reason}",

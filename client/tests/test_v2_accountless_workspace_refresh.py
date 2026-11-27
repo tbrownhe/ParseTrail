@@ -19,6 +19,7 @@ from .test_v2_document_browser import wait_for_inventory
 from .test_v2_inline_account_creation import _workspace
 from .v2_documents_helpers import document_details, document_text
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 
 @pytest.fixture
@@ -56,9 +57,11 @@ def test_return_from_actual_row_assignment_refreshes_documents_and_new_batch(app
         assert window.review_button.text() == "Assign rows without an account"
 
         def assign_all(dialog):
+            wait_for_jobs(dialog)
             dialog.table.selectAll()
             dialog.account_combo.setCurrentIndex(dialog.account_combo.findData("0"))
             dialog.assign_rows_button.click()
+            wait_for_jobs(dialog)
             assert "Row assignments: 3 of 3" in dialog.status.text()
             dialog.reject()
             return QDialog.Rejected

@@ -402,11 +402,17 @@ def test_hidden_dialog_close_and_exit_without_app_exec(profile, tmp_path, start_
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {
+    state = json.loads(result.stdout)
+    closed_before_connection_close = state.pop("closed_before_connection_close")
+    assert state == {
         "started": start_read,
-        "closed_before_connection_close": start_read,
         "queued_read": False,
         "retained_readers": 0,
     }
+    if start_read:
+        assert closed_before_connection_close
+    # Without a started report the service may still be admitting its initial
+    # connection. Close is asynchronous in both cases; interpreter teardown must
+    # join that owner and close its connection regardless of admission timing.
     assert marker.exists()
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before

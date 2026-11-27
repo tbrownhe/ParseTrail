@@ -882,6 +882,31 @@ worker count falls from two to one; exact retries decode zero times. Synthetic
 Citi output remains byte-identical. Maximum bounded line index uses 6.56 MB traced
 allocation; these helper counts/allocations are distinct from journey latency.
 
+P7 GUI / P8 (F09–F12) implements revision-bound conflict/adjacency indexes,
+shown-group aggregates and delta counters, prepared report display maps and
+unchanged-modal-return refresh suppression. Explicit reload and external changes
+still invalidate; true data changes conservatively invalidate financial reports.
+The view owns only its current presentation/indexes and bounded sort orders;
+snapshot replacement/failure clears them, and no cached value grants write authority.
+Focused groups pass **34**, **36** and **35** checks respectively; independent
+integrity offscreen subset passes **16**. Native Windows journeys pass **11**
+checks and a further **11** targeted rechecks, with readable captures at both sizes.
+Twenty warm instrumented method samples reduce grouped-cell p95 from 326.57 ms
+to 0.37 ms, conflict membership from 96.22 ms to 0.358 ms, and drilldown cells
+from 0.259 ms to 0.024 ms. Prepared table creation remains 43.32 ms p95 versus
+56.50 ms; cell creation now dominates that helper. These are not full query-to-paint
+or confirmed-save journey timings; P10 native measurement remains pending.
+
+A fresh UI-focused reviewer inspects native synthetic screenshots independently.
+Three findings—ambiguous transfer-tab selection, selected status offscreen at
+900 pixels and a pending-only heading over Reviewed results—are fixed and
+visually rechecked at 900/1280 widths. The reviewer finds no remaining material
+visual issue in that targeted scope. Live uncoached input is **not verified**:
+the reviewer's CUA inventory cannot attach to the synthetic window, and root's
+Computer Use Node runtime is 22.13.1 versus the tool's required 22.22.0 minimum.
+No unsafe custom input fallback is used. Screenshot review and scripted native
+journeys remain separate from discovery, owner acceptance and other platforms.
+
 ### Checks that already follow the rules / rejected suspicions
 
 - The profile-owned service retains a thread-owned connection, a bounded page

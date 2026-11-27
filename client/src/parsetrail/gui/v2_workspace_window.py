@@ -428,7 +428,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.inventory_status.setWordWrap(True)
         inventory_row.addWidget(self.inventory_status, 1)
         self.retry_inventory = QPushButton("Reload documents")
-        self.retry_inventory.clicked.connect(lambda: self.refresh())
+        self.retry_inventory.clicked.connect(lambda: self.refresh(force=True))
         inventory_row.addWidget(self.retry_inventory)
         self.retry_inventory.hide()
         document_menu.addAction("Reload statements", self.retry_inventory.click)
@@ -491,7 +491,7 @@ class V2WorkspaceWindow(QMainWindow):
         review_page_layout.addWidget(self.review_tabs)
         pending_review = QWidget()
         self.global_review_host = QVBoxLayout(pending_review)
-        self.review_tabs.addTab(pending_review, "Pending transactions")
+        self.review_tabs.addTab(pending_review, "Transaction review")
         statement_review = QWidget()
         self.review_tabs.addTab(statement_review, "Statement review")
         self.review_tabs.currentChanged.connect(self._review_tab_changed)
@@ -944,7 +944,7 @@ class V2WorkspaceWindow(QMainWindow):
         from parsetrail.gui.v2_tangible_assets import V2TangibleAssets
 
         exec_disposable(V2TangibleAssets(self.workspace, self))
-        self.refresh()
+        self._refresh_changed_profile()
 
     def _toggle_account_details(self, checked):
         self.account_documents.setVisible(not checked)
@@ -1534,12 +1534,10 @@ class V2WorkspaceWindow(QMainWindow):
         self.status.setText(status)
         return True
 
-    def refresh(self, select_source: str | None = None) -> None:
-        self.documents_browser.set_active(False)
-        self.account_documents_browser.set_active(False)
+    def refresh(self, select_source: str | None = None, *, force=True) -> None:
         self._sync_preference_controls()
         revision_changed = profile_revision(self.workspace.profile_path) != self._inventory_revision
-        self._inventory_revision = profile_revision(self.workspace.profile_path)
+        profile_changed = self._inventory_profile != self.workspace.profile_path
         catalog = self.workspace.catalog_cache.load_current()
         self.catalog_label.setText(
             f"Statement formats ready · Verified catalog release {catalog.release_sequence}"
@@ -1552,6 +1550,20 @@ class V2WorkspaceWindow(QMainWindow):
         self.install_catalog_button.setText("Manage statement formats…" if catalog else "Install statement formats…")
         self.catalog_label.setVisible(catalog is None)
         self.install_catalog_button.setVisible(catalog is None)
+        # A modal return is not a mutation. Preserve loaded views and originals
+        # when their profile data is unchanged; explicit Retry still forces the
+        # actor's guarded read. These stat hints grant no financial authority.
+        if not (force or revision_changed or profile_changed):
+            if select_source is not None:
+                if self.inventory_pending:
+                    self._inventory_selection = select_source
+                else:
+                    self.sources.select_source(select_source)
+            self._update_controls()
+            return
+        self.documents_browser.set_active(False)
+        self.account_documents_browser.set_active(False)
+        self._inventory_revision = profile_revision(self.workspace.profile_path)
         for page, view in ((self.ACCOUNTS, self._positions_view), (self.REPORTS, self._reports_view)):
             if view is not None:
                 active = self.navigation.currentRow()
@@ -1560,12 +1572,12 @@ class V2WorkspaceWindow(QMainWindow):
                     if page == self.ACCOUNTS
                     else active in (self.BUDGET, self.REPORTS)
                 )
-        if revision_changed and self._transfers_view is not None:
+        if (force or revision_changed) and self._transfers_view is not None:
             self._transfers_view.invalidate(read=self.navigation.currentRow() == self.TRANSFERS)
-        if revision_changed and self._review_widget is not None:
+        if (force or revision_changed) and self._review_widget is not None:
             self._review_dirty = True
             self._refresh_document_review()
-        if revision_changed and self._global_review is not None:
+        if (force or revision_changed) and self._global_review is not None:
             self._global_review.invalidate(
                 read=self.navigation.currentRow() == self.REVIEW and self.review_tabs.currentIndex() == 0
             )
@@ -2834,13 +2846,13 @@ class V2WorkspaceWindow(QMainWindow):
         source_id = self._selected_source()
         if source_id is not None:
             V2AccountBindingReview(self.workspace.profile_path, source_id, self, workspace=self.workspace).exec()
-            self.refresh(select_source=source_id)
+            self._refresh_changed_profile()
 
     def _review_source_account(self) -> None:
         source_id = self._selected_source()
         if source_id is not None:
             V2SourceAccountReview(self.workspace, source_id, self).exec()
-            self.refresh(select_source=source_id)
+            self._refresh_changed_profile()
 
     def _review_source_overlap(self) -> None:
         dialog = V2SourceOverlapReview(self.workspace.profile_path, self)
@@ -3212,7 +3224,7 @@ class V2WorkspaceWindow(QMainWindow):
         from parsetrail.gui.v2_account_anchors import V2AccountAnchors
 
         V2AccountAnchors(self.workspace.profile_path, parent=self).exec()
-        self.refresh()
+        self._refresh_changed_profile()
 
     def _review_source_values(self) -> None:
         if self.import_worker is not None:
@@ -3220,7 +3232,7 @@ class V2WorkspaceWindow(QMainWindow):
         from parsetrail.gui.v2_account_anchors import V2AccountAnchors
 
         V2AccountAnchors(self.workspace.profile_path, parent=self, initial_tab="source_values").exec()
-        self.refresh()
+        self._refresh_changed_profile()
 
     def close(self) -> bool:
         if self._write_in_progress():

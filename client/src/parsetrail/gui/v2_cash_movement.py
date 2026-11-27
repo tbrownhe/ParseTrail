@@ -176,6 +176,11 @@ class V2CashMovementDialog(QDialog):
 
     def _clear(self, message):
         self.report = None
+        self._accounts_by_id = {}
+        self._category_labels = {}
+        self._source_rows = {}
+        self._loan_sources_by_event = {}
+        self._entry_relationships = {}
         _fill(self.summary, ())
         _fill(self.entries, ())
         self.details.clear()
@@ -232,6 +237,16 @@ class V2CashMovementDialog(QDialog):
     def _apply_report(self, report):
         self.report = report
         self._entry_relationships = _relationship_map(report.journal)
+        self._accounts_by_id = {account.id: account for account in report.journal.accounts}
+        self._category_labels = category_labels(
+            (account.id, account.name, account.kind) for account in self._accounts_by_id.values()
+        )
+        self._category_labels.update(report.account_labels)
+        self._source_rows = dict(report.journal.source_rows)
+        self._loan_sources_by_event = {
+            event.event_id: tuple(dict.fromkeys(part.source_sha256 for part in event.manifest.components))
+            for event in report.journal.loan_events
+        }
         self.total.setText(
             f"Net reviewed selected-account movement: {_money(report.total_minor)}. "
             "Positive increases selected asset value; negative decreases it. "
@@ -268,7 +283,9 @@ class V2CashMovementDialog(QDialog):
             ),
             (1, 2),
         )
-        names = {account.id: account.name for account in journal.accounts} | dict(report.account_labels)
+        names = {identifier: account.name for identifier, account in self._accounts_by_id.items()} | dict(
+            report.account_labels
+        )
         _fill(
             self.entries,
             tuple(
@@ -303,9 +320,7 @@ class V2CashMovementDialog(QDialog):
         if self.report is None or not 0 <= index < len(self.report.rows):
             return
         row = self.report.rows[index]
-        accounts = {account.id: account for account in self.report.journal.accounts}
-        labels = category_labels((account.id, account.name, account.kind) for account in accounts.values())
-        labels.update(self.report.account_labels)
+        accounts, labels = self._accounts_by_id, self._category_labels
         lines = [
             _entry_title(row.entry, self._entry_relationships),
             "Saved posting description: " + row.entry.description,
@@ -323,11 +338,8 @@ class V2CashMovementDialog(QDialog):
             lines.append(f"{label} (ID {posting.account_id}): {side} {_money(abs(posting.amount_minor))}")
         lines.extend(("", f"Entry: {row.entry.key}", f"Event: {row.entry.event_id}"))
         self.details.setPlainText("\n".join(lines))
-        source_rows = dict(self.report.journal.source_rows)
-        sources = dict.fromkeys(source_rows[a.observation_id] for p in row.entry.postings for a in p.allocations)
-        for event in self.report.journal.loan_events:
-            if event.event_id == row.entry.event_id:
-                sources.update((part.source_sha256, None) for part in event.manifest.components)
+        sources = dict.fromkeys(self._source_rows[a.observation_id] for p in row.entry.postings for a in p.allocations)
+        sources.update((source, None) for source in self._loan_sources_by_event.get(row.entry.event_id, ()))
         for source in sources:
             self.sources.addItem(f"Source {source[:16]}…", source)
         self.preview.setEnabled(self.sources.count() > 0)
