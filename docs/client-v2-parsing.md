@@ -21,6 +21,13 @@ allocation reservation before constructing matching indexes/results. This is not
 an OS limit or a whole-process RSS guarantee; fixed decoder limits remain separate.
 Exhaustion reports the safe `occurrence_work_limit` refusal and imports no partial
 source. Complete source strings, locations and output evidence remain unchanged.
+Citi output builds one bounded immutable page-line index per adapter operation,
+sharing it with exterior-text inventory. Byte/page/line bounds and cancellation
+precede large allocations; Python line-break semantics, raw strings and locations
+remain exact. Headless preparation/import and archive audit use a fresh PDF decode
+scope per operation/file, sharing only identical source/mode/limit decodes. Success,
+refusal and cancellation clear the scope; no batch-wide or persistent decoded cache
+is introduced. Catalog/signature and complete evidence equality checks remain.
 
 The client ships a finite engine and accepts versioned parser definitions as
 signed data. Normal V2 parsing does not load the 1.x downloaded `.pyc` catalog.

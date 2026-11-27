@@ -810,7 +810,8 @@ changed-file Ruff passes. A pre-existing queued scrollbar layout is settled in t
 input-boundary test before measuring the actual press/release geometry boundary.
 Native integrated discovery and final performance verification remain pending.
 
-P2/P4/P6/P7-account foundation verification is in progress. The cache ownership
+P2/P4/P6 foundation (F02/F04/F06/F07) is implemented; populated F02 follow-up is
+still in progress. The cache ownership
 matrix implemented for this boundary is:
 
 | Value | Owner / boundary | Invalidation and authority |
@@ -840,6 +841,46 @@ physical peer references with 925,432-byte traced matching peak; unique primary
 rows use 11,374,764 bytes. Instrumented Windows process peak working sets are
 32.27/51.20 MB respectively. The 64 MiB work reservation is conservative matcher
 allocation accounting, not a measured total-process or OS memory guarantee.
+
+P0's committed `client/scripts/v2_read_benchmark.py` measures explicit read-only
+profile inputs through the actor and emits only timings/query counts/result-hash
+cardinality, never financial values or SQL text. Its isolated privacy/read-only
+regression passes. Five cold admissions and twenty warm samples per case on the
+frozen format-32 reference expose positions p95 **11,924.5 ms / 13,435 SELECTs**
+and reconciliation **8,632.5 ms / 12,038 SELECTs**. Other concurrent synthetic/
+import work qualifies these timings; they are diagnostic baselines, not uncontended
+release benchmarks. No raw source blob read is introduced by the benchmark.
+
+P3 / F03 implements scoped monetary SQL and exact related-key detail reads in
+fresh format **33**, with a required date/key index and strict format-32 refusal.
+Exact integer overflow falls back to scoped arbitrary-precision accumulation.
+Global pending/source qualifications and complete off-period origin/resolution
+validation remain. Focused core/schema/report/history checks: **159 passed**;
+additional statement/cash/reconciliation checks: **73 passed**; independent
+integrity boundary/refusal subset: **12 passed**. Empty-period category and
+drilldown checks construct zero unrelated journal/posting/allocation objects.
+Both previously incomplete statement-dialog test setups now supply explicit
+disposable preferences and pass. Full populated F02 and batch/transfer work remain.
+
+A fresh disposable format-33 profile reimports **946/946 originals successfully**
+in **281.233 seconds**, retaining **19,169 observations and 176 source-derived
+dated values**. All account choices and default preferences are new test intent;
+no reference rows, accounts, preferences or authored decisions are copied. The
+new defaults enable import automation; the fixture has zero journals versus 27
+automation journals in the frozen reference, so exact authored-state or latency
+parity is not claimed. Its initial actor probe still exposes 5,290 repeated account
+scope checks and 2,116 per-source/account binding queries: F02 remains open until
+those populated paths are corrected and remeasured. The frozen reference byte
+hash still matches its original manifest and its read-only attribute remains set.
+
+P9 / F14–F15 implements one exact bounded page-line index per Citi adapter and
+operation-local headless/archive decode reuse, including success/refusal/cancel
+cleanup and distinct modes. Focused F14 checks: **56 passed**; F15: **61 passed**
+including all 23 public fixture families, plus two cached/uncached complete-output
+parity checks. Independent integrity subset: **37 passed**. Headless simple-text
+worker count falls from two to one; exact retries decode zero times. Synthetic
+Citi output remains byte-identical. Maximum bounded line index uses 6.56 MB traced
+allocation; these helper counts/allocations are distinct from journey latency.
 
 ### Checks that already follow the rules / rejected suspicions
 

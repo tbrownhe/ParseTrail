@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.v2_bounded_pdf_text import pdf_decode_operation
 from parsetrail.core.v2_data_catalog import VerifiedCatalog
 from parsetrail.core.v2_format_recognition import (
     CatalogImportError,
@@ -47,6 +48,7 @@ class PreparedSourceImport:
     candidate: FormatCandidate
 
 
+@pdf_decode_operation()
 def prepare_catalog_source(
     source: bytes,
     *,
@@ -167,6 +169,7 @@ def import_source(
     return SourceImportResult("imported" if inserted else "already_imported", source_hash, saved.evidence)
 
 
+@pdf_decode_operation()
 def import_catalog_source(
     store: V2ProfileStore,
     source: bytes,

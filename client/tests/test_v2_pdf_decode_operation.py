@@ -182,3 +182,128 @@ def test_capital_import_prepares_once_then_commits_and_reads_without_decoding(tm
         assert store.loan_review_snapshot(preferences=workspace.preferences()).components
         assert store.document_summaries()
     assert workspace.import_file(source, review_import=no_more_parsing).status == "already_imported"
+
+
+@pytest.mark.parametrize(
+    ("definition_name", "modes"),
+    (
+        ("capital-one-loan-pilot-definition.json", ["pdf_text_simple"]),
+        ("usbank-rei-card-pilot-definition.json", ["pdf_text_simple", "pdf_text_fixed"]),
+    ),
+    ids=("simple", "distinct-layout"),
+)
+def test_headless_import_reuses_only_matching_decode_and_exact_retry_skips_worker(
+    tmp_path, monkeypatch, definition_name, modes
+):
+    from pathlib import Path
+
+    from parsetrail.core.v2_profile_store import V2ProfileStore
+    from parsetrail.core.v2_source_import import import_catalog_source
+    from parsetrail.core.v2_source_pipeline import build_source_evidence
+
+    from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
+    from devtools.parser_engine_pilot.test_family_source_admission import signed_catalog
+
+    case = next(case for case in family_sources() if case.definition_name == definition_name)
+    declaration = (Path(__file__).parents[2] / "devtools/parser_engine_pilot" / definition_name).read_bytes()
+    catalog = signed_catalog((declaration,))
+    uncached_evidence = build_source_evidence(case.source, declaration, suffix=".pdf").model_dump_json()
+    calls, held = [], []
+    original = module.run_worker
+
+    def run(mode, *args, **kwargs):
+        calls.append(mode)
+        held.append(module._operation_decodes.get())
+        return original(mode, *args, **kwargs)
+
+    monkeypatch.setattr(module, "run_worker", run)
+    with V2ProfileStore.create(tmp_path / "headless.db") as store:
+        result = import_catalog_source(store, case.source, catalog=catalog, suffix=".pdf")
+        assert result.status == "imported" and calls == modes
+        assert result.evidence.model_dump_json() == uncached_evidence
+        assert held and all(cache == {} for cache in held)
+        assert module._operation_decodes.get() is None
+
+        def no_new_work(*_args, **_kwargs):
+            pytest.fail("An exact-source retry must reuse its saved evidence")
+
+        monkeypatch.setattr(module, "run_worker", no_new_work)
+        retry = import_catalog_source(store, case.source, catalog=catalog, suffix=".pdf", parse=no_new_work)
+        assert retry.status == "already_imported"
+        assert retry.evidence.model_dump_json() == result.evidence.model_dump_json()
+        assert store.load_import(result.source_sha256).source == case.source
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("cancel", (False, True), ids=("parse-refusal", "cancel-after-route"))
+def test_headless_scope_clears_decoded_pages_after_refusal_or_cancellation(tmp_path, cancel):
+    from pathlib import Path
+    from threading import Event
+
+    from parsetrail.core.v2_profile_store import V2ProfileStore
+    from parsetrail.core.v2_source_import import ImportCancelled, import_catalog_source
+    from parsetrail.core.v2_source_pipeline import SourcePipelineError
+
+    from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
+    from devtools.parser_engine_pilot.test_family_source_admission import signed_catalog
+
+    name = "capital-one-loan-pilot-definition.json"
+    case = next(case for case in family_sources() if case.definition_name == name)
+    catalog = signed_catalog(((Path(__file__).parents[2] / "devtools/parser_engine_pilot" / name).read_bytes(),))
+    stopped, held = Event(), []
+
+    def refuse_after_routing(*_args, **_kwargs):
+        cache = module._operation_decodes.get()
+        assert cache  # Routing already decoded these exact source bytes.
+        held.append(cache)
+        if cancel:
+            stopped.set()
+        raise SourcePipelineError("synthetic_refusal")
+
+    with V2ProfileStore.create(tmp_path / "refused.db") as store:
+        with pytest.raises(ImportCancelled if cancel else SourcePipelineError):
+            import_catalog_source(
+                store,
+                case.source,
+                catalog=catalog,
+                suffix=".pdf",
+                parse=refuse_after_routing,
+                cancelled=stopped.is_set,
+            )
+        assert held == [{}] and module._operation_decodes.get() is None
+        assert store.source_ids() == ()
+
+
+def test_selected_headless_preparation_owns_one_decode_scope(monkeypatch):
+    import hashlib
+    from pathlib import Path
+
+    from parsetrail.core.v2_format_recognition import FormatSelection, catalog_digest
+    from parsetrail.core.v2_source_import import prepare_catalog_source
+
+    from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
+    from devtools.parser_engine_pilot.test_family_source_admission import signed_catalog
+
+    name = "capital-one-loan-pilot-definition.json"
+    case = next(case for case in family_sources() if case.definition_name == name)
+    catalog = signed_catalog(((Path(__file__).parents[2] / "devtools/parser_engine_pilot" / name).read_bytes(),))
+    entry = catalog.definitions[0]
+    selection = FormatSelection(
+        hashlib.sha256(case.source).hexdigest(),
+        ".pdf",
+        catalog_digest(catalog),
+        entry.identity.parser_id,
+        entry.identity.revision,
+        entry.sha256,
+    )
+    original = module.run_worker
+    calls = []
+
+    def run(mode, *args, **kwargs):
+        calls.append(mode)
+        return original(mode, *args, **kwargs)
+
+    monkeypatch.setattr(module, "run_worker", run)
+    result = prepare_catalog_source(case.source, catalog=catalog, suffix=".pdf", selection=selection)
+    assert calls == ["pdf_text_simple"] and module._operation_decodes.get() is None
+    assert result.source == case.source and result.evidence.source_sha256 == selection.source_sha256

@@ -54,3 +54,32 @@ def test_parent_work_budget_refusal_has_safe_explicit_reason_and_no_import(tmp_p
                 parse=lambda source, declaration: build_source_evidence(source, declaration, suffix=".pdf"),
             )
         assert store.source_ids() == ()
+
+
+def test_citi_output_cancellation_reaches_import_without_saving_evidence(tmp_path, monkeypatch):
+    from parsetrail.core import v2_citi_source_output
+
+    case = next(case for case in family_sources() if case.definition_name == "recent-citi-pilot-definition.json")
+    definition = (Path(__file__).parents[2] / "devtools/parser_engine_pilot" / case.definition_name).read_bytes()
+    stopped = Event()
+    actual = v2_citi_source_output._raw_line
+
+    def cancel_after_source_lookup(*args):
+        result = actual(*args)
+        stopped.set()
+        return result
+
+    monkeypatch.setattr(v2_citi_source_output, "_raw_line", cancel_after_source_lookup)
+    with V2ProfileStore.create(tmp_path / "output-cancelled.db") as store:
+        with pytest.raises(SourcePipelineError, match="^cancelled$"):
+            import_source(
+                store,
+                case.source,
+                definition,
+                suffix=".pdf",
+                cancelled=stopped.is_set,
+                parse=lambda source, declaration: build_source_evidence(
+                    source, declaration, suffix=".pdf", cancelled=stopped.is_set
+                ),
+            )
+        assert store.source_ids() == ()

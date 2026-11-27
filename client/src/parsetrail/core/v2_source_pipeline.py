@@ -93,7 +93,9 @@ def build_source_evidence(
         else:
             parser_id = identity.parser_id
             if parser_id == "pdf_citicc_202511":
-                output = from_citi(read_recent_citi(source, definition, cancelled=cancelled), definition)
+                output = from_citi(
+                    read_recent_citi(source, definition, cancelled=cancelled), definition, cancelled=cancelled
+                )
             elif parser_id in SIMPLE_LINE_PARSERS:
                 decoded = decode_pdf(source, cancelled=cancelled)
                 lines = page_lines(source, decoded.pages, extraction_library="pdfplumber-bounded-simple-v1")

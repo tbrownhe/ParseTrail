@@ -144,3 +144,38 @@ def test_supplied_citi_definition_revision_is_preserved_in_output() -> None:
     output = from_citi(evidence, definition)
     assert output.definition_revision == "pilot-3"
     assert output.definition_sha256 == digest
+
+
+def test_complete_adapter_splits_each_page_once_including_exterior_inventory() -> None:
+    source = sample()
+    raw = "01/02 01/02 SHOP $10.00\n  General notice  \n"
+    expected = from_citi(replace(source, simple_text_pages=(raw,)), DEFINITION_BYTES).model_dump_json()
+    calls = []
+
+    class CountedPage(str):
+        def splitlines(self):
+            calls.append(True)
+            return super().splitlines()
+
+    actual = from_citi(replace(source, simple_text_pages=(CountedPage(raw),)), DEFINITION_BYTES)
+    assert actual.model_dump_json() == expected
+    assert calls == [True]
+    assert actual.payload.dispositions[-1].raw_values == ("  General notice  ",)
+
+
+def test_adapter_checks_cancellation_during_source_copy_construction(monkeypatch) -> None:
+    from parsetrail.core import v2_citi_source_output as adapter
+    from parsetrail.core.v2_channel_occurrences import OccurrenceError
+
+    stopped = False
+    original = adapter._raw_line
+
+    def stop_after_lookup(*args):
+        nonlocal stopped
+        value = original(*args)
+        stopped = True
+        return value
+
+    monkeypatch.setattr(adapter, "_raw_line", stop_after_lookup)
+    with pytest.raises(OccurrenceError, match="cancelled"):
+        from_citi(sample(), DEFINITION_BYTES, cancelled=lambda: stopped)

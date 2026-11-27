@@ -15,6 +15,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from parsetrail.core.v2_bounded_pdf_text import pdf_decode_operation
 from parsetrail.core.v2_data_catalog import key_id_for_public_key
 from parsetrail.core.v2_pdf_routing import PDFRoutingError, select_pdf_definition
 from parsetrail.core.v2_source_pipeline import MAX_SOURCE_BYTES, SourcePipelineError, build_source_evidence
@@ -69,9 +70,10 @@ def audit(
             if len(source) != before.st_size:
                 raise ValueError("source_changed")
             if suffix == ".pdf":
-                route = select_pdf_definition(source, catalog)
-                definition = definitions[route]
-                evidence = build_source_evidence(source, definition.content, suffix=".pdf")
+                with pdf_decode_operation():
+                    route = select_pdf_definition(source, catalog)
+                    definition = definitions[route]
+                    evidence = build_source_evidence(source, definition.content, suffix=".pdf")
             else:
                 matches = []
                 for definition in catalog.definitions:
