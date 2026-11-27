@@ -1,4 +1,4 @@
-"""Format-32 transaction records and mandatory common persistence projections.
+"""Format-33 transaction records and mandatory common persistence projections.
 
 These triggers are part of the format, not optional caches. Every existing
 journal writer therefore produces the same relational accounting records.
@@ -91,6 +91,7 @@ CREATE TABLE PostingRequestReceipts (
 CREATE INDEX source_observations_source_row ON SourceObservations(source_sha256,row_id);
 CREATE INDEX journal_allocations_row_entry ON JournalAllocations(row_id,entry_key);
 CREATE INDEX journal_postings_account_entry ON JournalPostings(account_id,entry_key);
+CREATE INDEX journal_entries_date_key ON JournalEntryFacts(posting_date,entry_key);
 CREATE INDEX draft_versions_draft ON DraftVersions(draft_id);
 CREATE INDEX draft_links_draft_entry ON DraftJournalLinks(draft_id,entry_key);
 CREATE VIEW CurrentSourceConsumption AS

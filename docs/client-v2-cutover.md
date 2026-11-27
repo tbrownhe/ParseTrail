@@ -46,7 +46,7 @@ entry does not initialize legacy settings, auth or the 1.x window. The separatel
 retained published application remains the independent 1.x runtime; this cutover
 does not authorize daily-profile activation or release.
 
-Current development uses fresh format 32 with complete typed source facts,
+Current development uses fresh format 33 with complete typed source facts,
 durable unposted candidates and separate normalized posted journals. Earlier
 development profiles are refused. The structural reset transfers no database
 content, accounts, preferences or reviews from a retained/reference workspace.

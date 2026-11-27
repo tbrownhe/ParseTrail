@@ -209,8 +209,8 @@ def test_concurrent_withdrawal_after_rows_read_cannot_mix_old_money_and_new_even
         store.connection.execute("PRAGMA journal_mode=WAL")
     original = V2ProfileStore.reviewed_journal_export
 
-    def change_after_read(store, *, start, end):
-        report = original(store, start=start, end=end)
+    def change_after_read(store, *, start, end, _account_ids=None):
+        report = original(store, start=start, end=end, _account_ids=_account_ids)
         with V2ProfileStore.open(profile) as other:
             frame = other.transfer_review_snapshot(preferences=V2Preferences())
             other.withdraw_reviewed_transfer(

@@ -139,8 +139,8 @@ def test_drilldown_one_snapshot_preserves_rows_and_audit_links_during_concurrent
         store.connection.execute("PRAGMA journal_mode=WAL")
     original = V2ProfileStore.reviewed_journal_export
 
-    def change_after_entries_read(store, *, start, end):
-        report = original(store, start=start, end=end)
+    def change_after_entries_read(store, *, start, end, _account_ids=None):
+        report = original(store, start=start, end=end, _account_ids=_account_ids)
         with V2ProfileStore.open(profile) as other:
             other.correct_reviewed_cash_category(tea, "expense:travel", reason="Concurrent reviewed correction")
         return report

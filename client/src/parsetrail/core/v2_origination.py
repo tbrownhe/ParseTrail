@@ -401,10 +401,17 @@ def _entries(data, event_id, reason):
 
 
 def history(store):
-    from parsetrail.core.v2_journal_reads import journal_index
+    from parsetrail.core.v2_journal_reads import selected_journal_entries
 
-    journal = journal_index(store)
-    entries_by_key = journal.entries
+    # All origination history is still verified, including off-period and
+    # retired events. Only unrelated monetary detail is omitted.
+    keys = tuple(
+        key
+        for (key,) in store.connection.execute(
+            "SELECT entry_key FROM JournalEntryFacts WHERE event_id IN (SELECT event_id FROM LoanOriginationEvents)"
+        )
+    )
+    entries_by_key = selected_journal_entries(store, keys)
     from parsetrail.core.v2_profile_store import _INACTIVE_JOURNAL_SQL, _journal_payload
 
     actions = {}
@@ -588,12 +595,10 @@ def history(store):
             != 1
         ):
             raise error("origination_history_integrity")
-    for entry in journal.entries.values():
-        if (
-            entry.key.startswith("review:origination:")
-            and entry.key not in expected_keys
-            and entry.origin != "reversal"
-        ):
+    for key, origin in store.connection.execute(
+        "SELECT entry_key,origin FROM JournalEntryFacts WHERE entry_key LIKE 'review:origination:%'"
+    ):
+        if key not in expected_keys and origin != "reversal":
             raise error("origination_history_integrity")
     return tuple(result)
 

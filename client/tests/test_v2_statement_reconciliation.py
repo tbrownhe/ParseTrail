@@ -93,7 +93,7 @@ def test_coverage_dialog_shows_reconciliation_blockers_and_exact_positions(tmp_p
     app = QApplication.instance() or QApplication([])
     path = tmp_path / "reconciliation-ui.db"
     _profile(path)
-    dialog = V2StatementCoverageDialog(path)
+    dialog = V2StatementCoverageDialog(path, preferences_path=tmp_path / "isolated-preferences.json")
     wait_for_jobs(dialog)
     try:
         dialog.show()

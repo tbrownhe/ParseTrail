@@ -40,7 +40,7 @@ in the linked work record; this is not owner acceptance or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 32; check `SCHEMA_VERSION`
+The current development profile schema is revision 33; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes

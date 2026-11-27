@@ -145,7 +145,7 @@ from parsetrail.core.v2_transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -3518,9 +3518,17 @@ class V2ProfileStore:
         return tuple(journal_index(self).active.values())
 
     def _journal_entry(self, key):
-        from parsetrail.core.v2_journal_reads import journal_index
+        from parsetrail.core.v2_journal_reads import selected_journal_entries
 
-        return journal_index(self).entries.get(key)
+        return selected_journal_entries(self, (key,)).get(key)
+
+    @snapshot_read
+    def _journal_event_keys(self):
+        return group_rows(
+            self.connection.execute(
+                "SELECT event_id,entry_key FROM JournalEntryFacts WHERE origin<>'reversal' ORDER BY sequence"
+            )
+        )
 
     def _journal_versions(self):
         from parsetrail.core.v2_journal_reads import journal_index
@@ -5958,12 +5966,7 @@ class V2ProfileStore:
 
     def _current_transfer_history(self):
         """Read admitted financial manifests and current actions, without replaying journals."""
-        from parsetrail.core.v2_journal_reads import journal_index
-
-        by_event = {}
-        for entry in journal_index(self).entries.values():
-            if entry.origin != "reversal":
-                by_event.setdefault(entry.event_id, []).append(entry.key)
+        by_event = {event: tuple(row[0] for row in keys) for event, keys in self._journal_event_keys().items()}
         actions = {
             event: (action, replacement, reason)
             for event, action, replacement, reason in self.connection.execute(
@@ -7100,12 +7103,7 @@ class V2ProfileStore:
 
     def _current_loan_history(self):
         """Read admitted loan decisions/actions with normalized posted entry keys."""
-        from parsetrail.core.v2_journal_reads import journal_index
-
-        by_event = {}
-        for entry in journal_index(self).entries.values():
-            if entry.origin != "reversal":
-                by_event.setdefault(entry.event_id, []).append(entry.key)
+        by_event = {event: tuple(row[0] for row in keys) for event, keys in self._journal_event_keys().items()}
         actions = tuple(
             LoanEventAction(number, event, version, reason, replacement, created)
             for number, event, version, replacement, reason, created in self.connection.execute(
@@ -7620,23 +7618,49 @@ class V2ProfileStore:
         finally:
             self._loan_mutating = False
 
-    def _journal_entries_in_period(self, start: date, end: date):
-        from parsetrail.core.v2_journal_reads import journal_index
+    def _journal_entries_in_period(self, start: date, end: date, *, account_ids=None):
+        from parsetrail.core.v2_journal_reads import selected_journal_entries
 
         if type(start) is not date or type(end) is not date or start >= end:
             raise ProfileFormatError("report_period_invalid")
-        yield from (entry for entry in journal_index(self).entries.values() if start <= entry.posting_date < end)
+        selected = ""
+        parameters = (start.isoformat(), end.isoformat())
+        if account_ids is not None:
+            selected = " AND EXISTS (SELECT 1 FROM JournalPostings p WHERE p.entry_key=e.entry_key AND p.account_id IN (SELECT value FROM json_each(?)))"
+            parameters += (json.dumps(tuple(account_ids)),)
+        keys = tuple(
+            key
+            for (key,) in self.connection.execute(
+                "SELECT e.entry_key FROM JournalEntryFacts e WHERE e.posting_date>=? AND e.posting_date<?"
+                + selected
+                + " ORDER BY e.sequence",
+                parameters,
+            )
+        )
+        entries = selected_journal_entries(self, keys)
+        yield from (entries[key] for key in keys)
 
     def _unallocated_activity_counts(self) -> tuple[int, int]:
-        consumed = self._active_consumed()
-        rows = tuple(
-            (rid, source)
-            for rid, source, amount in self.connection.execute(
-                "SELECT row_id,source_sha256,amount_minor FROM SourceObservations WHERE row_role='activity'"
-            )
-            if consumed.get(rid, 0) != amount
-        )
-        return len(rows), len({source for _rid, source in rows})
+        return self.connection.execute(
+            "SELECT count(*),count(DISTINCT o.source_sha256) FROM SourceObservations o "
+            "LEFT JOIN CurrentSourceConsumption c ON c.row_id=o.row_id "
+            "WHERE o.row_role='activity' AND (o.amount_minor IS NULL OR coalesce(c.amount_minor,0)<>o.amount_minor)"
+        ).fetchone()
+
+    @snapshot_read
+    def _period_journal_counts(self, start, end):
+        """Whole-period exclusions stay explicit beside account-scoped detail."""
+        return self.connection.execute(
+            "WITH openings AS (SELECT entry_key FROM JournalEntryFacts WHERE origin='opening' "
+            "UNION SELECT r.reversal_key FROM JournalRetirements r JOIN JournalEntryFacts e "
+            "ON e.entry_key=r.original_key WHERE e.origin='opening') "
+            "SELECT count(CASE WHEN e.reviewed=0 THEN 1 END),"
+            "count(CASE WHEN e.reviewed=1 AND o.entry_key IS NOT NULL THEN 1 END),"
+            "count(CASE WHEN e.reviewed=1 AND c.active=1 AND o.entry_key IS NULL THEN 1 END) "
+            "FROM JournalEntryFacts e JOIN CurrentJournalEntries c ON c.entry_key=e.entry_key "
+            "LEFT JOIN openings o ON o.entry_key=e.entry_key WHERE e.posting_date>=? AND e.posting_date<?",
+            (start.isoformat(), end.isoformat()),
+        ).fetchone()
 
     @_store_transaction(write=False)
     def reviewed_category_summary(
@@ -7645,19 +7669,26 @@ class V2ProfileStore:
         """Summarize reviewed category postings in the category's natural direction."""
         if kind not in {"expense", "income"}:
             raise ProfileFormatError("report_category_kind_invalid")
+        if type(start) is not date or type(end) is not date or start >= end:
+            raise ProfileFormatError("report_period_invalid")
+        from parsetrail.core.v2_journal_reads import exact_grouped_postings
+
         categories = {category.id: category for category in self.category_accounts() if category.kind == kind}
         totals = dict.fromkeys(categories, 0)
-        excluded_unreviewed = 0
-        reviewed_entry_count = 0
         direction = 1 if kind == "expense" else -1
-        for entry in self._journal_entries_in_period(start, end):
-            if not entry.reviewed:
-                excluded_unreviewed += any(posting.account_id in totals for posting in entry.postings)
-                continue
-            reviewed_entry_count += any(posting.account_id in totals for posting in entry.postings)
-            for posting in entry.postings:
-                if posting.account_id in totals:
-                    totals[posting.account_id] += direction * posting.amount_minor
+        for account, _opening, amount in exact_grouped_postings(
+            self.connection, start=start, end=end, account_kind=kind
+        ):
+            totals[account] = direction * amount
+        counts = dict(
+            self.connection.execute(
+                "SELECT e.reviewed,count(DISTINCT e.entry_key) FROM JournalEntryFacts e "
+                "JOIN JournalPostings p ON p.entry_key=e.entry_key JOIN Accounts a ON a.id=p.account_id "
+                "WHERE e.posting_date>=? AND e.posting_date<? AND a.role='category' AND a.kind=? GROUP BY e.reviewed",
+                (start.isoformat(), end.isoformat(), kind),
+            )
+        )
+        excluded_unreviewed, reviewed_entry_count = counts.get(0, 0), counts.get(1, 0)
         unresolved_rows, unresolved_sources = self._unallocated_activity_counts()
         from parsetrail.core.v2_resolution import unmatched_items
 
@@ -7717,24 +7748,30 @@ class V2ProfileStore:
     @_store_transaction(write=False)
     def financial_journal_summary(self, *, start: date, end: date) -> FinancialJournalSummary:
         """Show reviewed account postings, keeping openings apart from period activity."""
+        if type(start) is not date or type(end) is not date or start >= end:
+            raise ProfileFormatError("report_period_invalid")
+        from parsetrail.core.v2_journal_reads import exact_grouped_postings
+
         accounts = {account.id: account for account in self.active_financial_accounts()}
         nonopening = dict.fromkeys(accounts, 0)
         opening = dict.fromkeys(accounts, 0)
         opening_seen: set[str] = set()
-        excluded_unreviewed = 0
         opening_keys = self._opening_journal_keys()
-        for entry in self._journal_entries_in_period(start, end):
-            financial_postings = tuple(
-                posting for posting in entry.postings if self.canonical_account_id(posting.account_id) in accounts
-            )
-            if not entry.reviewed:
-                excluded_unreviewed += bool(financial_postings)
-                continue
-            target = opening if entry.key in opening_keys else nonopening
-            for posting in financial_postings:
-                target[self.canonical_account_id(posting.account_id)] += posting.amount_minor
-                if entry.key in opening_keys:
-                    opening_seen.add(self.canonical_account_id(posting.account_id))
+        canonical = consolidation.identity_map(self)
+        for account_id, is_opening, amount in exact_grouped_postings(
+            self.connection, start=start, end=end, financial=True, openings=opening_keys
+        ):
+            account_id = canonical.get(account_id, account_id)
+            target = opening if is_opening else nonopening
+            target[account_id] += amount
+            if is_opening:
+                opening_seen.add(account_id)
+        excluded_unreviewed = self.connection.execute(
+            "SELECT count(DISTINCT e.entry_key) FROM JournalEntryFacts e "
+            "JOIN JournalPostings p ON p.entry_key=e.entry_key JOIN Accounts a ON a.id=p.account_id "
+            "WHERE e.posting_date>=? AND e.posting_date<? AND e.reviewed=0 AND a.role='financial'",
+            (start.isoformat(), end.isoformat()),
+        ).fetchone()[0]
         unresolved_rows, unresolved_sources = self._unallocated_activity_counts()
         from parsetrail.core.v2_resolution import unmatched_items
 
@@ -7993,9 +8030,10 @@ class V2ProfileStore:
         )
 
     @_store_transaction(write=False)
-    def reviewed_journal_export(self, *, start: date, end: date) -> ReviewedJournalExport:
+    def reviewed_journal_export(self, *, start: date, end: date, _account_ids=None) -> ReviewedJournalExport:
         """Read active reviewed entries with posting and source provenance for export."""
-        period_entries = tuple(self._journal_entries_in_period(start, end))
+        period_entries = tuple(self._journal_entries_in_period(start, end, account_ids=_account_ids))
+        excluded_unreviewed, excluded_openings, _active_count = self._period_journal_counts(start, end)
         action_history, repair_history = self._read_source_interpretation_history()
         period_keys = {entry.key for entry in period_entries}
         source_actions = tuple(action for action in action_history if action.entry_key in period_keys)
@@ -8091,8 +8129,8 @@ class V2ProfileStore:
             corrections,
             unresolved_rows,
             unresolved_sources,
-            sum(not entry.reviewed for entry in period_entries),
-            sum(entry.reviewed and entry.key in opening_keys for entry in period_entries),
+            excluded_unreviewed,
+            excluded_openings,
             retirements,
             transfer_actions,
             source_actions,
@@ -8612,6 +8650,9 @@ class V2ProfileStore:
         check_cancelled(cancelled)
         if preview.profile_sha256 != profile_identity(self):
             raise ProfileFormatError("ordinary_batch_profile_changed")
+        from parsetrail.core.v2_journal_reads import selected_journal_entries
+
+        selected_journal_entries(self, tuple(entry.key for entry in preview.entries))
         prior = tuple(self._journal_entry(entry.key) for entry in preview.entries)
         pending_effects = preview.pending_transfers + preview.pending_transfer_withdrawals
         latest = (
@@ -10614,9 +10655,10 @@ class V2ProfileStore:
         """Compare printed period movement with journal movement without certifying reconciliation."""
         coverage = self.statement_coverage()
         consumed = self._active_consumed()
-        from parsetrail.core.v2_journal_reads import journal_index
+        from parsetrail.core.v2_journal_reads import EMPTY_ACCOUNT_JOURNAL, account_journal_index, journal_index
 
         journal = tuple(journal_index(self).entries.values())
+        posting_index = account_journal_index(self)
         headers, fact_sections, fact_rows, _fact_bindings = self._financial_source_facts()
         inactive_keys = self._inactive_journal_keys()
         derived_parents = dict(
@@ -10638,6 +10680,7 @@ class V2ProfileStore:
         account_kinds = {account.id: account.kind for account in financial_accounts.values()}
         result = []
         for section in coverage:
+            account_postings = posting_index.get(self.canonical_account_id(section.account_id), EMPTY_ACCOUNT_JOURNAL)
             payload = headers[section.source_sha256]
             if payload.kind != "statement":
                 raise ProfileFormatError("statement_comparison_source_invalid")
@@ -10711,25 +10754,19 @@ class V2ProfileStore:
             journal_change = None
             outside_postings = 0
             if section.period_start is not None:
-                journal_change = 0
-                for entry in journal:
-                    if section.period_start <= entry.posting_date <= section.period_end:
-                        for posting in entry.postings:
-                            if self.canonical_account_id(posting.account_id) != self.canonical_account_id(
-                                section.account_id
-                            ):
-                                continue
-                            journal_change += posting.amount_minor
-                            if entry.key not in inactive_keys and (
-                                not entry.reviewed
-                                or not posting.allocations
-                                or any(
-                                    derived_parents.get(allocation.observation_id, allocation.observation_id)
-                                    not in row_ids
-                                    for allocation in posting.allocations
-                                )
-                            ):
-                                outside_postings += 1
+                journal_change = account_postings.through(section.period_end) - account_postings.before(
+                    section.period_start
+                )
+                for entry, posting in account_postings.period(section.period_start, section.period_end):
+                    if entry.key not in inactive_keys and (
+                        not entry.reviewed
+                        or not posting.allocations
+                        or any(
+                            derived_parents.get(allocation.observation_id, allocation.observation_id) not in row_ids
+                            for allocation in posting.allocations
+                        )
+                    ):
+                        outside_postings += 1
             difference = (
                 journal_change - printed_change if journal_change is not None and printed_change is not None else None
             )
@@ -10858,9 +10895,9 @@ class V2ProfileStore:
         rule, version = self._reconciliation_rule_and_version()
         coverage = self.statement_coverage()
         comparisons = {(row.account_id, row.source_sha256): row for row in self.statement_journal_comparisons()}
-        from parsetrail.core.v2_journal_reads import journal_index
+        from parsetrail.core.v2_journal_reads import EMPTY_ACCOUNT_JOURNAL, account_journal_index
 
-        entries = tuple(journal_index(self).entries.values())
+        posting_index = account_journal_index(self)
         _headers, _sections, fact_rows, _bindings = self._financial_source_facts()
         inactive = self._inactive_journal_keys()
         reviews = {
@@ -10889,6 +10926,7 @@ class V2ProfileStore:
         )
         result = []
         for section in coverage:
+            account_postings = posting_index.get(self.canonical_account_id(section.account_id), EMPTY_ACCOUNT_JOURNAL)
             comparison = comparisons[(section.account_id, section.source_sha256)]
             _payload, source_section = self._bound_statement_section(section.account_id, section.source_sha256)
             source_row_ids = {
@@ -10914,20 +10952,8 @@ class V2ProfileStore:
             )
             journal_opening = None
             if section.period_start is not None:
-                journal_opening = sum(
-                    posting.amount_minor
-                    for entry in entries
-                    if entry.posting_date < section.period_start
-                    for posting in entry.postings
-                    if self.canonical_account_id(posting.account_id) == self.canonical_account_id(section.account_id)
-                )
-            journal_closing = sum(
-                posting.amount_minor
-                for entry in entries
-                if entry.posting_date <= section.period_end
-                for posting in entry.postings
-                if self.canonical_account_id(posting.account_id) == self.canonical_account_id(section.account_id)
-            )
+                journal_opening = account_postings.before(section.period_start)
+            journal_closing = account_postings.through(section.period_end)
             opening_difference = (
                 journal_opening - printed_opening
                 if journal_opening is not None and printed_opening is not None
@@ -10954,8 +10980,6 @@ class V2ProfileStore:
                 exceptions.append("source_allocations_outside_period")
             unsupported_postings = any(
                 entry.key not in inactive
-                and section.period_start is not None
-                and section.period_start <= entry.posting_date <= section.period_end
                 and (
                     not posting.allocations
                     or any(
@@ -10963,9 +10987,11 @@ class V2ProfileStore:
                         for allocation in posting.allocations
                     )
                 )
-                for entry in entries
-                for posting in entry.postings
-                if self.canonical_account_id(posting.account_id) == self.canonical_account_id(section.account_id)
+                for entry, posting in (
+                    account_postings.period(section.period_start, section.period_end)
+                    if section.period_start is not None
+                    else ()
+                )
             )
             if unsupported_postings:
                 exceptions.append("postings_outside_statement_evidence")
@@ -11003,16 +11029,7 @@ class V2ProfileStore:
                 warnings.append("calendar_gap_before_source")
             if section.endpoint_comparison == "different":
                 warnings.append("adjacent_printed_endpoints_differ")
-            unreviewed = any(
-                entry.key not in inactive
-                and entry.posting_date <= section.period_end
-                and not entry.reviewed
-                and any(
-                    self.canonical_account_id(posting.account_id) == self.canonical_account_id(section.account_id)
-                    for posting in entry.postings
-                )
-                for entry in entries
-            )
+            unreviewed = account_postings.unreviewed_through(section.period_end)
             result.append(
                 StatementReconciliationCheck(
                     self.canonical_account_id(section.account_id),

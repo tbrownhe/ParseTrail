@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
 from parsetrail.core.ledger import JournalEntry
-from parsetrail.core.v2_journal_reads import read_journal_entries
+from parsetrail.core.v2_journal_reads import selected_journal_entries
 from parsetrail.core.v2_profile_store import (
     JournalExportAccount,
     JournalExportCorrection,
@@ -64,9 +64,13 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
             raise ProfileFormatError("drilldown_account_missing")
         account_id = store.canonical_account_id(account_id)
         members = store.account_members(account_id) or (account_id,)
-        report = store.reviewed_journal_export(start=start, end=end)
+        report = store.reviewed_journal_export(start=start, end=end, _account_ids=members)
         account = next(item for item in report.accounts if item.id == account_id)
         entries = tuple(entry for entry in report.entries if any(p.account_id in members for p in entry.postings))
+        if not entries:
+            # Export already performed the complete qualification/history checks.
+            # An empty selected detail has no supporting source or history rows.
+            return ReviewedEntryDrilldown(replace(report, source_rows=()), account, (), 0, (), (), (), (), members)
         # Related history can predate the selected report range. It provides
         # provenance only; the money above still comes from the common query.
         by_source_row: dict[str, set[str]] = {}
@@ -139,12 +143,22 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         retirements = tuple(row for row in all_retirements if row.original_key in related)
         audit_entries = tuple(
             sorted(
-                (entry for entry in read_journal_entries(store.connection, active_only=False) if entry.key in related),
+                selected_journal_entries(store, tuple(sorted(related))).values(),
                 key=lambda entry: (entry.posting_date, entry.key),
             )
         )
         natural = -1 if account.kind in {"income", "liability"} else 1
         total = natural * sum(p.amount_minor for entry in entries for p in entry.postings if p.account_id in members)
+        needed_rows = {
+            allocation.observation_id
+            for entry in (*entries, *audit_entries)
+            for posting in entry.postings
+            for allocation in posting.allocations
+        }
+        for link in report.loan_source_links:
+            if link.entry_key in related:
+                needed_rows.add(link.row_id)
+        report = replace(report, source_rows=tuple(row for row in report.source_rows if row[0] in needed_rows))
         return ReviewedEntryDrilldown(
             report, account, entries, total, corrections, retirements, tuple(related_keys), audit_entries, members
         )

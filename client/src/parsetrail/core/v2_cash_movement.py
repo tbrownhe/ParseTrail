@@ -136,7 +136,8 @@ def cash_movement_from_store(store, selected_account_ids, *, start, end, cancell
             allowed = {account.id for account in financial if account.kind == "asset"}
             if not selected <= allowed:
                 raise ProfileFormatError("cash_movement_scope_invalid")
-            journal = store.reviewed_journal_export(start=start, end=end)
+            members = tuple(sorted({member for account in selected for member in store.account_members(account)}))
+            journal = store.reviewed_journal_export(start=start, end=end, _account_ids=members)
             checkpoint()
             # Full validated event context can place the counterpart leg outside
             # this period. Its money is still excluded from this period's rows.
@@ -303,7 +304,7 @@ def cash_movement_from_store(store, selected_account_ids, *, start, end, cancell
                 tuple(rows),
                 buckets,
                 sum(row.amount_minor for row in rows),
-                len(journal.entries) - len(rows),
+                store._period_journal_counts(start, end)[2] - len(rows),
                 tuple(sorted(labels.items())),
                 sum(
                     event.settlement.expected_destination is not None

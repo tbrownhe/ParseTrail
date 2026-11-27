@@ -114,9 +114,7 @@ def _inactive(store):
 
 def transfer_legs(store):
     """Validate immutable records, journals, source reconstruction and withdrawal inverses."""
-    from parsetrail.core.v2_journal_reads import journal_index
-
-    entries = journal_index(store).entries
+    from parsetrail.core.v2_journal_reads import selected_journal_entries
 
     records, actions = [], {}
     inactive = _inactive(store)
@@ -136,13 +134,19 @@ def transfer_legs(store):
     saved_legs = store.connection.execute(
         "SELECT * FROM UnresolvedTransferLegs ORDER BY created_at,event_id"
     ).fetchall()
+    # Validate the complete unresolved history, including off-period effects,
+    # without constructing unrelated account/category journal objects.
+    keys = tuple(saved[5] for saved in saved_legs)
+    entries = selected_journal_entries(store, keys)
     allocations = {}
     if saved_legs:
         accounts = store._ledger_accounts()
         bindings = {binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings()}
         retirements = dict(store.connection.execute("SELECT original_key,reason FROM JournalRetirements"))
         for entry_key, row_id, amount in store.connection.execute(
-            "SELECT entry_key,row_id,amount_minor FROM JournalAllocations ORDER BY entry_key,row_id"
+            "SELECT entry_key,row_id,amount_minor FROM JournalAllocations "
+            "WHERE entry_key IN (SELECT value FROM json_each(?)) ORDER BY entry_key,row_id",
+            (json.dumps(keys),),
         ):
             allocations.setdefault(entry_key, []).append((row_id, amount))
     for saved in saved_legs:
@@ -210,12 +214,10 @@ def transfer_legs(store):
         )
     } - expected_keys:
         # Reversal keys are checked by the common retirement validator.
-        for entry in entries.values():
-            if (
-                entry.key.startswith("review:unresolved:")
-                and entry.key not in expected_keys
-                and entry.origin != "reversal"
-            ):
+        for key, origin in store.connection.execute(
+            "SELECT entry_key,origin FROM JournalEntryFacts WHERE entry_key LIKE 'review:unresolved:%'"
+        ):
+            if key not in expected_keys and origin != "reversal":
                 raise error("resolution_history_integrity")
     return tuple(records)
 

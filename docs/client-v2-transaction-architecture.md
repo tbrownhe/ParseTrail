@@ -1,8 +1,10 @@
 # Transaction architecture and implementation roadmap
 
 Status: **implemented and agent-verified, with a native-latency qualification**.
-The starting runtime was format 31; the current development runtime is fresh
-format 32. Structural cutover, populated verification and an empty pinned
+The starting runtime was format 31; this architectural cutover introduced fresh
+format 32. The subsequent [optimization remediation](work/2026-11-27-v2-optimization-audit.md#remediation-plan)
+advances the current fresh schema to 33 for indexed journal dates. Structural
+cutover, populated verification and an empty pinned
 development handoff are implemented. Native five-sample save/refresh/paint p95
 is 2.028 seconds against the two-second target; that narrow miss remains explicit.
 This document owns the target model,
