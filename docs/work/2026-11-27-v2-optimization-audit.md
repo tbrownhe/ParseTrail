@@ -907,6 +907,31 @@ Computer Use Node runtime is 22.13.1 versus the tool's required 22.22.0 minimum.
 No unsafe custom input fallback is used. Screenshot review and scripted native
 journeys remain separate from discovery, owner acceptance and other platforms.
 
+The populated F02 follow-up replaces remaining account/scope/binding/review
+queries with shared metadata indexes. CPU profiling also identifies 1,120,422
+overlap comparisons / 2,244,053 canonical-account calls and two full printed
+observation graphs. Canonical account coverage grouping and the existing complete
+overlap index without display locations remove that waste; distinct typed scalar
+report facts retain every relevant date/money/component claim and audit key.
+Selected-source/proof/audit readers remain complete. Nullable/presence/role/
+provenance errors refuse rather than being repaired or treated as zero.
+
+On the same new 946-source / 19,169-observation / 176-value profile, the preliminary
+three-warm-sample positions result is **608 ms p95 / 90 SELECTs**, reconciliation
+**485 ms p95 / 37 SELECTs**. Before this follow-up that same profile used 7,862 /
+7,452 SELECTs and roughly 5.75 / 6.30 seconds in its initial one-sample probe;
+query reduction alone still took about six seconds until CPU/materialization work
+was removed. A read-only oracle compares every projected scalar claim and the
+complete final positions/reconciliation results with the full-reader path: equal.
+Focused checks: **126 passed**; independent scalar/helper/history subset:
+**47 passed**; root cache/helper checks: **37 passed**. Final twenty-sample and
+posted-history/native budgets remain separate P10 gates.
+
+The pure transfer-date index is also independently reviewed with **26 focused
+tests**: it preserves the exact cross-endpoint date rule, duplicates and original
+pool order. Disjoint 40-by-40 inputs visit zero peer records; dense eligible pairs
+remain complete. Integration, caller cancellation and overflow policy remain P7 work.
+
 ### Checks that already follow the rules / rejected suspicions
 
 - The profile-owned service retains a thread-owned connection, a bounded page
@@ -937,7 +962,7 @@ journeys remain separate from discovery, owner acceptance and other platforms.
 - Older statement-layout code and versioned parser operation names do not imply
   an old-profile compatibility layer. No such active V2 fallback was demonstrated.
 
-## Verification and limits
+## Original audit verification and limits
 
 All three consolidated probes were run by the primary from the repository root
 using the locked Windows client interpreter, sequentially, with raw exit **0**:
@@ -962,8 +987,8 @@ reproduces peer-tuple growth. It confirms structural findings while constraining
 recommendations on full qualifications, scoped authority, rollback invalidation,
 exact retries and saved reconciliation input versions. The primary reruns the
 consolidated probes above; individual findings state static versus reproduced
-evidence. No broad test suite, populated latency/RSS benchmark, native GUI session,
-other-platform check or owner acceptance is asserted.
+evidence. The original audit did not assert a broad test suite, populated latency/
+RSS benchmark, native GUI session, other-platform check or owner acceptance.
 
 Ignored local artifacts: `scratch/v2-audit/inventory.json`, parser/worker
 `scratch/v2-optimization-audit-evidence/coverage.json`, the three probe scripts,
@@ -972,17 +997,19 @@ the source locations, compact recipes, counts and limits above are the durable
 committed report. Optional future private-reference probes require the existing
 authorization and disposable-copy boundaries; none was necessary for these findings.
 
-The audit changed only this work record, its index and selected-work status.
-The follow-on plan also updates the root roadmap pointer. Application
-source, schema, catalog, pinned launcher/runtime, owner preferences, original
-archives and financial databases remain unchanged. Findings are not authorization
-to bypass financial verification or implement/activate a new database.
+The original audit changed only this work record, its index and selected-work
+status; planning also updated the roadmap pointer. Those phases did not change
+application code or financial data. The subsequent approved implementation is
+recorded above, including fresh format 33 and an isolated original-document
+reimport. The owner's pinned launcher/profile, frozen reference and originals
+remain unchanged. Approval never permits bypassing financial verification or
+activating a new daily profile implicitly.
 
-Audit documentation closeout checks confirm fifteen unique ordered findings, existing
+At audit close, documentation checks confirmed fifteen unique ordered findings, existing
 relative link targets and in-bounds source line anchors, UTF-8 integrity and clean
-diff whitespace. The diff from the reviewed baseline contains only these three
-documentation files. Follow-on planning checks cover the four current documentation
+diff whitespace. That audit diff contained only three documentation files.
+Follow-on planning checks covered four documentation
 files, all fifteen finding-to-chunk assignments, dependency order, source/test
 targets and internal/relative links. Planning receives independent financial and
-desktop review; proposed performance gates remain unmeasured and implementation
-has not begun.
+desktop review. Implementation evidence and remaining measurement/native limits
+are recorded separately in the progress section above.

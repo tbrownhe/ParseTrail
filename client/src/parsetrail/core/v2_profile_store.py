@@ -5594,6 +5594,14 @@ class V2ProfileStore:
             self._normal_fact_inventory = key, result
         return result
 
+    @snapshot_read
+    def _financial_report_facts(self):
+        """Complete scalar financial inputs; not a printed-evidence proof graph."""
+        from parsetrail.core.v2_financial_read_facts import read_report_observations
+
+        headers, sections = self._financial_source_metadata()
+        return headers, sections, read_report_observations(self.connection)
+
     def _transfer_source_context(self, source_sha256, context):
         sources = context["sources"]
         if source_sha256 not in sources:
@@ -10548,11 +10556,8 @@ class V2ProfileStore:
     def statement_coverage(self) -> tuple[StatementCoverageRow, ...]:
         """Compare printed periods on explicitly bound statements, without certifying coverage."""
         sections: dict[str, list[tuple[str, SourceEvidence, StatementPayload, StatementAccount]]] = {}
-        saved, fact_sections, _fact_rows, _fact_bindings = self._financial_source_facts()
-        for source_id, identity, form, account_id in self.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id "
-            "FROM SourceAccountBindings ORDER BY source_sha256,source_identity"
-        ):
+        saved, fact_sections, _fact_rows = self._financial_report_facts()
+        for source_id, identity, form, account_id in self._source_account_binding_rows():
             evidence = saved[source_id]
             payload = evidence
             if payload.kind != "statement":
@@ -10659,7 +10664,7 @@ class V2ProfileStore:
 
         journal = tuple(journal_index(self).entries.values())
         posting_index = account_journal_index(self)
-        headers, fact_sections, fact_rows, _fact_bindings = self._financial_source_facts()
+        headers, fact_sections, fact_rows = self._financial_report_facts()
         inactive_keys = self._inactive_journal_keys()
         derived_parents = dict(
             self.connection.execute("SELECT observation_id,row_id FROM DerivedFinancialObservations")
@@ -10684,14 +10689,7 @@ class V2ProfileStore:
             payload = headers[section.source_sha256]
             if payload.kind != "statement":
                 raise ProfileFormatError("statement_comparison_source_invalid")
-            identities = {
-                (identity, form)
-                for identity, form in self.connection.execute(
-                    "SELECT source_identity,source_identity_form FROM SourceAccountBindings "
-                    "WHERE source_sha256=? AND ledger_account_id=?",
-                    (section.source_sha256, section.account_id),
-                )
-            }
+            identities = set(self._statement_review_bindings().get((section.source_sha256, section.account_id), ()))
             matched = [
                 account
                 for account in fact_sections.get(section.source_sha256, ())
@@ -10898,7 +10896,7 @@ class V2ProfileStore:
         from parsetrail.core.v2_journal_reads import EMPTY_ACCOUNT_JOURNAL, account_journal_index
 
         posting_index = account_journal_index(self)
-        _headers, _sections, fact_rows, _bindings = self._financial_source_facts()
+        _headers, _sections, fact_rows = self._financial_report_facts()
         inactive = self._inactive_journal_keys()
         reviews = {
             account.id: {review.source_sha256: review for review in self.statement_source_reviews(account.id)}
@@ -10919,11 +10917,15 @@ class V2ProfileStore:
         derived_parents = dict(
             self.connection.execute("SELECT observation_id,row_id FROM DerivedFinancialObservations")
         )
-        verified_overlap_index = self._source_overlap_index()
+        verified_overlap_index = self._source_overlap_index(_with_locations=False)
         overlap_rows, _buckets, _reviews, overlap_aliases = verified_overlap_index
         overlap_blocks = self._source_overlap_posting_blocks(
             tuple(overlap_rows), _verified_index=verified_overlap_index
         )
+        canonical = consolidation.identity_map(self)
+        coverage_by_account = {}
+        for section in coverage:
+            coverage_by_account.setdefault(canonical.get(section.account_id, section.account_id), []).append(section)
         result = []
         for section in coverage:
             account_postings = posting_index.get(self.canonical_account_id(section.account_id), EMPTY_ACCOUNT_JOURNAL)
@@ -11008,13 +11010,12 @@ class V2ProfileStore:
             if opening_decision is None or opening_decision.state != "active" or opening_decision.stale:
                 exceptions.append("opening_position_unverified_or_stale")
             overlapping = any(
-                self.canonical_account_id(other.account_id) == self.canonical_account_id(section.account_id)
-                and other.source_sha256 != section.source_sha256
+                other.source_sha256 != section.source_sha256
                 and section.period_start is not None
                 and other.period_start is not None
                 and section.period_start <= other.period_end
                 and other.period_start <= section.period_end
-                for other in coverage
+                for other in coverage_by_account[canonical.get(section.account_id, section.account_id)]
             )
             warnings = []
             if any(row_id in overlap_aliases for row_id in source_row_ids):
@@ -11266,11 +11267,24 @@ class V2ProfileStore:
         return tuple(result)
 
     @snapshot_read
+    def _source_account_binding_rows(self):
+        return tuple(
+            self.connection.execute(
+                "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id "
+                "FROM SourceAccountBindings ORDER BY source_sha256,source_identity,source_identity_form"
+            )
+        )
+
+    @snapshot_read
+    def _source_account_binding_index(self):
+        return {
+            (source, identity, form): account for source, identity, form, account in self._source_account_binding_rows()
+        }
+
+    @snapshot_read
     def _statement_review_bindings(self):
         result = {}
-        for source, account, identity, form in self.connection.execute(
-            "SELECT source_sha256,ledger_account_id,source_identity,source_identity_form FROM SourceAccountBindings"
-        ):
+        for source, identity, form, account in self._source_account_binding_rows():
             result.setdefault((source, account), []).append((identity, form))
         return result
 
@@ -11295,6 +11309,30 @@ class V2ProfileStore:
         ):
             result.setdefault(row[1], []).append(row)
         return result
+
+    @snapshot_read
+    def _statement_review_annotation_rows(self):
+        latest, revisions = {}, {}
+        for account, reviews in self._statement_review_inputs().items():
+            for row in reviews:
+                (
+                    revision,
+                    _account,
+                    source,
+                    opening,
+                    closing,
+                    timing,
+                    dates,
+                    reference,
+                    note,
+                    identity,
+                    form,
+                    _created,
+                ) = row
+                value = revision, opening, closing, timing, dates, reference, note, identity, form
+                latest.setdefault((account, source, identity, form), value)
+                revisions[account, source, revision] = value
+        return latest, revisions
 
     @snapshot_read
     def statement_source_review_history(self, account_id: str) -> tuple[StatementSourceReview, ...]:
@@ -11325,12 +11363,12 @@ class V2ProfileStore:
                 )
                 if not reference.strip() or reference != reference.strip() or note != note.strip():
                     raise ValueError
-                payload = self._financial_source_facts()[0][source]
+                payload = self._financial_report_facts()[0][source]
                 if payload.kind != "statement":
                     raise ValueError
                 sections = [
                     s
-                    for s in self._financial_source_facts()[1].get(source, ())
+                    for s in self._financial_report_facts()[1].get(source, ())
                     if (s.source_identity, s.source_identity_form) == (identity, form)
                 ]
                 if len(sections) != 1:
@@ -11352,7 +11390,7 @@ class V2ProfileStore:
                 if dates == "reported" and any(
                     (candidate := posting_date_candidate(r)) is None
                     or candidate.provenance not in {"observed", "derived"}
-                    for r in self._financial_source_facts()[2].get(source, ())
+                    for r in self._financial_report_facts()[2].get(source, ())
                     if r.section_id == section.section_id
                     if r.row_role == "activity"
                 ):
@@ -11379,20 +11417,13 @@ class V2ProfileStore:
 
     def _bound_statement_section(self, account_id: str, source_sha256: str):
         self._require_financial_account(account_id)
-        payload = self._financial_source_facts()[0][source_sha256]
+        payload = self._financial_report_facts()[0][source_sha256]
         if payload.kind != "statement":
             raise ProfileFormatError("statement_review_requires_bound_statement")
-        identities = {
-            (identity, form)
-            for identity, form in self.connection.execute(
-                "SELECT source_identity,source_identity_form FROM SourceAccountBindings "
-                "WHERE source_sha256=? AND ledger_account_id=?",
-                (source_sha256, account_id),
-            )
-        }
+        identities = set(self._statement_review_bindings().get((source_sha256, account_id), ()))
         sections = [
             section
-            for section in self._financial_source_facts()[1].get(source_sha256, ())
+            for section in self._financial_report_facts()[1].get(source_sha256, ())
             if (section.source_identity, section.source_identity_form) in identities
         ]
         if len(sections) != 1:
@@ -11400,17 +11431,16 @@ class V2ProfileStore:
         return payload, sections[0]
 
     def _admitted_statement_scope(self, account_id: str, source_id: str, section: StatementAccount) -> bool:
-        financial = self.connection.execute(
-            "SELECT kind,tracking_scope FROM Accounts WHERE id=? AND role='financial'", (account_id,)
-        ).fetchone()
+        account = self._financial_account_index().get(account_id)
+        financial = (account.kind, account.tracking_scope) if account is not None else None
         if (
             financial == ("liability", "principal_component")
             and section.balance_scope == "principal_component"
-            and self._financial_source_facts()[0][source_id].parser_id == "pdf_wfloanper_202306"
+            and self._financial_report_facts()[0][source_id].parser_id == "pdf_wfloanper_202306"
         ):
             return True
         return financial is not None and admitted_statement_scope(
-            self._financial_source_facts()[0][source_id].parser_id,
+            self._financial_report_facts()[0][source_id].parser_id,
             section.balance_scope,
             financial[0],
             financial[1],
@@ -11424,10 +11454,10 @@ class V2ProfileStore:
         for review in self.statement_source_review_history(account.id):
             if review.opening_origin != "reported" or not review.timing_confirmed:
                 continue
-            evidence = self._financial_source_facts()[0][review.source_sha256]
+            evidence = self._financial_report_facts()[0][review.source_sha256]
             if evidence.parser_id != HSA_CASH_PARSER or evidence.kind != "statement" or evidence.start.iso is None:
                 continue
-            for section in self._financial_source_facts()[1].get(review.source_sha256, ()):
+            for section in self._financial_report_facts()[1].get(review.source_sha256, ()):
                 if (section.source_identity, section.source_identity_form) != (
                     review.source_identity,
                     review.source_identity_form,
@@ -11450,7 +11480,7 @@ class V2ProfileStore:
     @_store_transaction(write=False)
     def statement_source_review_snapshot(self, account_id: str, source_sha256: str) -> StatementSourceReviewSnapshot:
         payload, source_account = self._bound_statement_section(account_id, source_sha256)
-        account = next(a for a in self.financial_accounts() if a.id == account_id)
+        account = self._financial_account_index()[account_id]
         section = next(
             s
             for s in self.statement_coverage()
@@ -11911,7 +11941,7 @@ class V2ProfileStore:
 
     def _anchor_account(self, account_id: str, scope: str) -> FinancialAccount:
         self._require_financial_account(account_id)
-        account = next(a for a in self.financial_accounts() if a.id == account_id)
+        account = self._financial_account_index()[account_id]
         if type(scope) is not str or scope not in TRACKING_SCOPES or scope != account.tracking_scope:
             raise ProfileFormatError("account_anchor_scope_mismatch")
         return account
@@ -11936,24 +11966,16 @@ class V2ProfileStore:
         source_identity: str | None = None,
         source_identity_form: str | None = None,
     ) -> SourceValueReviewAnnotation | None:
+        latest, revisions = self._statement_review_annotation_rows()
         if revision_id is None:
             if source_identity is None:
-                bindings = self.connection.execute(
-                    "SELECT source_identity,source_identity_form FROM SourceAccountBindings WHERE source_sha256=? AND ledger_account_id=?",
-                    (source_sha256, account_id),
-                ).fetchall()
+                bindings = self._statement_review_bindings().get((source_sha256, account_id), ())
                 if len(bindings) != 1:
                     return None
                 source_identity, source_identity_form = bindings[0]
-            row = self.connection.execute(
-                "SELECT revision_id,opening_origin,closing_origin,timing_confirmed,posting_dates,source_reference,note,source_identity,source_identity_form FROM StatementSourceReviews WHERE account_id=? AND source_sha256=? AND source_identity=? AND source_identity_form=? ORDER BY revision_id DESC LIMIT 1",
-                (account_id, source_sha256, source_identity, source_identity_form),
-            ).fetchone()
+            row = latest.get((account_id, source_sha256, source_identity, source_identity_form))
         else:
-            row = self.connection.execute(
-                "SELECT revision_id,opening_origin,closing_origin,timing_confirmed,posting_dates,source_reference,note,source_identity,source_identity_form FROM StatementSourceReviews WHERE account_id=? AND source_sha256=? AND revision_id=?",
-                (account_id, source_sha256, revision_id),
-            ).fetchone()
+            row = revisions.get((account_id, source_sha256, revision_id))
             if row is None:
                 raise ProfileFormatError("account_dated_value_source_proof_invalid")
         if row is None:
@@ -12220,10 +12242,12 @@ class V2ProfileStore:
         for item in values:
             if item.value_id not in corrected and item.value_id not in withdrawals and item.source_proof is not None:
                 proof = item.source_proof
-                if self.connection.execute(
-                    "SELECT ledger_account_id FROM SourceAccountBindings WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
-                    (proof.source_sha256, proof.source_identity, proof.source_identity_form),
-                ).fetchone() != (item.account_id,):
+                if (
+                    self._source_account_binding_index().get(
+                        (proof.source_sha256, proof.source_identity, proof.source_identity_form)
+                    )
+                    != item.account_id
+                ):
                     raise ProfileFormatError("account_dated_value_history_integrity")
         result = tuple(
             replace(
@@ -12908,11 +12932,8 @@ class V2ProfileStore:
     def earliest_source_openings(self) -> tuple[EarliestSourceOpening, ...]:
         """Inventory earliest explicitly bound statement openings without posting them."""
         sections: dict[str, list[tuple[str, date | None, StatementAccount]]] = {}
-        saved, fact_sections, _fact_rows, _bindings = self._financial_source_facts()
-        for source_id, identity, form, account_id in self.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id "
-            "FROM SourceAccountBindings ORDER BY source_sha256,source_identity"
-        ):
+        saved, fact_sections, _fact_rows = self._financial_report_facts()
+        for source_id, identity, form, account_id in self._source_account_binding_rows():
             evidence = saved[source_id]
             payload = evidence
             if payload.kind != "statement":

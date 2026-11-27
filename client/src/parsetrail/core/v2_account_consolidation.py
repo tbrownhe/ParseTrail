@@ -171,9 +171,7 @@ def account_lookup(store):
         for account in store.financial_accounts():
             if account.full_account_number:
                 values.setdefault(mapping[account.id], set()).add(account.full_account_number)
-        for source, identity, form, bound in store.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
-        ):
+        for source, identity, form, bound in store._source_account_binding_rows():
             canonical = mapping.get(bound, bound)
             bindings.setdefault((identity, form), []).append((source, canonical))
             if bound in mapping and form == "full" and identity:

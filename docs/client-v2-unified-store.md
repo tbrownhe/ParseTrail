@@ -176,6 +176,16 @@ consumer and financial preflight tests deny archive content, full-evidence
 constructors/loaders and canonical journal payload replay. Independent full audit
 and explicit selected inspection retain their separate thorough paths.
 
+Positions, coverage and reconciliation project complete typed scalar observation
+dates, money, component roles and source/section/row audit links. These report DTOs
+are distinct from printed-evidence/proof objects: unused observation fragments and
+locations are not constructed. Unknown, observed, derived and assumed states stay
+explicit; malformed scalar claims are refused. Selected source review and independent
+audit still use complete readers. Canonical account/coverage indexes and bulk
+binding/review annotations remove per-statement queries and repeated cross-account
+comparisons. All such report inputs remain in the owned snapshot/write epoch;
+they do not acquire the digest-only cross-snapshot certificate.
+
 Ordinary row preflight lazily materializes finite transaction claims from scalar
 columns, without constructing location/fragment proof trees for every source.
 Occurrence detection may omit cohorts containing only one distinct source, while
