@@ -16,6 +16,7 @@ from parsetrail.core.v2_account_matching import (
     requires_full_source_identity,
     valid_full_source_identity,
 )
+from parsetrail.core.v2_evidence_reference import ExtractionNodeRef, encode_source_allocation
 from parsetrail.core.v2_format_recognition import (
     FormatCandidate,
     FormatRecognition,
@@ -598,10 +599,24 @@ def _commit_import_accounts(
                 payload = prepared.evidence.payload
                 if not isinstance(payload, ActivityExportPayload):
                     raise ProfileFormatError("import_account_unknown_statement_identity")
-                row_ids = tuple(row.row_id for row in payload.rows if row.source_account is None)
                 if all(row.source_account is None for row in payload.rows):
                     store.assert_file_account(plan.selection.source_sha256, choice.account_id)
                 else:
+                    extraction = store.connection.execute(
+                        "SELECT x.canonical_sha256 FROM SourceExtractions x "
+                        "JOIN CurrentExtractions h ON h.extraction_id=x.id AND h.source_id=x.source_id "
+                        "JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?",
+                        (bytes.fromhex(plan.selection.source_sha256),),
+                    ).fetchone()
+                    if extraction is None or type(extraction[0]) is not bytes or len(extraction[0]) != 32:
+                        raise ProfileFormatError("import_account_extraction_missing")
+                    row_ids = tuple(
+                        encode_source_allocation(
+                            ExtractionNodeRef(plan.selection.source_sha256, extraction[0].hex(), row.row_id)
+                        )
+                        for row in payload.rows
+                        if row.source_account is None
+                    )
                     store.assign_rows_account(plan.selection.source_sha256, row_ids, choice.account_id)
         if prepared.suffix == ".pdf":
             for account in plan.new_accounts:

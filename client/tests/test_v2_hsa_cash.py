@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from parsetrail.core.v2_cash_source_policy import admitted_statement_scope
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import (
     FinancialAccount,
@@ -105,7 +106,7 @@ def test_hsa_wrong_kind_or_scope_never_admits_cash_or_source_opening(tmp_path, h
         assert all(not row.allowed_purposes for row in store.cash_activity_review_rows(evidence.source_sha256))
         with pytest.raises(ProfileFormatError):
             store.post_reviewed_cash_category(
-                evidence.payload.accounts[0].rows[0].row_id,
+                source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
                 "income:first",
                 purpose="income",
                 reason="Refuse wrong scope",
@@ -144,9 +145,19 @@ def test_hsa_explicit_purpose_correction_and_withdrawal_preserve_source(tmp_path
     evidence = hsa_profile(path, hsa_source)
     row = evidence.payload.accounts[0].rows[index]
     with V2ProfileStore.open(path) as store:
-        key = store.post_reviewed_cash_category(row.row_id, category, purpose=purpose, reason="Explicit purpose review")
+        key = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, row.row_id),
+            category,
+            purpose=purpose,
+            reason="Explicit purpose review",
+        )
         assert (
-            store.post_reviewed_cash_category(row.row_id, category, purpose=purpose, reason="Explicit purpose review")
+            store.post_reviewed_cash_category(
+                source_observation_reference(evidence, row.row_id),
+                category,
+                purpose=purpose,
+                reason="Explicit purpose review",
+            )
             == key
         )
         replacement_category = category.replace("first", "other")
@@ -159,7 +170,7 @@ def test_hsa_explicit_purpose_correction_and_withdrawal_preserve_source(tmp_path
         if index == 2:
             assert row.description.text is None
             assert entry.description == "Reviewed HSA cash movement; source description unavailable"
-        assert store._active_consumed() == {row.row_id: row.amount.minor}
+        assert store._active_consumed() == {source_observation_reference(evidence, row.row_id): row.amount.minor}
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
         store.withdraw_reviewed_interpretation(
             corrected, expected_basis_sha256=frame.basis_sha256, reason="Withdraw reviewed purpose"
@@ -179,13 +190,20 @@ def test_hsa_opening_reconciliation_scopes_staleness_and_withdrawal(tmp_path, hs
         opening = store.post_reviewed_opening("hsa")
         assert opening.amount_minor == 100000 and opening.tracking_scope == "cash_component"
         for row in (rows[0], rows[2]):
-            store.post_reviewed_cash_category(row.row_id, "income:first", purpose="income", reason="Reviewed receipt")
+            store.post_reviewed_cash_category(
+                source_observation_reference(evidence, row.row_id),
+                "income:first",
+                purpose="income",
+                reason="Reviewed receipt",
+            )
         post_missing(
-            store, rows[1].row_id, destination=ExpectedOwnedDestination("investment", "Owned HSA investment", True)
+            store,
+            source_observation_reference(evidence, rows[1].row_id),
+            destination=ExpectedOwnedDestination("investment", "Owned HSA investment", True),
         )
         check = store.statement_reconciliation_checks()[0]
         assert check.reconciled and check.exceptions == ()
-        assert check.rule == "v2-statement-reconciliation-6"
+        assert check.rule == "v2-statement-reconciliation-7"
         assert check.balance_scope == check.tracking_scope == "cash_component"
         assert _decode_reconciliation_check(_reconciliation_payload(check)) == check
         missing_scope = json.loads(_reconciliation_payload(check))
@@ -400,7 +418,7 @@ def test_expected_destination_historical_scope_and_kind_tamper_refuse_reads_and_
             expected_basis_sha256=store.settlement_review_snapshot(preferences=PREFS).basis_sha256,
             reason="Retain expectation only in history",
         )
-        store.connection.execute(f"UPDATE Accounts SET {field}=? WHERE id='savings'", (value,))
+        store.connection.execute(f"UPDATE Accounts SET {field}=? WHERE key='savings'", (value,))
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.open(path, read_only=True)

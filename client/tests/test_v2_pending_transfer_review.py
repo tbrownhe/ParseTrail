@@ -3,12 +3,13 @@
 from datetime import date, timedelta
 
 import pytest
-from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
+from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
 from parsetrail.gui.v2_transfer_review import V2TransferReview
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
 
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, enter_text
@@ -27,6 +28,7 @@ def transfer_workspace(tmp_path):
         b"Date,Account,Description,Amount,ReportedBalance\n"
         b"10/01/2026,Checking A,Move to savings,-$25.00,$975.00\n"
         b"10/02/2026,Checking A,Groceries,-$4.00,$971.00\n"
+        b"10/02/2026,Checking A,Zero check,$0.00,$971.00\n"
         b"10/01/2026,Savings B,From checking,$25.00,$125.00\n"
     )
     evidence = build_source_evidence(raw, DEFINITION, suffix=".csv")
@@ -37,7 +39,7 @@ def transfer_workspace(tmp_path):
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "checking")
         store.bind_source_account(evidence.source_sha256, "Savings B", "opaque", "savings")
         store.add_category_account("expense:food", "Food", "expense")
-    ids = {row.description.text: row.row_id for row in evidence.payload.rows}
+    ids = {row.description.text: source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows}
     return workspace, evidence, ids
 
 
@@ -80,7 +82,7 @@ def mark(store, row_id, reason="Initial Review"):
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
-def test_mixed_review_set_posts_unresolved_side_without_opening_match_and_resets_initial_reason(
+def test_mixed_review_set_designates_without_money_and_requires_separate_matching(
     qtbot, qapp, transfer_workspace, journey_artifacts, monkeypatch, size
 ):
     workspace, evidence, ids = transfer_workspace
@@ -93,36 +95,40 @@ def test_mixed_review_set_posts_unresolved_side_without_opening_match_and_resets
     assert view.batch.reason.text() == "Initial Review" and not view.has_unsaved_draft
     select(qtbot, view, "Move to savings")
     choose_combo(qtbot, view.purpose, "transfer")
-    assert not view.category.isVisible() and view.batch.stage_button.isEnabled() and not opened
+    assert not view.category.isEnabled() and view.batch.stage_button.isEnabled() and not opened
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    select(qtbot, view, "Groceries")
-    choose_combo(qtbot, view.purpose, "expense")
-    choose_combo(qtbot, view.category, "expense:food")
-    enter_text(qtbot, view.batch.reason, "Reviewed groceries and the separate transfer designation")
-    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    assert len(view.batch.staged) == 2 and not opened
-    artifacts.capture("01-mixed-category-and-transfer-review-set", window)
+    for description in ("Groceries", "Zero check"):
+        select(qtbot, view, description)
+        choose_combo(qtbot, view.purpose, "expense")
+        choose_combo(qtbot, view.category, "expense:food")
+        enter_text(qtbot, view.batch.reason, "Reviewed groceries, zero row and separate transfer designation")
+        qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    assert len(view.batch.staged) == 3 and not opened
+    artifacts.capture("01-category-zero-and-transfer-review-set", window)
 
     def inspect(dialog):
         text = dialog.findChild(QPlainTextEdit).toPlainText()
-        assert text.count("Reviewed groceries and the separate transfer designation") == 1
-        assert "against transfer clearing" in text and "reviewed expense change: $4.00" in text
-        artifacts.capture("02-explicit-mixed-effects-before-saving", dialog)
+        assert text.count("Reviewed groceries, zero row and separate transfer designation") == 1
+        assert "No financial entries" in text and "matching is a separate review" in text
+        assert "Groceries" in text and "Zero check" in text and "$4.00" in text
+        assert "against transfer clearing" not in text
+        artifacts.capture("02-exact-category-post-and-nonfinancial-choices", dialog)
 
     confirm_set(qtbot, view, accept=False, inspect=inspect)
-    assert len(view.batch.staged) == 2 and not opened
+    assert len(view.batch.staged) == 3 and not opened
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert not store.pending_transfer_snapshot().rows
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM ZeroAmountReviews").fetchone() == (0,)
     confirm_set(qtbot, view)
     settle(qtbot, window, view)
-    assert view.batch.reason.text() == "Initial Review" and not view.batch.staged and not opened
+    assert not view.batch.reason.text() and not view.batch.staged and not opened
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         states = store.pending_transfer_snapshot().rows
-        assert len(states) == 1 and states[0].row_id == ids["Move to savings"] and states[0].status == "consumed"
-        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (2,)
-        resolution = store.resolution_snapshot(preferences=workspace.preferences())
-        assert len([item for item in resolution.items if item.kind != "source" and item.status == "unmatched"]) == 1
+        assert len(states) == 1 and states[0].row_id == ids["Move to savings"] and states[0].status == "waiting"
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (1,)
+        assert store.connection.execute("SELECT count(*) FROM UnresolvedTransferLegs").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM ZeroAmountReviews").fetchone() == (1,)
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1)).total_minor
             == 400
@@ -130,27 +136,20 @@ def test_mixed_review_set_posts_unresolved_side_without_opening_match_and_resets
         assert store.load_import(evidence.source_sha256).evidence == evidence
     select(qtbot, view, "From checking")
     choose_combo(qtbot, view.purpose, "transfer")
+    enter_text(qtbot, view.batch.reason, "Initial Review")
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     confirm_set(qtbot, view)
     settle(qtbot, window, view)
-    choose_combo(qtbot, view.navigation.status_filter, "all")
-    select(qtbot, view, "Move to savings")
-    assert view._current().status == "Already posted to the ledger"
-    assert not view.reason.text() and view.action_button.isEnabled() and not view.withdraw_button.isEnabled()
-    assert not view.batch.stage_button.isVisible() and not opened
-    artifacts.capture("03-posted-transfer-resolution-is-separate", window)
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
-    qtbot.waitUntil(lambda: window.navigation.currentRow() == window.TRANSFERS, timeout=15000)
-    assert not opened
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (3,)
-        assert all(state.status == "consumed" for state in store.pending_transfer_snapshot().rows)
-        resolution = store.resolution_snapshot(preferences=workspace.preferences())
-        assert len([item for item in resolution.items if item.kind != "source" and item.status == "unmatched"]) == 2
-        assert len([candidate for candidate in resolution.candidates if candidate.automatic]) == 1
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (1,)
+        assert store.connection.execute("SELECT count(*) FROM UnresolvedTransferLegs").fetchone() == (0,)
+        assert all(state.status == "match_available" for state in store.pending_transfer_snapshot().rows)
+        assert len(store.pending_transfer_match_snapshot(preferences=workspace.preferences()).candidates) == 1
+    assert not opened
+    artifacts.capture("03-two-designations-await-separate-transfer-confirmation", window)
 
 
-def test_saved_intent_reclassification_uses_fresh_reason_and_keeps_unrelated_stages(
+def test_saved_intent_reclassification_uses_fresh_shared_reason_and_retains_other_stages_until_confirmed(
     qtbot, qapp, transfer_workspace, journey_artifacts
 ):
     workspace, _evidence, ids = transfer_workspace
@@ -160,53 +159,48 @@ def test_saved_intent_reclassification_uses_fresh_reason_and_keeps_unrelated_sta
     select(qtbot, view, "Groceries")
     choose_combo(qtbot, view.purpose, "expense")
     choose_combo(qtbot, view.category, "expense:food")
+    enter_text(qtbot, view.reason, "Initial Review")
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    staged = dict(view.batch.staged)
+    unrelated = dict(view.batch.staged)
+    assert set(unrelated) == {ids["Groceries"]}
     select(qtbot, view, "Move to savings")
-    assert not view.reason.text() and not view.action_button.isEnabled()
+    assert not view.reason.text() and not view.batch.stage_button.isEnabled()
     choose_combo(qtbot, view.purpose, "expense")
     choose_combo(qtbot, view.category, "expense:food")
-    assert not view.action_button.isEnabled()  # Initial Review in the shared field is no authorization.
-    enter_text(qtbot, view.reason, "This is a purchase, not a transfer")
+    enter_text(qtbot, view.reason, "Initial Review")
+    assert not view.batch.stage_button.isEnabled()
+    enter_text(qtbot, view.reason, "This is a purchase, not a transfer; reviewed both purchases")
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    staged = dict(view.batch.staged)
+    assert set(staged) == set(unrelated) | {ids["Move to savings"]}
+    assert all(staged[key] == value for key, value in unrelated.items())
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
-        "01-reclassify-with-new-reason-and-unrelated-set-retained", window
+        "01-correction-and-unrelated-purchase-share-explicit-new-reason", window
     )
-    modals = ModalSteps(qtbot)
 
-    def cancel(dialog):
+    def inspect(dialog):
         text = dialog.findChild(QPlainTextEdit).toPlainText()
-        assert "Reason for correction: This is a purchase, not a transfer" in text
-        assert "replaces the saved transfer designation" in text
-        qtbot.mouseClick(dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel), Qt.LeftButton)
+        assert "This is a purchase, not a transfer; reviewed both purchases" in text
+        assert "Move to savings" in text and "Groceries" in text
+        assert "Transfer" in text and "Food" in text
 
-    modals.arm((QDialog, cancel))
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
-    modals.finish()
-    assert view.reason.text() == "This is a purchase, not a transfer" and view.batch.staged == staged
-    modals.arm(
-        (
-            QDialog,
-            lambda dialog: qtbot.mouseClick(
-                next(
-                    b for b in dialog.findChild(QDialogButtonBox).buttons() if b.text().startswith("Confirm and post")
-                ),
-                Qt.LeftButton,
-            ),
-        )
-    )
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
-    modals.finish()
+    confirm_set(qtbot, view, accept=False, inspect=inspect)
+    assert view.batch.staged == staged and view.reason.text().startswith("This is a purchase")
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert store.pending_transfer_snapshot().rows[0].status == "waiting"
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+    confirm_set(qtbot, view)
     settle(qtbot, window, view)
-    assert view.batch.staged == staged and view.batch.reason.text() == "Initial Review"
+    assert not view.batch.staged and not view.batch.reason.text()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         state = next(
             state for state in store.pending_transfer_snapshot().rows if state.row_id == ids["Move to savings"]
         )
         assert state.status == "withdrawn"
-        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (1,)
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (2,)
 
 
-def test_withdraw_saved_intent_requires_new_input_and_retains_cancelled_reason(
+def test_return_saved_intent_to_needs_review_requires_new_reason_and_retains_cancelled_set(
     qtbot, qapp, transfer_workspace, journey_artifacts
 ):
     workspace, _evidence, ids = transfer_workspace
@@ -215,19 +209,20 @@ def test_withdraw_saved_intent_requires_new_input_and_retains_cancelled_reason(
     window, view = open_review(qtbot, workspace)
     select(qtbot, view, "Move to savings")
     assert view.saved_review_note.toPlainText() == "Initial Review"
-    assert view.reason.text() == "" and not view.withdraw_button.isEnabled()
-    assert view.batch.reason.text() == "Initial Review" and not view.has_unsaved_draft
-    enter_text(qtbot, view.reason, "Initial Review")  # Deliberate fresh typing may repeat old words.
-    modals = ModalSteps(qtbot)
-    artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
-    modals.arm((QMessageBox, lambda dialog: qtbot.mouseClick(dialog.button(QMessageBox.No), Qt.LeftButton)))
-    qtbot.mouseClick(view.withdraw_button, Qt.LeftButton)
-    modals.finish()
-    assert view.reason.text() == "Initial Review"
-    artifacts.capture("01-cancelled-withdrawal-keeps-fresh-independent-reason", window)
-    modals.arm((QMessageBox, lambda dialog: qtbot.mouseClick(dialog.button(QMessageBox.Yes), Qt.LeftButton)))
-    qtbot.mouseClick(view.withdraw_button, Qt.LeftButton)
-    modals.finish()
+    assert view.reason.text() == "" and not view.batch.stage_button.isEnabled()
+    choose_combo(qtbot, view.batch.action, "needs_review")
+    enter_text(qtbot, view.reason, "Initial Review")
+    assert not view.batch.stage_button.isEnabled()
+    enter_text(qtbot, view.reason, "Return the designation for another source review")
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    staged = dict(view.batch.staged)
+    confirm_set(qtbot, view, accept=False)
+    assert view.reason.text() == "Return the designation for another source review"
+    assert view.batch.staged == staged
+    JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
+        "01-cancelled-return-retains-staged-choice-and-authored-reason", window
+    )
+    confirm_set(qtbot, view)
     settle(qtbot, window, view)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         state = next(
@@ -235,10 +230,12 @@ def test_withdraw_saved_intent_requires_new_input_and_retains_cancelled_reason(
         )
         assert state.status == "withdrawn" and state.revision_id > 1
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
-    assert view.batch.reason.text() == "Initial Review" and not view.reason.text()
+        frame = store.ordinary_change_snapshot(preferences=workspace.preferences())
+        assert next(cap for cap in frame.capabilities if cap.row_id == ids["Move to savings"]).state == "pending"
+    assert not view.batch.reason.text() and not view.batch.staged
 
 
-def test_stale_intent_correction_refuses_then_reloads_with_blank_reason(
+def test_stale_intent_confirmation_refuses_and_keeps_authored_set_for_reload(
     qtbot, qapp, transfer_workspace, journey_artifacts, monkeypatch
 ):
     workspace, _evidence, ids = transfer_workspace
@@ -246,27 +243,35 @@ def test_stale_intent_correction_refuses_then_reloads_with_blank_reason(
         mark(store, ids["Move to savings"])
     window, view = open_review(qtbot, workspace)
     select(qtbot, view, "Move to savings")
+    choose_combo(qtbot, view.purpose, "expense")
+    choose_combo(qtbot, view.category, "expense:food")
     enter_text(qtbot, view.reason, "Explanation from the old revision")
-    with V2ProfileStore.open(workspace.profile_path) as store:
-        latest = mark(store, ids["Move to savings"], "New decision from another view")
-    warnings = []
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    staged = dict(view.batch.staged)
+    latest, warnings = [], []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
+
+    def concurrent_change(_dialog):
+        with V2ProfileStore.open(workspace.profile_path) as store:
+            latest.append(mark(store, ids["Move to savings"], "New decision from another view"))
+
+    confirm_set(qtbot, view, inspect=concurrent_change)
     settle(qtbot, window, view)
-    assert warnings and not view.reason.text()
+    assert warnings and view.batch.staged == staged
+    assert view.reason.text() == "Explanation from the old revision"
     assert view.saved_review_note.toPlainText() == "New decision from another view"
-    assert not view.action_button.isEnabled() and not view.withdraw_button.isEnabled()
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
-        "01-stale-correction-refused-new-saved-note-needs-new-reason", window
+        "01-stale-confirmation-refused-authored-choices-kept-with-latest-saved-note", window
     )
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         snapshot = store.pending_transfer_snapshot()
-        assert len(snapshot.history) == 2 and snapshot.rows[0].revision_id == latest.revision_id
+        assert len(snapshot.history) == 2 and snapshot.rows[0].revision_id == latest[0].revision_id
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
 
 
-def test_card_transfer_post_requires_visible_assumed_date_permission(qtbot, qapp, tmp_path, journey_artifacts):
+def test_card_designation_preserves_source_date_and_separates_financial_date_permission(
+    qtbot, qapp, tmp_path, journey_artifacts
+):
     path = tmp_path / "card.db"
     evidence = _chase_profile(path)
     with V2ProfileStore.open(path) as store:
@@ -274,57 +279,54 @@ def test_card_transfer_post_requires_visible_assumed_date_permission(qtbot, qapp
         store.bind_source_account(evidence.source_sha256, source.source_identity, source.source_identity_form, "card")
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
     view = V2CardPurchaseReview(workspace, evidence.source_sha256)
-    qtbot.addWidget(view, before_close_func=lambda widget: widget.request_cancel())
+
+    def release(widget):
+        widget.batch.staged.clear()
+        widget.reason.clear()
+        widget.request_cancel()
+
+    qtbot.addWidget(view, before_close_func=release)
     view.resize(1050, 700)
     view.show()
     qtbot.waitUntil(lambda: not view.review_pending, timeout=20000)
     select(qtbot, view, "PAYMENT")
-    choose_combo(qtbot, view.purpose, "transfer")
-    assert view.accounting_date.isVisible() and view.accounting_date.isReadOnly() and not view.category.isVisible()
-    assert not view.batch.stage_button.isEnabled() and not workspace.preferences().allow_assumed_posting_dates
-    assert "best guess posting dates" in view.status.text()
-    qtbot.mouseClick(view.assumed_dates, Qt.LeftButton, pos=QPoint(8, view.assumed_dates.height() // 2))
-    assert view.assumed_dates.isChecked()
-    qtbot.waitUntil(lambda: not view.review_pending, timeout=20000)
-    assert view.purpose.currentData() == "transfer" and view.batch.stage_button.isEnabled(), (
-        view.status.text(),
-        view.accounting_date.text(),
-        view._posting_candidate(view._current()),
-        view._transfer_date_issue(view._current()),
-        view._current().row_id in view.transfer_eligible_row_ids,
-        view.batch.propose(view.navigation.selected(), "transfer", None),
-    )
+    payment = view._current()
+    source_date = view._posting_candidate(payment)
     choose_combo(qtbot, view.purpose, "expense_refund")
-    overridden = (date.fromisoformat(view._posting_candidate(view._current())) + timedelta(days=1)).isoformat()
+    overridden = (date.fromisoformat(source_date) + timedelta(days=1)).isoformat()
     view.accounting_date.setText(overridden)
     choose_combo(qtbot, view.purpose, "transfer")
+    assert not view.category.isEnabled() and not view.accounting_date.isEnabled()
+    assert view.accounting_date.text() == overridden
     assert not view.batch.stage_button.isEnabled() and view.transfer_source_date_button.isVisible()
-    assert view.accounting_date.text() == overridden  # A category-date override is never silently ignored.
     qtbot.mouseClick(view.transfer_source_date_button, Qt.LeftButton)
-    assert view.accounting_date.text() == view._posting_candidate(view._current())
-    assert view.batch.stage_button.isEnabled()
+    assert view.accounting_date.text() == source_date and view.batch.stage_button.isEnabled()
+    assert not workspace.preferences().allow_assumed_posting_dates
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    payment = view._current()
-    number = next(index for index, row in enumerate(view.model.rows) if row.row_id == payment.row_id)
-    assert "not posted" in view.model.data(view.model.index(number, view.model.columnCount() - 2))
-    JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
-        "01-card-payment-designation-without-posting-date-permission", view
-    )
-    confirm_set(qtbot, view)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        assert len(store.pending_transfer_snapshot().rows) == 1
-        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (1,)
-        assert (
-            len(
-                [
-                    item
-                    for item in store.resolution_snapshot(preferences=workspace.preferences()).items
-                    if item.kind != "source" and item.status == "unmatched"
-                ]
-            )
-            == 1
+
+    def inspect(dialog):
+        text = dialog.findChild(QPlainTextEdit).toPlainText()
+        assert f"Transfer designation uses source date {source_date} (assumed)" in text
+        assert "No financial entries" in text
+        JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
+            "01-nonfinancial-payment-designation-keeps-source-date-provenance", dialog
         )
-    assert workspace.preferences().allow_assumed_posting_dates
+
+    confirm_set(qtbot, view, inspect=inspect)
+    with V2ProfileStore.open(path) as store:
+        assert len(store.pending_transfer_snapshot().rows) == 1
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM UnresolvedTransferLegs").fetchone() == (0,)
+        frame = store.resolution_snapshot(preferences=workspace.preferences())
+        with pytest.raises(ProfileFormatError, match="resolution_date_permission_required"):
+            store.post_unresolved_transfer(
+                payment.row_id,
+                preferences=workspace.preferences(),
+                expected_basis_sha256=frame.basis_sha256,
+                reason="Separate explicit financial posting",
+            )
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+    assert not workspace.preferences().allow_assumed_posting_dates
 
 
 def test_marked_only_matching_waits_for_both_sides_and_explicit_post(

@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_liability_register import REGISTER_PARSER, register_posting_date, register_review_scopes
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -85,7 +86,7 @@ def _profile(
             evidence.source_sha256, section.source_identity, section.source_identity_form, "register"
         )
         store.bind_source_account(bank.source_sha256, "Checking A", "opaque", "bank")
-    return evidence, bank.payload.rows[0].row_id
+    return evidence, source_observation_reference(bank, bank.payload.rows[0].row_id)
 
 
 def _post(store, source, row_id, category="expense:first", purpose="expense", **kwargs):
@@ -106,11 +107,11 @@ def test_actual_yamaha_category_repayment_opening_closing_and_no_principal_inven
     charge, payment = evidence.payload.accounts[0].rows
     with V2ProfileStore.open(path) as store:
         initial_loan_interest = store.connection.execute(
-            "SELECT * FROM Accounts WHERE id='builtin:loan-interest'"
+            "SELECT * FROM Accounts WHERE key='builtin:loan-interest'"
         ).fetchall()
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="register")
         assert frame.kind == "register"
-        row = next(r for r in frame.rows if r.row_id == charge.row_id)
+        row = next(r for r in frame.rows if r.row_id == source_observation_reference(evidence, charge.row_id))
         assert (
             row.transaction_date,
             row.posting_date,
@@ -135,14 +136,19 @@ def test_actual_yamaha_category_repayment_opening_closing_and_no_principal_inven
         )
         opening = store.post_reviewed_opening("register")
         assert opening.amount_minor == -100000 and opening.cutoff_date == date(2026, 1, 31)
-        key = _post(store, evidence.source_sha256, charge.row_id)
+        key = _post(store, evidence.source_sha256, source_observation_reference(evidence, charge.row_id))
         assert key.startswith("review:register:expense:")
         candidate = next(
-            c for c in store.transfer_candidates(preferences=V2Preferences()) if c.incoming.row_id == payment.row_id
+            c
+            for c in store.transfer_candidates(preferences=V2Preferences())
+            if c.incoming.row_id == source_observation_reference(evidence, payment.row_id)
         )
         assert candidate.kind == "liability payment" and candidate.posting_allowed
         event = store.post_reviewed_transfer(
-            bank, payment.row_id, preferences=V2Preferences(), reason="Reviewed owned liability repayment"
+            bank,
+            source_observation_reference(evidence, payment.row_id),
+            preferences=V2Preferences(),
+            reason="Reviewed owned liability repayment",
         )
         assert event
         assert store.account_positions(as_of=date(2026, 2, 9)).transfer_clearing_debit_minor == 2000
@@ -154,13 +160,17 @@ def test_actual_yamaha_category_repayment_opening_closing_and_no_principal_inven
             == 1000
         )
         check = next(c for c in store.statement_reconciliation_checks() if c.account_id == "register")
-        assert check.reconciled and check.rule == "v2-statement-reconciliation-6"
+        assert check.reconciled and check.rule == "v2-statement-reconciliation-7"
         assert store.loan_history() == ()
         assert (
-            store.connection.execute("SELECT * FROM Accounts WHERE id='builtin:loan-interest'").fetchall()
+            store.connection.execute("SELECT * FROM Accounts WHERE key='builtin:loan-interest'").fetchall()
             == initial_loan_interest
         )
-        assert store._active_consumed() == {bank: -2000, charge.row_id: -1000, payment.row_id: 2000}
+        assert store._active_consumed() == {
+            bank: -2000,
+            source_observation_reference(evidence, charge.row_id): -1000,
+            source_observation_reference(evidence, payment.row_id): 2000,
+        }
         assert store.load_import(evidence.source_sha256).evidence == evidence
     restored = tmp_path / "restored.db"
     V2ProfileStore.snapshot_to(path, restored)
@@ -175,10 +185,14 @@ def test_register_wrong_kind_scope_and_card_api_do_not_admit_yamaha(tmp_path, ya
     with V2ProfileStore.open(path) as store:
         assert all(not r.allowed_purposes for r in store.register_activity_review_rows(evidence.source_sha256))
         with pytest.raises(ProfileFormatError):
-            _post(store, evidence.source_sha256, evidence.payload.accounts[0].rows[0].row_id)
+            _post(
+                store,
+                evidence.source_sha256,
+                source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
+            )
         with pytest.raises(ProfileFormatError):
             store.post_reviewed_card_purchase(
-                evidence.payload.accounts[0].rows[0].row_id,
+                source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
                 "expense:first",
                 preferences=V2Preferences(),
                 reason="Wrong family",
@@ -192,10 +206,10 @@ def test_register_category_correction_withdrawal_fresh_repost_and_source_dates(t
     charge = evidence.payload.accounts[0].rows[0]
     with V2ProfileStore.open(path) as store:
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="register")
-        first = _post(store, evidence.source_sha256, charge.row_id)
+        first = _post(store, evidence.source_sha256, source_observation_reference(evidence, charge.row_id))
         assert (
             store.post_reviewed_register_category(
-                charge.row_id,
+                source_observation_reference(evidence, charge.row_id),
                 "expense:first",
                 purpose="expense",
                 reason="Explicit reviewed register purpose",
@@ -219,7 +233,7 @@ def test_register_category_correction_withdrawal_fresh_repost_and_source_dates(t
                 corrected, "income:first", reason="No purpose change by correction"
             )
         rows = store.register_activity_review_rows(evidence.source_sha256)
-        current = next(r for r in rows if r.row_id == charge.row_id)
+        current = next(r for r in rows if r.row_id == source_observation_reference(evidence, charge.row_id))
         assert (
             current.entry_key == corrected
             and current.effective_date == "2026-02-07"
@@ -229,12 +243,12 @@ def test_register_category_correction_withdrawal_fresh_repost_and_source_dates(t
         receipt = store.withdraw_reviewed_interpretation(
             corrected, expected_basis_sha256=basis, reason="Withdraw current category interpretation"
         )
-        assert store._active_consumed().get(charge.row_id, 0) == 0
+        assert store._active_consumed().get(source_observation_reference(evidence, charge.row_id), 0) == 0
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 2, 1), end=date(2026, 3, 1)).total_minor
             == 0
         )
-        fresh = _post(store, evidence.source_sha256, charge.row_id)
+        fresh = _post(store, evidence.source_sha256, source_observation_reference(evidence, charge.row_id))
         assert fresh != first and fresh.startswith(first + ":repost:")
         assert (
             store.withdraw_reviewed_interpretation(
@@ -242,7 +256,7 @@ def test_register_category_correction_withdrawal_fresh_repost_and_source_dates(t
             )
             == receipt
         )
-        assert store._active_consumed()[charge.row_id] == -1000
+        assert store._active_consumed()[source_observation_reference(evidence, charge.row_id)] == -1000
     V2ProfileStore.snapshot_to(path, tmp_path / "restore.db")
 
 
@@ -251,13 +265,26 @@ def test_register_purpose_is_required_and_positive_row_never_automatically_class
     evidence, _ = _profile(path, yamaha_source)
     payment = evidence.payload.accounts[0].rows[1]
     with V2ProfileStore.open(path) as store:
-        row = next(r for r in store.register_activity_review_rows(evidence.source_sha256) if r.row_id == payment.row_id)
+        row = next(
+            r
+            for r in store.register_activity_review_rows(evidence.source_sha256)
+            if r.row_id == source_observation_reference(evidence, payment.row_id)
+        )
         assert row.purpose is None and set(row.allowed_purposes) == {"expense_refund", "income"}
         with pytest.raises(TypeError):
-            store.post_reviewed_register_category(payment.row_id, "income:first", reason="Purpose not selected")
+            store.post_reviewed_register_category(
+                source_observation_reference(evidence, payment.row_id), "income:first", reason="Purpose not selected"
+            )
         with pytest.raises(ProfileFormatError):
-            _post(store, evidence.source_sha256, payment.row_id, purpose="expense")
-        key = _post(store, evidence.source_sha256, payment.row_id, purpose="expense_refund")
+            _post(
+                store, evidence.source_sha256, source_observation_reference(evidence, payment.row_id), purpose="expense"
+            )
+        key = _post(
+            store,
+            evidence.source_sha256,
+            source_observation_reference(evidence, payment.row_id),
+            purpose="expense_refund",
+        )
         assert key.startswith("review:register:expense_refund:")
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 2, 1), end=date(2026, 3, 1)).total_minor
@@ -275,13 +302,17 @@ def test_register_stale_and_failure_roll_back_before_any_partial_interpretation(
         store.add_category_account("expense:new", "New expense", "expense")
         with pytest.raises(ProfileFormatError, match="changed_since_selection"):
             store.post_reviewed_register_category(
-                row.row_id, "expense:first", purpose="expense", reason="Stale selection", expected_basis_sha256=basis
+                source_observation_reference(evidence, row.row_id),
+                "expense:first",
+                purpose="expense",
+                reason="Stale selection",
+                expected_basis_sha256=basis,
             )
         store.connection.execute(
             f"CREATE TEMP TRIGGER fail_register BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'injected register failure'); END"
         )
         with pytest.raises(sqlite3.IntegrityError, match="injected register failure"):
-            _post(store, evidence.source_sha256, row.row_id)
+            _post(store, evidence.source_sha256, source_observation_reference(evidence, row.row_id))
         assert store._active_consumed() == {}
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert not store.connection.in_transaction
@@ -291,7 +322,11 @@ def test_register_common_reads_refuse_corrupted_initial_posting_and_backup(tmp_p
     path = tmp_path / "corrupt.db"
     evidence, _ = _profile(path, yamaha_source)
     with V2ProfileStore.open(path) as store:
-        key = _post(store, evidence.source_sha256, evidence.payload.accounts[0].rows[0].row_id)
+        key = _post(
+            store,
+            evidence.source_sha256,
+            source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
+        )
         payload = json.loads(
             store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
         )
@@ -301,7 +336,10 @@ def test_register_common_reads_refuse_corrupted_initial_posting_and_backup(tmp_p
             "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
         ).fetchone()[0]
         store.connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-        store.connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), key))
+        store.connection.execute(
+            "UPDATE JournalEntries SET payload=? WHERE key=?",
+            (json.dumps(payload, sort_keys=True, separators=(",", ":")), key),
+        )
         store.connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError):
@@ -319,7 +357,10 @@ def test_register_api_never_admits_an_already_posted_card_interpretation(tmp_pat
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
         row = section.rows[0]
         store.post_reviewed_card_purchase(
-            row.row_id, "expense:food", preferences=V2Preferences(False, True), reason="Actual card review"
+            source_observation_reference(evidence, row.row_id),
+            "expense:food",
+            preferences=V2Preferences(False, True),
+            reason="Actual card review",
         )
         assert all(
             r.entry_key is None and not r.allowed_purposes
@@ -327,7 +368,10 @@ def test_register_api_never_admits_an_already_posted_card_interpretation(tmp_pat
         )
         with pytest.raises(ProfileFormatError):
             store.post_reviewed_register_category(
-                row.row_id, "expense:food", purpose="expense", reason="Wrong register family"
+                source_observation_reference(evidence, row.row_id),
+                "expense:food",
+                purpose="expense",
+                reason="Wrong register family",
             )
 
 
@@ -341,7 +385,7 @@ def test_register_receipt_fee_settlement_is_neutral_liability_payment_and_withdr
     with V2ProfileStore.open(path) as store:
         basis = store.settlement_review_snapshot(preferences=V2Preferences()).basis_sha256
         fee = SettlementFee(
-            bank if sending_fee else payment.row_id,
+            bank if sending_fee else source_observation_reference(evidence, payment.row_id),
             "expense:other",
             100,
             "Printed/reviewed exact fee",
@@ -349,7 +393,7 @@ def test_register_receipt_fee_settlement_is_neutral_liability_payment_and_withdr
         )
         event = store.post_reviewed_settlement(
             bank,
-            (payment.row_id,),
+            (source_observation_reference(evidence, payment.row_id),),
             fees=(fee,),
             preferences=V2Preferences(),
             expected_basis_sha256=basis,
@@ -362,7 +406,7 @@ def test_register_receipt_fee_settlement_is_neutral_liability_payment_and_withdr
             store.reviewed_category_summary(kind="expense", start=date(2026, 2, 1), end=date(2026, 3, 1)).total_minor
             == 100
         )
-        assert store._active_consumed() == {bank: -2100, payment.row_id: 2000}
+        assert store._active_consumed() == {bank: -2100, source_observation_reference(evidence, payment.row_id): 2000}
         assert store.loan_history() == ()
         store.withdraw_reviewed_transfer(
             event,
@@ -381,19 +425,22 @@ def test_register_repayment_whole_replacement_preserves_all_source_dates(tmp_pat
         candidates = store.transfer_candidates(preferences=V2Preferences())
         other = next(c.outgoing.row_id for c in candidates if c.outgoing.row_id != bank)
         original = store.post_reviewed_transfer(
-            bank, payment.row_id, preferences=V2Preferences(), reason="Initial selected owned repayment"
+            bank,
+            source_observation_reference(evidence, payment.row_id),
+            preferences=V2Preferences(),
+            reason="Initial selected owned repayment",
         )
         basis = store.transfer_review_snapshot(preferences=V2Preferences()).basis_sha256
         replacement = store.replace_reviewed_transfer(
             original,
             other,
-            payment.row_id,
+            source_observation_reference(evidence, payment.row_id),
             expected_basis_sha256=basis,
             preferences=V2Preferences(),
             reason="Explicit different cash source",
         )
         assert replacement != original
-        assert store._active_consumed() == {other: -2000, payment.row_id: 2000}
+        assert store._active_consumed() == {other: -2000, source_observation_reference(evidence, payment.row_id): 2000}
         assert all(e.pair.kind == "liability payment" for e in store.transfer_history())
         assert store.account_positions(as_of=date(2026, 2, 8)).transfer_clearing_debit_minor == 2000
         assert store.account_positions(as_of=date(2026, 2, 10)).transfer_clearing_debit_minor == 0
@@ -415,39 +462,50 @@ def test_register_posted_repeat_repair_retires_only_redundant_supported_interpre
     left = evidence.payload.accounts[0].rows[0]
     right = repeated.payload.accounts[0].rows[0]
     with V2ProfileStore.open(path) as store:
-        first = _post(store, evidence.source_sha256, left.row_id)
+        first = _post(store, evidence.source_sha256, source_observation_reference(evidence, left.row_id))
         store.import_source(repeated_raw, definition, repeated, suffix=".pdf")
         section = repeated.payload.accounts[0]
         store.bind_source_account(
             repeated.source_sha256, section.source_identity, section.source_identity_form, "register"
         )
-        candidate = store.source_overlap_pair(left.row_id, right.row_id)
+        candidate = store.source_overlap_pair(
+            source_observation_reference(evidence, left.row_id), source_observation_reference(repeated, right.row_id)
+        )
         store.record_source_overlap_review(
-            left.row_id,
-            right.row_id,
+            source_observation_reference(evidence, left.row_id),
+            source_observation_reference(repeated, right.row_id),
             decision="distinct",
             reason="Initially reviewed as distinct purchases",
             expected_basis_sha256=candidate.basis_sha256,
         )
-        second = _post(store, repeated.source_sha256, right.row_id)
+        second = _post(store, repeated.source_sha256, source_observation_reference(repeated, right.row_id))
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 2, 1), end=date(2026, 3, 1)).total_minor
             == 2000
         )
         proof = store.repair_posted_repeat(
-            left.row_id,
-            right.row_id,
-            expected_basis_sha256=store.source_overlap_pair(left.row_id, right.row_id).basis_sha256,
+            source_observation_reference(evidence, left.row_id),
+            source_observation_reference(repeated, right.row_id),
+            expected_basis_sha256=store.source_overlap_pair(
+                source_observation_reference(evidence, left.row_id),
+                source_observation_reference(repeated, right.row_id),
+            ).basis_sha256,
             reason="Compared originals; same register occurrence",
         )
         assert proof.retained_entry_key == first and proof.redundant_entry_key == second
-        assert store._active_consumed().get(right.row_id, 0) == 0
-        assert store._active_consumed()[left.row_id] == -1000
+        assert store._active_consumed().get(source_observation_reference(repeated, right.row_id), 0) == 0
+        assert store._active_consumed()[source_observation_reference(evidence, left.row_id)] == -1000
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 2, 1), end=date(2026, 3, 1)).total_minor
             == 1000
         )
-        assert store.source_overlap_pair(left.row_id, right.row_id).state == "repeat"
+        assert (
+            store.source_overlap_pair(
+                source_observation_reference(evidence, left.row_id),
+                source_observation_reference(repeated, right.row_id),
+            ).state
+            == "repeat"
+        )
     V2ProfileStore.snapshot_to(path, tmp_path / "repaired.db")
 
 
@@ -456,7 +514,7 @@ def test_register_correction_failure_is_atomic_and_fixed_date_has_no_override(tm
     evidence, _ = _profile(path, yamaha_source)
     row = evidence.payload.accounts[0].rows[0]
     with V2ProfileStore.open(path) as store:
-        key = _post(store, evidence.source_sha256, row.row_id)
+        key = _post(store, evidence.source_sha256, source_observation_reference(evidence, row.row_id))
         with pytest.raises(TypeError):
             store.correct_reviewed_register_category(
                 key, "expense:other", reason="No date override", accounting_date=date(2026, 2, 8)
@@ -468,14 +526,18 @@ def test_register_correction_failure_is_atomic_and_fixed_date_has_no_override(tm
             store.correct_reviewed_register_category(key, "expense:other", reason="Atomic category correction")
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (1,)
         assert store.connection.execute("SELECT count(*) FROM JournalCorrections").fetchone() == (0,)
-        assert store._active_consumed() == {row.row_id: -1000}
+        assert store._active_consumed() == {source_observation_reference(evidence, row.row_id): -1000}
 
 
 def test_register_original_date_tamper_refuses_common_report_and_backup(tmp_path, yamaha_source):
     path = tmp_path / "date-corrupt.db"
     evidence, _ = _profile(path, yamaha_source)
     with V2ProfileStore.open(path) as store:
-        key = _post(store, evidence.source_sha256, evidence.payload.accounts[0].rows[0].row_id)
+        key = _post(
+            store,
+            evidence.source_sha256,
+            source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
+        )
         payload = json.loads(
             store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
         )
@@ -484,7 +546,10 @@ def test_register_original_date_tamper_refuses_common_report_and_backup(tmp_path
             "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
         ).fetchone()[0]
         store.connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-        store.connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), key))
+        store.connection.execute(
+            "UPDATE JournalEntries SET payload=? WHERE key=?",
+            (json.dumps(payload, sort_keys=True, separators=(",", ":")), key),
+        )
         store.connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError):

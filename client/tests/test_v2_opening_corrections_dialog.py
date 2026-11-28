@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import hashlib
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -352,6 +354,10 @@ def test_liability_correction_and_history_show_positive_amount_owed(tmp_path: Pa
 def test_candidate_and_basis_stay_in_one_snapshot_across_concurrent_new_source(tmp_path: Path, app, monkeypatch):
     profile = tmp_path / "snapshot.db"
     evidence = _initial(profile)
+    # The actor owns a read transaction across the entire request. WAL permits
+    # the concurrent writer to commit without ending that original snapshot.
+    with sqlite3.connect(profile) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
     original_snapshot = V2ProfileStore.opening_review_snapshot
     calls = []
 
@@ -367,9 +373,15 @@ def test_candidate_and_basis_stay_in_one_snapshot_across_concurrent_new_source(t
     dialog = _dialog(profile)
     try:
         assert len(calls) == 1
-        assert dialog.basis == calls[0].basis_sha256
-        assert "printed candidate: $100.00" in dialog.candidate_label.text()
-        assert not dialog.decision.stale
+        # The captured SQL snapshot stays internally consistent, while the actor
+        # refuses to publish it after the concurrent commit made it obsolete.
+        assert calls[0].candidate.printed_opening_minor == 10_000
+        assert not calls[0].decision.stale
+        assert calls[0].basis_sha256 == calls[0].decision.basis_sha256
+        assert dialog.basis is None
+        assert "unavailable" in dialog.candidate_label.text()
+        assert not dialog.correct.isEnabled()
+        assert not dialog.confirm.isEnabled()
         dialog.refresh()
         assert len(calls) == 2
         assert "printed candidate: $0.00" in dialog.candidate_label.text()
@@ -380,3 +392,47 @@ def test_candidate_and_basis_stay_in_one_snapshot_across_concurrent_new_source(t
     finally:
         dialog.close()
         app.processEvents()
+
+
+def test_repeated_opening_dialogs_destroy_native_children_on_gui_thread(tmp_path: Path, app, monkeypatch):
+    """Exercise explicit one-shot disposal with normal collection between requests."""
+    from parsetrail.gui.v2_profile_request import _RequestProgress
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt, QThread
+    from shiboken6 import isValid
+
+    original_init = _RequestProgress.__init__
+    collections = []
+
+    def collect_before_progress(dialog, *args, **kwargs):
+        # The broad-run AV occurred during this allocation while an opening
+        # view was only partly built. Exercise that precise boundary too.
+        collections.append(gc.collect())
+        original_init(dialog, *args, **kwargs)
+
+    monkeypatch.setattr(_RequestProgress, "__init__", collect_before_progress)
+    profile = tmp_path / "repeated-dialogs.db"
+    _initial(profile)
+    assert gc.isenabled()
+    for _ in range(12):
+        gc.collect()
+        dialog = _dialog(profile)
+        dialog.show()
+        app.processEvents()
+        model, table, jobs = dialog.history_model, dialog.history_table, dialog.jobs
+        destroyed_on = []
+        dialog.destroyed.connect(
+            lambda *_args, destroyed_on=destroyed_on: destroyed_on.append(QThread.currentThread()), Qt.DirectConnection
+        )
+        assert dialog.history_model.rowCount() == 1
+        assert dialog.close()
+        # processEvents alone need not deliver DeferredDelete outside app.exec.
+        # Exercise the production deleteLater protocol, retaining wrappers so
+        # invalidation can be checked independently from Python collection.
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        app.processEvents()
+        assert destroyed_on == [app.thread()]
+        assert all(not isValid(obj) for obj in (dialog, model, table, jobs))
+        del dialog, model, table, jobs
+        gc.collect()
+    assert len(collections) == 24
+    assert gc.isenabled()

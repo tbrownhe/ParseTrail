@@ -946,7 +946,7 @@ class V2TransferReview(QDialog):
 
     def _failed(self, title, exc):
         message = _planning_error(exc)
-        if "changed_since_selection" in message:
+        if "changed_since_selection" in message or message == "profile_command_stale":
             message = "The selected transfer context changed. Inspect the reloaded state before confirming again."
         else:
             message = {

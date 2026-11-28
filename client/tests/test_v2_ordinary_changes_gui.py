@@ -3,6 +3,7 @@
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
 from parsetrail.gui.v2_global_review import V2GlobalReview
@@ -52,7 +53,10 @@ def test_mixed_saved_pending_retype_cancel_save_then_return_exact_set(
     qtbot, qapp, tmp_path, journey_artifacts, scope, size
 ):
     workspace, evidence, raw = workspace_rows(tmp_path)
-    coffee, _deposit, tea, _unbound, _snack = evidence.payload.rows
+    coffee, _deposit, tea, _unbound, _snack = (
+        row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
+        for row in evidence.payload.rows
+    )
     with V2ProfileStore.open(workspace.profile_path) as store:
         store.add_category_account("income:other", "Other receipts and adjustments", "income")
         original = store.post_reviewed_cash_category(coffee.row_id, "expense:food", reason="Original saved note")
@@ -166,7 +170,10 @@ def test_saved_set_keep_types_hidden_rows_refused_preview_rename_reload_and_retr
     qtbot, qapp, tmp_path, journey_artifacts, scope
 ):
     workspace, evidence, raw = workspace_rows(tmp_path)
-    coffee, _deposit, tea, _unbound, _snack = evidence.payload.rows
+    coffee, _deposit, tea, _unbound, _snack = (
+        row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
+        for row in evidence.payload.rows
+    )
     with V2ProfileStore.open(workspace.profile_path) as store:
         store.add_category_account("expense:travel", "Travel", "expense")
         for row in (coffee, tea):
@@ -266,7 +273,7 @@ def test_statement_transient_reload_restores_exact_selection_focus_and_unstaged_
     qtbot.addWidget(view, before_close_func=release_view)
     view.show()
     wait_for_jobs(view)
-    identifiers = (evidence.payload.rows[0].row_id, evidence.payload.rows[2].row_id)
+    identifiers = tuple(source_observation_reference(evidence, evidence.payload.rows[index].row_id) for index in (0, 2))
     select_ids(view, identifiers)
     focus = view.navigation.proxy.mapFromSource(view.model.index(2, 0))
     view.table.selectionModel().setCurrentIndex(focus, QItemSelectionModel.NoUpdate)

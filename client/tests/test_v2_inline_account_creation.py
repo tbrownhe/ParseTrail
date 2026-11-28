@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.v2_account_creation import suggest_account_creation
 from parsetrail.core.v2_data_catalog import key_id_for_public_key
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_hsa_cash_lines import parse_cash_section
 from parsetrail.core.v2_hsa_cash_source_output import from_hsa_cash
 from parsetrail.core.v2_loan_history_lines import parse_loan_history
@@ -25,7 +26,7 @@ from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
 from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog, create_financial_account
 from parsetrail.gui.v2_source_account_review import V2SourceAccountReview
 from PySide6.QtCore import QItemSelectionModel
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 from scripts.v2_catalog_release import signed_catalog_bytes
 
 from devtools.parser_engine_pilot import test_hsa_cash_lines as hsa
@@ -36,6 +37,7 @@ from .test_v2_account_binding_review import DEFINITION as ACCOUNTLESS_DEFINITION
 from .test_v2_account_binding_review import SOURCE as ACCOUNTLESS_SOURCE
 from .test_v2_source_account_bindings import CASH_DEFINITION, CASH_SOURCE
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 PDF_SOURCE = b"%PDF-synthetic"
 
@@ -43,7 +45,10 @@ PDF_SOURCE = b"%PDF-synthetic"
 @pytest.fixture(autouse=True)
 def app(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    return QApplication.instance() or QApplication([])
+    yield QApplication.instance() or QApplication([])
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    finish_profile_jobs()
 
 
 def _workspace(tmp_path, definition, evidence, *, institution="yamaha", kind="liability", source=PDF_SOURCE):
@@ -209,10 +214,12 @@ def test_source_creation_selects_new_account_without_assignment_until_confirmed(
 
     monkeypatch.setattr(V2FinancialAccountDialog, "exec", accept)
     dialog = V2SourceAccountReview(workspace, evidence.source_sha256)
+    wait_for_jobs(dialog)
     try:
         assert dialog.account_combo.currentData() is None and dialog.new_account_button.isEnabled()
         selected = dialog._selected_key()
         dialog.new_account_button.click()
+        wait_for_jobs(dialog)
         account_id = dialog.account_combo.currentData()
         assert account_id is not None and dialog._selected_key() == selected
         assert captured == [(selected[0], "", "account_total")]
@@ -223,6 +230,7 @@ def test_source_creation_selects_new_account_without_assignment_until_confirmed(
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
             assert store.load_import(evidence.source_sha256).evidence == evidence
         dialog.assign_button.click()
+        wait_for_jobs(dialog)
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
             assert store.source_account_bindings(evidence.source_sha256)[0].ledger_account_id == account_id
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
@@ -230,21 +238,28 @@ def test_source_creation_selects_new_account_without_assignment_until_confirmed(
         dialog.close()
 
 
-def test_cancel_and_failed_save_retain_values_without_partial_creation(tmp_path, monkeypatch):
+def test_cancel_and_failed_save_retain_values_without_partial_creation(tmp_path, monkeypatch, qtbot):
     evidence = parse_two_date_card(yamaha.DEFINITION, yamaha.lines())
     workspace = _workspace(tmp_path, yamaha.DEFINITION, evidence)
     draft = _suggest(workspace, evidence)
+    from parsetrail.gui.v2_profile_jobs import ProfileJobs
+
+    owner = QWidget()
+    owner.workspace = workspace
+    owner.jobs = ProfileJobs(owner, workspace.profile_path, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(owner)
     before = hashlib.sha256(workspace.profile_path.read_bytes()).hexdigest()
     monkeypatch.setattr(V2FinancialAccountDialog, "exec", lambda _self: QDialog.Rejected)
-    assert create_financial_account(workspace.profile_path, draft=draft) is None
+    assert create_financial_account(workspace.profile_path, draft=draft, parent=owner) is None
     assert hashlib.sha256(workspace.profile_path.read_bytes()).hexdigest() == before
     original = V2ProfileStore.add_financial_account
     attempts, forms, warnings = [], [], []
 
     def save(store, account, **kwargs):
-        attempts.append(account)
-        if len(attempts) == 1:
-            raise sqlite3.OperationalError("synthetic save refusal")
+        if kwargs.get("catalog") is not None:
+            attempts.append(account)
+            if len(attempts) == 1:
+                raise sqlite3.OperationalError("synthetic save refusal")
         original(store, account, **kwargs)
 
     def accept(form):
@@ -254,7 +269,7 @@ def test_cancel_and_failed_save_retain_values_without_partial_creation(tmp_path,
         else:
             assert form is forms[0]
             assert form.name.text() == "Edited name retained"
-            assert "synthetic save refusal" in form.save_error.text()
+            assert "synthetic save refusal" in form.save_error.text(), (len(attempts), form.save_error.text())
             with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
                 assert not store.financial_accounts()
         form.accept()
@@ -263,7 +278,7 @@ def test_cancel_and_failed_save_retain_values_without_partial_creation(tmp_path,
     monkeypatch.setattr(V2ProfileStore, "add_financial_account", save)
     monkeypatch.setattr(V2FinancialAccountDialog, "exec", accept)
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
-    account = create_financial_account(workspace.profile_path, draft=draft)
+    account = create_financial_account(workspace.profile_path, draft=draft, parent=owner)
     assert account.name == "Edited name retained" and len(attempts) == 2 and warnings == [True]
     assert attempts[0].id == attempts[1].id
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
@@ -293,14 +308,19 @@ def test_accountless_creation_preserves_rows_and_requires_separate_assignment(tm
 
     monkeypatch.setattr(V2FinancialAccountDialog, "exec", accept)
     dialog = V2AccountBindingReview(
-        workspace.profile_path, evidence.source_sha256, workspace=workspace if verified else None
+        workspace.profile_path,
+        evidence.source_sha256,
+        workspace=workspace if verified else None,
+        preferences_path=workspace.preferences_path,
     )
+    wait_for_jobs(dialog)
     try:
         selected_row = dialog.model.rows[1].row_id
         dialog.table.selectionModel().select(
             dialog.model.index(1, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows
         )
         dialog.new_account_button.click()
+        wait_for_jobs(dialog)
         assert dialog._selected_row_ids() == (selected_row,)
         account_id = dialog.account_combo.currentData()
         assert account_id is not None
@@ -309,6 +329,7 @@ def test_accountless_creation_preserves_rows_and_requires_separate_assignment(tm
             assert all(binding.ledger_account_id is None for binding in store.account_bindings(evidence.source_sha256))
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         dialog.assign_rows_button.click()
+        wait_for_jobs(dialog)
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
             assert [binding.ledger_account_id for binding in store.account_bindings(evidence.source_sha256)] == [
                 None,
@@ -355,12 +376,17 @@ def test_locked_assignment_cannot_use_creation_to_bypass_correction(tmp_path, mo
             store.assert_file_account(evidence.source_sha256, "cash")
         else:
             store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed coffee",
+        )
     dialog = (
         V2AccountBindingReview(workspace.profile_path, evidence.source_sha256, workspace=workspace)
         if accountless
         else V2SourceAccountReview(workspace, evidence.source_sha256)
     )
+    wait_for_jobs(dialog)
 
     def accept(form):
         form.name.setText("New choice awaiting correction")
@@ -373,6 +399,7 @@ def test_locked_assignment_cannot_use_creation_to_bypass_correction(tmp_path, mo
     try:
         assert dialog.new_account_button.isEnabled()
         dialog._new_account()
+        wait_for_jobs(dialog)
         assert dialog.account_combo.currentData() != "cash"
         assert not (dialog.file_button if accountless else dialog.assign_button).isEnabled()
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:

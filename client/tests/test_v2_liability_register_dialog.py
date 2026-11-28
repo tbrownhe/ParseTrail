@@ -4,9 +4,11 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_workspace import V2Workspace
+from parsetrail.gui.v2_profile_jobs import _SERVICES
 
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
@@ -31,7 +33,10 @@ def app(monkeypatch):
 
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, text: pytest.fail(f"{title}: {text}"))
-    return QApplication.instance() or QApplication([])
+    yield QApplication.instance() or QApplication([])
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    finish_profile_jobs()
 
 
 def profile(path, source, *, kind="liability", scope="account_total", bind=True):
@@ -66,7 +71,7 @@ def profile(path, source, *, kind="liability", scope="account_total", bind=True)
                 evidence.source_sha256, section.source_identity, section.source_identity_form, "register"
             )
         store.bind_source_account(bank.source_sha256, "Checking A", "opaque", "bank")
-    return evidence, bank.payload.rows[0].row_id
+    return evidence, source_observation_reference(bank, bank.payload.rows[0].row_id)
 
 
 def workspace(path):
@@ -81,14 +86,18 @@ def dialog(path, source_sha256):
     view = V2LiabilityRegisterReview(workspace(path), source_sha256)
     wait_for_review(view)
     view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
+    wait_for_review(view)
     return view
 
 
 def form(view, *, row=0, purpose="expense", category="expense:vehicle"):
+    view.table.clearSelection()
     view.table.selectRow(row)
+    wait_for_review(view)
+    view.batch.action.setCurrentIndex(view.batch.action.findData("classify"))
     view.purpose.setCurrentIndex(view.purpose.findData(purpose))
     view.category.setCurrentIndex(view.category.findData(category))
-    review_reason(view).setText("Explicit register purpose and category; components remain unavailable")
+    view.batch.reason.setText("Explicit register purpose and category; components remain unavailable")
 
 
 def test_both_actual_dates_fixed_posting_no_assumptions_cancel_post_reopen(tmp_path, source, monkeypatch):
@@ -103,6 +112,7 @@ def test_both_actual_dates_fixed_posting_no_assumptions_cancel_post_reopen(tmp_p
     assert not view.assumed_dates.isVisible() and view.accounting_date.isReadOnly()
     assert "register" in view.windowTitle().lower()
     view.table.selectRow(0)
+    wait_for_review(view)
     assert view.model.data(view.model.index(0, 0)) == "2026-02-05"
     assert "2026-02-07" in view.model.data(view.model.index(0, 1))
     assert "derived" in view.model.data(view.model.index(0, 1))
@@ -136,14 +146,19 @@ def test_both_actual_dates_fixed_posting_no_assumptions_cancel_post_reopen(tmp_p
         assert frame.entries[0].posting_date == date(2026, 2, 7)
         assert frame.entries[0].postings[0].amount_minor == -1000
         assert frame.entries[0].postings[1].amount_minor == 1000
-        assert all(category.id != "builtin:loan-interest" for category in store.category_accounts())
+        assert all(
+            posting.account_id != "builtin:loan-interest" for entry in frame.entries for posting in entry.postings
+        )
         assert store.load_import(evidence.source_sha256).evidence == evidence
         assert store.loan_history() == ()
     view.close()
+    wait_until(lambda: path.resolve() not in _SERVICES)
     reopened = dialog(path, evidence.source_sha256)
     reopened.table.selectRow(0)
+    wait_for_review(reopened)
     assert reopened.model.rows[0].entry_key.startswith("review:register:")
-    assert reopened.purpose.currentData() == "expense" and not reopened.purpose.isEnabled()
+    assert reopened.model.rows[0].purpose == "expense"
+    assert reopened.purpose.findData("keep_saved_type") >= 0
     assert not reopened.workspace.preferences().allow_assumed_posting_dates
     reopened.close()
 
@@ -160,19 +175,17 @@ def test_register_category_correction_preserves_class_date_and_whole_liability_t
     stage_and_confirm(view)
     wait_for_review(view)
     first = view.model.rows[0].entry_key
+    view.purpose.setCurrentIndex(view.purpose.findData("keep_saved_type"))
     view.category.setCurrentIndex(view.category.findData("expense:other"))
-    review_reason(view).setText("Explicit category-only register correction")
-    assert view.purpose.currentData() == "expense" and not view.purpose.isEnabled()
-    view.accounting_date.setText("2026-02-06")
-    assert not review_action(view).isEnabled()
-    view.accounting_date.setText("2026-02-07")
-    assert review_action(view).isEnabled()
+    view.batch.reason.setText("Explicit category-only register correction")
+    assert view.accounting_date.isReadOnly() and view.model.rows[0].effective_date == "2026-02-07"
+    assert view.batch.stage_button.isEnabled()
     prompts = []
     monkeypatch.setattr(QMessageBox, "question", lambda _p, _t, text: prompts.append(text) or QMessageBox.Yes)
-    view.action_button.click()
+    stage_and_confirm(view)
     wait_for_review(view)
-    assert "Replacement entry effects only" in prompts[0] and "$0.00 net account movement" in prompts[0]
-    assert "principal/interest" in prompts[0]
+    assert "Net entries by account" in prompts[0] and "$0.00" in prompts[0]
+    assert "2026-02-07" in prompts[0] and "principal/interest" in prompts[0]
     assert view.model.rows[0].entry_key != first
     with V2ProfileStore.open(path, read_only=True) as store:
         assert (
@@ -180,17 +193,28 @@ def test_register_category_correction_preserves_class_date_and_whole_liability_t
             == 1000
         )
         assert all(entry.posting_date == date(2026, 2, 7) for entry in store._active_journal_entries())
-    review_reason(view).setText("Withdraw register interpretation before fresh review")
+    view.batch.action.setCurrentIndex(view.batch.action.findData("needs_review"))
+    view.batch.reason.setText("Withdraw register interpretation before fresh review")
     before = path.read_bytes()
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
-    view.withdraw_button.click()
+    stage_and_confirm(view)
     wait_for_review(view)
     assert path.read_bytes() == before
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    view.withdraw_button.click()
+    stage_and_confirm(view)
     wait_for_review(view)
-    assert view.model.rows[0].entry_key is None and view.purpose.isEnabled()
+    assert view.model.rows[0].entry_key is None
+    view.batch.action.setCurrentIndex(view.batch.action.findData("classify"))
+    assert view.purpose.isEnabled()
+    view.evidence_details_button.setChecked(True)
+    assert not view.history_details.isHidden()
     assert "withdraw" in view.history_details.text().lower()
+    assert any(
+        action.kind == "withdraw"
+        and action.row_id == view.model.rows[0].row_id
+        and action.reason == "Withdraw register interpretation before fresh review"
+        for action in view.history
+    )
     form(view, purpose="income_adjustment", category="income:other")
     stage_and_confirm(view)
     wait_for_review(view)
@@ -204,9 +228,11 @@ def test_positive_register_payment_route_preserves_explicit_other_credit_choices
     evidence, _bank = profile(path, source)
     view = dialog(path, evidence.source_sha256)
     view.table.selectRow(1)
-    assert view.purpose.currentData() == "repayment" and review_action(view).text() == "Review this repayment…"
+    wait_for_review(view)
+    assert view.purpose.currentData() is None and not view.batch.stage_button.isEnabled()
+    assert view.purpose.findData("expense_refund") >= 0 and view.purpose.findData("income") >= 0
     assert not view.category.isEnabled()
-    assert view.accounting_date.text() == "2026-02-10"
+    assert view.accounting_date.isReadOnly() and view.model.rows[1].posting_date == "2026-02-10"
     form(view, row=1, purpose=purpose, category=category)
     assert review_action(view).isEnabled()
     stage_and_confirm(view)
@@ -232,12 +258,13 @@ def test_register_wrong_financial_scope_or_unbound_is_visible_and_blocked(tmp_pa
     before = path.read_bytes()
     view = dialog(path, evidence.source_sha256)
     view.table.selectRow(0)
+    wait_for_review(view)
     review_reason(view).setText("Source scope must be explicitly eligible")
-    assert not review_action(view).isEnabled() and not view.withdraw_button.isEnabled()
+    assert not view.batch.stage_button.isEnabled() and not view.withdraw_button.isEnabled()
     assert view.purpose.currentData() is None
     assert path.read_bytes() == before
     assert (
-        "unavailable" in view.source_context.text().lower()
+        "Not established" in view.source_context.text()
         if not bind
         else {"account_total": "Whole account", "principal_component": "Loan principal only"}[scope]
         in view.source_context.text()
@@ -276,7 +303,7 @@ def test_register_stale_confirmation_and_failed_read_clear_authoring_state(tmp_p
     view.refresh()
     wait_for_review(view)
     assert view.basis is None and view.model.rowCount() == 0
-    assert not review_action(view).isEnabled() and not view.withdraw_button.isEnabled()
+    assert not view.batch.stage_button.isEnabled() and not view.withdraw_button.isEnabled()
     view.close()
 
 
@@ -299,8 +326,11 @@ def test_owned_register_repayment_is_neutral_whole_liability_with_separate_dates
     assert not view.assumed_dates.isChecked()
     assert len(view.candidates) == 1 and view.candidates[0].kind == "liability payment"
     pair = view.candidates[0]
-    assert pair.outgoing.row_id == bank and pair.incoming.row_id == evidence.payload.accounts[0].rows[1].row_id
+    assert pair.outgoing.row_id == bank and pair.incoming.row_id == source_observation_reference(
+        evidence, evidence.payload.accounts[0].rows[1].row_id
+    )
     view.table.selectRow(0)
+    wait_for_transfers(view)
     view.note.setText("Owned whole-liability repayment from both actual sources")
     prompts = []
     monkeypatch.setattr(QMessageBox, "question", lambda _p, _t, text: prompts.append(text) or QMessageBox.Yes)
@@ -317,8 +347,11 @@ def test_owned_register_repayment_is_neutral_whole_liability_with_separate_dates
             store.reviewed_category_summary(kind="expense", start=date(2026, 2, 1), end=date(2026, 3, 1)).total_minor
             == 1000
         )
-        assert store.loan_history() == () and all(
-            category.id != "builtin:loan-interest" for category in store.category_accounts()
+        assert store.loan_history() == ()
+        assert all(
+            posting.account_id != "builtin:loan-interest"
+            for entry in store._active_journal_entries()
+            for posting in entry.postings
         )
     full = V2SettlementReview(workspace(path), event_id=event.event_id)
     wait_until(lambda: not full.jobs.pending)
@@ -332,7 +365,9 @@ def test_owned_register_repayment_is_neutral_whole_liability_with_separate_dates
     wait_until(lambda: not full.jobs.pending)
     with V2ProfileStore.open(path, read_only=True) as store:
         assert store.transfer_history()[0].status == "cancelled"
-        assert store._active_consumed() == {evidence.payload.accounts[0].rows[0].row_id: -1000}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id): -1000
+        }
     full.close()
     view.close()
 
@@ -377,13 +412,24 @@ def test_wrong_family_register_entry_stays_pending_without_card_alias_admission(
     before = path.read_bytes()
     view = dialog(path, bank_source)
     view.table.selectRow(0)
-    assert "Outside supported liability register scope" in view.status.text()
-    assert view.purpose.currentData() is None and not review_action(view).isEnabled()
+    wait_for_review(view)
+    assert view._change_capabilities
+    assert all(
+        capability.state == "blocked"
+        and capability.reason == "Outside supported liability register scope"
+        and not capability.can_classify
+        and not capability.can_return_to_review
+        and capability.allowed_purposes == ()
+        for capability in view._change_capabilities.values()
+    )
+    assert view.purpose.currentData() is None and not view.batch.stage_button.isEnabled()
     assert path.read_bytes() == before
     view.close()
 
 
-def test_register_historical_withdrawal_retry_preserves_fresh_interpretation(tmp_path, source):
+def test_register_stale_withdrawal_preserves_fresh_interpretation(tmp_path, source, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
     path = tmp_path / "retry.db"
     evidence, _bank = profile(path, source)
     current = dialog(path, evidence.source_sha256)
@@ -393,20 +439,29 @@ def test_register_historical_withdrawal_retry_preserves_fresh_interpretation(tmp
     oldkey = current.model.rows[0].entry_key
     stale = dialog(path, evidence.source_sha256)
     stale.table.selectRow(0)
-    review_reason(stale).setText("Withdraw this exact register interpretation")
-    review_reason(current).setText("Withdraw this exact register interpretation")
-    current.withdraw_button.click()
+    stale.batch.action.setCurrentIndex(stale.batch.action.findData("needs_review"))
+    stale.batch.reason.setText("Withdraw this exact register interpretation")
+    stale.batch.stage_button.click()
+    assert len(stale.batch.staged) == 1
+    current.batch.action.setCurrentIndex(current.batch.action.findData("needs_review"))
+    current.batch.reason.setText("Withdraw this exact register interpretation")
+    stage_and_confirm(current)
     wait_for_review(current)
+    assert current.model.rows[0].entry_key is None
     form(current)
     stage_and_confirm(current)
     wait_for_review(current)
     freshkey = current.model.rows[0].entry_key
     assert freshkey != oldkey
-    stale.withdraw_button.click()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, text: warnings.append(text))
+    stale.batch.preview_button.click()
     wait_for_review(stale)
-    assert stale.model.rows[0].entry_key == freshkey and "current posting state" in stale.operation_status.text()
+    assert warnings
     with V2ProfileStore.open(path, read_only=True) as store:
-        assert store._active_consumed() == {evidence.payload.accounts[0].rows[0].row_id: -1000}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id): -1000
+        }
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 2, 1), end=date(2026, 3, 1)).total_minor
             == 1000

@@ -45,6 +45,35 @@ def workflow_label(route):
     }.get(route, "related review")
 
 
+def source_qualification(row):
+    """Carry account-component and missing-description limits into saved consent."""
+    from parsetrail.gui.v2_review_navigation import tracking_scope_label
+
+    lines = []
+    if hasattr(row, "tracking_scope"):
+        lines.append(f"Reviewed account scope: {tracking_scope_label(row.tracking_scope)}.")
+        if row.tracking_scope == "cash_component":
+            lines.append(
+                "Only this cash component is reviewed; the whole HSA and investment portfolio remain outside this review."
+            )
+    if hasattr(row, "posting_date_provenance"):
+        transaction = row.transaction_date.isoformat() if row.transaction_date else "unavailable"
+        lines.append(
+            f"Account kind: {row.financial_account_kind or 'unavailable'}. "
+            f"Transaction date: {transaction} ({row.transaction_date_provenance or 'unknown'}); "
+            f"source posting date: {row.posting_date or 'unavailable'} ({row.posting_date_provenance or 'unknown'}). "
+            "Whole liability effect only; principal/interest breakdown is unavailable and is not inferred."
+        )
+    if not getattr(row, "source_description_known", True):
+        lines.append("Source description unavailable / unknown; evidence remains unchanged.")
+        if row.accounting_description is not None:
+            lines.append(
+                f"Code-owned accounting label only: {row.accounting_description}; this does not supply missing printed source text;"
+            )
+        lines.append("no interest, contribution or investment purpose is inferred.")
+    return " ".join(lines)
+
+
 def shared_targets(rows, capabilities):
     targets = None
     keep = bool(rows)
@@ -89,6 +118,8 @@ def propose_changes(rows, capabilities, action, purpose, category, *, pending_da
         )
         if not allowed:
             detail = capability.reason if capability is not None else "Reload the current transaction state."
+            if detail == "cash_category_requires_bound_posted_movement":
+                detail = "Assign a financial account to this source row before reviewing it."
             route = capability.owning_workflow if capability is not None else None
             blockers.append(
                 f"{label}: {detail or 'This action is unavailable.'}"
@@ -195,6 +226,9 @@ def confirm_changes(owner, preview, items, labels, purpose_labels, *, title):
                 + (" · saved date preserved" if effect.before_entry_key else ""),
             )
         )
+        qualification = source_qualification(item.row)
+        if qualification:
+            lines.append(qualification)
         if effect.after_purpose == "transfer":
             lines.append(
                 "Transfer designation uses source date "
@@ -401,6 +435,16 @@ class OrdinaryBatchPanel(QGroupBox):
             return {}, ["Reload the current transaction capabilities before staging."]
         dates = {}
         review = self.review
+        if (
+            self.action.currentData() == "classify"
+            and purpose == "transfer"
+            and review.review_kind == "card"
+            and len(items) == 1
+            and review._change_capabilities[items[0].row_id].state == "pending"
+        ):
+            issue = review._transfer_date_issue(rows[0], designation=True)
+            if issue:
+                return {}, [issue]
         if hasattr(review, "accounting_date") and review.accounting_date.isEnabled():
             value = review.accounting_date.text().strip()
             if value and value != self._pending_date_default:
@@ -481,6 +525,28 @@ class OrdinaryBatchPanel(QGroupBox):
             review.action_button.show()
         review.form.setRowVisible(review._legacy_reason, False)
         current = rows[0] if len(rows) == 1 else None
+        if current is not None:
+            review.source_context.setText(
+                source_qualification(current)
+                + (f" Source description: {current.description}." if current.description else "")
+            )
+        else:
+            review.source_context.setText(
+                " ".join(dict.fromkeys(source_qualification(row) for row in rows))
+                if rows
+                else "Select source rows to inspect their description provenance and account scope."
+            )
+        selected_ids = {row.row_id for row in rows}
+        history = tuple(action for action in review.history if action.row_id in selected_ids) + tuple(
+            action
+            for action in getattr(review._snapshot, "pending_transfer_history", ())
+            if action.row_id in selected_ids
+        )
+        history_text = "; ".join(
+            f"{getattr(action, 'kind', getattr(action, 'action', 'review')).replace('_', ' ')} — {action.reason} ({action.created_at} UTC)"
+            for action in history
+        )
+        review.history_details.setText("Retained interpretation history: " + history_text if history else "")
         saved = review.entries.get(current.entry_key) if current is not None and current.entry_key else None
         saved_zero = review._zero_review(current) if current is not None else None
         saved_transfer = review._pending_transfer(current) if current is not None else None
@@ -524,6 +590,10 @@ class OrdinaryBatchPanel(QGroupBox):
             )
         proposed, blockers = self.propose(rows, review.purpose.currentData(), review.category.currentData())
         purpose = review.purpose.currentData()
+        review.transfer_source_date_button.setVisible(
+            purpose == "transfer" and any("Use statement date for transfer" in message for message in blockers)
+        )
+        review.transfer_source_date_button.setEnabled(usable)
         if purpose in TARGET_ORDER and purpose != "transfer" and review.category.count() <= 1:
             kind = "expense" if purpose in {"expense", "expense_refund"} else "income"
             action_label = review.manage_categories_button.text().rstrip("…. ")

@@ -509,7 +509,7 @@ class OrdinaryReviewMixin:
         self.batch.update_stage_action()
         return True
 
-    def _transfer_date_issue(self, row, *, multiple=False):
+    def _transfer_date_issue(self, row, *, multiple=False, designation=False):
         if row is None or self.review_kind != "card" or self.register_mode:
             return None
         candidate = self._posting_candidate(row)
@@ -528,7 +528,11 @@ class OrdinaryReviewMixin:
         )
         if value != candidate:
             return "Transfer posting uses the statement date. Use statement date for transfer to replace the category-date override, or return to category review to keep it."
-        if row.date_provenance == "assumed" and not self.review_preferences.allow_assumed_posting_dates:
+        if (
+            not designation
+            and row.date_provenance == "assumed"
+            and not self.review_preferences.allow_assumed_posting_dates
+        ):
             return "Enable best guess posting dates before posting this transfer, or leave it for later."
         return None
 

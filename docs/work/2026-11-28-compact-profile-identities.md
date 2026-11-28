@@ -42,8 +42,8 @@ change to financial or parser policy, signing, backend APIs or archive naming.
 The owner has authorized a reset rather than conversion of the populated
 development profile. Do not copy source/fact/review/account rows into a replacement,
 build compatibility views/adapters, or silently reset an incompatible profile.
-Keep the currently implemented format-33 contract accurate until replacement.
-The new schema has a fresh explicit format and Alembic starting revision; normal
+Format 33 is refused by the replacement runtime. The new schema has a fresh
+explicit format and Alembic starting revision; normal
 small forward migrations continue from that baseline. Retain historical revision
 fingerprints unchanged as historical evidence, not a runnable old-format branch
 or reset-on-open fallback.
@@ -528,9 +528,46 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   commands, without compatibility branches. The async review suite passes all
   15 controls; the integrated navigation/review/transfer/form packet passes 70.
   A broader repeated opening-dialog sequence exposed a native access violation
-  during garbage collection; investigation remains a handoff gate. An earlier
+  during garbage collection. Its original lexical predecessor sequence now
+  passes 48 checks, and a repeated combined order passes 107 with raw exit zero.
+  Twelve full dialog lifecycles per pass verify GUI-thread destruction, native
+  wrapper invalidation and normal GC at the logged request-construction boundary.
+  The original violation was not reproduced; no speculative lifetime fix or
+  identified crash root cause is claimed. An earlier
   new synthetic test also reused an invalidated QModelIndex: that test defect
   is fixed and its focused reruns pass. Neither failure is counted as a pass.
+- Independent audit after 1,562 cafe reviews verifies 946 sources/current
+  extractions, 19,169 observations, 176 source-backed values, 1,587 journals and
+  3,199 postings. SQL integrity/FKs, canonical journal parity, exact balance and
+  per-account totals pass; the reviewed database is 270,749,696 bytes. Supported
+  backup and restore match every row in all 76 tables, with unchanged source
+  database bytes. Source audit takes 13.20 seconds; verified backup/restore
+  publication 29.64/29.77 seconds and their independent reopened comparisons
+  15.35/15.86 seconds. This is full verification, not an ordinary read budget.
+- Explicit original re-extraction checks one representative source for each of
+  the 21 stored parser definitions against its independently reconstructed SQL
+  extraction. Every canonical fingerprint matches, in 12.57 seconds; source DB
+  bytes remain unchanged. This is representative real-input coverage, alongside
+  complete synthetic codec variants, not a second reparse of all 946 documents.
+- Broader checks identify and repair mixed identified/unidentified CSV assignment:
+  row references use the already-admitted current extraction's SQL fingerprint,
+  without another extraction hash or reparse. Fifty import/account checks pass.
+  A failed authored-account save now refreshes choices and admission only after
+  another explicit Save, retaining the form and stable ID; the retry control
+  verifies two outer attempts, one warning, one account and no journals.
+- Shared staged confirmation/source details retain HSA cash-only qualifications,
+  unknown printed descriptions and register transaction/posting dates with no
+  invented principal/interest split. Statement adapters refuse capabilities from
+  another review family. A typed card category-date override cannot disappear
+  when choosing Transfer: staging requires the explicit statement-date reset.
+  Saving the no-money intent does not grant financial assumed-date permission;
+  the subsequent financial posting still enforces it. The combined pending,
+  correction, card and async GUI packet passes 33 controls with raw exit zero.
+- Stale actor refusals in opening and transfer dialogs use readable reload
+  guidance. Independent review repeats 13 mixed-import, retry, HSA and stale
+  controls without a finding; the institution-removed retry guard is inspected
+  statically. Further specialist/legacy-fixture regression work remains in
+  progress, so these counts are not a claim of a fully passing client suite.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

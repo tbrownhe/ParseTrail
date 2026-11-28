@@ -1736,8 +1736,10 @@ class V2GlobalReview(QWidget):
         )
         labels["internal:transfer-clearing:USD"] = "Transfer clearing ? counterpart unresolved"
         if not confirm_changes(self, preview, self._items, labels, PURPOSE_LABELS, title="Review transaction set"):
+            count = len(self.staged)
             self.status.setText(
-                f"Review canceled. Nothing saved. Your {len(self.staged)} staged transactions are retained."
+                f"Review canceled. Nothing saved. Your {count} staged "
+                + ("transaction is retained." if count == 1 else "transactions are retained.")
             )
             return
         preview_selections = {selection.row_id: selection for selection in preview.selections}

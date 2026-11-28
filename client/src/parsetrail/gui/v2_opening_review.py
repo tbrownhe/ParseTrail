@@ -530,6 +530,7 @@ class V2OpeningReview(QDialog):
                 in {
                     "statement_source_review_changed_since_selection",
                     "statement_source_review_context_changed_since_selection",
+                    "profile_command_stale",
                 }
                 else str(exc)
             )
@@ -634,6 +635,7 @@ class V2OpeningReview(QDialog):
             )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             messages = {
+                "profile_command_stale": "The profile changed after the form was loaded. Review the refreshed opening and source basis before correcting it.",
                 "opening_review_changed_since_selection": "The source basis changed. Review the refreshed candidate before correcting it.",
                 "opening_decision_changed_since_selection": "The saved opening decision changed. Review its refreshed history before correcting it.",
                 "opening_review_blocked": "The current source basis is blocked. Resolve its source assessments before correcting the opening.",

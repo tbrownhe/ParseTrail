@@ -665,9 +665,19 @@ def create_financial_account(profile: Path, *, draft: AccountCreationDraft, pare
             f"Institution choices could not be read. Reload the profile and try again.\n\nDetails: {exc}",
         )
         return None
+    refresh_before_retry = False
     while dialog.exec() == QDialog.Accepted:
         try:
             account = dialog.account()
+            if refresh_before_retry:
+                # A failed write invalidates actor admission. A new explicit
+                # save uses freshly read choices and its returned owner token,
+                # while retaining this form and its stable authored account ID.
+                institutions = account_institutions(dialog, profile)
+                if account.institution_key is not None and account.institution_key not in {
+                    institution.id for institution in institutions
+                }:
+                    raise ProfileFormatError("account_institution_choices_changed")
             run_profile_request(
                 dialog,
                 profile,
@@ -676,6 +686,7 @@ def create_financial_account(profile: Path, *, draft: AccountCreationDraft, pare
                 title="Saving financial account",
             )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
+            refresh_before_retry = True
             set_status(
                 dialog.save_error,
                 "blocked",

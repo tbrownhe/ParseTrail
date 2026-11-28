@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_ordinary_changes import OrdinaryChangeSelection, SourceOrdinaryChangeFrame
 from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_commands import (
@@ -122,7 +123,7 @@ def test_stale_preview_preferences_refuse_even_with_fresh_actor_token(tmp_path):
     service = ProfileService(path, profile_operations(), preferences_path=settings)
     try:
         service.ready.result(10)
-        before = proposal(service, preferences, evidence.payload.rows[0].row_id)
+        before = proposal(service, preferences, source_observation_reference(evidence, evidence.payload.rows[0].row_id))
         save_preferences(settings, replace(preferences, allow_assumed_posting_dates=True))
         current = invoke(service, StoreCommand("category_accounts"))
         with pytest.raises(ProfileServiceError, match="authorization_preferences_stale"):
@@ -136,7 +137,10 @@ def test_stale_preview_preferences_refuse_even_with_fresh_actor_token(tmp_path):
 def test_real_actor_mixed_saved_and_pending_exact_effects_and_retry(tmp_path):
     path = tmp_path / "profile.db"
     evidence = _profile(path)
-    first, refund, income = evidence.payload.rows
+    first, refund, income = (
+        row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
+        for row in evidence.payload.rows
+    )
     with V2ProfileStore.open(path) as store:
         original = store.post_reviewed_cash_category(first.row_id, "expense:food", reason="Earlier explicit review")
     preferences = V2Preferences()
@@ -167,7 +171,9 @@ def test_real_actor_mixed_saved_and_pending_exact_effects_and_retry(tmp_path):
         saved = invoke(
             service, StoreCommand("post_ordinary_changes", (preview.value,)), write=True, expected=preview.token
         )
-        assert saved.committed and saved.value.row_ids == tuple(row.row_id for row in evidence.payload.rows)
+        assert saved.committed and saved.value.row_ids == tuple(
+            source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows
+        )
         assert len(saved.value.entry_keys) == 4 and len(saved.value.source_interpretation_action_ids) == 1
         retried = invoke(
             service, StoreCommand("post_ordinary_changes", (preview.value,)), write=True, expected=saved.token
@@ -180,11 +186,13 @@ def test_real_actor_mixed_saved_and_pending_exact_effects_and_retry(tmp_path):
         assert service.close(10)
     with V2ProfileStore.open(path) as store:
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (5,)
-        assert store._active_consumed() == {row.row_id: row.amount.minor for row in evidence.payload.rows}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, row.row_id): row.amount.minor for row in evidence.payload.rows
+        }
 
 
 def test_source_compound_does_not_construct_unselected_background_journals(tmp_path, monkeypatch):
-    from parsetrail.core import v2_journal_reads as journal_reads
+    from parsetrail.core import v2_storage_journals as journal_reads
     from parsetrail.core.v2_source_pipeline import build_source_evidence
 
     from .test_v2_ordinary_batch import DEFINITION, SOURCE
@@ -199,7 +207,9 @@ def test_source_compound_does_not_construct_unselected_background_journals(tmp_p
         store.import_source(SOURCE, DEFINITION, selected, suffix=".csv")
         store.bind_source_account(selected.source_sha256, "Checking A", "opaque", "cash")
         key = store.post_reviewed_cash_category(
-            selected.payload.rows[0].row_id, "food", reason="Selected source review"
+            source_observation_reference(selected, selected.payload.rows[0].row_id),
+            "food",
+            reason="Selected source review",
         )
     constructed = []
     constructor = journal_reads.JournalEntry
@@ -253,13 +263,14 @@ def test_ordinary_change_lost_commit_ack_uses_independent_receipt_without_repost
     service = ProfileService(path, profile_operations(), preferences_path=settings, store_factory=factory)
     try:
         service.ready.result(10)
-        preview = proposal(service, preferences, evidence.payload.rows[0].row_id)
+        selected_ref = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
+        preview = proposal(service, preferences, selected_ref)
         armed[0] = True
         command = StoreCommand("post_ordinary_changes", (preview.value,))
         if committed:
             result = invoke(service, command, write=True, expected=preview.token)
             assert result.committed and result.current and not result.value.already_saved
-            assert result.value.row_ids == (evidence.payload.rows[0].row_id,)
+            assert result.value.row_ids == (selected_ref,)
             retry = invoke(service, command, write=True, expected=result.token)
             assert retry.value.already_saved and retry.value.entry_keys == result.value.entry_keys
         else:

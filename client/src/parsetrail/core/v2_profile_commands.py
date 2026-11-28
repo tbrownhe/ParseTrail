@@ -5,7 +5,7 @@ callbacks and never open another profile connection or reconstruct evidence.
 """
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from inspect import signature
 
 from parsetrail.core.v2_profile_service import ProfileOperation, ProfileServiceError
@@ -217,6 +217,25 @@ def read_compound(store, command, cancelled):
             source, kind=kind, preferences=preferences, cancelled=cancelled
         )
         changes = store.ordinary_change_snapshot(preferences=preferences, source_sha256=source, cancelled=cancelled)
+        kinds = {item.row_id: item.kind for item in changes.rows}
+        scope = "liability register" if kind == "register" else f"{kind} review"
+        changes = replace(
+            changes,
+            capabilities=tuple(
+                replace(
+                    capability,
+                    state="blocked",
+                    can_classify=False,
+                    can_return_to_review=False,
+                    allowed_purposes=(),
+                    reason=f"Outside supported {scope} scope",
+                    owning_workflow=None,
+                )
+                if kinds[capability.row_id] != kind
+                else capability
+                for capability in changes.capabilities
+            ),
+        )
         return SourceOrdinaryChangeFrame(source_review, changes)
     if command.name == "source_facts":
         from parsetrail.core.v2_source_facts import (

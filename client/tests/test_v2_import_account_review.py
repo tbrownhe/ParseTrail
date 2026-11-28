@@ -158,6 +158,7 @@ def test_all_groups_account_first_back_preserves_drafts_final_import_assigns_wit
     qtbot, qapp, tmp_path, journey_artifacts, size
 ):
     model, source = workspace(tmp_path)
+    expected_source = source.read_bytes()
     window, view = open_import(qtbot, model, source, size)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     assert_task_focus(qtbot, view, view.account_choice)
@@ -196,7 +197,7 @@ def test_all_groups_account_first_back_preserves_drafts_final_import_assigns_wit
         accounts = {account.name: account for account in store.financial_accounts()}
         assert {account.product_type for account in accounts.values()} == {"checking", "savings"}
         saved = store.load_import(store.source_ids()[0])
-        assert saved.source == source.read_bytes()
+        assert saved.source == expected_source
         bindings = store.source_account_bindings(saved.evidence.source_sha256)
         assert {binding.ledger_account_id for binding in bindings} == {account.id for account in accounts.values()}
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
@@ -433,11 +434,12 @@ def test_changed_inputs_represent_same_file_preserving_only_applicable_draft_and
     )
     qtbot.mouseClick(view.next_button, Qt.LeftButton)
     assert view.preview.format_selector.currentData() == "synthetic_posted_cash_csv" and view.import_button.isEnabled()
+    expected_source = source.read_bytes()
     qtbot.mouseClick(view.import_button, Qt.LeftButton)
     qtbot.waitUntil(lambda: window.import_worker is None and not window.inventory_pending, timeout=15000)
     with V2ProfileStore.open(model.profile_path, read_only=True) as store:
         assert len(store.financial_accounts()) == (2 if drift == "accounts" else 1)
-        assert store.load_import(store.source_ids()[0]).source == source.read_bytes()
+        assert store.load_import(store.source_ids()[0]).source == expected_source
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
 
 

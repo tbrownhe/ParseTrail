@@ -4,6 +4,7 @@ from datetime import date
 
 from openpyxl import load_workbook
 from parsetrail.core.v2_cash_movement import read_cash_movement
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
@@ -32,14 +33,14 @@ def test_full_hsa_cash_component_matches_own_endpoint_with_unreceived_investment
         assert opening.tracking_scope == "cash_component" and opening.amount_minor == 100000
         for row in (rows[0], rows[2]):
             store.post_reviewed_cash_category(
-                row.row_id,
+                source_observation_reference(evidence, row.row_id),
                 "income:first",
                 purpose="income",
                 reason="Confirmed receipt purpose, no inferred description",
             )
         event = post_missing(
             store,
-            rows[1].row_id,
+            source_observation_reference(evidence, rows[1].row_id),
             destination=ExpectedOwnedDestination(
                 "investment",
                 "Reviewed owned investment destination; receipt unavailable",
@@ -71,7 +72,9 @@ def test_full_hsa_cash_component_matches_own_endpoint_with_unreceived_investment
         assert hsa.recorded_debit_minor == hsa.position_debit_minor == hsa.latest_dated_value.amount_minor == 110010
         assert destination.recorded_debit_minor == 0 and destination.position_debit_minor is None
         assert positions.transfer_clearing_debit_minor == 10000
-        assert store._active_consumed() == {row.row_id: row.amount.minor for row in rows}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, row.row_id): row.amount.minor for row in rows
+        }
         assert all(p.account_id != "investment" for entry in store._active_journal_entries() for p in entry.postings)
         assert store.reviewed_category_summary(kind="income", start=AUG, end=SEP).total_minor == 20010
         assert store.reviewed_category_summary(kind="expense", start=AUG, end=SEP).total_minor == 0

@@ -122,11 +122,11 @@ def test_unsupported_or_already_pending_member_refuses_entire_proposed_selection
             can_classify=False,
             can_return_to_review=False,
             reason="Linked loan payment",
-            owning_workflow="Loan review",
+            owning_workflow="loan",
         ),
     }
     proposed, blockers = propose_changes(rows, caps, "classify", "expense", "expense:travel")
-    assert proposed == {} and "Open Loan review" in blockers[0]
+    assert proposed == {} and "Open loan payment review" in blockers[0]
     caps["owned"] = capability("owned")
     proposed, blockers = propose_changes(rows, caps, "needs_review", None, None)
     assert proposed == {} and blockers
