@@ -397,6 +397,18 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   resolve them. Predecessors enforce chronological append order independently of
   a current financial head. Runtime wiring/mandatory projections remain separate
   integration work; the owner's profile has not been opened or modified.
+- Extraction foundation: canonical codec, integer-key complete SQL projection,
+  extraction-qualified DTOs, initial heads and separate versioned assessment runs
+  pass 86 focused evidence/canonical/layout tests. Independent review verified
+  repairs for section-kind and same-valued parent-lineage corruption, unintended
+  savepoint commits and raw validation error exposure. Full-audit reconstruction
+  uses 29 queries for either one or twenty sources in the isolated scale control;
+  whole-profile peak memory and real-archive timing are still unmeasured. A
+  synthetic cardinality-matched location comparison measured inline allocation
+  at 7,446,528 bytes versus 9,170,944 for an interned dictionary plus ordered links;
+  keep compact inline locations. This is a synthetic type mix, not a promised
+  populated-profile saving. Parser pilot's focused pure-evidence checks also
+  pass (58 tests); signed-catalog/store integration remains pending.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

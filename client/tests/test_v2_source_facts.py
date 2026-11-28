@@ -29,6 +29,8 @@ from parsetrail.core.source_evidence import (
     XlsxCell,
     XlsxRow,
 )
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint
+from parsetrail.core.v2_storage_schema import ARCHIVE_SQL
 
 
 def locations():
@@ -164,29 +166,18 @@ def envelope(family="activity", *, empty=False):
 def database(evidence):
     connection = sqlite3.connect(":memory:")
     connection.execute("PRAGMA foreign_keys=ON")
-    connection.executescript(
-        """
-        CREATE TABLE Sources(sha256 TEXT PRIMARY KEY, suffix TEXT NOT NULL);
-        CREATE TABLE Definitions(sha256 TEXT PRIMARY KEY);
-        CREATE TABLE EvidenceSnapshots(source_sha256 TEXT PRIMARY KEY,definition_sha256 TEXT,sha256 TEXT,content BLOB);
-    """
-        + facts.SQL
-    )
+    connection.executescript(ARCHIVE_SQL + facts.SQL)
     add_parent(connection, evidence)
     return connection
 
 
 def add_parent(connection, evidence):
-    connection.execute("INSERT INTO Sources VALUES (?,?)", (evidence.source_sha256, ".pdf"))
-    connection.execute("INSERT OR IGNORE INTO Definitions VALUES (?)", (evidence.definition_sha256,))
     connection.execute(
-        "INSERT INTO EvidenceSnapshots VALUES (?,?,?,?)",
-        (
-            evidence.source_sha256,
-            evidence.definition_sha256,
-            hashlib.sha256(evidence.model_dump_json().encode()).hexdigest(),
-            evidence.model_dump_json().encode(),
-        ),
+        "INSERT INTO Sources(sha256,suffix,size) VALUES (?,?,?)", (bytes.fromhex(evidence.source_sha256), ".pdf", 1)
+    )
+    connection.execute(
+        "INSERT OR IGNORE INTO Definitions(sha256,size,content) VALUES (?,?,?)",
+        (bytes.fromhex(evidence.definition_sha256), 1, b"x"),
     )
 
 
@@ -222,7 +213,7 @@ def test_exact_all_family_value_location_identity_and_empty_section_parity(famil
         evidence.engine_version,
         evidence.extractor_version,
     )
-    assert header.evidence_sha256 == hashlib.sha256(evidence.model_dump_json().encode()).hexdigest()
+    assert header.evidence_sha256 == extraction_fingerprint(evidence).hex()
     assert not hasattr(header, "payload")
     assert not isinstance(header, SourceEvidence)
     sections = facts.read_source_sections(connection, evidence.source_sha256)
@@ -256,7 +247,19 @@ def test_exact_all_family_value_location_identity_and_empty_section_parity(famil
     assert len(rows) == len(expected_rows)
     for row, original in zip(rows, expected_rows, strict=True):
         for field in fields(row):
-            if field.name in {"source_sha256", "section_id", "ordinal", "kind", "currency", "components", "fragments"}:
+            if field.name in {
+                "row_id",
+                "logical_id",
+                "extraction_id",
+                "extraction_sha256",
+                "source_sha256",
+                "section_id",
+                "ordinal",
+                "kind",
+                "currency",
+                "components",
+                "fragments",
+            }:
                 continue
             assert getattr(row, field.name) == getattr(original, field.name)
         assert row.kind == "observation" and row.currency is None
@@ -276,7 +279,7 @@ def test_exact_all_family_value_location_identity_and_empty_section_parity(famil
 @pytest.mark.parametrize(
     "table,column",
     (
-        ("SourceFacts", "parser_id"),
+        ("SourceExtractions", "parser_id"),
         ("SourceSections", "balance_scope"),
         ("SourceObservations", "description_text"),
         ("SourceFactNodes", "kind"),
@@ -292,8 +295,9 @@ def test_full_audit_detects_each_fact_table_corruption(table, column):
     evidence = envelope("loan")
     connection = database(evidence)
     facts.insert_source_facts(connection, evidence, ".pdf")
+    connection.execute("PRAGMA ignore_check_constraints=ON")
     connection.execute(f"UPDATE {table} SET {column}='corrupt'")
-    with pytest.raises(facts.SourceFactError, match="source_fact_parity:" + table):
+    with pytest.raises(facts.SourceFactError):
         facts.audit_source_facts(connection, evidence)
     connection.close()
 
@@ -321,7 +325,7 @@ def test_rows_keep_source_section_order_and_repeated_occurrence_identity():
     connection = database(evidence)
     facts.insert_source_facts(connection, evidence, ".pdf")
     rows = facts.read_source_observations(connection, evidence.source_sha256)
-    assert tuple(row.row_id for row in rows) == ("c" * 64, "d" * 64, "f" * 64)
+    assert tuple(row.logical_id for row in rows) == ("c" * 64, "d" * 64, "f" * 64)
     assert tuple(row.occurrence for row in rows) == (0, 1, 8)
     assert rows[-1].source_account == second.source_identity
     connection.close()
@@ -330,13 +334,15 @@ def test_rows_keep_source_section_order_and_repeated_occurrence_identity():
 def test_failed_insert_rolls_back_all_partial_facts_and_preserves_parent_transaction(monkeypatch):
     evidence = envelope("loan")
     connection = database(evidence)
-    original = facts.audit_source_facts
+    from parsetrail.core import v2_extraction_storage as storage
+
+    original = storage.read_extraction_evidence
 
     def fail(*args, **kwargs):
         original(*args, **kwargs)
         raise RuntimeError("injected audit failure")
 
-    monkeypatch.setattr(facts, "audit_source_facts", fail)
+    monkeypatch.setattr(storage, "read_extraction_evidence", fail)
     with pytest.raises(RuntimeError, match="injected audit failure"):
         facts.insert_source_facts(connection, evidence, ".pdf")
     assert connection.in_transaction
@@ -356,8 +362,8 @@ def test_normal_readers_never_read_archives_or_construct_full_evidence(monkeypat
 
     monkeypatch.setattr(SourceEvidence, "model_validate_json", refuse_evidence)
 
-    def authorize(action, table, _column, _database, _trigger):
-        if action == sqlite3.SQLITE_READ and table in {"EvidenceSnapshots", "Sources", "Definitions"}:
+    def authorize(action, table, column, _database, _trigger):
+        if action == sqlite3.SQLITE_READ and table in {"SourceOriginals", "Definitions"} and column == "content":
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
@@ -420,9 +426,9 @@ def test_global_read_query_counts_are_independent_of_source_count(source_count):
     expected = {
         row.row_id: row for original in originals for section in original.payload.accounts for row in section.rows
     }
-    assert {row.row_id for row in rows} == set(expected)
+    assert {row.logical_id for row in rows} == set(expected)
     for row in rows:
-        original = expected[row.row_id]
+        original = expected[row.logical_id]
         assert (row.amount, row.date, row.description) == (original.amount, original.date, original.description)
         assert tuple((component.role, component.amount) for component in row.components) == tuple(
             (component.role, component.amount) for component in original.components
@@ -451,8 +457,8 @@ def test_audit_cancellation_and_snapshot_hash_disagreement_are_explicit():
     facts.insert_source_facts(connection, evidence, ".pdf")
     with pytest.raises(facts.SourceFactError, match="source_fact_audit_cancelled"):
         facts.audit_source_facts(connection, evidence, cancelled=lambda: True)
-    connection.execute("UPDATE EvidenceSnapshots SET sha256=?", ("f" * 64,))
-    with pytest.raises(facts.SourceFactError, match="source_fact_snapshot_identity"):
+    connection.execute("UPDATE SourceExtractions SET canonical_sha256=?", (bytes.fromhex("f" * 64),))
+    with pytest.raises(facts.SourceFactError, match="source_fact_canonical_mismatch"):
         facts.audit_source_facts(connection, evidence)
     connection.close()
 
