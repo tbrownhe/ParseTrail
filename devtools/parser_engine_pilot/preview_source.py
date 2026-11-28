@@ -46,7 +46,9 @@ def main(argv: list[str] | None = None) -> int:
         profile = Path(temporary) / "preview.db"
         with V2ProfileStore.create(profile) as store:
             store.import_source(source, definition, evidence, suffix=suffix)
-        dialog = preview_saved_source(profile, evidence.source_sha256)
+        dialog = preview_saved_source(
+            profile, evidence.source_sha256, preferences_path=Path(temporary) / "preferences.json"
+        )
         dialog.exec()
         app.processEvents()
     return 0

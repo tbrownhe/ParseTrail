@@ -33,6 +33,18 @@ INITIAL_REASON = "Initial Review"
 TARGET_ORDER = ("expense", "expense_refund", "income", "income_adjustment", "transfer")
 
 
+def workflow_label(route):
+    return {
+        "source_review": "statement review",
+        "source_overlap": "possible repeats",
+        "loan": "loan payment review",
+        "origination": "initial borrowing review",
+        "resolution": "transfer details",
+        "transfer": "transfer review",
+        "settlement": "transfer details",
+    }.get(route, "related review")
+
+
 def shared_targets(rows, capabilities):
     targets = None
     keep = bool(rows)
@@ -79,7 +91,8 @@ def propose_changes(rows, capabilities, action, purpose, category, *, pending_da
             detail = capability.reason if capability is not None else "Reload the current transaction state."
             route = capability.owning_workflow if capability is not None else None
             blockers.append(
-                f"{label}: {detail or 'This action is unavailable.'}" + (f" Open {route}." if route else "")
+                f"{label}: {detail or 'This action is unavailable.'}"
+                + (f" Open {workflow_label(route)}." if route else "")
             )
             continue
         if action == "needs_review":
@@ -463,7 +476,7 @@ class OrdinaryBatchPanel(QGroupBox):
         review.withdraw_button.setEnabled(False)
         blocked = [review._change_capabilities.get(row.row_id) for row in rows]
         if len(rows) == 1 and blocked[0] is not None and blocked[0].owning_workflow:
-            review.action_button.setText("Open " + blocked[0].owning_workflow)
+            review.action_button.setText("Open " + workflow_label(blocked[0].owning_workflow))
             review.action_button.setEnabled(usable)
             review.action_button.show()
         review.form.setRowVisible(review._legacy_reason, False)
@@ -510,6 +523,16 @@ class OrdinaryBatchPanel(QGroupBox):
                 "Optional YYYY-MM-DD" if pending_cards else "Each saved accounting date is preserved"
             )
         proposed, blockers = self.propose(rows, review.purpose.currentData(), review.category.currentData())
+        purpose = review.purpose.currentData()
+        if purpose in TARGET_ORDER and purpose != "transfer" and review.category.count() <= 1:
+            kind = "expense" if purpose in {"expense", "expense_refund"} else "income"
+            action_label = review.manage_categories_button.text().rstrip("…. ")
+            blockers = [
+                f"Create an {kind} category first using {action_label}."
+                if message == "Choose a category for the complete selected set."
+                else message
+                for message in blockers
+            ]
         issue = reason_issue(self.reason.text(), proposed.values(), review._change_capabilities)
         changed = (
             any(self.staged.get(key) != value for key, value in proposed.items())
@@ -622,4 +645,11 @@ class OrdinaryBatchPanel(QGroupBox):
             StoreCommand("post_ordinary_changes", (preview,)),
             message=f"Saved {len(preview.effects)} transaction changes.",
             batch=True,
+            initial=bool(preview.effects)
+            and all(
+                effect.selection.action == "classify"
+                and (capability := review._change_capabilities.get(effect.selection.row_id)) is not None
+                and capability.state == "pending"
+                for effect in preview.effects
+            ),
         )

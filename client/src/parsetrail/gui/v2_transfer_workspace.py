@@ -73,6 +73,7 @@ class V2TransferWorkspace(QWidget):
         self._active = True
         self._dirty = True
         self._saved_notice = ""
+        self._saved_summary = ""
         self._refresh_error = ""
         self._return_context = None
         self.jobs = ProfileJobs(self, workspace.profile_path)
@@ -373,6 +374,15 @@ class V2TransferWorkspace(QWidget):
         elif key == "batch_preview":
             self._confirm_batch(result)
         else:
+            self._saved_summary = (
+                f"Saved {len(result.links)} match{'es' if len(result.links) != 1 else ''}."
+                if key == "batch_save"
+                else "Match withdrawn."
+                if key == "withdraw_match"
+                else "Posting withdrawn."
+                if key == "withdraw_posting"
+                else "Saved 1 match."
+            )
             self._saved_notice = "Saved. Existing source amounts and dates are retained."
             self._dirty = True
             self.correction_reason.clear()
@@ -511,11 +521,7 @@ class V2TransferWorkspace(QWidget):
         self.tabs.setTabText(2, "Missing · unavailable" if limited else "Missing or blocked")
         self.tabs.setTabEnabled(0, not limited)
         self.tabs.setTabEnabled(2, not limited)
-        self.prepared_counts.setText(
-            "Preparation incomplete · Ready, competing and missing counts are unknown. " + limited
-            if limited
-            else f"{len(self.plan.ready_pairs)} ready pairs · {len(self.plan.conflicts)} competing alternatives · {len(self.plan.missing_item_ids)} sides missing a permitted counterpart"
-        )
+        self._update_prepared_counts()
         if limited and self.tabs.currentIndex() in (0, 2):
             self.tabs.setCurrentIndex(1)
         ready_keys = {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
@@ -592,6 +598,7 @@ class V2TransferWorkspace(QWidget):
     def _update_batch_actions(self, *_args):
         if not hasattr(self, "batch_button"):
             return
+        self._update_prepared_counts()
         count = len(self._included_pairs)
         self.batch_summary.setText(
             f"Preparation incomplete · {count} included pairs retained; matching unavailable"
@@ -988,6 +995,30 @@ class V2TransferWorkspace(QWidget):
             write=True,
         )
 
+    def _update_prepared_counts(self):
+        """Keep operation outcomes visible in every tab without adding a row."""
+        if self.jobs.pending:
+            text = (
+                "Saving confirmed changes…"
+                if self.jobs.writing
+                else f"{self._saved_summary} Refreshing matches…".strip()
+                if self._saved_summary
+                else "Preparing matches across all unresolved activity…"
+            )
+        elif self._refresh_error:
+            text = self._refresh_error
+        elif self.plan is None:
+            text = "Preparing matches across all unresolved activity…"
+        elif limited := self._limit_reason():
+            text = "Preparation incomplete · Ready, competing and missing counts are unknown. " + limited
+        else:
+            counts = (
+                f"{len(self.plan.ready_pairs)} ready pairs · {len(self.plan.conflicts)} competing alternatives · "
+                f"{len(self.plan.missing_item_ids)} sides missing a permitted counterpart"
+            )
+            text = f"{self._saved_summary} {counts}".strip()
+        self.prepared_counts.setText(text)
+
     def _busy(self, _busy):
         self._update_actions()
         self._update_batch_actions()
@@ -1000,10 +1031,12 @@ class V2TransferWorkspace(QWidget):
         self._dirty = True
         self._update_batch_actions()
         if isinstance(error, ProfileCommitUncertain):
+            self._saved_summary = ""
             self._refresh_error = (
                 "The saved outcome is unconfirmed. Reload saved history before confirming this transfer set again."
             )
             self.status.setText(self._refresh_error)
+            self._update_prepared_counts()
             return
         self._refresh_error = (
             (self._saved_notice + " Updated relationships are unavailable; reload. ")
@@ -1011,3 +1044,4 @@ class V2TransferWorkspace(QWidget):
             else "Choices retained; reload and review current relationships again. "
         ) + str(error)
         self.status.setText(self._refresh_error)
+        self._update_prepared_counts()

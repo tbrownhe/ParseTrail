@@ -361,7 +361,8 @@ class V2SettlementReview(QDialog):
     def _caption(self, movement):
         return (
             f"{self.labels.get(movement.account_id, movement.account_name)}; {movement.posting_date} "
-            f"({movement.date_provenance}); {_money(movement.amount_minor)}; row {movement.row_id[:12]}; {movement.description}"
+            f"({movement.date_provenance}); {_money(movement.amount_minor)}; "
+            f"row {movement.row_id.rsplit(':', 1)[-1][:12]}; {movement.description}"
         )
 
     def _receipt_ids(self):

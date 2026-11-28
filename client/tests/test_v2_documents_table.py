@@ -173,7 +173,7 @@ def test_filter_cancel_restores_draft_selection_and_controls_sort_reload_keeps_d
     qtbot.addWidget(window)
     wait_for_inventory(window)
     source = window._selected_source()
-    window.navigation.setCurrentRow(window.REVIEW)
+    window.review_document_button.click()
     view = window._review_widget
     wait_for_jobs(view)
     view.batch.reason.setText("Unapplied review choice")
@@ -204,7 +204,7 @@ def test_explicit_report_handoff_reveals_filtered_source_and_keeps_report_dates(
     wait_for_inventory(window)
     source = window._selected_source()
     with V2ProfileStore.open(window.workspace.profile_path, read_only=True) as store:
-        row = store.load_import(source).evidence.payload.rows[0].row_id
+        row = store.source_interpretation_snapshot(source, kind="cash").rows[0].row_id
     window.document_search.setText("Emergency savings")
     assert source not in window.sources.visible_sources()
     window.navigation.setCurrentRow(window.REPORTS)
@@ -235,12 +235,22 @@ def test_initial_post_reveals_next_pending_outside_filter_and_completed_view_is_
         window._select_review_source(first)
         window.document_search.setText("2026-10-01")
         assert window.sources.visible_sources() == (first,)
-        window.navigation.setCurrentRow(window.REVIEW)
+        window.review_document_button.click()
         review = window._review_widget
         wait_for_jobs(review)
         stage(review)
         save_staged(qtbot, review)
-        qtbot.waitUntil(lambda: window._selected_source() == second, timeout=10000)
+        from pytestqt.exceptions import TimeoutError
+
+        try:
+            qtbot.waitUntil(lambda: window._selected_source() == second, timeout=10000)
+        except TimeoutError:
+            pytest.fail(
+                f"Initial review did not advance: {review.status.text()}; "
+                f"inventory_pending={window.inventory_pending}; staged={len(review.batch.staged)}; "
+                f"draft={review.has_unsaved_draft}; advance_pending={window._initial_post_pending is not None}; "
+                f"remaining_activity={window._document_summaries[first].pending_activity_rows}"
+            )
         wait_for_inventory(window)
         wait_for_jobs(window._review_widget)
         assert not window.document_filters.state().active_count

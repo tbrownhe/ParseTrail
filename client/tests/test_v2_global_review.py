@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -246,13 +247,15 @@ def test_profile_review_defers_statement_frame_until_explicit_statement_handoff(
     view.refresh()
     wait_for_jobs(view)
     assert window._review_widget is None and calls == {"global": 2, "statement": 0}
-    target = first.payload.rows[0].row_id
+    target = source_observation_reference(first, first.payload.rows[0].row_id)
     window._review_global_source(first.source_sha256, target)
     statement = window._review_widget
     wait_for_jobs(statement)
     assert window.review_tabs.currentIndex() == 1 and statement.source_sha256 == first.source_sha256
     assert statement.navigation.current().row_id == target
-    assert {row.row_id for row in statement.model.rows} == {row.row_id for row in first.payload.rows}
+    assert {row.row_id for row in statement.model.rows} == {
+        source_observation_reference(first, row.row_id) for row in first.payload.rows
+    }
     assert calls == {"global": 3, "statement": 1}
     assert window.close()
 

@@ -57,6 +57,7 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
     reason_issue,
     shared_targets,
     staged_choice,
+    workflow_label,
 )
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
@@ -628,6 +629,14 @@ class V2GlobalReview(QWidget):
         self.table.header().setStretchLastSection(False)
         for column, width in ((0, 125), (1, 180), (2, 110), (3, 145), (4, 60), (5, 130), (6, 150)):
             self.table.setColumnWidth(column, width)
+        self.table.ensurePolished()
+        self.table.setColumnWidth(
+            0,
+            max(
+                125,
+                self.table.fontMetrics().horizontalAdvance("2000-12-31 (assumed)") + 2 * self.table.indentation() + 24,
+            ),
+        )
         self.table.header().moveSection(self.table.header().visualIndex(6), 3)
         self.table.header().sortIndicatorChanged.connect(self._sort)
         self.table.selectionModel().selectionChanged.connect(self._selected)
@@ -1612,7 +1621,7 @@ class V2GlobalReview(QWidget):
         self.action.setEnabled(not busy and current)
         blockers = [
             f"{item.description or 'Transaction'}: {capability.reason or 'Action unavailable'}"
-            + (f" Open {capability.owning_workflow}." if capability.owning_workflow else "")
+            + (f" Open {workflow_label(capability.owning_workflow)}." if capability.owning_workflow else "")
             for item in selected
             if (capability := self._capabilities.get(item.row_id)) is not None
             and not (capability.can_return_to_review if returning else capability.can_classify)

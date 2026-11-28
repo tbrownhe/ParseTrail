@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from .qt_journey_helpers import JourneyArtifacts, choose_combo, enter_text
 from .test_v2_account_binding_review import DEFINITION, SOURCE
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 
 def test_account_draft_invalid_choice_and_saved_edit(qtbot, qapp, journey_artifacts):
@@ -30,7 +31,9 @@ def test_account_draft_invalid_choice_and_saved_edit(qtbot, qapp, journey_artifa
     assert form.institution.property("formState") == "invalid"
     assert form.name.property("formState") == "ready"
     artifacts.capture("02-invalid-institution-retains-valid-choices", form)
-    choose_combo(qtbot, form.institution, None)
+    enter_text(qtbot, form.institution.lineEdit(), "Institution not identified")
+    qtbot.keyClick(form.institution.lineEdit(), Qt.Key_Return)
+    assert form.institution.valid_selection() and form.institution.selected_key() is None
     assert form.save_button.isEnabled() and "Not saved" in form.save_error.text()
     artifacts.capture("03-valid-account-not-saved", form)
     account = form.account()
@@ -53,9 +56,10 @@ def test_accountless_choice_requires_confirmation_and_preserves_source(qtbot, qa
     with V2ProfileStore.create(profile) as store:
         store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("loan", "Synthetic loan", "liability", "mohela"))
-    dialog = V2AccountBindingReview(profile, evidence.source_sha256)
+    dialog = V2AccountBindingReview(profile, evidence.source_sha256, preferences_path=tmp_path / "preferences.json")
     qtbot.addWidget(dialog)
     dialog.show()
+    wait_for_jobs(dialog)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1080, 620))
     assert dialog.account_combo.currentData() is None and not dialog.file_button.isEnabled()
     artifacts.capture("01-account-choice-required", dialog)
@@ -66,6 +70,7 @@ def test_accountless_choice_requires_confirmation_and_preserves_source(qtbot, qa
         assert all(binding.ledger_account_id is None for binding in store.account_bindings(evidence.source_sha256))
     artifacts.capture("02-chosen-account-not-saved", dialog)
     qtbot.mouseClick(dialog.file_button, Qt.LeftButton)
+    wait_for_jobs(dialog)
     assert dialog.account_combo.property("formState") == "saved"
     artifacts.capture("03-account-assignment-saved", dialog)
     with V2ProfileStore.open(profile, read_only=True) as store:
@@ -78,14 +83,16 @@ def test_category_and_optional_budget_drafts_become_saved(qtbot, qapp, tmp_path,
     profile = tmp_path / "synthetic.db"
     with V2ProfileStore.create(profile):
         pass
-    dialog = V2CategoryDialog(profile)
+    dialog = V2CategoryDialog(profile, preferences_path=tmp_path / "preferences.json")
     qtbot.addWidget(dialog)
     dialog.show()
+    wait_for_jobs(dialog)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (600, 650))
     assert dialog.add_name.property("formState") == "required"
     enter_text(qtbot, dialog.add_name, "Food")
     assert dialog.add_name.property("formState") == "ready"
     qtbot.mouseClick(dialog.add_button, Qt.LeftButton)
+    wait_for_jobs(dialog)
     assert dialog.rename_name.property("formState") == "saved"
     assert not dialog.rename_button.isEnabled()
     assert dialog.budget_amount.property("formState") == "optional"
@@ -95,6 +102,7 @@ def test_category_and_optional_budget_drafts_become_saved(qtbot, qapp, tmp_path,
     enter_text(qtbot, dialog.rename_name, "Groceries")
     assert dialog.rename_name.property("formState") == "ready"
     qtbot.mouseClick(dialog.rename_button, Qt.LeftButton)
+    wait_for_jobs(dialog)
     assert dialog.rename_name.property("formState") == "saved"
     enter_text(qtbot, dialog.budget_amount, "12.345")
     assert dialog.budget_amount.property("formState") == "invalid" and not dialog.budget_save.isEnabled()
@@ -102,10 +110,13 @@ def test_category_and_optional_budget_drafts_become_saved(qtbot, qapp, tmp_path,
     assert dialog.budget_amount.property("formState") == "ready"
     artifacts.capture("01-category-saved-budget-not-saved", dialog)
     qtbot.mouseClick(dialog.budget_save, Qt.LeftButton)
+    wait_for_jobs(dialog)
     assert dialog.budget_amount.property("formState") == "saved" and not dialog.budget_save.isEnabled()
     artifacts.capture("02-budget-saved-neutral", dialog)
     with V2ProfileStore.open(profile, read_only=True) as store:
-        assert [category.name for category in store.category_accounts()] == ["Groceries"]
+        assert [category.name for category in store.category_accounts() if not category.id.startswith("builtin:")] == [
+            "Groceries"
+        ]
         assert store.category_budget_history(dialog.categories.currentItem().data(Qt.UserRole))[0].amount_minor == 1234
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
     # A second view may update this same synthetic profile. A successful fresh
@@ -114,6 +125,7 @@ def test_category_and_optional_budget_drafts_become_saved(qtbot, qapp, tmp_path,
     with V2ProfileStore.open(profile) as store:
         store.set_category_budget_rate(category_id, dialog._month(), 2000)
     dialog.refresh(selected_id=category_id)
+    wait_for_jobs(dialog)
     assert "$20.00" in dialog.budget_current.text()
     assert dialog.budget_amount.text() == "12.34"
     assert dialog.budget_amount.property("formState") == "ready" and dialog.budget_save.isEnabled()

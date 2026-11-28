@@ -77,12 +77,30 @@ def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
         )
         qtbot.mouseClick(button, Qt.LeftButton)
 
+    from threading import Event
+
+    started, release = Event(), Event()
+    original_post = V2ProfileStore.post_transfer_resolutions
+
+    def held_post(store, *args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return original_post(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "post_transfer_resolutions", held_post)
     modals.arm((QDialog, accept))
     qtbot.mouseClick(view.batch_button, Qt.LeftButton)
     modals.finish()
+    try:
+        qtbot.waitUntil(started.is_set)
+        assert view.prepared_counts.isVisible()
+        assert "Saving confirmed changes" in view.prepared_counts.text()
+    finally:
+        release.set()
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     wait_for_jobs(view)
     assert view.table.rowCount() == 0, view.status.text()
+    assert view.prepared_counts.text().startswith("Saved 1 match.")
     view.tabs.setCurrentIndex(3)
     assert view.table.rowCount() == 2
     assert "Matched:" in view.saved_context.text() and "Initial Review" in view.saved_context.text()
@@ -103,6 +121,22 @@ def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
             for item in store.resolution_snapshot(preferences=PREFERENCES).items
             if not item.id.startswith("row:")
         )
+    assert view.shutdown()
+
+
+def test_unconfirmed_outcome_is_visible_in_ready_matches(qtbot, tmp_path):
+    from parsetrail.core.v2_profile_service import ProfileCommitUncertain
+
+    workspace, _, _ = prepared(tmp_path, posted_bank=True)
+    view = V2TransferWorkspace(workspace)
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_jobs(view)
+    assert view.tabs.currentIndex() == 0
+    view.jobs.failed.emit("batch_save", ProfileCommitUncertain("profile_commit_uncertain"))
+    assert view.prepared_counts.isVisible()
+    assert "unconfirmed" in view.prepared_counts.text()
+    assert not view.batch_button.isEnabled()
     assert view.shutdown()
 
 

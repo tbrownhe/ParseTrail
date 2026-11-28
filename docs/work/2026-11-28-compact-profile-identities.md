@@ -10,12 +10,14 @@ On November 28 the owner also agreed to remove persisted JSON extraction
 snapshots, retain complete immutable SQL facts and their canonical fingerprints,
 and use explicit original re-extraction for suspected damage/parser upgrades.
 Implementation: active; proposal update committed before source changes.
-Automated verification: read-only storage census and original-byte/hash checks;
-no replacement-schema or runtime tests yet.
-Design verification: no intended navigation or interaction change; existing
-import, review, transfer, report and recovery journeys must remain usable.
-Independent review: ledger design investigation and integrity review of current
-identity, parity, receipt and ownership boundaries; implementation review pending.
+Automated verification: compact schema, canonical/source/financial controls and
+fresh full-archive import pass; broader regression and final handoff checks remain
+in progress. Detailed results and limits follow below.
+Design verification: fresh native screenshot discovery and informed rechecks
+cover import context, review, transfers, reports and original access. Findings
+about target reveal, date qualification and transfer feedback are resolved.
+Independent review: source, financial, admission and error-path implementation
+reviews pass their focused controls; final populated backup/restore is in progress.
 Owner acceptance: storage direction agreed; integrated implementation testing pending.
 Release authorization: not authorized.
 
@@ -349,7 +351,7 @@ Ledger/integrity investigation found that public logical identities, canonical
 proofs, source/derived allocation targets, semantic parity and ownership need
 explicit handling rather than a mechanical TEXT-to-INTEGER replacement. Those
 requirements are incorporated above. Implementation and independent diff review
-remain pending. Independent review of the written proposal found no material
+are recorded below. Independent review of the written proposal found no material
 design blockers; its digest-storage type enforcement clarification is included.
 Following the owner's removal decision, evidence review identified complete
 relational coverage and the signed-zero canonicalization gap. Ledger/integrity
@@ -489,6 +491,46 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   2,048-row batch and close their cursor explicitly. Thirty-six updated complete
   admission tests preserve every-table corruption, parent ownership, head,
   generation/rollback expiry, cancellation and release-before-financial checks.
+- A second clean original-file import completes 946/946 in 298.01 seconds,
+  including managed filing and all 176 statement-summary values. Twenty-five
+  loan journals post; 47 cases correctly require review (46 unsupported automatic
+  cases and one origination). This supersedes the first incomplete automation
+  run for integration parity; the two timings are not equivalent workloads.
+  Before manual review the database is 262,393,856 bytes, about 49% smaller than
+  the original 513,269,760-byte profile with the same original-byte payload.
+- Warm actor timings on that second disposable profile: category creation
+  0.030 seconds; single review/preview/save/refresh 0.394/0.317/0.387/0.432;
+  review/preview/save/refresh of the remaining 1,561 cafe transactions
+  0.410/0.475/1.346/0.483 seconds. Exact selected identities are reviewed after
+  refresh and the actor closes successfully. These measure backend completion,
+  not native paint or the complete screenshot journey.
+- A fresh UI reviewer discovers similar-description grouping, creates a category,
+  stages a cafe review, cancels without losing choices, confirms and finds the
+  posted result. It inspects both sides of a manual transfer match, confirms the
+  set, verifies persistence after restart and follows report/source details to
+  readable embedded PDFs. Screenshots are inspected inline; the capture API did
+  not provide documented persistence, so no saved screenshot artifact is claimed.
+  Wrong turn: the reviewer initially looks in More options/Review menus for
+  history before finding Reports. No owner acceptance is inferred.
+- Native findings and rechecks: explicit source navigation now overrides routine
+  scrollbar restoration, reveals the target after layout and preserves ordinary
+  refresh position; grouped dates display their full qualification at tested
+  widths; transfer saving/saved feedback remains visible above every tab.
+  Informed rechecks cover first-load and repeated target reveal, an actual new
+  match, retained transfer context and persisted results. Native process exits
+  are zero with blank stderr in three retained launch/reopen checks. Tested
+  Windows sizes include 1,052 by 721, 1,283 by 804 and maximized 1,920 by 1,032.
+  The minimum window remains taller than 700 pixels and far-right table columns
+  can require horizontal scrolling. Other platforms, screen readers and full
+  keyboard-only traversal are not established by this check.
+- Regression modernization uses extraction-qualified fixture references, compact
+  SQL assertions, explicit disposable preferences and current staged-review
+  commands, without compatibility branches. The async review suite passes all
+  15 controls; the integrated navigation/review/transfer/form packet passes 70.
+  A broader repeated opening-dialog sequence exposed a native access violation
+  during garbage collection; investigation remains a handoff gate. An earlier
+  new synthetic test also reused an invalidated QModelIndex: that test defect
+  is fixed and its focused reruns pass. Neither failure is counted as a pass.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

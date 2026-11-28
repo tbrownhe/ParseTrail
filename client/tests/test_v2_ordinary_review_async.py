@@ -7,6 +7,10 @@ import time
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
+from parsetrail.core.v2_preferences import V2Preferences, save_preferences
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_workspace import V2Workspace
@@ -60,7 +64,12 @@ def cash(tmp_path):
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:travel", "Travel", "expense")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
+    save_preferences(_preferences(path), V2Preferences())
     return path, evidence
+
+
+def _preferences(path):
+    return path.with_suffix(".preferences.json")
 
 
 def cleanup(view):
@@ -72,10 +81,10 @@ def cleanup(view):
 
 def test_exact_reveal_during_refresh_overrides_empty_selection_restore(cash, monkeypatch):
     path, evidence = cash
-    target = evidence.payload.rows[0].row_id
+    target = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     with V2ProfileStore.open(path) as store:
         store.post_reviewed_cash_category(target, "expense:food", reason="Saved source review")
-    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256))
+    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
     original = V2ProfileStore.source_interpretation_snapshot
     started, release = threading.Event(), threading.Event()
 
@@ -90,7 +99,7 @@ def test_exact_reveal_during_refresh_overrides_empty_selection_restore(cash, mon
         assert not view.navigation.selected()
         view.refresh_preserving_draft()
         wait_until(started.is_set)
-        assert view._restore_multi[0] == ()
+        assert view._change_restore[0] == ()
         view.navigation.reveal_row(target)
         release.set()
         wait_for_review(view)
@@ -99,7 +108,8 @@ def test_exact_reveal_during_refresh_overrides_empty_selection_restore(cash, mon
         assert view._current().entry_key is not None
         assert view.category.isEnabled() and view.reason.isEnabled()
         assert view.saved_review_note.toPlainText() == "Saved source review"
-        assert not view.action_button.isEnabled()  # A fresh correction still needs an explicit reason.
+        assert not review_action(view).isEnabled()  # A fresh correction still needs an explicit reason.
+        assert not view.batch.reason.text()
     finally:
         release.set()
         cleanup(view)
@@ -118,7 +128,7 @@ def test_cash_shell_and_search_remain_responsive_during_worker_read(cash, monkey
         return original(store, *args, **kwargs)
 
     monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", delayed)
-    view = V2CashActivityReview(path, evidence.source_sha256)
+    view = V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path))
     try:
         assert view.basis is None and not review_action(view).isEnabled()
         assert "Loading" in view.operation_status.text()
@@ -140,20 +150,27 @@ def test_cash_shell_and_search_remain_responsive_during_worker_read(cash, monkey
 
 def test_exact_sort_filter_and_next_pending_preserve_row_identity(cash):
     path, evidence = cash
-    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256))
+    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
     try:
         view.table.sortByColumn(2, Qt.AscendingOrder)
         view.table.selectRow(0)
+        wait_for_review(view)
         assert view._current().amount_minor == -2000
         row_id = view._current().row_id
         view.refresh()
         wait_for_review(view)
         assert view._current().row_id == row_id
         view.navigation.next_pending()
+        wait_for_review(view)
         assert view._current().row_id != row_id
         view.navigation.search.setText("Deposit")
+        wait_for_review(view)
+        assert view.navigation.proxy.rowCount() == 1 and view._current() is None
+        view.table.selectRow(0)
+        wait_for_review(view)
         assert view._current().amount_minor == 1000
         view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("reviewed"))
+        wait_for_review(view)
         assert view.navigation.proxy.rowCount() == 0
         assert view._current() is None
     finally:
@@ -163,14 +180,14 @@ def test_exact_sort_filter_and_next_pending_preserve_row_identity(cash):
 def test_async_write_advances_pending_and_retains_correction_history(cash, monkeypatch):
     path, evidence = cash
     writes = []
-    original = V2ProfileStore.post_reviewed_ordinary_batch
+    original = V2ProfileStore.post_ordinary_changes
 
     def record(store, *args, **kwargs):
         writes.append(threading.get_ident())
         return original(store, *args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "post_reviewed_ordinary_batch", record)
-    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256))
+    monkeypatch.setattr(V2ProfileStore, "post_ordinary_changes", record)
+    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
     try:
         row_id = view._current().row_id
         view.purpose.setCurrentIndex(view.purpose.findData("expense"))
@@ -184,9 +201,10 @@ def test_async_write_advances_pending_and_retains_correction_history(cash, monke
         assert view._current().row_id != row_id
         view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("reviewed"))
         assert view.navigation.select_id(row_id)
+        wait_for_review(view)
         view.category.setCurrentIndex(view.category.findData("expense:travel"))
         review_reason(view).setText("Corrected category")
-        view.action_button.click()
+        stage_and_confirm(view)
         wait_for_review(view)
         assert view._current().category_id == "expense:travel"
         with V2ProfileStore.open(path, read_only=True) as store:
@@ -224,14 +242,16 @@ def test_confirmation_cannot_write_to_switched_workspace(cash, tmp_path, monkeyp
 
 def test_staged_filter_keeps_hidden_rows_and_atomic_batch(cash, monkeypatch):
     path, evidence = cash
-    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256))
+    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
     try:
         view.table.selectRow(0)
+        wait_for_review(view)
         view.purpose.setCurrentIndex(view.purpose.findData("expense"))
         view.category.setCurrentIndex(view.category.findData("expense:food"))
         view.batch.reason.setText("Reviewed selected purchases against source")
         view.batch.stage_selected()
         view.table.selectRow(1)
+        wait_for_review(view)
         view.purpose.setCurrentIndex(view.purpose.findData("expense"))
         view.category.setCurrentIndex(view.category.findData("expense:food"))
         view.batch.reason.setText("Reviewed selected purchases against source")
@@ -248,7 +268,7 @@ def test_staged_filter_keeps_hidden_rows_and_atomic_batch(cash, monkeypatch):
         assert len(previews) == 1 and len(previews[0].entries) == 2
         preview = previews[0]
         view._submit_review_write(
-            lambda store, cancelled: store.post_reviewed_ordinary_batch(preview, cancelled=cancelled),
+            StoreCommand("post_ordinary_changes", (preview,)),
             message="Batch saved",
             batch=True,
         )
@@ -256,16 +276,20 @@ def test_staged_filter_keeps_hidden_rows_and_atomic_batch(cash, monkeypatch):
         assert not view.batch.staged
         with V2ProfileStore.open(path, read_only=True) as store:
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (2,)
-            assert store._active_consumed() == {row.row_id: row.amount.minor for row in evidence.payload.rows[:2]}
+            assert store._active_consumed() == {
+                source_observation_reference(evidence, row.row_id): row.amount.minor
+                for row in evidence.payload.rows[:2]
+            }
     finally:
         cleanup(view)
 
 
 def test_unstaged_choices_survive_filtering_without_read_or_post(cash):
     path, evidence = cash
-    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256))
+    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
     try:
         view.table.selectRow(0)
+        wait_for_review(view)
         view.purpose.setCurrentIndex(view.purpose.findData("expense"))
         view.category.setCurrentIndex(view.category.findData("expense:food"))
         review_reason(view).setText("Keep this explicit review draft")
@@ -283,33 +307,59 @@ def test_unstaged_choices_survive_filtering_without_read_or_post(cash):
         cleanup(view)
 
 
-def test_jobs_coalesce_reads_and_writes_remain_owned_until_completion(cash):
+def test_jobs_coalesce_reads_and_writes_remain_owned_until_completion(cash, monkeypatch):
     path, _ = cash
     started, release = threading.Event(), threading.Event()
-    jobs = ProfileJobs(None, path)
+    jobs = ProfileJobs(None, path, preferences_path=_preferences(path))
+    jobs.submit("warm", StoreCommand("category_accounts"))
+    wait_until(lambda: not jobs.pending)
+    with V2ProfileStore.open(path, read_only=True) as store:
+        expected_categories = store.category_accounts()
     results = []
     jobs.completed.connect(lambda key, result: results.append((key, result)))
+    original_read = V2ProfileStore.financial_accounts
+    original_write = V2ProfileStore.add_category_account
 
-    def delayed(_store, _cancelled):
+    def delayed_read(store):
         started.set()
         assert release.wait(5)
-        return "old"
+        return original_read(store)
 
-    jobs.submit("old", delayed)
-    wait_until(started.is_set)
-    jobs.submit("latest", lambda _store, _cancelled: "new")
-    release.set()
-    wait_until(lambda: not jobs.pending)
-    assert results == [("latest", "new")]
-    started.clear()
-    release.clear()
-    jobs.submit("confirmed-write", delayed, write=True)
-    wait_until(started.is_set)
-    assert not jobs.close()
-    assert not jobs.submit("wrong", lambda *_args: None)
-    release.set()
-    wait_until(lambda: not jobs.pending)
-    assert jobs.close()
+    def delayed_write(store, *args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return original_write(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "financial_accounts", delayed_read)
+    monkeypatch.setattr(V2ProfileStore, "add_category_account", delayed_write)
+    try:
+        jobs.submit("old", StoreCommand("financial_accounts"))
+        wait_until(started.is_set)
+        jobs.submit("latest", StoreCommand("category_accounts"))
+        release.set()
+        wait_until(lambda: not jobs.pending)
+        assert results == [("latest", expected_categories)]
+        started.clear()
+        release.clear()
+        jobs.submit(
+            "confirmed-write",
+            StoreCommand("add_category_account", ("expense:confirmed", "Confirmed", "expense")),
+            write=True,
+        )
+        wait_until(started.is_set)
+        assert not jobs.close()
+        assert not jobs.submit("wrong", StoreCommand("category_accounts"))
+        release.set()
+        wait_until(lambda: not jobs.pending)
+        assert jobs.commit_count == 1 and jobs.last_outcome.committed
+        assert jobs.close()
+        with V2ProfileStore.open(path, read_only=True) as store:
+            assert any(category.id == "expense:confirmed" for category in store.category_accounts())
+    finally:
+        release.set()
+        wait_until(lambda: not jobs.pending)
+        jobs.close()
+        jobs.deleteLater()
 
 
 def test_cancelled_read_and_failure_never_reenable_posting(cash, monkeypatch):
@@ -323,7 +373,7 @@ def test_cancelled_read_and_failure_never_reenable_posting(cash, monkeypatch):
         return original(store, *args, **kwargs)
 
     monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", delayed)
-    view = V2CashActivityReview(path, evidence.source_sha256)
+    view = V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path))
     try:
         wait_until(started.is_set)
         view._cancel_loading()
@@ -382,7 +432,7 @@ def test_card_explicit_date_batch_and_embedded_escape(tmp_path):
         cleanup(view)
 
 
-def test_reviewed_elsewhere_uses_owning_event_and_hides_ordinary_form(tmp_path, monkeypatch):
+def test_reviewed_elsewhere_uses_owning_event_and_blocks_ordinary_staging(tmp_path, monkeypatch):
     from parsetrail.core.v2_preferences import V2Preferences
     from parsetrail.gui.v2_transfer_review import V2TransferReview
 
@@ -392,9 +442,7 @@ def test_reviewed_elsewhere_uses_owning_event_and_hides_ordinary_form(tmp_path, 
     outgoing, incoming = _profile(path, bank_date="01/05/2026")
     with V2ProfileStore.open(path) as store:
         store.post_reviewed_transfer(outgoing, incoming, preferences=V2Preferences(), reason="Reviewed payment")
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
+        source = decode_source_allocation(outgoing).source_sha256
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
     view = wait_for_review(V2CashActivityReview(path, source, workspace=workspace))
     opened = []
@@ -402,9 +450,11 @@ def test_reviewed_elsewhere_uses_owning_event_and_hides_ordinary_form(tmp_path, 
     try:
         assert view.navigation.proxy.rowCount() == 0
         view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("reviewed"))
+        assert view.navigation.select_id(outgoing)
+        wait_for_review(view)
         assert view._current().row_id == outgoing
-        assert view.purpose.isHidden() and view.category.isHidden() and review_reason(view).isHidden()
-        assert "View reviewed" in review_action(view).text()
+        assert view.purpose.count() == 1 and not view.batch.stage_button.isEnabled()
+        assert "transfer review" in review_action(view).text().casefold()
         assert "Pending" not in view.model.data(view.model.index(0, 5))
         view.action_button.click()
         wait_for_review(view)
@@ -419,12 +469,12 @@ def test_exact_batch_dialog_cancel_then_confirm_preserves_staged_choices(cash, m
     from PySide6.QtWidgets import QDialog, QPlainTextEdit
 
     path, evidence = cash
-    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256))
+    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
     previews = []
     accepted = False
 
     def inspect(dialog):
-        assert dialog.windowTitle() == "Confirm staged review"
+        assert dialog.windowTitle() == "Confirm staged transaction changes"
         previews.append(dialog.findChild(QPlainTextEdit).toPlainText())
         return QDialog.Accepted if accepted else QDialog.Rejected
 
@@ -441,7 +491,8 @@ def test_exact_batch_dialog_cancel_then_confirm_preserves_staged_choices(cash, m
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert "2026-10-01" in previews[0] and "-$4.00" in previews[0]
         assert "Explicitly reviewed purchase" in previews[0]
-        assert "Asset value change: -$4.00" in previews[0] and "reviewed expense change: $4.00" in previews[0]
+        assert "Synthetic checking: -$4.00 debit signed" in previews[0]
+        assert "Food: $4.00 debit signed" in previews[0]
         accepted = True
         view.batch.preview()
         wait_for_review(view)
@@ -456,7 +507,7 @@ def test_stale_batch_refusal_keeps_choices_without_partial_posting(cash, monkeyp
     from PySide6.QtWidgets import QDialog
 
     path, evidence = cash
-    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256))
+    view = wait_for_review(V2CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, text: warnings.append(text))
     try:
@@ -481,57 +532,72 @@ def test_stale_batch_refusal_keeps_choices_without_partial_posting(cash, monkeyp
         cleanup(view)
 
 
-def test_profile_job_writes_serialize_across_views(cash):
+def test_profile_job_writes_serialize_across_views(cash, monkeypatch):
     path, _ = cash
-    first, second = ProfileJobs(None, path), ProfileJobs(None, path)
+    first = ProfileJobs(None, path, preferences_path=_preferences(path))
+    second = ProfileJobs(None, path, preferences_path=_preferences(path))
     started, release, second_started = threading.Event(), threading.Event(), threading.Event()
+    original = V2ProfileStore.add_category_account
 
-    def hold(_store, _cancelled):
-        started.set()
-        assert release.wait(5)
-        return "first"
+    def controlled(store, account_id, name, kind):
+        if account_id == "expense:first":
+            started.set()
+            assert release.wait(5)
+        else:
+            second_started.set()
+        return original(store, account_id, name, kind)
 
-    def following(_store, _cancelled):
-        second_started.set()
-        return "second"
+    monkeypatch.setattr(V2ProfileStore, "add_category_account", controlled)
+    try:
+        first.submit("first", StoreCommand("add_category_account", ("expense:first", "First", "expense")), write=True)
+        wait_until(started.is_set)
+        second.submit(
+            "second", StoreCommand("add_category_account", ("expense:second", "Second", "expense")), write=True
+        )
+        heartbeat = []
+        QTimer.singleShot(0, lambda: heartbeat.append(True))
+        wait_until(lambda: bool(heartbeat))
+        assert not second_started.is_set()
+        release.set()
+        wait_until(lambda: not first.pending and not second.pending)
+        assert second_started.is_set()
+        assert first.close() and second.close()
+        with V2ProfileStore.open(path, read_only=True) as store:
+            assert {"expense:first", "expense:second"} <= {category.id for category in store.category_accounts()}
+    finally:
+        release.set()
+        wait_until(lambda: not first.pending and not second.pending)
+        first.close()
+        second.close()
+        first.deleteLater()
+        second.deleteLater()
 
-    first.submit("first", hold, write=True)
-    wait_until(started.is_set)
-    second.submit("second", following, write=True)
-    heartbeat = []
-    QTimer.singleShot(0, lambda: heartbeat.append(True))
-    wait_until(lambda: bool(heartbeat))
-    assert not second_started.is_set()
-    release.set()
-    wait_until(lambda: not first.pending and not second.pending)
-    assert second_started.is_set()
-    assert first.close() and second.close()
 
-
-def test_destroyed_host_cancels_python_read_and_discards_late_result(cash):
+def test_destroyed_host_cancels_python_read_and_discards_late_result(cash, monkeypatch):
     from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QWidget
 
     path, _ = cash
     host = QWidget()
-    jobs = ProfileJobs(host, path)
-    started, cancelled = threading.Event(), threading.Event()
+    jobs = ProfileJobs(host, path, preferences_path=_preferences(path))
+    started, cancellation_observed = threading.Event(), threading.Event()
     results = []
     jobs.completed.connect(lambda *_args: results.append(True))
 
-    def cooperative(_store, cancellation_requested):
+    def cooperative(_store, *, cancelled=None):
         started.set()
         deadline = time.monotonic() + 5
-        while not cancellation_requested() and time.monotonic() < deadline:
+        while not cancelled() and time.monotonic() < deadline:
             time.sleep(0.002)
-        if cancellation_requested():
-            cancelled.set()
-        return "late"
+        if cancelled():
+            cancellation_observed.set()
+        return ()
 
-    jobs.submit("read", cooperative)
+    monkeypatch.setattr(V2ProfileStore, "source_ids", cooperative)
+    jobs.submit("read", StoreCommand("source_ids"))
     wait_until(started.is_set)
     host.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-    wait_until(cancelled.is_set)
+    wait_until(cancellation_observed.is_set)
     wait_until(lambda: not _JOBS)
     assert not results

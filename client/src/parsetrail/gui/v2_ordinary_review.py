@@ -222,6 +222,7 @@ class OrdinaryReviewMixin:
     def _exact_row_requested(self, row_id):
         if self.jobs.pending and not self.jobs.writing:
             self._selected_after_read = row_id
+            self.navigation.reveal_after_refresh(row_id)
             if self._change_restore is not None:
                 _ids, _focus, *form = self._change_restore
                 self._change_restore = ((row_id,), row_id, *form)
@@ -1416,7 +1417,12 @@ class OrdinaryReviewMixin:
                 self.refresh_preserving_draft()
             else:
                 self.refresh(selected_row_id=self._selected_after_read)
-            if len(key) > 3 and key[3] and not getattr(result, "already_posted", False):
+            if (
+                len(key) > 3
+                and key[3]
+                and not getattr(result, "already_posted", False)
+                and not getattr(result, "already_saved", False)
+            ):
                 self.initial_posted.emit(self.source_sha256)
 
     def _job_failed(self, key, exc):

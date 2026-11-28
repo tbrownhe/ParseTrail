@@ -53,8 +53,7 @@ def stage(view, *, transfer=False):
     assert len(view.batch.staged) == 1
 
 
-@pytest.mark.parametrize("transfer", [False, True], ids=["expense", "transfer"])
-def test_initial_post_advances_and_back_keeps_completed_source(qtbot, qapp, tmp_path, journey_artifacts, transfer):
+def test_initial_expense_post_advances_and_back_keeps_completed_source(qtbot, qapp, tmp_path, journey_artifacts):
     workspace, first, second = prepared(tmp_path)
     window = V2WorkspaceWindow(workspace)
     window.resize(1280, 800)
@@ -66,7 +65,7 @@ def test_initial_post_advances_and_back_keeps_completed_source(qtbot, qapp, tmp_
         window.navigation.setCurrentRow(window.REVIEW)
         review = window._review_widget
         wait_for_jobs(review)
-        stage(review, transfer=transfer)
+        stage(review)
         save_staged(qtbot, review)
         qtbot.waitUntil(lambda: window._selected_source() == second, timeout=10000)
         wait_for_inventory(window)
@@ -75,17 +74,50 @@ def test_initial_post_advances_and_back_keeps_completed_source(qtbot, qapp, tmp_
         assert "Now reviewing" in window.review_completion.text()
         assert "2026-10-01" in window.review_completion.text() and "2026-10-02" in window.review_completion.text()
         assert window.previous_document_button.isVisible()
-        if transfer:
-            with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-                assert any(
-                    item.status == "unmatched"
-                    for item in store.resolution_snapshot(preferences=workspace.preferences()).items
-                )
         JourneyArtifacts(journey_artifacts, qapp, (1280, 800)).capture("review-advanced", window)
         qtbot.mouseClick(window.previous_document_button, Qt.LeftButton)
         wait_for_jobs(window._review_widget)
         assert window._selected_source() == first
         assert not window._needs_attention(window._document_summaries[first])
+    finally:
+        cleanup(window)
+
+
+def test_transfer_designation_keeps_source_pending_without_posting_and_offers_transfers(qtbot, tmp_path):
+    workspace, first, _second = prepared(tmp_path)
+    window = V2WorkspaceWindow(workspace)
+    window.show()
+    try:
+        wait_for_inventory(window)
+        window._select_review_source(first)
+        window.review_document_button.click()
+        review = window._review_widget
+        wait_for_jobs(review)
+        row_id = review.model.rows[0].row_id
+        stage(review, transfer=True)
+        save_staged(qtbot, review)
+        wait_for_inventory(window)
+        wait_for_jobs(review)
+        assert window._selected_source() == first
+        assert window._initial_post_pending is None and window.review_completion.isHidden()
+        summary = window._document_summaries[first]
+        assert summary.pending_activity_rows == 1 and window._needs_attention(summary)
+        with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+            pending = store.pending_transfer_snapshot(first)
+            assert len(pending.history) == 1 and len(pending.rows) == 1
+            intent = pending.rows[0]
+            assert intent.row_id == row_id and intent.active and intent.status == "waiting"
+            assert intent.review.action == "pending"
+            assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+            assert store.connection.execute("SELECT count(*) FROM UnresolvedTransferLegs").fetchone() == (0,)
+            assert store._active_consumed() == {}
+        assert window.transfer_review_button.isEnabled()
+        qtbot.mouseClick(window.transfer_review_button, Qt.LeftButton)
+        transfers = window._transfers_view
+        wait_for_jobs(transfers)
+        assert window.navigation.currentRow() == window.TRANSFERS
+        assert transfers.snapshot is not None
+        assert transfers.snapshot.links == () and transfers.snapshot.candidates == ()
     finally:
         cleanup(window)
 

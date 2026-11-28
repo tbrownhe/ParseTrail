@@ -338,7 +338,9 @@ class V2EvidencePreview(QDialog):
             self.deleteLater()
 
 
-def preview_saved_source(profile: Path, source_sha256: str, *, parent=None) -> V2EvidencePreview:
-    """Load a saved snapshot through SQLite's read-only mode."""
-    saved = run_profile_request(parent, profile, StoreCommand("load_import", (source_sha256,), {}))
+def preview_saved_source(profile: Path, source_sha256: str, *, parent=None, preferences_path=None) -> V2EvidencePreview:
+    """Inspect a saved extraction with an explicit profile/preferences boundary."""
+    saved = run_profile_request(
+        parent, profile, StoreCommand("load_import", (source_sha256,), {}), preferences_path=preferences_path
+    )
     return V2EvidencePreview(saved, parent)

@@ -490,7 +490,7 @@ class V2SourceOverlapReview(QDialog):
                 return (
                     f"{role}: {row.source_date}, {row.description or 'description not printed'}"
                     if row is not None
-                    else f"{role} row {row_id[:16]}… (open for source context)"
+                    else f"{role} row {row_id.rsplit(':', 1)[-1][:16]}… (open for source context)"
                 )
 
             for index, edge in enumerate(pair.repeat_edges, start=1):

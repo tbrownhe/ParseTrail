@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
 
@@ -161,6 +161,11 @@ class ReviewNavigation(QWidget):
     def __init__(self, parent, model, table):
         super().__init__(parent)
         self.model, self.table = model, table
+        self._reveal_after_refresh = None
+        self._queued_reveal = None
+        self._reveal_timer = QTimer(self)
+        self._reveal_timer.setSingleShot(True)
+        self._reveal_timer.timeout.connect(self._finish_reveal)
         self.proxy = ReviewProxy(self)
         self.proxy.setSourceModel(model)
         table.setModel(self.proxy)
@@ -272,7 +277,7 @@ class ReviewNavigation(QWidget):
                 index = self.proxy.mapFromSource(self.model.index(i, 0))
                 if index.isValid():
                     self.table.selectRow(index.row())
-                    self.table.scrollTo(index)
+                    self.table.scrollTo(index, QAbstractItemView.PositionAtCenter)
                     return True
         return False
 
@@ -294,7 +299,36 @@ class ReviewNavigation(QWidget):
         self.exact_row_requested.emit(row_id)
         self.search.clear()
         self.status_filter.setCurrentIndex(self.status_filter.findData("all"))
-        return self.select_id(row_id)
+        found = self.select_id(row_id)
+        if found:
+            self._queue_reveal(row_id)
+        return found
+
+    def _queue_reveal(self, row_id):
+        self._queued_reveal = row_id
+        self._reveal_timer.start(0)
+
+    def _finish_reveal(self):
+        row_id, self._queued_reveal = self._queued_reveal, None
+        selected = self.selected()
+        if len(selected) != 1 or selected[0].row_id != row_id:
+            return
+        # Selecting a row can expand its editor. Reveal after that native
+        # callback returns and its layout has consumed the final viewport size.
+        owner = self.table.parentWidget()
+        if owner is not None and owner.layout() is not None:
+            owner.layout().activate()
+        self.table.doItemsLayout()
+        for position, row in enumerate(self.model.rows):
+            if row.row_id == row_id:
+                index = self.proxy.mapFromSource(self.model.index(position, 0))
+                if index.isValid():
+                    self.table.scrollTo(index, QAbstractItemView.PositionAtCenter)
+                return
+
+    def reveal_after_refresh(self, row_id):
+        """Keep explicit evidence-navigation intent through an in-flight read."""
+        self._reveal_after_refresh = row_id
 
     def next_pending(self):
         count = self.proxy.rowCount()
@@ -311,11 +345,18 @@ class ReviewNavigation(QWidget):
 
     def replace(self, rows, selected_row_id=None):
         old = self.current()
+        reveal = selected_row_id is not None and (
+            old is None or old.row_id != selected_row_id or self._reveal_after_refresh == selected_row_id
+        )
         selected_row_id = selected_row_id or (old.row_id if old else None)
+        self._reveal_after_refresh = None
         scroll = self.table.verticalScrollBar().value()
         self.model.replace(rows)
         self.update_count()
         if not self.select_id(selected_row_id) and self.proxy.rowCount():
             self.table.selectRow(0)
-        self.table.verticalScrollBar().setValue(scroll)
+        if not reveal:
+            self.table.verticalScrollBar().setValue(scroll)
+        else:
+            self._queue_reveal(selected_row_id)
         self.scope_changed.emit()
