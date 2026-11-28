@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from parsetrail.core.v2_card_lines import parse_card_lines
 from parsetrail.core.v2_card_source_output import from_card
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -43,7 +44,10 @@ def _profile(path: Path, *, bank_date: str):
         store.bind_source_account(bank.source_sha256, "Checking A", "opaque", "checking")
         account = card.payload.accounts[0]
         store.bind_source_account(card.source_sha256, account.source_identity, account.source_identity_form, "card")
-    return bank.payload.rows[0].row_id, card.payload.accounts[0].rows[0].row_id
+    return (
+        source_observation_reference(bank, bank.payload.rows[0].row_id),
+        source_observation_reference(card, card.payload.accounts[0].rows[0].row_id),
+    )
 
 
 @pytest.mark.parametrize("bank_date,entry_count", [("01/05/2026", 1), ("01/03/2026", 2)])

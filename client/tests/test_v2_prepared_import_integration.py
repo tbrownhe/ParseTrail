@@ -65,7 +65,7 @@ def test_complete_selected_evidence_is_saved_then_queried_without_parsing(tmp_pa
         assert len(store.source_interpretation_snapshot(result.source_sha256, kind="cash").rows) == 7
         assert store.document_summaries()[0].row_count == 7
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
-    assert workspace.import_file(path, review_import=forbidden).status == "already_imported"
+    assert workspace.import_file(result.organization.destination, review_import=forbidden).status == "already_imported"
     assert len(parsed) == 2
 
 
@@ -89,7 +89,7 @@ def test_explicit_format_selection_also_uses_the_prepared_nonfirst_output(tmp_pa
 
     result = workspace.import_file(path, review_format=choose)
     assert result.evidence == expected and len(seen) == 1
-    assert workspace.import_file(path, review_format=forbidden).status == "already_imported"
+    assert workspace.import_file(result.organization.destination, review_format=forbidden).status == "already_imported"
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.load_import(result.source_sha256).evidence == expected
         assert store.financial_accounts() == ()

@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 from parsetrail.core import source_evidence, v2_source_facts
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore, _DocumentObservation
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_transactions import transaction_scope
@@ -75,7 +76,7 @@ def test_fast_format_checks_never_replace_independent_evidence_admission(tmp_pat
     path = tmp_path / "corrupt-blob.db"
     prepared(path)
     with sqlite3.connect(path, isolation_level=None) as connection:
-        _tamper(connection, "EvidenceSnapshots", "UPDATE EvidenceSnapshots SET content=x'00'")
+        _tamper(connection, "SourceOriginals", "UPDATE SourceOriginals SET content=x'00'")
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
         V2ProfileStore.open(path)
 
@@ -104,7 +105,11 @@ def test_document_scalars_match_complete_fact_oracle_without_expanding_observati
         cash = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
         store.import_source(SOURCE, DEFINITION, cash, suffix=".csv")
         store.bind_source_account(cash.source_sha256, "Checking A", "opaque", "cash")
-        store.post_reviewed_cash_category(cash.payload.rows[0].row_id, "expense:food", reason="Reviewed exact outlay")
+        store.post_reviewed_cash_category(
+            source_observation_reference(cash, cash.payload.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed exact outlay",
+        )
         unbound = SOURCE.replace(b"Coffee", b"Different coffee")
         extra = build_source_evidence(unbound, DEFINITION, suffix=".csv")
         store.import_source(unbound, DEFINITION, extra, suffix=".csv")

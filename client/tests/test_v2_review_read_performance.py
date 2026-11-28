@@ -63,11 +63,11 @@ def test_admission_verifies_all_sources_once_and_normal_review_decodes_none(popu
     verified = []
     original = V2ProfileStore._verified_saved_import
 
-    def record(source, row, observations):
+    def record(current, source, row, *args, **kwargs):
         verified.append(source)
-        return original(source, row, observations)
+        return original(current, source, row, *args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", record)
     with V2ProfileStore.open(path, read_only=True) as store:
         assert sorted(verified) == sorted(item.source_sha256 for item in evidence)
         verified.clear()
@@ -94,29 +94,36 @@ def _tamper(path, source, table, statement, parameters):
     "table,statement,parameters,error",
     [
         (
-            "Sources",
-            "UPDATE Sources SET content=? WHERE sha256=?",
-            lambda source: (b"changed", source),
+            "SourceOriginals",
+            "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+            lambda source: (b"changed", bytes.fromhex(source)),
             "saved_snapshot_integrity",
         ),
         (
-            "EvidenceSnapshots",
-            "UPDATE EvidenceSnapshots SET content=? WHERE source_sha256=?",
-            lambda source: (b"{}", source),
+            "SourceExtractions",
+            "UPDATE SourceExtractions SET canonical_sha256=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+            lambda source: (b"\0" * 32, bytes.fromhex(source)),
+            "source_fact_canonical_mismatch",
+        ),
+        (
+            "Definitions",
+            "UPDATE Definitions SET content=?,size=?",
+            lambda _source: (b"changed", 7),
             "saved_snapshot_integrity",
         ),
-        ("Definitions", "UPDATE Definitions SET content=?", lambda _source: (b"changed",), "saved_snapshot_integrity"),
         (
             "SourceObservations",
-            "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE source_sha256=?",
-            lambda source: (source,),
-            "observation_inventory_mismatch",
+            "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE extraction_id IN "
+            "(SELECT x.id FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?)",
+            lambda source: (bytes.fromhex(source),),
+            "source_fact_canonical_mismatch",
         ),
         (
-            "EvidenceSnapshots",
-            "DELETE FROM EvidenceSnapshots WHERE source_sha256=?",
-            lambda source: (source,),
-            "profile_integrity",
+            "SourceFacts",
+            "DELETE FROM SourceFacts WHERE extraction_id IN "
+            "(SELECT x.id FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?)",
+            lambda source: (bytes.fromhex(source),),
+            "source_fact_extraction_inventory",
         ),
     ],
 )

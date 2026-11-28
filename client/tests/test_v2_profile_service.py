@@ -46,7 +46,7 @@ def profile(tmp_path):
         connection.executescript(
             "CREATE TABLE State(revision INTEGER NOT NULL); INSERT INTO State VALUES(0);"
             "CREATE TABLE Facts(amount INTEGER NOT NULL); INSERT INTO Facts VALUES(10);"
-            "CREATE TABLE Sources(content BLOB NOT NULL); INSERT INTO Sources VALUES(x'616263');"
+            "CREATE TABLE SourceOriginals(content BLOB NOT NULL); INSERT INTO SourceOriginals VALUES(x'616263');"
             "CREATE TRIGGER facts_update AFTER UPDATE ON Facts BEGIN UPDATE State SET revision=revision+1; END;"
         )
     return path
@@ -126,7 +126,7 @@ def test_actor_page_budget_is_connection_local_and_preserves_durability_on_reope
 
 def test_normal_reads_refuse_archive_and_transaction_ownership(tmp_path):
     def archive(store, _args, _cancelled):
-        return store.connection.execute("SELECT content FROM Sources").fetchone()[0]
+        return store.connection.execute("SELECT content FROM SourceOriginals").fetchone()[0]
 
     def commit(store, _args, _cancelled):
         store.connection.execute("COMMIT")

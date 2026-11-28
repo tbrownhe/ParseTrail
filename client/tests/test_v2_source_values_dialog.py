@@ -1,5 +1,6 @@
 """Source points and scoped review forms exercise actual disposable services."""
 
+import time
 from datetime import date
 
 import pytest
@@ -118,6 +119,16 @@ def test_source_sign_scope_immutable_preview_cancel_record_reopen(tmp_path, samp
         assert store._active_consumed() == {} and store.statement_source_review_history("target") == ()
         assert store.account_anchor_snapshot("target").opening is None
     view.close()
+    # Last-owner close is asynchronous; allow its normal queued reaper to finish
+    # before testing a new actor-backed view of this same profile.
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + 5
+    while path.resolve() in _SERVICES and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert path.resolve() not in _SERVICES
     reopened = dialog(path)
     assert reopened.value_history.rowCount() == 1 and reopened.value_history.item(0, 7).text() == "Source"
     assert "Source-backed proof" in reopened.value_details.toPlainText()

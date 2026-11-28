@@ -2,6 +2,7 @@
 
 import pytest
 from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_service import ProfileOperation, ProfileService
 from parsetrail.core.v2_profile_store import V2ProfileStore
@@ -194,7 +195,7 @@ def test_competing_same_key_receipt_cannot_acknowledge_a_different_choice(tmp_pa
     path = tmp_path / "competing-ack.db"
     with V2ProfileStore.create(path) as store:
         evidence = _setup(store)
-        row = evidence.payload.rows[0].row_id
+        row = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     generation = hashlib.sha256(
         json.dumps(asdict(V2Preferences()), sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -237,7 +238,7 @@ def test_competing_same_key_receipt_cannot_acknowledge_a_different_choice(tmp_pa
     with V2ProfileStore.open(path) as store:
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (1,)
         assert store.connection.execute(
-            "SELECT account_id FROM JournalPostings WHERE posting_ordinal=1"
+            "SELECT a.key FROM JournalPostings p JOIN Accounts a ON a.id=p.account_id WHERE posting_ordinal=1"
         ).fetchall() == [("expense:travel",)]
 
 
@@ -251,7 +252,7 @@ def test_reconciled_save_superseded_by_withdrawal_is_historical_and_not_publishe
     path = tmp_path / "historical-ack.db"
     with V2ProfileStore.create(path) as store:
         evidence = _setup(store)
-        row = evidence.payload.rows[0].row_id
+        row = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     fired, armed, published = [], [False], []
 
     class LostAcknowledgment:

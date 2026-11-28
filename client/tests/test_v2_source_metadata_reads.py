@@ -13,56 +13,33 @@ from .test_v2_ordinary_batch import DEFINITION
 from .test_v2_statement_summary_review import prepared, record, summary_source
 from .test_v2_summary_value_performance import corrupt_referenced_closing
 
-# Independent pre-optimization canonical input recipe. Neither memoization nor
-# serializing each row once may change a saved review's meaning or hash bytes.
-_BASIS_TABLES = (
-    ("LoanEvents", "*"),
-    ("LoanEventActions", "*"),
-    ("LoanSourceUses", "*"),
-    ("DerivedFinancialObservations", "*"),
-    ("JournalDerivedAllocations", "*"),
-    ("Sources", "sha256"),
-    ("EvidenceSnapshots", "source_sha256,definition_sha256,sha256"),
-    ("SourceObservations", "*"),
-    ("Accounts", "*"),
-    ("AccountConsolidations", "*"),
-    ("SourceAccountBindings", "*"),
-    ("FileAccountAssertions", "*"),
-    ("RowAccountAssignments", "*"),
-    ("BindingCorrections", "*"),
-    ("JournalEntryFacts", "*"),
-    ("JournalPostings", "*"),
-    ("JournalPostingAllocations", "*"),
-    ("CurrentJournalEntries", "*"),
-    ("JournalAllocations", "*"),
-    ("JournalCorrections", "*"),
-    ("JournalRetirements", "*"),
-    ("StatementSourceReviews", "*"),
-    ("OpeningDecisions", "*"),
-    ("OpeningDecisionRevisions", "*"),
-    ("AccountDatedValues", "*"),
-    ("DatedValueWithdrawals", "*"),
-    ("AccountLifecycleDecisions", "*"),
-    ("TransferEvents", "*"),
-    ("TransferEventActions", "*"),
-    ("TransferPairReviews", "*"),
-    ("SourceInterpretationActions", "*"),
-    ("PostedRepeatRepairs", "*"),
-    ("SourceOverlapReviews", "*"),
+# The reset schema uses an explicit input revision. Its stable semantic recipe
+# must stay independent of row storage order and must not replay source/history.
+_HISTORY_TABLES = (
+    "Sources",
+    "SourceExtractions",
+    "SourceObservations",
+    "Accounts",
+    "JournalEntryFacts",
+    "JournalPostings",
+    "JournalPostingAllocations",
+    "CurrentJournalEntries",
+    "JournalAllocations",
+    "AccountDatedValues",
+    "DatedValueWithdrawals",
+    "StatementSourceReviews",
+    "OpeningDecisions",
+    "ReconciliationDecisions",
 )
 
 
-def _canonical_basis_before_optimization(connection, rule):
-    digest = hashlib.sha256(rule.encode())
-    for table, columns in _BASIS_TABLES:
-        digest.update(table.encode())
-        rows = sorted(
-            connection.execute(f"SELECT {columns} FROM {table}").fetchall(),
-            key=lambda row: json.dumps(row, separators=(",", ":")),
-        )
-        for row in rows:
-            digest.update(json.dumps(row, separators=(",", ":")).encode())
-    return digest.hexdigest()
+def _canonical_basis(connection, rule):
+    identity, revision = connection.execute(
+        "SELECT profile_id,reconciliation_revision FROM ProfileState WHERE singleton=1"
+    ).fetchone()
+    return hashlib.sha256(
+        json.dumps(["reconciliation-inputs-v2", rule, identity, revision], separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def test_closing_history_and_bound_candidates_need_no_observation_graph_or_binding_inventory(tmp_path, monkeypatch):
@@ -106,7 +83,9 @@ def test_metadata_built_after_real_import_is_invalidated_by_savepoint_rollback(t
                     raise RuntimeError("rollback added source")
             assert set(store._financial_source_metadata()[0]) == before
             assert not store.connection.execute(
-                "SELECT 1 FROM SourceFacts WHERE source_sha256=?", (extra.source_sha256,)
+                "SELECT 1 FROM SourceFacts f JOIN SourceExtractions x ON x.id=f.extraction_id "
+                "JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?",
+                (bytes.fromhex(extra.source_sha256),),
             ).fetchone()
             assert store._read_dated_values("plan") == (value,)
             assert len(store._source_value_candidates("plan")) == 1
@@ -151,7 +130,7 @@ def test_new_owned_snapshot_observes_outside_commit_without_local_total_changes(
             assert len(store._source_value_candidates("plan")) == 2
 
 
-def test_basis_bytes_match_original_recipe_and_scan_once_per_owned_epoch(tmp_path):
+def test_basis_bytes_match_revision_recipe_and_read_once_per_owned_epoch(tmp_path):
     path = tmp_path / "basis.db"
     first = prepared(path)
     with V2ProfileStore.open(path) as store:
@@ -165,9 +144,12 @@ def test_basis_bytes_match_original_recipe_and_scan_once_per_owned_epoch(tmp_pat
                 assert store._reconciliation_rule_and_version() == initial
             finally:
                 store.connection.set_trace_callback(None)
-            assert initial[1] == _canonical_basis_before_optimization(store.connection, initial[0])
-            for table, columns in _BASIS_TABLES:
-                assert statements.count(f"SELECT {columns} FROM {table}") == 1
+            assert initial[1] == _canonical_basis(store.connection, initial[0])
+            assert statements.count("SELECT reconciliation_revision FROM ProfileState WHERE singleton=1") == 1
+            state_reads = [sql for sql in statements if "FROM ProfileState" in sql]
+            assert 1 <= len(state_reads) <= 2
+            for table in _HISTORY_TABLES:
+                assert not any(f"from {table.lower()}" in sql.lower() for sql in statements)
 
 
 def test_basis_dml_and_reverted_savepoint_never_reuse_transient_digest(tmp_path):
@@ -180,7 +162,7 @@ def test_basis_dml_and_reverted_savepoint_never_reuse_transient_digest(tmp_path)
                 store.add_category_account("expense:temporary", "Temporary category", "expense")
                 changed = store._reconciliation_rule_and_version()
                 assert changed != initial
-                assert changed[1] == _canonical_basis_before_optimization(store.connection, changed[0])
+                assert changed[1] == _canonical_basis(store.connection, changed[0])
                 raise RuntimeError("restore input set")
         assert store._reconciliation_rule_and_version() == initial
 
@@ -200,7 +182,7 @@ def test_basis_new_wal_snapshot_rehashes_outside_commit(tmp_path):
             assert store.connection.total_changes == epoch
             changed = store._reconciliation_rule_and_version()
             assert changed != initial
-            assert changed[1] == _canonical_basis_before_optimization(store.connection, changed[0])
+            assert changed[1] == _canonical_basis(store.connection, changed[0])
 
 
 def test_dated_history_reuses_postwrite_epoch_and_still_rejects_changed_proof(tmp_path, monkeypatch):

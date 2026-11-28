@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 
@@ -31,7 +32,11 @@ def test_snapshot_and_restore_as_new_profile_preserve_independent_state(tmp_path
         store.add_category_account("expense:food", "Food", "expense")
         store.set_category_budget_rate("expense:food", date(2026, 10, 1), 10_000)
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed coffee",
+        )
     source_hash = hashlib.sha256(profile.read_bytes()).hexdigest()
     assert V2ProfileStore.snapshot_to(profile, backup) == backup.resolve()
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == source_hash

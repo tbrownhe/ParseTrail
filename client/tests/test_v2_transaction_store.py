@@ -9,6 +9,7 @@ import pytest
 from parsetrail.core import v2_transaction_drafts
 from parsetrail.core.ledger import Allocation, JournalEntry, Posting
 from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint, source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -18,7 +19,12 @@ from parsetrail.core.v2_transaction_posting import (
     expected_source_allocation_insert_changes,
     request_digest,
 )
-from parsetrail.core.v2_transactions import authorization_generation, command_transaction, snapshot_generation
+from parsetrail.core.v2_transactions import (
+    authorization_generation,
+    command_transaction,
+    snapshot_generation,
+    transaction_scope,
+)
 
 from .v2_institution_helpers import add_test_financial_account
 
@@ -57,6 +63,20 @@ def _tamper(connection, table, sql, args=()):
         connection.execute(body)
 
 
+def _candidates(store):
+    with transaction_scope(store):
+        return read_draft_candidates(store.connection)
+
+
+def _stored_row(connection, evidence, logical_id):
+    return connection.execute(
+        "SELECT o.row_id FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id "
+        "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+        "WHERE s.sha256=? AND x.canonical_sha256=? AND n.logical_id=?",
+        (bytes.fromhex(evidence.source_sha256), extraction_fingerprint(evidence), bytes.fromhex(logical_id)),
+    ).fetchone()[0]
+
+
 def test_current_review_and_confirmation_use_claims_without_printed_fact_graphs(tmp_path):
     from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection
     from parsetrail.core.v2_profile_review import ProfileReviewGroup
@@ -82,8 +102,16 @@ def test_current_review_and_confirmation_use_claims_without_printed_fact_graphs(
                         evidence.source_sha256,
                         "cash",
                         (
-                            OrdinaryCategorySelection(evidence.payload.rows[0].row_id, "expense:food", "expense"),
-                            OrdinaryCategorySelection(evidence.payload.rows[2].row_id, "expense:food", "expense"),
+                            OrdinaryCategorySelection(
+                                source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+                                "expense:food",
+                                "expense",
+                            ),
+                            OrdinaryCategorySelection(
+                                source_observation_reference(evidence, evidence.payload.rows[2].row_id),
+                                "expense:food",
+                                "expense",
+                            ),
                         ),
                     ),
                 ),
@@ -94,7 +122,9 @@ def test_current_review_and_confirmation_use_claims_without_printed_fact_graphs(
             )
             result = store.post_profile_review_batch(preview)
             assert len(result.entry_keys) == 1 and len(result.zero_review_revision_ids) == 1
-            assert store._active_consumed() == {evidence.payload.rows[0].row_id: -501}
+            assert store._active_consumed() == {
+                source_observation_reference(evidence, evidence.payload.rows[0].row_id): -501
+            }
         finally:
             store.connection.set_authorizer(None)
         store.audit_profile()
@@ -136,7 +166,13 @@ def test_global_preview_builds_complete_occurrence_groups_once_for_all_children(
                 ProfileReviewGroup(
                     evidence.source_sha256,
                     "cash",
-                    (OrdinaryCategorySelection(evidence.payload.rows[0].row_id, "expense:food", "expense"),),
+                    (
+                        OrdinaryCategorySelection(
+                            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+                            "expense:food",
+                            "expense",
+                        ),
+                    ),
                 )
                 for evidence in (first, second)
             ),
@@ -147,7 +183,11 @@ def test_global_preview_builds_complete_occurrence_groups_once_for_all_children(
         )
         assert len(preview.entries) == 2
         assert calls == [0]  # No possible cross-source cohort; compute once for both children.
-        assert set(materialized) == {row.row_id for evidence in (first, second) for row in evidence.payload.rows}
+        assert set(materialized) == {
+            source_observation_reference(evidence, row.row_id)
+            for evidence in (first, second)
+            for row in evidence.payload.rows
+        }
 
 
 def test_posting_overlap_projection_preserves_complete_graph_and_supporters(tmp_path):
@@ -160,7 +200,9 @@ def test_posting_overlap_projection_preserves_complete_graph_and_supporters(tmp_
             store.import_source(raw, DEFINITION, evidence, suffix=".csv")
             store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
             sources.append(evidence)
-        row_ids = tuple(row.row_id for evidence in sources for row in evidence.payload.rows)
+        row_ids = tuple(
+            source_observation_reference(evidence, row.row_id) for evidence in sources for row in evidence.payload.rows
+        )
 
         def compare():
             with store._atomic_write("compare_overlap_projection"), store._verified_source_operation():
@@ -171,15 +213,15 @@ def test_posting_overlap_projection_preserves_complete_graph_and_supporters(tmp_
                 assert store._source_overlap_posting_blocks(row_ids, _verified_index=complete) == (
                     store._source_overlap_posting_blocks(row_ids, _verified_index=projected)
                 )
-                assert sources[2].payload.rows[0].row_id in complete[0]
-                assert sources[2].payload.rows[0].row_id not in projected[0]
+                assert source_observation_reference(sources[2], sources[2].payload.rows[0].row_id) in complete[0]
+                assert source_observation_reference(sources[2], sources[2].payload.rows[0].row_id) not in projected[0]
 
         compare()
         store.record_source_overlap_review(
-            first.payload.rows[0].row_id,
-            sources[1].payload.rows[0].row_id,
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(sources[1], sources[1].payload.rows[0].row_id),
             decision="repeat",
-            retained_row_id=first.payload.rows[0].row_id,
+            retained_row_id=source_observation_reference(first, first.payload.rows[0].row_id),
             reason="Reviewed these two printed occurrences as one movement",
             expected_basis_sha256=store.source_interpretation_snapshot(first.source_sha256, kind="cash").basis_sha256,
         )
@@ -195,7 +237,16 @@ def test_bulk_bindings_reuse_only_the_unchanged_owned_snapshot(tmp_path):
         with store._atomic_write("binding_snapshot"):
             first = store.current_account_bindings()
             assert store.current_account_bindings() is first
-            assert len([sql for sql in statements if sql.startswith("SELECT o.row_id,COALESCE")]) == 1
+            assert (
+                len(
+                    [
+                        sql
+                        for sql in statements
+                        if "FROM SourceObservations o" in sql and "LEFT JOIN RowAccountAssignments r" in sql
+                    ]
+                )
+                == 1
+            )
             store.clear_source_account_binding(evidence.source_sha256, "Checking A", "opaque")
             after_write = store.current_account_bindings()
             assert all(binding.ledger_account_id is None for binding in after_write)
@@ -235,20 +286,25 @@ def test_selected_journal_reader_keeps_complete_entries_order_and_active_semanti
 
     with V2ProfileStore.create(tmp_path / "selected-reader.db") as store:
         evidence = _setup(store)
-        first = store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="First")
-        second = store.post_reviewed_cash_category(evidence.payload.rows[1].row_id, "expense:food", reason="Second")
+        first = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id), "expense:food", reason="First"
+        )
+        second = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[1].row_id), "expense:food", reason="Second"
+        )
         replacement = store.correct_reviewed_cash_category(first, "expense:travel", reason="Corrected first")
-        complete = read_journal_entries(store.connection)
-        statements = []
-        store.connection.set_trace_callback(statements.append)
-        selected = read_journal_entries(store.connection, entry_keys=[replacement, second, first])
-        store.connection.set_trace_callback(None)
-        assert selected == tuple(entry for entry in complete if entry.key in {first, second, replacement})
-        assert len(statements) == 3 and all("json_each(" in query for query in statements)
-        assert read_journal_entries(store.connection, entry_keys=[]) == ()
-        assert read_journal_entries(store.connection, entry_keys=["missing:journal"]) == ()
-        active = read_journal_entries(store.connection, active_only=True, entry_keys=[first, replacement])
-        assert tuple(entry.key for entry in active) == (replacement,)
+        with transaction_scope(store):
+            complete = read_journal_entries(store.connection)
+            statements = []
+            store.connection.set_trace_callback(statements.append)
+            selected = read_journal_entries(store.connection, entry_keys=[replacement, second, first])
+            store.connection.set_trace_callback(None)
+            assert selected == tuple(entry for entry in complete if entry.key in {first, second, replacement})
+            assert len(statements) == 3 and all("json_each(" in query for query in statements)
+            assert read_journal_entries(store.connection, entry_keys=[]) == ()
+            assert read_journal_entries(store.connection, entry_keys=["missing:journal"]) == ()
+            active = read_journal_entries(store.connection, active_only=True, entry_keys=[first, replacement])
+            assert tuple(entry.key for entry in active) == (replacement,)
         store.audit_profile()
 
 
@@ -260,39 +316,57 @@ def test_selected_receipt_verification_refuses_projection_tampering(tmp_path, ta
 
     with V2ProfileStore.create(tmp_path / "selected-tamper.db") as store:
         evidence = _setup(store)
-        row_id = evidence.payload.rows[0].row_id
+        row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
         key = store.post_reviewed_cash_category(row_id, "expense:food", reason="Verified selected entry")
         request_id, payload, generation, result = store.connection.execute(
             "SELECT request_id,request_payload,authorization_generation,result_payload FROM PostingRequestReceipts"
         ).fetchone()
+        entry_id = store.connection.execute("SELECT entry_id FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
+        observation_id = _stored_row(store.connection, evidence, evidence.payload.rows[0].row_id)
+        # Admission independently rejects externally damaged projections, including
+        # orphan rows that the normal physical foreign keys already prevent.
+        store.connection.execute("PRAGMA foreign_keys=OFF")
         if tamper == "extra_posting":
             _tamper(
                 store.connection,
                 "JournalPostings",
                 "INSERT INTO JournalPostings VALUES (?,?,?,?)",
-                (key, 2, "expense:travel", 1),
+                (
+                    entry_id,
+                    2,
+                    store.connection.execute("SELECT id FROM Accounts WHERE key='expense:travel'").fetchone()[0],
+                    1,
+                ),
             )
         elif tamper == "missing_posting":
             _tamper(
                 store.connection,
                 "JournalPostings",
-                "DELETE FROM JournalPostings WHERE entry_key=? AND posting_ordinal=1",
-                (key,),
+                "DELETE FROM JournalPostings WHERE entry_id=? AND posting_ordinal=1",
+                (entry_id,),
             )
         elif tamper == "missing_allocation":
             _tamper(
                 store.connection,
                 "JournalPostingAllocations",
-                "DELETE FROM JournalPostingAllocations WHERE entry_key=?",
-                (key,),
+                "DELETE FROM JournalPostingAllocations WHERE entry_id=?",
+                (entry_id,),
             )
         else:
             _tamper(
                 store.connection,
                 "JournalPostingAllocations",
-                "INSERT INTO JournalPostingAllocations VALUES (?,?,?,?,?)",
-                (key, 0 if tamper == "extra_allocation" else 7, 1 if tamper == "extra_allocation" else 0, row_id, -1),
+                "INSERT INTO JournalPostingAllocations VALUES (?,?,?,?,?,?)",
+                (
+                    entry_id,
+                    0 if tamper == "extra_allocation" else 7,
+                    1 if tamper == "extra_allocation" else 0,
+                    observation_id,
+                    None,
+                    -1,
+                ),
             )
+        store.connection.execute("PRAGMA foreign_keys=ON")
         before = store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone()
         with pytest.raises(ProfileFormatError, match="posting_receipt_effects_integrity"):
             with store._atomic_write("selected_projection_refusal"):
@@ -306,19 +380,23 @@ def test_selected_receipt_verification_refuses_projection_tampering(tmp_path, ta
                     result=json.loads(result),
                 )
         assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == before
-        with pytest.raises(ProfileFormatError, match="journal_projection_integrity"):
+        with pytest.raises(
+            ProfileFormatError,
+            match="profile_integrity" if tamper == "orphan_allocation" else "journal_projection_integrity",
+        ):
             store.audit_profile()
 
 
 def test_fresh_durable_occurrences_unknowns_zero_and_exact_retry(tmp_path):
     with V2ProfileStore.create(tmp_path / "new.db") as store:
         evidence = _import(store)
-        candidates = read_draft_candidates(store.connection)
+        candidates = _candidates(store)
         assert len(candidates) == 3 and len({row.draft_id for row in candidates}) == 3
         assert sorted(row.candidate_kind for row in candidates) == ["activity", "activity", "zero"]
         assert all(row.action == "candidate" and row.active_consumed_minor == 0 for row in candidates)
         monetary = [row for row in candidates if row.candidate_kind == "activity"]
-        assert all("account_unknown" in row.blockers and "counter_effect_unknown" in row.blockers for row in monetary)
+        assert all("account_unknown" in row.blockers and "interpretation_required" in row.blockers for row in monetary)
+        assert store.connection.execute("SELECT count(*) FROM DraftVersionBlockers").fetchone() == (0,)
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert store.connection.execute("SELECT amount_minor,currency,account_id FROM DraftEffects").fetchall() == [
             (-501, None, None),
@@ -327,7 +405,7 @@ def test_fresh_durable_occurrences_unknowns_zero_and_exact_retry(tmp_path):
         revision = store.profile_revision()
         assert not store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         assert store.profile_revision() == revision
-        assert read_draft_candidates(store.connection) == candidates
+        assert _candidates(store) == candidates
         store.audit_profile()
 
 
@@ -343,12 +421,15 @@ def test_cancel_each_import_boundary_rolls_back_complete_slice(tmp_path, stage):
             calls += 1
             return calls == stage
 
-        with pytest.raises(ProfileFormatError, match="import_cancelled"):
+        with pytest.raises(ProfileFormatError, match="(import|source_fact_audit)_cancelled"):
             store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv", cancelled=cancelled)
         for table in (
             "Sources",
             "Definitions",
-            "EvidenceSnapshots",
+            "SourceOriginals",
+            "SourceExtractions",
+            "CurrentExtractions",
+            "ExtractionActivations",
             "SourceFacts",
             "SourceSections",
             "SourceObservations",
@@ -385,10 +466,10 @@ def test_summary_keeps_reason_without_spending_candidate(tmp_path):
     revised = SourceEvidence.model_validate_json(json.dumps(raw))
     with V2ProfileStore.create(tmp_path / "summary.db") as store:
         store.import_source(SOURCE, DEFINITION, revised, suffix=".csv")
-        assert len(read_draft_candidates(store.connection)) == 2
+        assert len(_candidates(store)) == 2
         assert store.connection.execute(
             "SELECT noncandidate_reason FROM SourceCandidateMembership WHERE row_id=?",
-            (revised.payload.rows[0].row_id,),
+            (_stored_row(store.connection, revised, revised.payload.rows[0].row_id),),
         ).fetchone() == ("nonactivity:period_summary",)
         store.audit_profile()
 
@@ -413,44 +494,62 @@ def test_supported_post_and_correction_materialize_exact_history(tmp_path):
         store.connection.execute("BEGIN IMMEDIATE")
         before_changes = store.connection.total_changes
         with command_transaction(store.connection, write=True):
-            source_row, financial_id, _accounts, description = store._cash_category_source(row.row_id)
+            source_row, financial_id, _accounts, description = store._cash_category_source(
+                source_observation_reference(evidence, row.row_id)
+            )
 
             entry = JournalEntry(
-                "review:cash:expense:" + row.row_id,
-                "source:" + row.row_id,
+                "review:cash:expense:" + source_observation_reference(evidence, row.row_id),
+                "source:" + source_observation_reference(evidence, row.row_id),
                 date.fromisoformat(source_row.date.iso),
                 description,
-                (Posting(financial_id, -501, (Allocation(row.row_id, -501),)), Posting("expense:food", 501)),
+                (
+                    Posting(
+                        financial_id, -501, (Allocation(source_observation_reference(evidence, row.row_id), -501),)
+                    ),
+                    Posting("expense:food", 501),
+                ),
                 reviewed=True,
                 reason="Reviewed coffee",
             )
             expected_changes = (
                 expected_journal_insert_changes(entry)
-                + expected_source_allocation_insert_changes(store.connection, entry, row.row_id)
+                + expected_source_allocation_insert_changes(
+                    store.connection, entry, source_observation_reference(evidence, row.row_id)
+                )
                 + 2
             )  # The command's immutable receipt and its revision.
-            original = store.post_reviewed_cash_category(row.row_id, "expense:food", reason="Reviewed coffee")
+            original = store.post_reviewed_cash_category(
+                source_observation_reference(evidence, row.row_id), "expense:food", reason="Reviewed coffee"
+            )
             assert store.connection.in_transaction
             assert store.connection.total_changes - before_changes == expected_changes
         store.connection.execute("COMMIT")
         assert store.connection.execute(
             "SELECT amount_minor FROM JournalPostings ORDER BY posting_ordinal"
         ).fetchall() == [(-501,), (501,)]
-        assert store._active_consumed() == {row.row_id: -501}
+        assert store._active_consumed() == {source_observation_reference(evidence, row.row_id): -501}
         revision = store.profile_revision()
-        assert store.post_reviewed_cash_category(row.row_id, "expense:food", reason="Reviewed coffee") == original
+        assert (
+            store.post_reviewed_cash_category(
+                source_observation_reference(evidence, row.row_id), "expense:food", reason="Reviewed coffee"
+            )
+            == original
+        )
         assert store.profile_revision() == revision
         replacement = store.correct_reviewed_cash_category(original, "expense:travel", reason="Corrected category")
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (3,)
-        assert store.connection.execute("SELECT entry_key FROM CurrentJournalEntries WHERE active=1").fetchall() == [
-            (replacement,)
-        ]
-        assert store._active_consumed() == {row.row_id: -501}
-        candidate = next(item for item in read_draft_candidates(store.connection) if item.row_id == row.row_id)
+        assert store.connection.execute(
+            "SELECT j.key FROM CurrentJournalEntries c JOIN JournalEntries j ON j.entry_id=c.entry_id WHERE c.active=1"
+        ).fetchall() == [(replacement,)]
+        assert store._active_consumed() == {source_observation_reference(evidence, row.row_id): -501}
+        candidate = next(
+            item for item in _candidates(store) if item.row_id == source_observation_reference(evidence, row.row_id)
+        )
         assert candidate.action == "posted" and candidate.active_consumed_minor == -501
         store.audit_profile()
     with V2ProfileStore.open(path, read_only=True) as reopened:
-        assert reopened._active_consumed() == {row.row_id: -501}
+        assert reopened._active_consumed() == {source_observation_reference(evidence, row.row_id): -501}
 
 
 @pytest.mark.parametrize(
@@ -467,7 +566,9 @@ def test_admission_rejects_changed_facts_candidates_and_current_books(tmp_path, 
     path = tmp_path / "damaged.db"
     with V2ProfileStore.create(path) as store:
         evidence = _setup(store)
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id), "expense:food", reason="Reviewed"
+        )
     with sqlite3.connect(path) as connection:
         _tamper(connection, table, sql)
     before = path.read_bytes()
@@ -501,24 +602,35 @@ def test_audit_derives_authored_versions_claims_and_current_heads(tmp_path, dama
     with V2ProfileStore.create(path) as store:
         evidence = _setup(store)
         row = evidence.payload.rows[0]
-        key = store.post_reviewed_cash_category(row.row_id, "expense:food", reason="Explicit review")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, row.row_id), "expense:food", reason="Explicit review"
+        )
         draft_id, initial = store.connection.execute(
-            "SELECT draft_id,initial_version_id FROM DraftTransactions WHERE row_id=?", (row.row_id,)
+            "SELECT d.draft_id,v.version_id FROM DraftTransactions d JOIN DraftVersions v ON v.draft_id=d.draft_id AND v.version_ordinal=0 WHERE d.row_id=?",
+            (_stored_row(store.connection, evidence, row.row_id),),
         ).fetchone()
-        posted = "journal:" + key + ":" + draft_id
+        posted = store.connection.execute("SELECT version_id FROM DraftHeads WHERE draft_id=?", (draft_id,)).fetchone()[
+            0
+        ]
+        other_row = _stored_row(store.connection, evidence, evidence.payload.rows[1].row_id)
     with sqlite3.connect(path) as connection:
         if damage == "invented_zero":
-            connection.execute(
-                "INSERT INTO DraftVersions(version_id,draft_id,prior_version_id,action,reason) VALUES (?,?,?,'zero_reviewed','forged')",
+            _tamper(
+                connection,
+                "DraftVersions",
+                "INSERT INTO DraftVersions(key,draft_id,version_ordinal,prior_version_id,action,reason) VALUES (?,?,2,?,'zero_reviewed','forged')",
                 ("forged-zero", draft_id, posted),
             )
-            connection.execute("UPDATE DraftHeads SET version_id='forged-zero' WHERE draft_id=?", (draft_id,))
+            forged = connection.execute("SELECT version_id FROM DraftVersions WHERE key='forged-zero'").fetchone()[0]
+            connection.execute("UPDATE DraftHeads SET version_id=? WHERE draft_id=?", (forged, draft_id))
         elif damage == "rewound_head":
             connection.execute("UPDATE DraftHeads SET version_id=? WHERE draft_id=?", (initial, draft_id))
         elif damage == "extra_claim":
-            connection.execute(
+            _tamper(
+                connection,
+                "DraftSourceClaims",
                 "INSERT INTO DraftSourceClaims VALUES (?,?,'supporting',NULL)",
-                (posted, evidence.payload.rows[1].row_id),
+                (posted, other_row),
             )
         elif damage == "changed_claim":
             _tamper(
@@ -537,10 +649,20 @@ def test_receipt_audit_checks_real_effects_even_when_hashes_are_recomputed(tmp_p
     path = tmp_path / "receipt.db"
     with V2ProfileStore.create(path) as store:
         evidence = _setup(store)
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed coffee",
+        )
         store.audit_profile()
     with sqlite3.connect(path) as connection:
-        row = connection.execute("SELECT * FROM PostingRequestReceipts").fetchone()
+        row = list(
+            connection.execute(
+                "SELECT request_id,request_kind,request_sha256,request_payload,expected_revision,committed_revision,authorization_generation,result_payload,result_sha256,record_sha256,created_at FROM PostingRequestReceipts"
+            ).fetchone()
+        )
+        for index in (2, 8, 9):
+            row[index] = row[index].hex()
         (
             request_id,
             kind,
@@ -563,7 +685,7 @@ def test_receipt_audit_checks_real_effects_even_when_hashes_are_recomputed(tmp_p
             connection,
             "PostingRequestReceipts",
             "UPDATE PostingRequestReceipts SET result_payload=?,result_sha256=?,record_sha256=?",
-            (result, result_digest, record_digest),
+            (result, bytes.fromhex(result_digest), bytes.fromhex(record_digest)),
         )
     with pytest.raises(ProfileFormatError, match="posting_receipt_effects_integrity"):
         V2ProfileStore.open(path)
@@ -573,7 +695,11 @@ def test_normal_reports_and_preflight_access_no_evidence_envelopes_or_archive_co
     path = tmp_path / "normal.db"
     with V2ProfileStore.create(path) as store:
         evidence = _setup(store)
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed coffee",
+        )
     with V2ProfileStore.open(path) as store:
 
         def forbidden(*_args, **_kwargs):
@@ -583,11 +709,7 @@ def test_normal_reports_and_preflight_access_no_evidence_envelopes_or_archive_co
         monkeypatch.setattr(SourceEvidence, "model_validate_json", forbidden)
 
         def authorize(action, table, column, _database, _trigger):
-            if (
-                action == sqlite3.SQLITE_READ
-                and table in {"Sources", "Definitions", "EvidenceSnapshots"}
-                and column == "content"
-            ):
+            if action == sqlite3.SQLITE_READ and table in {"SourceOriginals", "Definitions"} and column == "content":
                 return sqlite3.SQLITE_DENY
             if action == sqlite3.SQLITE_READ and table == "JournalEntries" and column == "payload":
                 return sqlite3.SQLITE_DENY
@@ -605,7 +727,8 @@ def test_normal_reports_and_preflight_access_no_evidence_envelopes_or_archive_co
             == 501
         )
         assert store.account_anchor_snapshot("cash").account.id == "cash"
-        assert store._transfer_movements(V2Preferences())
+        with transaction_scope(store):
+            assert store._transfer_movements(V2Preferences())
         assert store.reviewed_journal_export(start=date(2026, 10, 1), end=date(2026, 11, 1)).entries
         store.connection.set_authorizer(None)
 
@@ -651,9 +774,11 @@ def test_global_receipt_audit_recomputes_domain_identity_and_requires_inventory(
         else:
             row = list(
                 connection.execute(
-                    "SELECT * FROM PostingRequestReceipts WHERE request_kind='profile_review'"
+                    "SELECT request_id,request_kind,request_sha256,request_payload,expected_revision,committed_revision,authorization_generation,result_payload,result_sha256,record_sha256,created_at FROM PostingRequestReceipts WHERE request_kind='profile_review'"
                 ).fetchone()
             )
+            for index in (2, 8, 9):
+                row[index] = row[index].hex()
             request = json.loads(row[3])
             result = json.loads(row[7])
             request["children"] = request["children"][1:]
@@ -668,7 +793,8 @@ def test_global_receipt_audit_recomputes_domain_identity_and_requires_inventory(
                 identity
                 for identity in result["zero_review_revision_ids"]
                 if connection.execute(
-                    "SELECT row_id FROM ZeroAmountReviews WHERE revision_id=?", (identity,)
+                    "SELECT 'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id)) FROM ZeroAmountReviews r JOIN SourceFactNodes n ON n.node_id=r.row_id JOIN SourceExtractions x ON x.id=r.extraction_id JOIN Sources s ON s.id=x.source_id WHERE r.revision_id=?",
+                    (identity,),
                 ).fetchone()[0]
                 in zero_rows
             ]
@@ -680,7 +806,7 @@ def test_global_receipt_audit_recomputes_domain_identity_and_requires_inventory(
                 "PostingRequestReceipts",
                 "UPDATE PostingRequestReceipts SET request_sha256=?,request_payload=?,result_payload=?,result_sha256=?,record_sha256=? "
                 "WHERE request_id=?",
-                (row[2], row[3], row[7], row[8], row[9], row[0]),
+                (bytes.fromhex(row[2]), row[3], row[7], bytes.fromhex(row[8]), bytes.fromhex(row[9]), row[0]),
             )
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="posting_receipt_(integrity|inventory_mismatch)"):
@@ -699,7 +825,11 @@ def test_zero_only_ordinary_set_requires_its_complete_receipt(tmp_path):
         preview = store.preview_reviewed_ordinary_batch(
             evidence.source_sha256,
             kind="cash",
-            selections=(OrdinaryCategorySelection(zero.row_id, "expense:food", "expense"),),
+            selections=(
+                OrdinaryCategorySelection(
+                    source_observation_reference(evidence, zero.row_id), "expense:food", "expense"
+                ),
+            ),
             reason="Explicit zero review",
             expected_basis_sha256=frame.basis_sha256,
             preferences=V2Preferences(),
@@ -766,13 +896,17 @@ def test_savepoint_rollback_expires_caches_built_after_writes_inside_same_owner(
                         store.import_source(extra, DEFINITION, extra_evidence, suffix=".csv")
                         store.bind_source_account(extra_evidence.source_sha256, "Checking A", "opaque", "transient")
                         key = store.post_reviewed_cash_category(
-                            evidence.payload.rows[0].row_id, "expense:food", reason="Temporary posting"
+                            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+                            "expense:food",
+                            reason="Temporary posting",
                         )
                         # Every cache is built AFTER the final DML, the hole that
                         # total_changes alone cannot distinguish after rollback.
                         assert extra_evidence.source_sha256 in store._financial_source_facts()[0]
                         assert identity_map(store)["transient"] == "transient"
-                        assert journal_index(store).consumption == {evidence.payload.rows[0].row_id: -501}
+                        assert journal_index(store).consumption == {
+                            source_observation_reference(evidence, evidence.payload.rows[0].row_id): -501
+                        }
                         assert key in journal_index(store).entries
                         assert any(
                             binding.ledger_account_id == "transient" for binding in store.current_account_bindings()

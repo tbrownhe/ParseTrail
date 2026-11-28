@@ -23,7 +23,9 @@ def _trace_basis(store, _args=None, _cancelled=None):
         basis = store._reconciliation_rule_and_version()
     finally:
         store.connection.set_trace_callback(None)
-    return basis, sum(query == "SELECT * FROM LoanEvents" for query in sql)
+    if not store._audit_in_progress:
+        assert not any("FROM LoanEvents" in query for query in sql)
+    return basis, sum(query == "SELECT reconciliation_revision FROM ProfileState WHERE singleton=1" for query in sql)
 
 
 def test_actor_reuses_exact_digest_only_on_unchanged_certified_reads(tmp_path):
@@ -89,7 +91,7 @@ def test_actor_reuses_exact_digest_only_on_unchanged_certified_reads(tmp_path):
         assert changed[0] != oracle and changed[1] == 1
         assert service.submit("basis").result(10).value == (changed[0], 0)
         with sqlite3.connect(path) as outside:
-            outside.execute("UPDATE Accounts SET name='Outside name' WHERE id='expense:other'")
+            outside.execute("UPDATE Accounts SET name='Outside name' WHERE key='expense:other'")
         external = service.submit("basis").result(10).value
         assert external[0] != changed[0] and external[1] == 1
     finally:
@@ -107,7 +109,7 @@ def test_standalone_snapshots_and_rollback_do_not_receive_actor_certificate(tmp_
         with transaction_scope(store, write=True):
             first = _trace_basis(store)
             store.connection.execute("SAVEPOINT temporary")
-            store.connection.execute("UPDATE Accounts SET name='Changed' WHERE id='system:transfer-clearing'")
+            store.connection.execute("UPDATE Accounts SET name='Changed' WHERE key='builtin:loan-interest'")
             store.connection.execute("ROLLBACK TO temporary")
             store._invalidate_rollback_caches()
             store.connection.execute("RELEASE temporary")
@@ -158,7 +160,9 @@ def test_account_number_inventory_reads_once_per_epoch(tmp_path, size):
                     lookup.numbers["a0"] = ()
             finally:
                 store.connection.set_trace_callback(None)
-        binding_reads = [q for q in sql if q.startswith("SELECT source_sha256,source_identity,source_identity_form,")]
+        binding_reads = [
+            q for q in sql if q.startswith("SELECT lower(hex(s.sha256)),b.source_identity,b.source_identity_form,a.key")
+        ]
         assert len(binding_reads) == 1
 
 

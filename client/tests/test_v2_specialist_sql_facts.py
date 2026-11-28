@@ -6,6 +6,7 @@ from datetime import date
 
 import pytest
 from parsetrail.core.source_evidence import ObservationEvidence, SourceEvidence
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_loan_document import snapshot as document_snapshot
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
@@ -31,11 +32,7 @@ def _deny_full_evidence(store, monkeypatch):
         monkeypatch.setattr(model, "model_validate_json", forbidden)
 
     def authorize(action, table, column, *_args):
-        if (
-            action == sqlite3.SQLITE_READ
-            and table in {"Sources", "Definitions", "EvidenceSnapshots"}
-            and column == "content"
-        ):
+        if action == sqlite3.SQLITE_READ and table in {"SourceOriginals", "Definitions"} and column == "content":
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
@@ -46,9 +43,7 @@ def test_payment_document_post_history_details_and_export_use_sql_facts(tmp_path
     path = tmp_path / "loan.db"
     bank, rows = _profile(path)
     with V2ProfileStore.open(path) as store:
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
-        ).fetchone()[0]
+        source = decode_source_allocation(rows[0]).source_sha256
         _deny_full_evidence(store, monkeypatch)
         frame = document_snapshot(store, PREFERENCES, source_sha256=source)
         assert len(frame.loan.components) == 1

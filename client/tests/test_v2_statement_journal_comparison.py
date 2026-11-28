@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_table_bank_source_output import from_anchored_bank
 
@@ -39,13 +40,17 @@ def test_statement_comparison_keeps_unallocated_and_posted_movement_distinct(tmp
         assert before.journal_change_minor == 0 and before.difference_minor == 1_000
         assert before.unallocated_rows == 2 and before.unallocated_magnitude_minor == 3_000
         assert before.status == "Source movements awaiting allocation"
-        store.post_reviewed_cash_category(interest.row_id, "income:interest", reason="Reviewed interest")
-        store.post_reviewed_cash_category(withdrawal.row_id, "expense:other", reason="Reviewed withdrawal")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, interest.row_id), "income:interest", reason="Reviewed interest"
+        )
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, withdrawal.row_id), "expense:other", reason="Reviewed withdrawal"
+        )
         after = store.statement_journal_comparisons()[0]
         assert after.journal_change_minor == -1_000 and after.difference_minor == 0
         assert after.unallocated_rows == 0 and after.outside_postings == 0
         assert after.status.startswith("Movement agrees;")
-        original = f"review:cash:expense:{withdrawal.row_id}"
+        original = f"review:cash:expense:{source_observation_reference(evidence, withdrawal.row_id)}"
         store.correct_reviewed_cash_category(original, "expense:travel", reason="Test correction")
         corrected = store.statement_journal_comparisons()[0]
         assert corrected.journal_change_minor == -1_000

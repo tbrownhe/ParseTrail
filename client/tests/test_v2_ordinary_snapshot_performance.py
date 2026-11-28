@@ -1,6 +1,8 @@
 """Selected reads retain integrity while avoiding repeated evidence/JSON work."""
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -27,7 +29,7 @@ def test_cash_read_model_preserves_derived_date_origin(tmp_path):
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "cash")
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
         assert {row.row_id: row.date_provenance for row in frame.rows} == {
-            row.row_id: row.date.provenance for row in account.rows
+            source_observation_reference(evidence, row.row_id): row.date.provenance for row in account.rows
         }
         assert any(row.date_provenance == "derived" for row in frame.rows)
 
@@ -43,11 +45,11 @@ def test_admission_decodes_once_and_normal_reads_retain_no_evidence(tmp_path, mo
     original = V2ProfileStore._verified_saved_import
     decoded = []
 
-    def verified(source, row, actual):
+    def verified(self, source, row, **kwargs):
         decoded.append(source)
-        return original(source, row, actual)
+        return original(self, source, row, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(verified))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", verified)
     with V2ProfileStore.open(path, read_only=True) as store:
 
         def no_replay():
@@ -105,7 +107,8 @@ def test_guard_index_keeps_all_neighbors_and_durable_repeat_rules(tmp_path):
     with V2ProfileStore.open(path) as store:
         store.import_source(raw, DEFINITION, other, suffix=".csv")
         store.bind_source_account(other.source_sha256, "Checking A", "opaque", "cash")
-        left, right = evidence.payload.rows[0].row_id, other.payload.rows[0].row_id
+        left = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
+        right = source_observation_reference(other, other.payload.rows[0].row_id)
         pair = store.source_overlap_pair(left, right)
         store.record_source_overlap_review(
             left,
@@ -115,15 +118,18 @@ def test_guard_index_keeps_all_neighbors_and_durable_repeat_rules(tmp_path):
             reason="Explicit repeated export",
             expected_basis_sha256=pair.basis_sha256,
         )
-        full = store._source_overlap_index()
-        light = store._source_overlap_index(_posting_only=True)
-        assert full[2:] == light[2:]
-        assert set(full[0]) == set(light[0])
-        assert all(full[1].neighbors(row_id) == light[1].neighbors(row_id) for row_id in full[0])
-        assert store._source_overlap_posting_blocks(tuple(full[0]), _verified_index=full) == (
-            store._source_overlap_posting_blocks(tuple(light[0]), _verified_index=light)
-        )
-        assert full[0][left].locations and not light[0][left].locations
+        from parsetrail.core.v2_transactions import transaction_scope
+
+        with transaction_scope(store):
+            full = store._source_overlap_index()
+            light = store._source_overlap_index(_posting_only=True)
+            assert full[2:] == light[2:]
+            assert set(full[0]) == set(light[0])
+            assert all(full[1].neighbors(row_id) == light[1].neighbors(row_id) for row_id in full[0])
+            assert store._source_overlap_posting_blocks(tuple(full[0]), _verified_index=full) == (
+                store._source_overlap_posting_blocks(tuple(light[0]), _verified_index=light)
+            )
+            assert full[0][left].locations and not light[0][left].locations
 
 
 def test_transaction_claim_cache_refreshes_on_write_and_savepoint_rollback(tmp_path):
@@ -136,7 +142,7 @@ def test_transaction_claim_cache_refreshes_on_write_and_savepoint_rollback(tmp_p
             with store._verified_source_operation():
                 original = store.transaction_source_context(evidence.source_sha256)
                 assert store.transaction_source_context(evidence.source_sha256) is original
-                row = evidence.payload.rows[0].row_id
+                row = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
                 assert original[2][row] == "cash"
                 with pytest.raises(ProfileFormatError, match="normal_operation_requires_relational_facts"):
                     store.load_import(evidence.source_sha256)
@@ -156,9 +162,7 @@ def test_transfer_ownership_routes_whole_event_without_second_expense(tmp_path):
     cash_id, card_id = _transfer_profile(path, bank_date="01/03/2026")
     with V2ProfileStore.open(path) as store:
         event = store.post_reviewed_transfer(cash_id, card_id, preferences=V2Preferences(), reason="Reviewed repayment")
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (cash_id,)
-        ).fetchone()[0]
+        source = decode_source_allocation(cash_id).source_sha256
         frame = store.source_interpretation_snapshot(source, kind="cash")
         assert frame.rows[0].entry_key is None and frame.rows[0].allowed_purposes == ()
         assert [(o.row_id, o.owner_kind, o.event_id) for o in frame.owners] == [(cash_id, "transfer", event)]
@@ -173,9 +177,7 @@ def test_loan_ownership_keeps_principal_interest_and_distinct_dates(tmp_path):
     bank, rows = _loan_profile(path)
     with V2ProfileStore.open(path) as store:
         event = _post(store, bank, rows)
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (bank,)
-        ).fetchone()[0]
+        source = decode_source_allocation(bank).source_sha256
         frame = store.source_interpretation_snapshot(source, kind="cash")
         assert frame.owners[0].row_id == bank and frame.owners[0].owner_kind == "loan"
         assert frame.owners[0].event_id == event.event_id and frame.owners[0].label == "Reviewed loan payment"
@@ -220,11 +222,11 @@ def test_statement_period_warnings_reuse_verified_dates_without_retaining_archiv
     original = V2ProfileStore._verified_saved_import
     decoded = []
 
-    def verified(source, row, actual):
+    def verified(self, source, row, **kwargs):
         decoded.append(source)
-        return original(source, row, actual)
+        return original(self, source, row, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(verified))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", verified)
     with V2ProfileStore.open(path, read_only=True) as store:
         original_periods = store.overlapping_statement_sources
 

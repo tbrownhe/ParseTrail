@@ -250,7 +250,7 @@ def test_explicit_presentation_path_restores_independent_ratios_and_hidden_previ
 def test_stale_read_completion_cannot_restore_old_original(qtbot, tmp_path, monkeypatch):
     workspace, summaries = populated(tmp_path)
     entered, release = Event(), Event()
-    real_read = V2ProfileStore.load_import
+    real_read = V2ProfileStore.load_original
     first_sha = summaries[0].source_sha256
 
     def wait_read(store, sha, **kwargs):
@@ -262,7 +262,7 @@ def test_stale_read_completion_cannot_restore_old_original(qtbot, tmp_path, monk
     browser = V2StatementBrowser(workspace)
     qtbot.addWidget(browser)
     qtbot.waitUntil(browser._original_jobs.service.ready.done)
-    monkeypatch.setattr(V2ProfileStore, "load_import", wait_read)
+    monkeypatch.setattr(V2ProfileStore, "load_original", wait_read)
     browser.show()
     browser.set_documents(summaries, first_sha)
     browser.set_active(True)
@@ -271,7 +271,7 @@ def test_stale_read_completion_cannot_restore_old_original(qtbot, tmp_path, monk
     qtbot.waitUntil(lambda: browser._source == summaries[1].source_sha256)
     release.set()
     loaded(qtbot, browser)
-    assert browser._operation.viewer._saved.evidence.source_sha256 == summaries[1].source_sha256
+    assert browser._operation.viewer._saved.source_sha256 == summaries[1].source_sha256
     assert first_sha != browser._source
     browser.request_cancel()
     qtbot.waitUntil(lambda: not original._ORIGINAL_READERS)
@@ -300,7 +300,7 @@ def test_password_and_read_failure_stay_inline(qtbot, tmp_path, monkeypatch):
     browser.request_cancel()
     monkeypatch.setattr(
         V2ProfileStore,
-        "load_import",
+        "load_original",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("synthetic_failure")),
     )
     browser.set_active(False)

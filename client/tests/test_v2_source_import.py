@@ -77,6 +77,6 @@ def test_reparse_compares_new_definition_without_replacing_saved_evidence(tmp_pa
         with pytest.raises(ValueError, match="reparse_source_or_definition_mismatch"):
             compare_reparse(store, imported.source_sha256, second_definition, parse=lambda _s, _d: imported.evidence)
         assert store.load_import(imported.source_sha256).evidence == imported.evidence
-        assert store.connection.execute("SELECT count(*) FROM EvidenceSnapshots").fetchone() == (1,)
+        assert store.connection.execute("SELECT count(*) FROM SourceExtractions").fetchone() == (1,)
     with V2ProfileStore.open(profile, read_only=True) as store:
         assert store.load_import(imported.source_sha256).evidence == imported.evidence

@@ -141,7 +141,7 @@ def test_fast_open_defers_archive_parity_but_detail_and_backup_still_refuse_corr
     prepared(path)
     save_preferences(preferences, V2Preferences(full_startup_audit=False))
     with sqlite3.connect(path, isolation_level=None) as outside:
-        _tamper(outside, "EvidenceSnapshots", "UPDATE EvidenceSnapshots SET content=x'00'")
+        _tamper(outside, "SourceOriginals", "UPDATE SourceOriginals SET content=x'00'")
     seen = observe_checks(monkeypatch)
     actor = service(path, preferences)
     try:

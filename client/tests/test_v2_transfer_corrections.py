@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
@@ -44,7 +45,7 @@ def _alternative(store):
     store.import_source(source, BANK_DEFINITION, evidence, suffix=".csv")
     add_test_financial_account(store, FinancialAccount("savings", "Savings", "asset", "synthetic"))
     store.bind_source_account(evidence.source_sha256, "Savings B", "opaque", "savings")
-    return evidence.payload.rows[0].row_id
+    return source_observation_reference(evidence, evidence.payload.rows[0].row_id)
 
 
 @pytest.mark.parametrize("bank_date,legs", [("01/05/2026", 1), ("01/03/2026", 2)])

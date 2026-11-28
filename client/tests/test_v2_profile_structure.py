@@ -28,7 +28,7 @@ def test_structure_checks_are_pinned_but_do_not_read_archive_or_decode_evidence(
             raise AssertionError("Structural policy requested complete evidence admission")
 
         def authorize(action, table, column, *_args):
-            if action == sqlite3.SQLITE_READ and table in {"Sources", "EvidenceSnapshots"} and column == "content":
+            if action == sqlite3.SQLITE_READ and table in {"SourceOriginals", "Definitions"} and column == "content":
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
 
@@ -69,7 +69,7 @@ def test_structure_pass_never_substitutes_for_explicit_source_audit(tmp_path):
     path = tmp_path / "damaged-evidence.db"
     prepared(path)
     with sqlite3.connect(path, isolation_level=None) as connection:
-        _tamper(connection, "EvidenceSnapshots", "UPDATE EvidenceSnapshots SET content=x'00'")
+        _tamper(connection, "SourceOriginals", "UPDATE SourceOriginals SET content=zeroblob(length(content))")
     with V2ProfileStore.open(path, audit=False) as store:
         store.check_profile_structure()
         with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
@@ -89,7 +89,7 @@ def test_structure_refuses_current_identity_revision_metadata_and_schema_damage(
             store.connection.execute("DELETE FROM ProfileState")
         elif change == "metadata":
             store.connection.execute(
-                "UPDATE Accounts SET product_type='tangible_asset',institution_key='chase' WHERE role='financial'"
+                "UPDATE Accounts SET product_type='tangible_asset',institution_id=(SELECT id FROM Institutions WHERE key='chase') WHERE role='financial'"
             )
         else:
             store.connection.execute("DROP TRIGGER immutable_SourceFacts_update")

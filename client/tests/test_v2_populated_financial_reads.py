@@ -6,6 +6,7 @@ import pytest
 from parsetrail.core import v2_source_facts
 from parsetrail.core.v2_financial_read_facts import ReportDate, ReportMoney, read_report_observations
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
+from parsetrail.core.v2_transactions import transaction_scope
 
 from .test_v2_loan_payments import _profile as loan_profile
 from .test_v2_statement_summary_review import record, summary_source
@@ -41,7 +42,8 @@ def test_report_scalar_projection_matches_complete_dated_component_facts(tmp_pat
         )
         summary = summary_source(store)
         complete = v2_source_facts.read_source_observations(store.connection)
-        projected = read_report_observations(store.connection)
+        with transaction_scope(store):
+            projected = read_report_observations(store.connection)
         assert {row.row_id: scalar(row) for rows in projected.values() for row in rows} == {
             row.row_id: scalar(row) for row in complete
         }
@@ -87,13 +89,13 @@ def test_many_reviewed_source_values_use_one_metadata_inventory(tmp_path, count)
         assert (
             sum(
                 query.startswith(
-                    "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
+                    "SELECT lower(hex(s.sha256)),b.source_identity,b.source_identity_form,a.key FROM SourceAccountBindings"
                 )
                 for query in sql
             )
             == 1
         )
-        assert sum(query.startswith("SELECT revision_id,account_id,source_sha256") for query in sql) == 1
+        assert sum(query.startswith("SELECT r.revision_id,a.key,lower(hex(s.sha256))") for query in sql) == 1
 
 
 @pytest.mark.parametrize(
@@ -146,4 +148,5 @@ def test_malformed_relational_scalars_are_refused_without_repair(tmp_path, field
                     with pytest.raises(ValueError):
                         v2_source_facts.read_source_observations(store.connection)
                 raise RuntimeError("rollback disposable probe")
-        assert read_report_observations(store.connection)
+        with transaction_scope(store):
+            assert read_report_observations(store.connection)

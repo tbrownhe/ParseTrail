@@ -7,7 +7,9 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.ledger import JournalEntry, Posting
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_storage_journals import journal_payload
 from parsetrail.core.v2_table_bank_source_output import from_anchored_bank
 from parsetrail.core.v2_table_card_source_output import from_anchored_card
 
@@ -195,25 +197,21 @@ def test_unestablished_balance_and_earlier_posting_block_opening(tmp_path: Path)
             source_reference="Page 1 printed",
         )
         store.connection.execute(
+            "INSERT INTO Accounts(key,name,kind,currency,role,purpose) VALUES ('internal:opening-equity:USD','Opening equity','equity','USD','internal','opening_equity')"
+        )
+        earlier = JournalEntry(
+            "earlier",
+            "earlier",
+            date(2025, 12, 30),
+            "Earlier adjustment",
+            (Posting("cash", 1), Posting("internal:opening-equity:USD", -1)),
+            origin="manual",
+            reviewed=True,
+            reason="Test earlier entry",
+        )
+        store.connection.execute(
             "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-            (
-                "earlier",
-                json.dumps(
-                    {
-                        "key": "earlier",
-                        "event_id": "earlier",
-                        "posting_date": "2025-12-30",
-                        "description": "Earlier adjustment",
-                        "postings": [
-                            {"account_id": "cash", "amount_minor": 1, "allocations": []},
-                            {"account_id": "internal:opening-equity:USD", "amount_minor": -1, "allocations": []},
-                        ],
-                        "origin": "manual",
-                        "reviewed": True,
-                        "reason": "Test earlier entry",
-                    }
-                ),
-            ),
+            (earlier.key, journal_payload(earlier)),
         )
         with pytest.raises(ProfileFormatError, match="opening_earlier_posting_conflict"):
             store.post_reviewed_opening("cash")

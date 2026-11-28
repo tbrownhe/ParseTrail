@@ -487,7 +487,7 @@ def test_unavailable_source_or_wrong_scope_stays_pending_without_value_writes(tm
             )
         if change == "wrong_kind":
             store.connection.execute(
-                "UPDATE Accounts SET kind='asset',tracking_scope='account_total' WHERE id='target'"
+                "UPDATE Accounts SET kind='asset',tracking_scope='account_total' WHERE key='target'"
             )
         frame = store.account_anchor_snapshot("target")
         assert frame.source_value_candidates[0].blockers and frame.source_value_candidates[0].proof is None
@@ -567,13 +567,15 @@ def test_tampered_value_proof_or_withdrawal_refuses_common_reads_and_backup(tmp_
             raw = "[" * 11000 + "0" + "]" * 11000 if mutation.startswith("proof_deep") else json.dumps(proof)
             connection.execute("UPDATE AccountDatedValues SET source_proof=?", (raw,))
         if mutation.endswith("rehashed"):
-            row = connection.execute(f"SELECT * FROM {table}").fetchone()
+            row = list(connection.execute(f"SELECT * FROM {table}").fetchone())
+            if table == "AccountDatedValues":
+                row[1] = sourced.account_id
             checksum = (
                 _transfer_record_digest(*row[:5], row[6])
                 if table == "DatedValueWithdrawals"
                 else _transfer_record_digest(*row[:9], row[10], row[11], row[12], row[13])
             )
-            connection.execute(f"UPDATE {table} SET record_sha256=?", (checksum,))
+            connection.execute(f"UPDATE {table} SET record_sha256=?", (bytes.fromhex(checksum),))
         connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="account_dated_value_history_integrity"):

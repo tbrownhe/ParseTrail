@@ -101,7 +101,7 @@ def test_history_epoch_invalidates_after_writes_and_savepoint_rollback(tmp_path,
                 before = store._read_transfer_history()
                 assert store._read_transfer_history() is before
                 store.connection.execute("SAVEPOINT test_epoch")
-                store.connection.execute("UPDATE Accounts SET name='Temporary label' WHERE id='a'")
+                store.connection.execute("UPDATE Accounts SET name='Temporary label' WHERE key='a'")
                 assert store._read_transfer_history() == before
                 store.connection.execute("ROLLBACK TO test_epoch")
                 # A savepoint rollback does not itself advance total_changes.
@@ -124,7 +124,7 @@ def test_active_binding_change_cannot_hide_behind_scoped_history_cache(tmp_path)
                 with pytest.raises(RuntimeError, match="rollback binding edit"):
                     with store._atomic_write("changed"):
                         store.connection.execute(
-                            "UPDATE SourceAccountBindings SET ledger_account_id='b' WHERE ledger_account_id='a'"
+                            "UPDATE SourceAccountBindings SET ledger_account_id=(SELECT id FROM Accounts WHERE key='b') WHERE ledger_account_id=(SELECT id FROM Accounts WHERE key='a')"
                         )
                         assert store._read_transfer_history() == history
                         assert not store._transfer_pair_context_current(event.pair)
@@ -146,11 +146,11 @@ def test_posted_history_source_and_journal_corruption_still_refuse(tmp_path, cor
             "UPDATE JournalEntries SET payload=replace(payload,'Synthetic history','Corrupted history')",
             "transfer_history_integrity",
         ),
-        "source": ("Sources", "UPDATE Sources SET content=x'00'", "saved_snapshot_integrity"),
+        "source": ("SourceOriginals", "UPDATE SourceOriginals SET content=x'00'", "saved_snapshot_integrity"),
         "inventory": (
             "SourceObservations",
             "UPDATE SourceObservations SET amount_minor=amount_minor+1",
-            "observation_inventory_mismatch",
+            "source_fact_canonical_mismatch",
         ),
     }[corruption]
     _tamper(
@@ -180,15 +180,18 @@ def test_active_usage_index_keeps_every_competing_allocation(tmp_path):
             with pytest.raises(RuntimeError, match="rollback competing allocation"), store._atomic_write("changed"):
                 with store._verified_transfer_operation():
                     store._read_transfer_history()
-                    key, payload = store.connection.execute("SELECT key,payload FROM JournalEntries LIMIT 1").fetchone()
+                    entry_id, key, payload = store.connection.execute(
+                        "SELECT entry_id,key,payload FROM JournalEntries LIMIT 1"
+                    ).fetchone()
                     copied = json.loads(payload)
                     copied["key"] = copied["event_id"] = "synthetic:additional-use"
                     store.connection.execute(
-                        "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (copied["key"], json.dumps(copied))
+                        "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
+                        (copied["key"], json.dumps(copied, sort_keys=True, separators=(",", ":"))),
                     )
                     store.connection.execute(
-                        "INSERT INTO JournalAllocations SELECT ?,row_id,amount_minor FROM JournalAllocations WHERE entry_key=?",
-                        (copied["key"], key),
+                        "INSERT INTO JournalAllocations SELECT (SELECT entry_id FROM JournalEntries WHERE key=?),row_id,amount_minor FROM JournalAllocations WHERE entry_id=?",
+                        (copied["key"], entry_id),
                     )
                     with pytest.raises(
                         ProfileFormatError, match="transfer_history_integrity|journal_projection_integrity"

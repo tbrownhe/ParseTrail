@@ -37,7 +37,7 @@ PREFERENCES = V2Preferences()
 
 def _movement(label, day, account, amount, *, assumed=False, enabled=True):
     return TransferMovement(
-        sha256(label.encode()).hexdigest(),
+        f"source:v1:{'a' * 64}:{'b' * 64}:{sha256(label.encode()).hexdigest()}",
         "a" * 64,
         account,
         account,
@@ -263,7 +263,7 @@ def test_recomputed_client_hash_cannot_authorize_an_unproposed_or_stale_pair(tmp
             _post(store, selection)
         assert not store.transfer_history()
         selected = select_transfer_plan(plan, [pair_key(plan.ready_pairs[0])])
-        store.connection.execute("UPDATE Accounts SET name='Changed account' WHERE id='a'")
+        store.connection.execute("UPDATE Accounts SET name='Changed account' WHERE key='a'")
         with pytest.raises(ProfileFormatError, match="changed_since_selection"):
             _post(store, selected)
 

@@ -182,6 +182,8 @@ def test_saved_retry_after_enabling_or_withdrawal_never_records_again(tmp_path):
     workspace.set_auto_record_statement_values(False)
     imported = workspace.import_file(path, review_import=choose_summary)
     workspace.set_auto_record_statement_values(True)
+    assert not path.exists()
+    path = next(workspace.managed_originals_path().rglob("*.pdf"))
     retry = workspace.import_file(path, review_import=lambda *_: pytest.fail("Saved source needs no preview"))
     assert retry.status == "already_imported" and retry.statement_value_automation is None
     with V2ProfileStore.open(workspace.profile_path) as store:

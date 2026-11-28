@@ -14,6 +14,7 @@ from devtools.parser_engine_pilot.test_wells_loan_lines import parse as wells_so
 
 from .test_v2_reports_responsiveness import wait_for_reports
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 JAN, FEB = date(2026, 1, 1), date(2026, 2, 1)
 
@@ -185,9 +186,13 @@ def test_point_export_retains_raw_proof_and_withdrawal_without_transaction_money
         row = list(workbook["Dated Values"].values)[1]
         assert row[4] == "source" and row[6] == "-950000" and row[7] == "withdrawn"
         assert row[8] == "=1+1" and workbook["Dated Values"]["I2"].data_type == "s"
-        proof = list(workbook["Source Value Proofs"].values)[1]
-        assert proof[10] == "positive-owed-negate-1" and proof[11] == "950000"
-        assert proof[13] == "observed" and proof[14] == "2026-01-31"
+        proof_header, proof_row = list(workbook["Source Value Proofs"].values)
+        proof = dict(zip(proof_header, proof_row, strict=True))
+        assert proof["Sign rule"] == "positive-owed-negate-1"
+        assert proof["Extracted closing minor units"] == "950000"
+        assert proof["Closing provenance"] == "observed" and proof["Source endpoint"] == "2026-01-31"
+        assert proof["Evidence SHA-256"] == value.source_proof.evidence_sha256
+        assert proof["Source section ID"] == value.source_proof.section_id
         assert len(list(workbook["Value Source Locations"].values)) >= 3
         assert len(list(workbook["Dated Value Withdrawals"].values)) == 2
         assert "Nonposting points" in dict(list(workbook["Scope"].values)[1:])["Dated value metadata"]
@@ -209,13 +214,19 @@ def test_positions_show_source_sign_and_conflict_without_promoting_value_to_book
     with V2ProfileStore.open(profile) as store:
         _record_source(store, "capital")
     seen = []
+
+    def inspect(dialog):
+        wait_for_jobs(dialog)
+        seen.append((dialog.profile, dialog.account.currentData(), dialog.tabs.currentIndex()))
+        return 0
+
     monkeypatch.setattr(
         V2AccountAnchors,
         "exec",
-        lambda dialog: seen.append((dialog.profile, dialog.account.currentData(), dialog.tabs.currentIndex())) or 0,
+        inspect,
     )
     before = profile.read_bytes()
-    dialog = V2ReviewedReportsDialog(profile)
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     wait_for_reports(dialog)
     try:
         dialog.tabs.setCurrentIndex(4)

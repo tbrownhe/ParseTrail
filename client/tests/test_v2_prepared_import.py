@@ -78,7 +78,9 @@ def test_nonfirst_csv_candidate_is_parsed_only_before_confirmation_and_exact_ret
     result = workspace.import_file(path, review_import=choose)
     assert result.status == "imported" and result.evidence.parser_id == "synthetic_posted_csv"
     assert len(calls) == 2
-    retry = workspace.import_file(path, review_import=lambda *_: pytest.fail("Saved retry requested review"))
+    retry = workspace.import_file(
+        result.organization.destination, review_import=lambda *_: pytest.fail("Saved retry requested review")
+    )
     assert retry.status == "already_imported" and retry.evidence == result.evidence
     assert len(calls) == 2
 

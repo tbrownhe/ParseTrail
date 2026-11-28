@@ -206,11 +206,11 @@ def test_admission_verifies_once_and_transfer_commands_use_only_facts(tmp_path, 
     verified = []
     original = V2ProfileStore._verified_saved_import
 
-    def record(source, row, observations):
+    def record(current, source, row, *args, **kwargs):
         verified.append(source)
-        return original(source, row, observations)
+        return original(current, source, row, *args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", record)
     with V2ProfileStore.open(path) as store:
         plan = _plan(store)
         assert verified == [evidence.source_sha256]
@@ -243,10 +243,11 @@ def test_cache_never_survives_to_a_later_corrupt_read_or_failed_write(tmp_path):
         path,
         evidence.source_sha256,
         "SourceObservations",
-        "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE source_sha256=?",
-        lambda source: (source,),
+        "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE extraction_id IN "
+        "(SELECT x.id FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?)",
+        lambda source: (bytes.fromhex(source),),
     )
     before = path.read_bytes()
-    with pytest.raises(ProfileFormatError, match="observation_inventory_mismatch"):
+    with pytest.raises(ProfileFormatError, match="source_fact_canonical_mismatch"):
         V2ProfileStore.open(path)
     assert path.read_bytes() == before

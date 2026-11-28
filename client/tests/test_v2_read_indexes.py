@@ -28,8 +28,8 @@ def test_account_and_opening_inventories_are_bulk_per_snapshot(tmp_path):
         assert sum("FROM OpeningDecisionRevisions" in query for query in sql) == 1
         assert sum("FROM StatementSourceReviews" in query for query in sql) == 1
         assert sum("FROM AccountLifecycleDecisions" in query for query in sql) == 1
-        assert sum(query == "SELECT original_key,reversal_key,reason FROM JournalRetirements" for query in sql) == 1
-        assert sum(query == "SELECT id,name FROM Accounts" for query in sql) == 1
+        assert sum(query.startswith("SELECT o.key,r.key,t.reason FROM JournalRetirements") for query in sql) == 1
+        assert sum(query == "SELECT key,name FROM Accounts" for query in sql) == 1
 
 
 def test_read_cache_rebuilds_after_local_write_and_savepoint_rollback(tmp_path):
@@ -69,6 +69,6 @@ def test_cache_does_not_hide_malformed_builtin_after_write(tmp_path):
     with V2ProfileStore.create(tmp_path / "malformed.db") as store:
         with transaction_scope(store, write=True):
             store.financial_accounts()
-            store.connection.execute("UPDATE Accounts SET name='wrong' WHERE id='builtin:loan-interest'")
+            store.connection.execute("UPDATE Accounts SET name='wrong' WHERE key='builtin:loan-interest'")
             with pytest.raises(ValueError, match="builtin_category_integrity"):
                 store.financial_accounts()

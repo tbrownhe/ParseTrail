@@ -3,6 +3,7 @@
 import sqlite3
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_ordinary_batch import (
     OrdinaryBatchCancelled,
     OrdinaryCategorySelection,
@@ -43,9 +44,11 @@ def request(store, evidence, *, transfer=False):
             item.source_sha256,
             "cash",
             tuple(
-                OrdinaryTransferSelection(row.row_id)
+                OrdinaryTransferSelection(source_observation_reference(item, row.row_id))
                 if transfer
-                else OrdinaryCategorySelection(row.row_id, "expense:food", "expense")
+                else OrdinaryCategorySelection(
+                    source_observation_reference(item, row.row_id), "expense:food", "expense"
+                )
                 for row in item.payload.rows
             ),
         )
@@ -123,13 +126,23 @@ def test_context_refuses_after_any_dml_even_rolled_back_savepoint_and_releases(t
                 context = OrdinarySourceContext(store)
                 with pytest.raises(ProfileFormatError, match="context_changed"):
                     with context:
-                        row = evidence[0].payload.rows[0]
+                        row = (
+                            evidence[0]
+                            .payload.rows[0]
+                            .model_copy(
+                                update={
+                                    "row_id": source_observation_reference(
+                                        evidence[0], evidence[0].payload.rows[0].row_id
+                                    )
+                                }
+                            )
+                        )
                         assert store._cash_category_source(
                             row.row_id, _source_context=context
                         ) == store._cash_category_source(row.row_id)
                         if savepoint:
                             store.connection.execute("SAVEPOINT edited")
-                        store.connection.execute("UPDATE Accounts SET name=name WHERE id='cash'")
+                        store.connection.execute("UPDATE Accounts SET name=name WHERE key='cash'")
                         if savepoint:
                             store.connection.execute("ROLLBACK TO edited")
                             store.connection.execute("RELEASE edited")
@@ -240,7 +253,7 @@ def test_prepared_transfer_append_failure_rolls_back_every_effect_and_clearing(t
             saved = store.connection.execute("SELECT count(*) FROM UnresolvedTransferLegs").fetchone()[0]
             if saved and failure == "unexpected_dml" and not injected:
                 injected = True
-                store.connection.execute("UPDATE Accounts SET name=name WHERE id='cash'")
+                store.connection.execute("UPDATE Accounts SET name=name WHERE key='cash'")
             return bool(saved and failure == "cancel")
 
         expected = (
@@ -257,7 +270,7 @@ def test_prepared_transfer_append_failure_rolls_back_every_effect_and_clearing(t
             for table in ("JournalEntries", "JournalAllocations", "PendingTransferReviews", "UnresolvedTransferLegs")
         )
         assert (
-            store.connection.execute("SELECT 1 FROM Accounts WHERE id='internal:transfer-clearing:USD'").fetchone()
+            store.connection.execute("SELECT 1 FROM Accounts WHERE key='internal:transfer-clearing:USD'").fetchone()
             is None
         )
         assert not store.connection.in_transaction and store._source_read_evidence is None

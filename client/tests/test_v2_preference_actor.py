@@ -329,6 +329,8 @@ def test_gui_introduction_uses_admitted_snapshot_and_preserves_saved_ack_on_supe
     monkeypatch.setattr(V2ProfileStore, "audit_profile", forbidden)
     guide = V2GettingStarted(workspace, host, first_import=True)
     qtbot.addWidget(guide)
+    qtbot.waitUntil(lambda: not guide.jobs.pending and guide.expected_snapshot is not None)
+    qtbot.waitUntil(lambda: guide._managed_destination is not None)
     before = guide.expected_preferences
 
     def supersede(_token, _result):
@@ -338,6 +340,7 @@ def test_gui_introduction_uses_admitted_snapshot_and_preserves_saved_ack_on_supe
     guide.loan_payments.setChecked(False)
     try:
         guide._save()
+        qtbot.waitUntil(lambda: not guide.jobs.pending)
         assert messages and messages[0][0] == "Settings saved; reload needed"
         assert "Choices saved" in guide.status.text() and "could not be saved" not in guide.status.text()
         assert not guide.save.isEnabled()
