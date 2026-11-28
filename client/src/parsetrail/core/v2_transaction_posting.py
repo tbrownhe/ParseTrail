@@ -312,6 +312,7 @@ def _checked_receipt(row):
             "category_post": lambda: "category-post:" + request_data["entries"][0]["key"],
             "category_correction": lambda: "category-correction:" + request_data["entries"][1]["key"],
             "resolution_review": lambda: "resolution-review:" + request_data["preview_sha256"],
+            "ordinary_change": lambda: "ordinary-change:" + request_data["request_sha256"],
         }
         if kind not in identities or request_id != identities[kind]():
             raise ValueError
@@ -361,11 +362,33 @@ def _verify_request_digests(kind, payload):
     elif kind == "resolution_review":
         check("resolution-plan-1", payload["plan"], "plan_sha256", compact=True)
         check("resolution-set-1", payload, "preview_sha256", compact=True)
+    elif kind == "ordinary_change":
+        from parsetrail.core.v2_ordinary_changes import request_digest
+
+        if (
+            type(payload["reason"]) is not str
+            or payload["reason"] != payload["reason"].strip()
+            or payload["request_sha256"]
+            != request_digest(
+                [effect["selection"] for effect in payload["effects"]],
+                payload["basis_sha256"],
+                payload["profile_sha256"],
+                payload["preferences"],
+                payload["reason"],
+            )
+        ):
+            raise ValueError
+        check("ordinary-change-preview-1", payload, "preview_sha256", compact=True)
 
 
 def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entries=None):
     """Independent exact request/result linkage, including nonfinancial reviews."""
     try:
+        if kind == "ordinary_change":
+            from parsetrail.core.v2_ordinary_change_receipts import validate_receipt_effects
+
+            validate_receipt_effects(connection, payload, result, _decode_journal, entries=entries)
+            return
         if kind == "resolution_review":
             _resolution_receipt_effects(connection, payload, result, entries=entries)
             return

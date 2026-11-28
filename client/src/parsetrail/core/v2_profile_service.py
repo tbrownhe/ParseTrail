@@ -529,16 +529,20 @@ class ProfileService:
         )
 
     def _ensure_admitted(self, cancelled):
+        from parsetrail.core.v2_preferences import load_preferences
+
         if (
             not self._admitted
             or self._instance != _file_instance(self.profile)
             or self._store.connection.execute("PRAGMA data_version").fetchone()[0] != self._version
         ):
             self._admit(cancelled)
-        preferences = _preferences(self.preferences_path)
-        if preferences != self._preferences_sha256:
-            self._preferences_sha256 = preferences
+        preferences = load_preferences(self.preferences_path) if self.preferences_path is not None else V2Preferences()
+        fingerprint = _preferences_digest(preferences)
+        if fingerprint != self._preferences_sha256:
+            self._preferences_sha256 = fingerprint
             self._generation += 1
+        return preferences
 
     def _authorizer(self, operation):
         def authorize(action, arg1, arg2, _database, _trigger):
@@ -705,7 +709,7 @@ class ProfileService:
             raise ProfileCommandCancelled("profile_command_cancelled")
         if control is not None and not self._admitted and request.future.cancellation.is_set():
             raise ProfileCommandCancelled("profile_command_cancelled")
-        self._ensure_admitted(cancelled)
+        admitted_preferences = self._ensure_admitted(cancelled)
         if control is not None:
             control.bind(self._instance)
         connection = self._store.connection
@@ -739,7 +743,10 @@ class ProfileService:
 
                 with (
                     command_transaction(
-                        connection, write=operation.write, authorization_generation=self._preferences_sha256
+                        connection,
+                        write=operation.write,
+                        authorization_generation=self._preferences_sha256,
+                        preferences=admitted_preferences,
                     ),
                     certified_read_scope(connection, None if operation.write else (token, connection.total_changes)),
                 ):

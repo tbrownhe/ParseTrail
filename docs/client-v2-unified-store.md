@@ -733,6 +733,37 @@ Whole-transfer withdrawal/replacement preserves every original leg and creates
 fresh replacement identities. Unsupported interpretations and unknown posting dates remain
 pending.
 
+Statement and full-profile ordinary editing share `ordinary_change_snapshot`,
+`preview_ordinary_changes` and `post_ordinary_changes`. An explicit set may contain
+pending and supported reviewed cash/card/register rows, reviewed zero decisions
+and unlinked transfer intentions. Core capabilities declare permitted actions
+and purposes; widgets do not infer them from signs or saved labels. A specialized
+loan, split or linked transfer blocks the entire selection with its owning route.
+
+Category corrections retain dated inverses/replacements; changing purpose retires
+the previous interpretation and creates its replacement atomically. Returning to
+Needs review retains history and releases only supported active effects. Saved
+monetary accounting dates are preserved, including explicit card overrides. A
+new transfer intention uses the established source date/provenance, separately
+disclosed from any saved-date reversal, and posts no new money. Zero decisions
+remain nonposting. Initial pending review may use `Initial Review`; any saved
+change/withdrawal requires explicit fresh reason input, without requiring text
+different from every historical reason.
+
+Preview and confirmation revalidate the complete selected-ID scope, current
+heads, profile/basis and preferences. Selected SQL facts, bindings and journals
+are filtered before object construction. Each unchanged preparation owns its
+read context; no context survives mutation. One transaction saves the complete
+set and an independently checked `ordinary_change` receipt; exact retry refuses
+changed current heads. Source-scoped frames obtain both reads and preferences
+from the same actor-owned transaction. Cancel/refusal retains the local proposals;
+the GUI clears only the confirmed IDs, including any hidden staged members.
+
+Category management is available from both review scopes. Renaming a custom
+category updates its shared label in place with a stable ID; journals and source
+evidence are unchanged. Built-in category names remain fixed. Proposals keep
+their IDs and authored values through category reloads and filter/group changes.
+
 Migrated transfer reads and mutations use admitted relational source/proof facts
 within their owning SQLite transaction. Full source/evidence/inventory validation
 occurs at admission/audit/detail boundaries, not every operation. Mutable

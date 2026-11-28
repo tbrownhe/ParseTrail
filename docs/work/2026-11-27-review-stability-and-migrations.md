@@ -7,7 +7,7 @@ and profile scope, and requests an empty database with installed parsers.
 Implementation: active.
 Automated verification: pending implementation; baseline diagnosis recorded below.
 Design verification: focused agent design review and rendered baseline inspection complete.
-Independent review: R1 actual implementation and final failure paths pass; R2 pending.
+Independent review: R1 and R2 actual implementations and final failure paths pass.
 Owner acceptance: not performed; owner will import, configure accounts and categorize.
 Release authorization: not granted; no publication, signing or daily-profile replacement.
 
@@ -99,6 +99,8 @@ No new application cancellation defect is established by this diagnosis alone.
 ## Result and verification
 
 The initial policy/design plan is committed as `d2049b4` before implementation.
+The independently reviewed R1 migration baseline is committed as `2422aa0`;
+R4's verified actual first-use journey coverage is committed as `fe140ec`.
 Independent migration review requires a frozen baseline fingerprint separate from
 future HEAD metadata, exact singleton version-table validation, no financial
 revision/digest changes from stamping, transactional SQLAlchemy/Alembic ownership,
@@ -154,6 +156,33 @@ identical meaningful historical text is permitted, while the reserved Initial
 Review default cannot authorize a saved edit. Turning a category into a pending
 transfer reverses on the saved date but retains established source-date/provenance
 policy for the new no-money intent; preview must disclose that distinction.
+
+R2 is implemented without a financial schema change. Kernel and affected read/
+posting regressions pass **99 checks**; actor/service/read/correction regressions
+pass **79 checks**, including seven real actor cases. The actor's source frame
+uses identical nondefault admitted preferences in both reads, refuses stale
+consent and reconciles committed versus rolled-back lost acknowledgments. A
+20-journal unrelated background proves source frames construct only selected
+journals. Routine SQLite authorizers deny archive/evidence content and raw
+journal payload access.
+
+Independent R2 review passes **44 checks** but finds an obsolete withdrawal retry:
+review, withdraw, review again and withdraw again could make the first withdrawal
+appear current because both states had empty consumption. The fix compares the
+receipt's interpretation-action IDs with selected rows' latest action heads.
+The complete-cycle regression verifies refusal without DML/revision changes,
+retains historical receipt validity and passes full read-only reopen audit.
+The final kernel passes **28 checks**; independent final review passes four
+targeted retry/date regressions, raw exit 0, with no remaining material findings.
+
+With 1,200 reviewed rows in the background, selected sets of 1/40/400 produce a
+fixed **204 SELECTs** across cold preview, warm preview and save. Only selected
+claim/journal objects are constructed: claims 3/120/1,200 and journals 9/360/3,600
+across those phases. Final cold previews measure 13/19/55 ms; saves 43/216/1,876 ms.
+Restricted blob reads are zero. A separate unchanged public 10,000-row read-only
+fixture measures new whole-profile snapshots at 267–295 ms warm (400 ms first
+sample), versus 134–156 ms warm for the former pending-only snapshot; its bytes
+remain unchanged. Native read-to-paint qualification follows below.
 
 Continue recording tested commits, exact financial/migration checks, native process
 exits/screenshots, independent findings/resolution and actual handoff here. Fresh

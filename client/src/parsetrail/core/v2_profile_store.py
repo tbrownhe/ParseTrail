@@ -3327,7 +3327,8 @@ class V2ProfileStore:
         )
 
     def _cash_category_source(self, row_id: str, *, _source_context=None):
-        claim = self.transaction_source_row(row_id)
+        claim_reader = getattr(_source_context, "claim", None)
+        claim = claim_reader(self, row_id) if callable(claim_reader) else self.transaction_source_row(row_id)
         source_row = (claim.source_sha256, claim.row_role, claim.date_role, claim.date.iso, claim.amount.minor)
         if _source_context is None:
             evidence, rows, bindings, scopes, _card, _register = self.transaction_source_context(source_row[0])
@@ -3396,7 +3397,8 @@ class V2ProfileStore:
         }
 
     def _card_purchase_source(self, row_id: str, *, _register: bool = False, _source_context=None):
-        claim = self.transaction_source_row(row_id)
+        claim_reader = getattr(_source_context, "claim", None)
+        claim = claim_reader(self, row_id) if callable(claim_reader) else self.transaction_source_row(row_id)
         source_row = (claim.source_sha256, claim.row_role, claim.date_role, claim.date.iso, claim.amount.minor)
         if _source_context is None:
             evidence, rows, bindings, _cash, card_scopes, register_scopes = self.transaction_source_context(
@@ -4648,7 +4650,7 @@ class V2ProfileStore:
             )
 
     def _source_interpretation_snapshot(self, source_sha256, *, kind, preferences=None, cancelled=None):
-        from parsetrail.core.v2_journal_reads import journal_index
+        from parsetrail.core.v2_journal_reads import selected_journal_entries
         from parsetrail.core.v2_pending_transfers import read_history, states
         from parsetrail.core.v2_review_decisions import zero_history
         from parsetrail.core.v2_transaction_reads import ordinary_review_rows
@@ -4656,13 +4658,23 @@ class V2ProfileStore:
         if cancelled is not None and cancelled():
             raise ProfileFormatError("source_interpretation_cancelled")
         header = source_facts.read_source_facts(self.connection, source_sha256)
+        source_row_ids = frozenset(
+            row[0]
+            for row in self.connection.execute(
+                "SELECT row_id FROM SourceObservations WHERE source_sha256=?", (source_sha256,)
+            )
+        )
         projected, _excluded = ordinary_review_rows(
-            self, preferences=preferences or V2Preferences(), source_sha256=source_sha256, kind=kind
+            self,
+            preferences=preferences or V2Preferences(),
+            source_sha256=source_sha256,
+            kind=kind,
+            row_ids=source_row_ids,
         )
         rows = tuple(item[2] for item in projected)
-        index = journal_index(self)
         keys = tuple(dict.fromkeys(row.entry_key for row in rows if row.entry_key))
-        entries = tuple(index.entries[key] for key in keys)
+        selected_entries = selected_journal_entries(self, keys)
+        entries = tuple(selected_entries[key] for key in keys)
         actions = tuple(
             SourceInterpretationAction(*record)
             for record in self.connection.execute(
@@ -8714,6 +8726,31 @@ class V2ProfileStore:
 
     def post_profile_review_batch(self, preview, *, cancelled=None):
         from parsetrail.core.v2_profile_review import post
+
+        return post(self, preview, cancelled=cancelled)
+
+    def ordinary_change_snapshot(self, *, preferences, source_sha256=None, cancelled=None):
+        from parsetrail.core.v2_ordinary_changes import snapshot
+
+        return snapshot(self, preferences=preferences, source_sha256=source_sha256, cancelled=cancelled)
+
+    def preview_ordinary_changes(
+        self, selections, *, reason, expected_basis_sha256, expected_profile_sha256, preferences, cancelled=None
+    ):
+        from parsetrail.core.v2_ordinary_changes import preview
+
+        return preview(
+            self,
+            selections,
+            reason=reason,
+            expected_basis_sha256=expected_basis_sha256,
+            expected_profile_sha256=expected_profile_sha256,
+            preferences=preferences,
+            cancelled=cancelled,
+        )
+
+    def post_ordinary_changes(self, preview, *, cancelled=None):
+        from parsetrail.core.v2_ordinary_changes import post
 
         return post(self, preview, cancelled=cancelled)
 

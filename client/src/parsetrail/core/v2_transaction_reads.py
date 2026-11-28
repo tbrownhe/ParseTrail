@@ -1,30 +1,78 @@
 """Set-based ordinary transaction read model over admitted current SQL records."""
 
+import json
 from datetime import date
 
 from parsetrail.core.ledger import Allocation
 from parsetrail.core.v2_cash_source_policy import HSA_CASH_PARSER, cash_accounting_description, cash_tracking_scope
-from parsetrail.core.v2_journal_reads import journal_index
+from parsetrail.core.v2_journal_reads import journal_index, selected_journal_entries
 from parsetrail.core.v2_liability_register import REGISTER_PARSER, RegisterActivityReviewRow
 
 
-def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_blocks=None, kind=None):
+def selected_current_bindings(connection, row_ids):
+    """Exact row/source/file binding precedence, projected for selected IDs."""
+    return dict(
+        connection.execute(
+            "SELECT o.row_id,COALESCE(r.ledger_account_id,s.ledger_account_id,"
+            "CASE WHEN o.source_account IS NULL THEN f.ledger_account_id END) "
+            "FROM SourceObservations o LEFT JOIN RowAccountAssignments r ON r.row_id=o.row_id "
+            "LEFT JOIN SourceAccountBindings s ON s.source_sha256=o.source_sha256 "
+            "AND s.source_identity=o.source_account AND s.source_identity_form=o.source_account_form "
+            "LEFT JOIN FileAccountAssertions f ON f.source_sha256=o.source_sha256 "
+            "WHERE o.row_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(row_ids), separators=(",", ":")),),
+        )
+    )
+
+
+def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_blocks=None, kind=None, row_ids=None):
     from parsetrail.core.v2_profile_store import (
         BANK_CASH_STATEMENT_PARSERS,
         CARD_STATEMENT_PARSERS,
         CardPurchaseReviewRow,
         CashActivityReviewRow,
+        ProfileFormatError,
         SourceInterpretationOwner,
         _category_purpose,
         _category_purposes,
     )
 
     connection = store.connection
+    if row_ids is not None and (
+        type(row_ids) is not frozenset or any(type(row_id) is not str or not row_id for row_id in row_ids)
+    ):
+        raise ProfileFormatError("ordinary_review_scope_invalid")
+    if row_ids == frozenset():
+        return (), 0
+    clauses, arguments = [], []
+    if source_sha256 is not None:
+        clauses.append("o.source_sha256=?")
+        arguments.append(source_sha256)
+    if row_ids is not None:
+        clauses.append("o.row_id IN (SELECT value FROM json_each(?))")
+        arguments.append(json.dumps(sorted(row_ids), separators=(",", ":")))
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    args = tuple(arguments)
     accounts = {row[0]: row[1:] for row in connection.execute("SELECT id,name,kind,role,tracking_scope FROM Accounts")}
-    bindings = {binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings(source_sha256)}
+    if row_ids is None:
+        bindings = {
+            binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings(source_sha256)
+        }
+        entries_by_row = journal_index(store).by_row
+    else:
+        bindings = selected_current_bindings(connection, row_ids)
+        uses = connection.execute(
+            "SELECT a.row_id,a.entry_key FROM (SELECT row_id,entry_key FROM JournalAllocations UNION "
+            "SELECT row_id,entry_key FROM LoanSourceUses UNION SELECT row_id,entry_key FROM LoanOriginationSourceUses) a "
+            "JOIN CurrentJournalEntries c ON c.entry_key=a.entry_key AND c.active=1 "
+            "WHERE a.row_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(row_ids), separators=(",", ":")),),
+        ).fetchall()
+        entries = selected_journal_entries(store, tuple(key for _row, key in uses))
+        entries_by_row = {}
+        for row, key in uses:
+            entries_by_row.setdefault(row, []).append(entries[key])
     canonical = {account.id: store.canonical_account_id(account.id) for account in store.financial_accounts()}
-    index = journal_index(store)
-    where, args = ("", ()) if source_sha256 is None else (" WHERE o.source_sha256=?", (source_sha256,))
     rows = connection.execute(
         "SELECT o.row_id,o.source_sha256,s.kind,s.parser_id,z.balance_scope,o.row_role,"
         "o.date_role,o.observed_date,o.date_provenance,o.amount_minor,o.amount_provenance,"
@@ -134,7 +182,7 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         account_id = canonical.get(bound_account_id, bound_account_id)
         financial = accounts.get(account_id)
         account_name, financial_kind, account_role, tracking_scope = financial or (None, None, None, None)
-        entries = index.by_row.get(row_id, ())
+        entries = entries_by_row.get(row_id, ())
         entry_key = category_id = purpose = effective_day = None
         allowed = ()
         candidate_day = source_day if date_role == "posting_date" else guessed_day if has_guess else None

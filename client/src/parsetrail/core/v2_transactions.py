@@ -15,6 +15,7 @@ class _Owner:
     write: bool
     authorization_generation: str | None = None
     snapshot_id: object = field(default_factory=object)
+    preferences: object | None = None
 
 
 _OWNER = ContextVar("parsetrail_transaction_owner", default=None)
@@ -45,18 +46,26 @@ def authorization_generation(connection):
     return None
 
 
+def command_preferences(connection):
+    """Immutable admitted preferences for this matching live command only."""
+    owner = _OWNER.get()
+    if not owns_transaction(connection) or owner.preferences is None:
+        raise TransactionOwnershipError("profile_preferences_context_required")
+    return owner.preferences
+
+
 def require_transaction_start(store, code):
     if store.connection.in_transaction and not owns_transaction(store.connection):
         raise TransactionOwnershipError(code)
 
 
 @contextmanager
-def command_transaction(connection, *, write, authorization_generation=None):
+def command_transaction(connection, *, write, authorization_generation=None, preferences=None):
     """The profile actor already acquired the SQLite snapshot/write lock."""
     owner = _OWNER.get()
     if not connection.in_transaction or owner is not None and owner.connection_id == id(connection):
         raise TransactionOwnershipError("profile_command_transaction_invalid")
-    token = _OWNER.set(_Owner(id(connection), write, authorization_generation))
+    token = _OWNER.set(_Owner(id(connection), write, authorization_generation, preferences=preferences))
     try:
         yield
     finally:

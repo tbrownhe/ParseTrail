@@ -94,7 +94,7 @@ def preferences_command(context, command, _cancelled):
 
 READ_METHODS = frozenset(
     """
-    profile_review_snapshot preview_profile_review_batch
+    profile_review_snapshot preview_profile_review_batch ordinary_change_snapshot preview_ordinary_changes
     prepare_transfer_resolutions preview_transfer_resolutions
     financial_accounts active_financial_accounts effective_account_name
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
@@ -124,7 +124,7 @@ READ_METHODS = frozenset(
 
 WRITE_METHODS = frozenset(
     """
-    post_profile_review_batch post_transfer_resolutions resolve_transfer
+    post_profile_review_batch post_ordinary_changes post_transfer_resolutions resolve_transfer
     withdraw_transfer_resolution withdraw_unresolved_transfer
     post_reviewed_ordinary_batch post_reviewed_cash_category post_reviewed_card_purchase
     post_reviewed_register_category correct_reviewed_cash_category correct_reviewed_card_purchase
@@ -205,6 +205,19 @@ def write_compound(store, command, cancelled):
 def read_compound(store, command, cancelled):
     if type(command) is not CompoundCommand:
         raise ProfileServiceError("profile_compound_command_unavailable")
+    if command.name == "source_ordinary_changes":
+        from parsetrail.core.v2_ordinary_changes import SourceOrdinaryChangeFrame
+        from parsetrail.core.v2_transactions import command_preferences
+
+        if command.kwargs or len(command.args) != 2 or command.args[1] not in {"cash", "card", "register"}:
+            raise ProfileServiceError("profile_compound_command_invalid")
+        source, kind = command.args
+        preferences = command_preferences(store.connection)
+        source_review = store.source_interpretation_snapshot(
+            source, kind=kind, preferences=preferences, cancelled=cancelled
+        )
+        changes = store.ordinary_change_snapshot(preferences=preferences, source_sha256=source, cancelled=cancelled)
+        return SourceOrdinaryChangeFrame(source_review, changes)
     if command.name == "source_facts":
         from parsetrail.core.v2_source_facts import (
             read_source_dispositions,
@@ -459,6 +472,8 @@ def confirmed_receipt_id(command, value):
         return None
     if command.method == "post_profile_review_batch":
         return "profile-review:" + command.args[0].request_sha256
+    if command.method == "post_ordinary_changes":
+        return "ordinary-change:" + command.args[0].request_sha256
     if command.method == "post_transfer_resolutions":
         return "resolution-review:" + command.args[0].preview_sha256
     if command.method == "post_reviewed_ordinary_batch":

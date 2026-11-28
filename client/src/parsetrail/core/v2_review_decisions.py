@@ -105,7 +105,8 @@ def zero_source(store, row_id, *, active=True, _source_context=None):
     if _source_context is not None:
         _source_context.check(store)
     try:
-        claim = store.transaction_source_row(row_id)
+        claim_reader = getattr(_source_context, "claim", None)
+        claim = claim_reader(store, row_id) if callable(claim_reader) else store.transaction_source_row(row_id)
     except ProfileFormatError as exc:
         if str(exc) == "source_observation_missing":
             raise error("zero_review_source_unavailable") from None
