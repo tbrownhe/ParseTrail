@@ -182,6 +182,64 @@ def test_current_original_and_previous_original_are_ordinary_import_inputs(tmp_p
     assert first.saved_import(saved.source_sha256).source == SOURCE
 
 
+@pytest.mark.parametrize("failure", ("changed_destination", "missing_catalog"))
+def test_lost_ack_then_restart_refusal_never_claims_no_source_was_saved(tmp_path, monkeypatch, failure):
+    workspace = _workspace(tmp_path)
+    source = tmp_path / "selected.csv"
+    source.write_bytes(SOURCE)
+    remaining = tmp_path / "remaining.csv"
+    remaining.write_bytes(SOURCE.replace(b"Coffee", b"Tea"))
+    fired, armed = [], [False]
+    load_catalog = workspace.catalog_cache.load_current
+    monkeypatch.setattr(
+        workspace.catalog_cache,
+        "load_current",
+        lambda: None if fired and failure == "missing_catalog" else load_catalog(),
+    )
+
+    class LostAcknowledgment:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def execute(self, sql, *args):
+            if sql == "COMMIT" and armed[0] and not fired:
+                fired.append(True)
+                self.connection.execute("COMMIT")
+                if failure == "changed_destination":
+                    save_import_settings(
+                        workspace.import_settings_path, ManagedImportSettings(str(tmp_path / "changed destination"))
+                    )
+                raise sqlite3.OperationalError("synthetic lost ack with changed destination")
+            return self.connection.execute(sql, *args)
+
+    def factory(path):
+        store = V2ProfileStore.open(path, audit=False)
+        if not fired:
+            store.connection = LostAcknowledgment(store.connection)
+        return store
+
+    service = ProfileService(
+        workspace.profile_path,
+        profile_import_operations(),
+        preferences_path=workspace.preferences_path,
+        store_factory=factory,
+    )
+    try:
+        service.ready.result(10)
+        armed[0] = True
+        result = workspace.import_files((source, remaining), service=service)
+        assert result.files[0].error_code == "import_outcome_unconfirmed"
+        assert result.files[1].status == "not_attempted"
+    finally:
+        assert service.close(10)
+    assert len(workspace.source_ids()) == 1 and source.read_bytes() == SOURCE
+    assert remaining.read_bytes() == SOURCE.replace(b"Coffee", b"Tea")
+    assert not workspace.managed_originals_path().exists()
+
+
 def test_custom_destination_and_recursive_preference_roundtrip_without_database_paths(tmp_path):
     workspace = _workspace(tmp_path)
     preferred = tmp_path / "chosen originals"
@@ -433,3 +491,107 @@ def test_duplicate_intake_copies_reuse_batch_knowledge_without_reparsing_every_f
     assert sum(item.status == "already_imported" for item in result.files) == 39
     assert all(item.organization.status != "pending" for item in result.files)
     assert len(workspace.source_ids()) == 1 and not list(root.iterdir())
+
+
+def test_borrowed_actor_releases_preparation_before_scope_even_when_preferences_become_invalid(tmp_path, monkeypatch):
+    from parsetrail.core import v2_profile_imports
+
+    workspace = _workspace(tmp_path)
+    root = tmp_path / "intake"
+    root.mkdir()
+    for index in range(2):
+        (root / f"{index}.csv").write_bytes(SOURCE.replace(b"Coffee", f"Coffee {index}".encode()))
+    discovery = managed.discover_imports(root)
+    batches = []
+    construct = v2_profile_imports._Batch.__init__
+
+    def counted(batch, *args):
+        construct(batch, *args)
+        batches.append(batch)
+
+    monkeypatch.setattr(v2_profile_imports._Batch, "__init__", counted)
+    completed = []
+
+    def progress(_count, item):
+        completed.append(item)
+        workspace.preferences_path.write_text("invalid synthetic preferences", encoding="utf-8")
+
+    service = ProfileService(
+        workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+    )
+    try:
+        result = workspace.import_files(
+            discovery.paths,
+            discovery=discovery,
+            service=service,
+            progress=progress,
+            cancelled=lambda: bool(completed),
+            preparation_workers=2,
+        )
+        assert [item.status for item in result.files] == ["imported", "not_attempted"]
+        assert batches and all(batch.queue._closed and batch.queue._executor is None for batch in batches)
+        assert service._store._import_batch is None
+        root.rename(tmp_path / "released intake")
+        assert len(workspace.source_ids()) == 1
+    finally:
+        assert service.close(10)
+
+
+def test_batch_created_before_failed_begin_delivery_is_still_released_by_its_owned_id(tmp_path):
+    workspace = _workspace(tmp_path)
+    root = tmp_path / "intake"
+    root.mkdir()
+    (root / "selected.csv").write_bytes(SOURCE)
+    discovery = managed.discover_imports(root)
+    operations = profile_import_operations()
+    original = operations["import.begin"]
+    batches = []
+
+    def corrupt_after_begin(store, arguments, cancelled):
+        result = original.handler(store, arguments, cancelled)
+        batches.append(store._import_batch)
+        workspace.preferences_path.write_text("invalid synthetic preferences", encoding="utf-8")
+        return result
+
+    operations["import.begin"] = replace(original, handler=corrupt_after_begin)
+    service = ProfileService(workspace.profile_path, operations, preferences_path=workspace.preferences_path)
+    try:
+        with pytest.raises(ValueError, match="v2_preferences_shape"):
+            workspace.import_files(discovery.paths, discovery=discovery, service=service)
+        assert batches and all(batch.queue._closed and batch.queue._executor is None for batch in batches)
+        assert service._store._import_batch is None
+        root.rename(tmp_path / "released intake")
+        assert workspace.source_ids() == ()
+    finally:
+        assert service.close(10)
+
+
+def test_actor_closed_during_cancel_is_joined_before_directory_scope_release(tmp_path):
+    workspace = _workspace(tmp_path)
+    root = tmp_path / "intake"
+    root.mkdir()
+    for index in range(2):
+        (root / f"{index}.csv").write_bytes(SOURCE.replace(b"Coffee", f"Coffee {index}".encode()))
+    discovery = managed.discover_imports(root)
+    completed = []
+    service = ProfileService(
+        workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+    )
+
+    def progress(_count, item):
+        completed.append(item)
+        assert service.close(10)
+
+    try:
+        result = workspace.import_files(
+            discovery.paths,
+            discovery=discovery,
+            service=service,
+            progress=progress,
+            cancelled=lambda: bool(completed),
+        )
+        assert [item.status for item in result.files] == ["imported", "not_attempted"]
+        root.rename(tmp_path / "released intake")
+        assert len(workspace.source_ids()) == 1
+    finally:
+        assert service.close(10)

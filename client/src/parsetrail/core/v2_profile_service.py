@@ -18,7 +18,7 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, current_thread
 from types import MappingProxyType
 from uuid import uuid4
 
@@ -213,6 +213,14 @@ class _Request:
     expected: ProfileToken | None
     future: CommandFuture
     authorization_preferences: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _ReleaseImports:
+    """Lifecycle control, not an admitted financial operation or SQL handler."""
+
+    identities: tuple[str, ...]
+    future: CommandFuture
 
 
 def _data(value, *, evidence_access=False, authorization_preferences=None):
@@ -461,6 +469,27 @@ class ProfileService:
                 self._queue.put(None)
         self._thread.join(timeout)
         return not self._thread.is_alive()
+
+    def release_imports(self, identities):
+        """Join preparation resources even if admission/preferences now refuse.
+
+        The caller keeps directory guards until this synchronous control returns.
+        A closing actor is joined instead; a borrowed open actor remains open.
+        """
+        if type(identities) is not tuple or any(type(identity) is not str for identity in identities):
+            raise TypeError("import_cleanup_identity_invalid")
+        if current_thread() is self._thread:
+            raise ProfileServiceError("import_cleanup_cannot_wait_on_own_actor")
+        with self._lock:
+            closed = self._closed
+            if not closed:
+                future = CommandFuture(write=False)
+                self._pending.add(future)
+                self._queue.put(_ReleaseImports(identities, future))
+        if closed:
+            self._thread.join()
+        else:
+            future.result()
 
     def _dispose(self):
         if self._store is not None:
@@ -945,7 +974,15 @@ class ProfileService:
                 try:
                     if request.future.set_running_or_notify_cancel():
                         try:
-                            request.future.set_result(self._execute(request))
+                            if type(request) is _ReleaseImports:
+                                from parsetrail.core.v2_profile_imports import close_imports
+
+                                batch = getattr(self._store, "_import_batch", None)
+                                if batch is not None and batch.id in request.identities:
+                                    close_imports(self._store)
+                                request.future.set_result(None)
+                            else:
+                                request.future.set_result(self._execute(request))
                         except Exception as exc:
                             request.future.set_exception(exc)
                 finally:

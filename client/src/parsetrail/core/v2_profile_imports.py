@@ -28,6 +28,7 @@ class ImportBatchRequest:
     account_mode: bool
     catalog_root: object
     trusted_keys: object
+    operation_id: str
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,7 @@ class _KnownSources:
 
 class _Batch:
     def __init__(self, request, known):
-        self.id = uuid4().hex
+        self.id = request.operation_id
         self.request = request
         self.index = 0
         self.active = self.context = self.result = None
@@ -146,6 +147,12 @@ def _batch(store, identity):
 
 def begin(store, request, cancelled):
     if type(request) is not ImportBatchRequest or not request.paths:
+        raise ProfileServiceError("import_batch_request_invalid")
+    if (
+        type(request.operation_id) is not str
+        or len(request.operation_id) != 32
+        or any(character not in "0123456789abcdef" for character in request.operation_id)
+    ):
         raise ProfileServiceError("import_batch_request_invalid")
     if cancelled():
         raise ImportCancelled("cancelled")
@@ -442,6 +449,7 @@ def import_paths(
         )
     batch_id = None
     organizers = {}
+    owned_batches = set()
     input_scope = nullcontext() if discovery is None else scoped_discovery(discovery, paths)
     scope_entered = False
 
@@ -487,6 +495,8 @@ def import_paths(
         catalog = workspace.catalog_cache.load_current()
         if catalog is None:
             raise WorkspaceError("verified_catalog_missing")
+        operation_id = uuid4().hex
+        owned_batches.add(operation_id)
         return request(
             "import.begin",
             ImportBatchRequest(
@@ -496,6 +506,7 @@ def import_paths(
                 review_import is not None,
                 workspace.catalog_cache.root,
                 workspace.catalog_cache.trusted_keys,
+                operation_id,
             ),
         ).value
 
@@ -512,6 +523,7 @@ def import_paths(
                 break
             retries = 0
             notice = ""
+            source_uncertain = False
             while True:
                 try:
                     try:
@@ -604,13 +616,18 @@ def import_paths(
                         # existing exact-source fast path distinguish a saved
                         # commit from a rollback before any retry or cleanup.
                         retries += 1
+                        source_uncertain = True
                         notice = (
                             "The save acknowledgment was interrupted. ParseTrail is checking the saved "
                             "document before retrying; an existing source will not be imported twice."
                         )
-                        batch_id = begin_at(index)
+                        try:
+                            batch_id = begin_at(index)
+                        except Exception:
+                            yield path, WorkspaceError("import_outcome_unconfirmed")
+                            return
                         continue
-                    if isinstance(error, ProfileCommitUncertain):
+                    if isinstance(error, ProfileCommitUncertain) or source_uncertain:
                         error = WorkspaceError("import_outcome_unconfirmed")
                         code = str(error)
                     if review_import is None and code == "import_source_changed_during_validation":
@@ -645,7 +662,7 @@ def import_paths(
                         batch_id = begin_at(index)
                         continue
                     yield path, error
-                    if code == "originals_folder_changed_before_import":
+                    if code in {"originals_folder_changed_before_import", "import_outcome_unconfirmed"}:
                         return
                     # A failed write invalidates the session and its bounded
                     # preparations. Start the remaining selection on new authority.
@@ -654,16 +671,15 @@ def import_paths(
                     break
     finally:
         try:
-            if batch_id is not None:
-                try:
-                    request("import.discard", batch_id)
-                except ProfileServiceError:
-                    pass  # Outside changes already disposed this preparation.
-            if owns:
-                service.close()
+            if owned_batches:
+                service.release_imports(tuple(owned_batches))
         finally:
-            if scope_entered:
-                input_scope.__exit__(None, None, None)
+            try:
+                if owns:
+                    service.close()
+            finally:
+                if scope_entered:
+                    input_scope.__exit__(None, None, None)
 
 
 def _file_saved_original(workspace, service, source_outcome, organizer, path, result, identity, expected_root, catalog):

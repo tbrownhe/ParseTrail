@@ -201,3 +201,38 @@ retry route. This is uncoached screenshot discovery plus an informed recheck;
 it does not establish live task execution, actual copying, screen-reader behavior
 or owner acceptance. Earlier stale legacy progress-spy instrumentation is qualified
 separately; actual current-boundary cancellation/retry checks replace that evidence.
+
+The existing external handoff is checked stopped, then receives only public
+runtime source at `f2c6def89fd465f58f3bd6a9158d78a4a4702b68`. Database, financial
+preferences and catalog pointer remain byte-identical; Sources is still zero.
+Read-only verification passes all **368 manifest hashes**, schema 33/`v2_0033`,
+zero financial/source/review/receipt rows, only the normal loan-interest category,
+and no created `Originals` or import-settings sidecar. No owner original is used.
+
+Automatic approval review rejects the final native launch against that external
+Documents profile because the launcher would write its log outside the repository
+and requires direct user authorization. The launch is NOT executed, no screenshot
+is claimed, and no workaround/indirect launch is attempted. The prepared bounded
+smoke is `scratch/managed-import-m5/pinned-smoke-01/pinned_empty_smoke.py`; read-only
+results are in that directory. Native synthetic UI/PDF evidence above remains
+separate from this pending exact external-launch check.
+
+A final failure-injection case finds that a lost source-commit acknowledgment
+followed by changed destination can fail before reconciliation. The per-file
+uncertainty flag now preserves `import_outcome_unconfirmed`, rather than letting
+the UI claim no source was saved. The new regression proves one saved source,
+unchanged intake and no archive publication. Final integration group: **17 passed**.
+
+Independent extension of that failure injection finds restart/catalog refusal
+could escape the uncertainty handler. Restart failure now remains unconfirmed
+and stops remaining inputs as not attempted. Another native review probe corrupts
+financial preferences during cancellation on a borrowed actor: an ordinary discard
+command could refuse before closing producers. A private admission-independent
+actor lifecycle message now disposes ONLY the coordinator's matching batch IDs,
+joins producers and acknowledges completion before directory guards release.
+IDs are known before begin delivery, so a refused begin response cannot orphan
+its preparation. A closing actor is joined; a borrowed live actor stays open.
+This lifecycle control performs no SQL or financial handler and cannot be sent
+through the public operation registry. Current integration + profile-service
+group: **34 passed**; independent re-review repeats **34 passed** and the original
+native cancellation probe, plus wrong-ID isolation, with no remaining findings.
