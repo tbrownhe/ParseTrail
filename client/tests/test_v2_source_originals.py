@@ -4,7 +4,12 @@ import hashlib
 import sqlite3
 
 import pytest
-from parsetrail.core.v2_source_originals import OriginalDocumentBytes, SourceOriginalError, read_source_original
+from parsetrail.core.v2_source_originals import (
+    OriginalDocumentBytes,
+    SourceOriginalError,
+    read_profile_original,
+    read_source_original,
+)
 
 
 @pytest.fixture
@@ -85,6 +90,32 @@ def test_wrongly_typed_content_is_rejected_without_scanning_its_text_length(sour
     with pytest.raises(SourceOriginalError, match="saved_original_integrity"):
         read_source_original(connection, digest)
     assert calls == []
+
+
+def test_profile_original_recovery_checks_schema_without_trusting_parsed_values(source_db, tmp_path, monkeypatch):
+    from parsetrail.core import v2_schema_migrations as migrations
+
+    connection, content, digest = source_db
+    connection.commit()
+    path = tmp_path / "recovery.db"
+    with sqlite3.connect(path) as target:
+        connection.backup(target)
+        target.executescript(
+            "PRAGMA application_id=1347695152;PRAGMA user_version=34;"
+            "CREATE TABLE ParsedFacts(value INTEGER);INSERT INTO ParsedFacts VALUES('damaged');"
+        )
+        baseline = migrations.SchemaRevision("test_original_recovery", 34, migrations.schema_fingerprint(target))
+    monkeypatch.setattr(migrations, "BASELINE", baseline)
+    monkeypatch.setattr(migrations, "REVISIONS", (baseline,))
+    before = path.read_bytes()
+    assert read_profile_original(path, digest) == OriginalDocumentBytes(content, ".pdf", digest)
+    assert path.read_bytes() == before
+    with sqlite3.connect(path) as target:
+        target.execute("CREATE TABLE Unexpected(value TEXT)")
+    modified = path.read_bytes()
+    with pytest.raises(ValueError, match="profile_schema_mismatch"):
+        read_profile_original(path, digest)
+    assert path.read_bytes() == modified
 
 
 @pytest.mark.parametrize("cancel_at", [1, 2, 3, 4])

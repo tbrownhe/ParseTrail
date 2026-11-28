@@ -434,6 +434,14 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   retry path. Import-account freshness now uses the mandatory profile identity/
   revision rather than serializing eight complete tables. Full store revision
   trigger coverage and native journeys remain integration gates.
+- Original access integration: preview, embedded/external opening and recovery
+  now use bounded, digest-verified `SourceOriginals` bytes without loading parsed
+  facts. The profile actor grants that narrow byte access explicitly; ordinary
+  commands retain their BLOB-read denial. Thirty-one focused checks pass,
+  independently repeated by integrity review, including damaged extraction
+  recovery, cancellation and actor shutdown. Windows Qt checks so far use
+  offscreen rendering; native screenshot discovery remains pending. Recovery
+  does not turn schema refusal into an admission bypass.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

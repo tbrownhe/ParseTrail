@@ -29,6 +29,7 @@ def test_many_imports_originals_reuse_admission_and_survive_another_import(
 ):
     assert gc.isenabled()
     workspace, paths = occu_workspace(tmp_path, count=24)
+    seed_bytes = paths[0].read_bytes()
     imported = workspace.import_files(paths, review_import=choose_occu, preparation_workers=2)
     assert all(item.status == "imported" for item in imported.files)
     window = V2WorkspaceWindow(workspace)
@@ -40,7 +41,7 @@ def test_many_imports_originals_reuse_admission_and_survive_another_import(
     loaded(qtbot, documents)
     service = documents._original_jobs.service
     assert accounts._original_jobs.service is service
-    read = V2ProfileStore.load_import
+    read = V2ProfileStore.load_original
     details = []
 
     def selected_detail(store, source, **kwargs):
@@ -52,7 +53,7 @@ def test_many_imports_originals_reuse_admission_and_survive_another_import(
 
     monkeypatch.setattr(V2ProfileStore, "open", forbidden)
     monkeypatch.setattr(V2ProfileStore, "audit_profile", forbidden)
-    monkeypatch.setattr(V2ProfileStore, "load_import", selected_detail)
+    monkeypatch.setattr(V2ProfileStore, "load_original", selected_detail)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     selected = imported.files[-1].source_sha256
     documents.table.select_source(selected)
@@ -75,7 +76,7 @@ def test_many_imports_originals_reuse_admission_and_survive_another_import(
     before_import_viewer = accounts._operation.viewer
 
     extra = tmp_path / "one-more-statement.pdf"
-    extra.write_bytes(paths[0].read_bytes() + b"\n% another public synthetic export\n")
+    extra.write_bytes(seed_bytes + b"\n% another public synthetic export\n")
     result, errors = [], []
 
     def import_one():
@@ -93,7 +94,7 @@ def test_many_imports_originals_reuse_admission_and_survive_another_import(
     importer.join()
     assert not errors and result[0].status == "imported"
     loaded(qtbot, accounts)
-    assert accounts._operation.viewer._saved.evidence.source_sha256 == selected
+    assert accounts._operation.viewer._saved.source_sha256 == selected
     window.refresh(select_source=selected)
     wait_for_inventory(window)
     loaded(qtbot, accounts)
@@ -127,10 +128,10 @@ def test_native_shutdown_during_actor_original_read_never_constructs_viewer(tmp_
         while not jobs.service.ready.done() and time.monotonic()<deadline:
             app.processEvents();time.sleep(.005)
         jobs.service.ready.result()
-        original=V2ProfileStore.load_import; started=threading.Event()
+        original=V2ProfileStore.load_original; started=threading.Event()
         def delayed(*args,**kwargs):
             started.set(); time.sleep(.4); return original(*args,**kwargs)
-        V2ProfileStore.load_import=delayed
+        V2ProfileStore.load_original=delayed
         def unexpected(*args,**kwargs):
             (root/'unexpected-viewer').write_text('constructed'); raise AssertionError('late viewer')
         gui.show_saved_document=unexpected

@@ -21,7 +21,11 @@ def _import_then_remove(tmp_path: Path):
     original = tmp_path / "original.csv"
     original.write_bytes(SOURCE)
     imported = workspace.import_file(original)
-    original.unlink()
+    original.unlink(missing_ok=True)
+    if imported.organization is not None and imported.organization.destination is not None:
+        managed = imported.organization.destination
+        assert managed.is_relative_to(tmp_path)
+        managed.unlink(missing_ok=True)
     return workspace, imported.source_sha256
 
 
@@ -123,15 +127,18 @@ def test_pdf_original_is_recovered_verbatim(tmp_path: Path):
 def test_corrupt_retained_bytes_refuse_export_without_creating_partial(tmp_path: Path):
     workspace, source_id = _import_then_remove(tmp_path)
     with sqlite3.connect(workspace.profile_path) as connection:
-        trigger = connection.execute("SELECT sql FROM sqlite_master WHERE name='immutable_Sources_update'").fetchone()[
-            0
-        ]
-        connection.execute("DROP TRIGGER immutable_Sources_update")
-        connection.execute("UPDATE Sources SET content=? WHERE sha256=?", (b"corrupt", source_id))
+        trigger = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name='immutable_SourceOriginals_update'"
+        ).fetchone()[0]
+        connection.execute("DROP TRIGGER immutable_SourceOriginals_update")
+        connection.execute(
+            "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+            (b"corrupt", bytes.fromhex(source_id)),
+        )
         connection.execute(trigger)
     before = workspace.profile_path.read_bytes()
     destination = tmp_path / "refused.csv"
-    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+    with pytest.raises(ProfileFormatError, match="saved_original_integrity"):
         workspace.recover_source_original(source_id, destination)
     assert not destination.exists() and not tuple(tmp_path.glob(".*.partial"))
     assert workspace.profile_path.read_bytes() == before
@@ -170,7 +177,11 @@ def test_workspace_recovery_action_cancel_save_and_failure(tmp_path: Path, monke
     dialog = V2WorkspaceWindow(workspace)
     wait_for_inventory(dialog)
     try:
-        assert dialog.recover_source_action.isEnabled()
+        assert dialog.recover_source_action.isEnabled(), (
+            dialog.status.text(),
+            dialog.inventory_status.text(),
+            dialog.inventory_status.toolTip(),
+        )
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: ("", ""))
         dialog.recover_source_action.trigger()
         wait_for_inventory(dialog)

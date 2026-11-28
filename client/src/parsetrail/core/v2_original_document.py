@@ -9,11 +9,17 @@ import stat
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from parsetrail.core.v2_profile_store import MAX_SOURCE_BYTES, SavedImport, V2ProfileStore
+from parsetrail.core.v2_source_originals import (
+    MAX_ORIGINAL_BYTES as MAX_SOURCE_BYTES,
+)
+from parsetrail.core.v2_source_originals import (
+    OriginalDocumentBytes,
+    SourceOriginalError,
+    read_profile_original,
+)
 
 STALE_AFTER_SECONDS = 24 * 60 * 60
 MAX_SESSION_FILES = 128
@@ -25,15 +31,6 @@ _LEASE_CONTENT = b"ParseTrail local originals v1\n"
 
 class OriginalDocumentError(ValueError):
     """An original cannot be safely prepared or cleaned up."""
-
-
-@dataclass(frozen=True, slots=True)
-class OriginalDocumentBytes:
-    """Verified selected bytes, without claiming a saved import or parsed evidence."""
-
-    source: bytes
-    suffix: str
-    source_sha256: str
 
 
 def read_selected_original(path: Path, expected_sha256: str, *, cancelled=lambda: False) -> OriginalDocumentBytes:
@@ -258,15 +255,11 @@ def collect_stale_originals(root: Path, *, now: float | None = None) -> int:
     return removed
 
 
-def read_saved_original(profile: Path, source_sha256: str, *, cancelled=lambda: False) -> SavedImport:
-    if cancelled():
-        raise OriginalDocumentError("original_open_cancelled")
-    with V2ProfileStore.open(profile, read_only=True) as store:
-        store.connection.set_progress_handler(lambda: int(cancelled()), 1000)
-        saved = store.load_import(source_sha256)
-    if cancelled():
-        raise OriginalDocumentError("original_open_cancelled")
-    return saved
+def read_saved_original(profile: Path, source_sha256: str, *, cancelled=lambda: False) -> OriginalDocumentBytes:
+    try:
+        return read_profile_original(profile, source_sha256, cancelled=cancelled)
+    except SourceOriginalError as exc:
+        raise OriginalDocumentError(str(exc)) from None
 
 
 class OriginalDocumentSession:
@@ -295,14 +288,13 @@ class OriginalDocumentSession:
         self._published: set[Path] = set()
         self._sizes: dict[Path, int] = {}
 
-    def materialize(self, saved: SavedImport) -> Path:
+    def materialize(self, saved: OriginalDocumentBytes) -> Path:
         if (
-            not isinstance(saved, SavedImport)
+            type(saved) is not OriginalDocumentBytes
             or saved.suffix not in {".pdf", ".csv"}
             or type(saved.source) is not bytes
             or not 0 < len(saved.source) <= MAX_SOURCE_BYTES
-            or hashlib.sha256(saved.source).hexdigest() != saved.evidence.source_sha256
-            or hashlib.sha256(saved.definition).hexdigest() != saved.evidence.definition_sha256
+            or hashlib.sha256(saved.source).hexdigest() != saved.source_sha256
         ):
             raise OriginalDocumentError("saved_original_is_invalid")
         with self._mutex:
@@ -323,7 +315,7 @@ class OriginalDocumentSession:
                     stream.write(saved.source)
                     stream.flush()
                     os.fsync(stream.fileno())
-                if hashlib.sha256(partial.read_bytes()).hexdigest() != saved.evidence.source_sha256:
+                if hashlib.sha256(partial.read_bytes()).hexdigest() != saved.source_sha256:
                     raise OriginalDocumentError("temporary_original_integrity")
                 os.link(partial, destination)
                 self._published.add(destination)

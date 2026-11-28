@@ -12,7 +12,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QThread, QTimer, Q
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QMessageBox
 
-from parsetrail.core.v2_original_document import OriginalDocumentError, OriginalDocumentSession
+from parsetrail.core.v2_original_document import OriginalDocumentBytes, OriginalDocumentError, OriginalDocumentSession
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import SavedImport
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
@@ -56,7 +56,7 @@ atexit.register(_finish_original_readers)
 
 
 class _OriginalReader(QThread):
-    def __init__(self, *, saved: SavedImport):
+    def __init__(self, *, saved: OriginalDocumentBytes):
         super().__init__()
         self.saved = saved
         self.path: Path | None = None
@@ -126,7 +126,7 @@ class OriginalDocumentOpen(QObject):
             self._jobs = ProfileJobs(self, self._profile, preferences_path=self._preferences_path)
             self._jobs.completed.connect(self._profile_read)
             self._jobs.failed.connect(self._profile_failed)
-            if not self._jobs.submit("original", StoreCommand("load_import", args=(self._source_sha256,))):
+            if not self._jobs.submit("original", StoreCommand("load_original", args=(self._source_sha256,))):
                 raise RuntimeError("original_request_unavailable")
         except Exception as exc:
             self._profile_failed("original", exc)
@@ -229,4 +229,5 @@ def open_original_document(
 
 def open_saved_original(saved: SavedImport, parent=None) -> OriginalDocumentOpen:
     """Use already-verified preview bytes without reopening its profile."""
-    return OriginalDocumentOpen(saved=saved, source_sha256=saved.evidence.source_sha256, parent=parent)
+    original = OriginalDocumentBytes(saved.source, saved.suffix, saved.evidence.source_sha256)
+    return OriginalDocumentOpen(saved=original, source_sha256=original.source_sha256, parent=parent)

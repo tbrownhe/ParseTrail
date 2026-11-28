@@ -294,7 +294,15 @@ def read_compound(store, command, cancelled):
 
         return reviewed_entry_drilldown_from_store(store, *command.args, **command.kwargs), store.document_summaries()
     if command.name == "source_suffix":
-        row = store.connection.execute("SELECT suffix FROM Sources WHERE sha256=?", command.args).fetchone()
+        from parsetrail.core.v2_storage_ids import StorageIdentityError, digest_bytes
+
+        if len(command.args) != 1:
+            raise ProfileServiceError("source_identity_invalid")
+        try:
+            source = digest_bytes(command.args[0])
+        except StorageIdentityError:
+            raise ProfileServiceError("source_identity_invalid") from None
+        row = store.connection.execute("SELECT suffix FROM Sources WHERE sha256=?", (source,)).fetchone()
         if row is None:
             raise ProfileServiceError("source_not_found")
         return row[0]
@@ -439,6 +447,12 @@ def read_evidence(store, command, _cancelled):
     return store.load_import(*command.args, **command.kwargs)
 
 
+def read_original(store, command, cancelled):
+    if type(command) is not StoreCommand or command.method != "load_original":
+        raise ProfileServiceError("profile_original_command_unavailable")
+    return store.load_original(*command.args, cancelled=cancelled, **command.kwargs)
+
+
 def command_operation(command, *, write=False):
     if type(command) is PreferencesCommand:
         if not write and command.kind in {"snapshot", "introduction"}:
@@ -447,6 +461,8 @@ def command_operation(command, *, write=False):
             return "preferences.update"
         raise ProfileServiceError("preferences_command_invalid")
     if type(command) is StoreCommand:
+        if command.method == "load_original" and not write:
+            return "original.detail"
         if command.method == "load_import" and not write:
             return "evidence.detail"
         allowed = WRITE_METHODS if write else READ_METHODS
@@ -509,6 +525,7 @@ def profile_operations():
         "compound.read": ProfileOperation(read_compound),
         "compound.write": ProfileOperation(write_compound, write=True),
         "evidence.detail": ProfileOperation(read_evidence, evidence_access=True),
+        "original.detail": ProfileOperation(read_original, evidence_access=True),
         **profile_import_operations(),
     }
 

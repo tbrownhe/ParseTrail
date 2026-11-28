@@ -584,7 +584,7 @@ class ProfileService:
             if (
                 not operation.evidence_access
                 and action == sqlite3.SQLITE_READ
-                and arg1 in {"Sources", "Definitions", "EvidenceSnapshots"}
+                and arg1 in {"SourceOriginals", "Definitions"}
                 and arg2 == "content"
             ):
                 return sqlite3.SQLITE_DENY

@@ -7,7 +7,8 @@ import os
 import tempfile
 from pathlib import Path
 
-from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_profile_store import ProfileFormatError
+from parsetrail.core.v2_source_originals import SourceOriginalError, read_profile_original
 
 
 def recover_source_original(profile: Path, source_sha256: str, destination: Path) -> Path:
@@ -17,10 +18,12 @@ def recover_source_original(profile: Path, source_sha256: str, destination: Path
         raise ProfileFormatError("source_destination_exists")
     if not destination.parent.is_dir():
         raise ProfileFormatError("source_destination_parent_missing")
-    with V2ProfileStore.open(profile, read_only=True) as store:
-        saved = store.load_import(source_sha256)
-    # load_import verifies the retained source, definition and evidence together.
-    # Recheck the output bytes before publication rather than exporting a reparse.
+    try:
+        saved = read_profile_original(profile, source_sha256)
+    except SourceOriginalError as exc:
+        raise ProfileFormatError(str(exc)) from None
+    # Recovery verifies original bytes without requiring healthy parsed facts.
+    # Recheck the output before publication rather than exporting a reparse.
     if hashlib.sha256(saved.source).hexdigest() != source_sha256:
         raise ProfileFormatError("saved_source_integrity")
     descriptor, partial_name = tempfile.mkstemp(

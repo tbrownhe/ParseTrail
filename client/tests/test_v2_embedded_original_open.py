@@ -91,14 +91,14 @@ def test_verified_database_original_renders_on_selected_page_and_closes_with_hos
 def test_host_close_during_database_read_suppresses_late_viewer(app, profile, monkeypatch, destroy):
     path, saved = profile
     started, release = Event(), Event()
-    read = V2ProfileStore.load_import
+    read = V2ProfileStore.load_original
 
     def delayed(*args, **kwargs):
         started.set()
         assert release.wait(10)
         return read(*args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
+    monkeypatch.setattr(V2ProfileStore, "load_original", delayed)
     parent = QDialog()
     action = gui.open_original_document(path, saved.evidence.source_sha256, parent)
     try:

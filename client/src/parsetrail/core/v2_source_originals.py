@@ -10,7 +10,9 @@ import hashlib
 import re
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 
 MAX_ORIGINAL_BYTES = 16 * 1024 * 1024
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
@@ -27,6 +29,51 @@ class OriginalDocumentBytes:
     source: bytes
     suffix: str
     source_sha256: str
+
+
+def read_profile_original(
+    profile: Path,
+    source_sha256: str,
+    *,
+    cancelled: Callable[[], bool] | None = None,
+) -> OriginalDocumentBytes:
+    """Read from a known current schema without requiring healthy parsed facts.
+
+    This narrowly scoped recovery/view operation checks schema and original
+    integrity, not financial admission. The source digest fixes the requested
+    bytes even when another connection commits unrelated profile work.
+    """
+    from parsetrail.core.v2_schema_migrations import require_current
+
+    def identity():
+        info = path.stat()
+        return info.st_dev, info.st_ino
+
+    if cancelled is not None and cancelled():
+        raise SourceOriginalError("original_open_cancelled")
+    path = Path(profile).expanduser().resolve(strict=True)
+    before = identity()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, isolation_level=None)) as connection:
+        connection.execute("PRAGMA query_only=ON")
+        connection.set_progress_handler(lambda: int(cancelled is not None and cancelled()), 1000)
+        try:
+            connection.execute("BEGIN")
+            require_current(connection, allow_unstamped=True)
+            value = read_source_original(connection, source_sha256, cancelled=cancelled)
+            try:
+                unchanged = identity() == before
+            except OSError:
+                unchanged = False
+            if not unchanged:
+                raise SourceOriginalError("profile_changed_during_original_read")
+            return value
+        except sqlite3.OperationalError:
+            if cancelled is not None and cancelled():
+                raise SourceOriginalError("original_open_cancelled") from None
+            raise
+        finally:
+            connection.set_progress_handler(None, 0)
+            connection.rollback()
 
 
 def read_source_original(

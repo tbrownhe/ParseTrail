@@ -157,7 +157,7 @@ class OriginalDocumentOpen(QObject):
             self._jobs = ProfileJobs(self, self._profile, preferences_path=self._preferences_path)
             self._jobs.completed.connect(self._profile_read)
             self._jobs.failed.connect(self._profile_failed)
-            if not self._jobs.submit("original", StoreCommand("load_import", args=(self._source_sha256,))):
+            if not self._jobs.submit("original", StoreCommand("load_original", args=(self._source_sha256,))):
                 raise RuntimeError("original_request_unavailable")
         except Exception as exc:
             self._accept_read(None, exc)

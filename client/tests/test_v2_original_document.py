@@ -45,6 +45,10 @@ def saved():
     return SavedImport(CSV, CSV_DEFINITION, evidence, ".csv")
 
 
+def _original(saved):
+    return storage.OriginalDocumentBytes(saved.source, saved.suffix, saved.evidence.source_sha256)
+
+
 @pytest.fixture
 def profile(tmp_path, saved):
     path = tmp_path / "profile.db"
@@ -84,13 +88,15 @@ def test_verified_bytes_and_suffix_are_published_privately_without_input_path(pr
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     source = storage.read_saved_original(profile, saved.evidence.source_sha256)
     if suffix == ".pdf":
-        source = SavedImport(
-            b"%PDF-synthetic", yamaha.DEFINITION, parse_two_date_card(yamaha.DEFINITION, yamaha.lines()), ".pdf"
+        source = _original(
+            SavedImport(
+                b"%PDF-synthetic", yamaha.DEFINITION, parse_two_date_card(yamaha.DEFINITION, yamaha.lines()), ".pdf"
+            )
         )
     path = session.materialize(source)
     assert path.read_bytes() == source.source
     assert path.suffix == suffix and path.name.startswith("original-")
-    assert source.evidence.source_sha256 not in path.name
+    assert source.source_sha256 not in path.name
     assert path.parent == session.directory
     assert sorted(item.name for item in session.directory.iterdir()) == sorted((".lease", path.name))
     storage._private_directory(session.root)
@@ -98,34 +104,34 @@ def test_verified_bytes_and_suffix_are_published_privately_without_input_path(pr
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
 
 
-@pytest.mark.parametrize("change", ["extension", "bytes", "empty", "oversized", "definition"])
+@pytest.mark.parametrize("change", ["extension", "bytes", "empty", "oversized", "digest"])
 def test_invalid_sources_never_publish(saved, session, change):
     updates = {
         "extension": {"suffix": ".exe"},
         "bytes": {"source": b"different bytes"},
         "empty": {"source": b""},
         "oversized": {"source": b"x" * (storage.MAX_SOURCE_BYTES + 1)},
-        "definition": {"definition": b"different declaration"},
+        "digest": {"source_sha256": "0" * 64},
     }
     with pytest.raises(storage.OriginalDocumentError):
-        session.materialize(replace(saved, **updates[change]))
+        session.materialize(replace(_original(saved), **updates[change]))
     assert [path.name for path in session.directory.iterdir()] == [".lease"]
 
 
 def test_atomic_publication_failure_and_session_limits_preserve_existing_files(saved, session, monkeypatch):
-    first = session.materialize(saved)
+    first = session.materialize(_original(saved))
     original_link = storage.os.link
     monkeypatch.setattr(
         storage.os, "link", lambda *_args: (_ for _ in ()).throw(OSError("synthetic publication failure"))
     )
     with pytest.raises(OSError, match="synthetic publication failure"):
-        session.materialize(saved)
+        session.materialize(_original(saved))
     assert first.read_bytes() == saved.source
     assert {path.name for path in session.directory.iterdir()} == {".lease", first.name}
     monkeypatch.setattr(storage.os, "link", original_link)
     monkeypatch.setattr(storage, "MAX_SESSION_FILES", 1)
     with pytest.raises(storage.OriginalDocumentError, match="limit"):
-        session.materialize(saved)
+        session.materialize(_original(saved))
     with pytest.raises(storage.OriginalDocumentError, match="session_owned"):
         session.discard(session.root / "unowned.csv")
     assert first.exists()
@@ -134,7 +140,7 @@ def test_atomic_publication_failure_and_session_limits_preserve_existing_files(s
 def test_age_and_exclusive_lease_protect_live_and_recent_sessions(saved, tmp_path):
     root = tmp_path / "managed"
     live = storage.OriginalDocumentSession(root)
-    path = live.materialize(saved)
+    path = live.materialize(_original(saved))
     old = time.time() - storage.STALE_AFTER_SECONDS - 60
     for item in live.directory.iterdir():
         os.utime(item, (old, old))
@@ -152,7 +158,7 @@ def test_age_and_exclusive_lease_protect_live_and_recent_sessions(saved, tmp_pat
 
 def test_locked_cleanup_is_retained_and_retried_only_in_our_owned_session(saved, tmp_path, monkeypatch):
     session = storage.OriginalDocumentSession(tmp_path / "managed")
-    path = session.materialize(saved)
+    path = session.materialize(_original(saved))
     original_unlink = Path.unlink
 
     def locked(candidate, *args, **kwargs):
@@ -178,7 +184,7 @@ def test_locked_cleanup_is_retained_and_retried_only_in_our_owned_session(saved,
 
 def test_unfamiliar_session_contents_and_symlinks_are_never_swept(saved, tmp_path):
     session = storage.OriginalDocumentSession(tmp_path / "managed")
-    path = session.materialize(saved)
+    path = session.materialize(_original(saved))
     sentinel = session.directory / "not-created-by-this-feature.txt"
     sentinel.write_text("keep")
     assert session.close() is False
@@ -234,7 +240,7 @@ def test_actual_windows_viewer_sharing_lock_defers_cleanup(saved, session):
     import ctypes
     from ctypes import wintypes
 
-    path = session.materialize(saved)
+    path = session.materialize(_original(saved))
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = [
         wintypes.LPCWSTR,
@@ -263,11 +269,11 @@ def test_actual_windows_viewer_sharing_lock_defers_cleanup(saved, session):
 
 def test_corrupted_profile_source_is_refused_before_materialization(profile, saved, session):
     with sqlite3.connect(profile) as connection:
-        trigger = connection.execute("SELECT sql FROM sqlite_master WHERE name='immutable_Sources_update'").fetchone()[
-            0
-        ]
-        connection.execute("DROP TRIGGER immutable_Sources_update")
-        connection.execute("UPDATE Sources SET content=?", (b"corrupt",))
+        trigger = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name='immutable_SourceOriginals_update'"
+        ).fetchone()[0]
+        connection.execute("DROP TRIGGER immutable_SourceOriginals_update")
+        connection.execute("UPDATE SourceOriginals SET content=?", (b"corrupt",))
         connection.execute(trigger)
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     with pytest.raises(ValueError, match="integrity"):
@@ -327,7 +333,7 @@ def test_failed_launch_removes_copy_and_preview_offers_retry(saved, session, mon
 
 @pytest.mark.usefixtures("actor")
 def test_cancelled_read_keeps_ui_responsive_and_never_launches(profile, saved, session, monkeypatch):
-    original = V2ProfileStore.load_import
+    original = V2ProfileStore.load_original
     started, release = threading.Event(), threading.Event()
     launched = []
 
@@ -336,7 +342,7 @@ def test_cancelled_read_keeps_ui_responsive_and_never_launches(profile, saved, s
         assert release.wait(5)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
+    monkeypatch.setattr(V2ProfileStore, "load_original", delayed)
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda _url: launched.append(True) or True)
     action = gui.open_original_document(profile, saved.evidence.source_sha256)
     try:
@@ -358,7 +364,7 @@ def test_cancelled_read_keeps_ui_responsive_and_never_launches(profile, saved, s
 def test_dialog_finished_or_closed_cancels_original_but_temporary_hide_does_not(
     profile, saved, session, monkeypatch, finish, actor
 ):
-    original = V2ProfileStore.load_import
+    original = V2ProfileStore.load_original
     started, release = threading.Event(), threading.Event()
     launched = []
 
@@ -367,7 +373,7 @@ def test_dialog_finished_or_closed_cancels_original_but_temporary_hide_does_not(
         assert release.wait(5)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
+    monkeypatch.setattr(V2ProfileStore, "load_original", delayed)
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda _url: launched.append(True) or True)
     parent = QDialog()
     parent.show()
@@ -452,11 +458,11 @@ def test_process_shutdown_drains_original_read_without_launch(profile, saved, tm
         while not jobs.service.ready.done() and time.monotonic()<deadline:
             app.processEvents();time.sleep(.005)
         jobs.service.ready.result()
-        original=V2ProfileStore.load_import;started=threading.Event()
+        original=V2ProfileStore.load_original;started=threading.Event()
         def delayed(*args,**kwargs):
             started.set();time.sleep(.4)
             return original(*args,**kwargs)
-        V2ProfileStore.load_import=delayed
+        V2ProfileStore.load_original=delayed
         def launch(_url):
             marker.write_text('unexpected launch');return True
         QDesktopServices.openUrl=launch
