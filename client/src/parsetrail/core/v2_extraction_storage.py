@@ -842,6 +842,7 @@ class _SourceFactAuditSnapshot:
         self.source_ids = frozenset(row[0].hex() for row in connection.execute("SELECT sha256 FROM Sources"))
         self.remaining = set(self.source_ids)
         self.evidence = {}
+        self.fingerprints = {}
         try:
             self.check()
             self._read_all()
@@ -907,7 +908,8 @@ class _SourceFactAuditSnapshot:
                 observations.pop(header.extraction_id, ()),
                 tuple(dispositions.pop((header.source_sha256, header.evidence_sha256), ())),
             )
-            if extraction_fingerprint(evidence).hex() != header.evidence_sha256:
+            fingerprint = extraction_fingerprint(evidence)
+            if fingerprint.hex() != header.evidence_sha256:
                 raise SourceFactError("source_fact_canonical_mismatch")
             inventory = records.pop(header.extraction_id, {})
             for table in ("SourceFactNodes", *_KEYS, "SourceFactLocations", "SourceFactRawFields"):
@@ -915,6 +917,7 @@ class _SourceFactAuditSnapshot:
             _assert_inventory(None, header.extraction_id, evidence, records=inventory)
             if active.get(header.source_sha256) == header.extraction_id:
                 self.evidence[header.source_sha256] = evidence
+                self.fingerprints[header.source_sha256] = fingerprint
         if sections or observations or dispositions or records or set(self.evidence) != self.source_ids:
             raise SourceFactError("source_fact_extraction_inventory")
         if audit_all_assessments(connection, cancelled=self.cancelled) != declared:
@@ -952,9 +955,17 @@ class _SourceFactAuditSnapshot:
         self.check()
         if type(evidence) is not m.SourceEvidence or evidence.source_sha256 not in self.remaining:
             raise SourceFactError("source_fact_audit_source_inventory")
-        if extraction_fingerprint(evidence) != extraction_fingerprint(self.evidence_for(evidence.source_sha256)):
+        saved = self.evidence_for(evidence.source_sha256)
+        if evidence is not saved and extraction_fingerprint(evidence) != self.fingerprints[evidence.source_sha256]:
             raise SourceFactError("source_fact_canonical_mismatch")
         self.remaining.remove(evidence.source_sha256)
+
+    def _verified_fingerprint(self, evidence):
+        """Reuse only the exact frozen model verified in this still-owned snapshot."""
+        self.check()
+        if type(evidence) is not m.SourceEvidence or self.evidence_for(evidence.source_sha256) is not evidence:
+            raise SourceFactError("source_fact_audit_source_inventory")
+        return self.fingerprints[evidence.source_sha256]
 
     def finish(self):
         self.check()
@@ -965,5 +976,6 @@ class _SourceFactAuditSnapshot:
         self.closed = True
         self.remaining.clear()
         self.evidence.clear()
+        self.fingerprints.clear()
         self.source_ids = frozenset()
         self.connection = self.cancelled = None

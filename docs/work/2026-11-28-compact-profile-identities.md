@@ -458,6 +458,23 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   regression cases for both normal and bank-funded events. Bank funding preserves
   the distinct bank receipt and loan-statement proof contexts. Native screenshot
   discovery remains pending.
+- Initial real-archive scale control imports 946/946 original-document copies
+  into a fresh isolated profile in 167.91 seconds, including local managed filing.
+  Owner input hashes remain unchanged. Initial DB size is 262,037,504 bytes versus
+  the read-only older profile's 513,269,760 bytes; original byte payload remains
+  219,458,039 bytes. This run preceded completed statement-value writer ports:
+  its 176 automation refusals require a new clean import before final parity.
+- Startup profiling on that disposable profile found four full extraction
+  fingerprints per source, rather than SQL or original-byte reads, dominated
+  compute. Private audit handoff now reuses only the exact frozen verified model
+  within the same connection/generation/write count. Public/foreign-object paths
+  retain defensive checks. Fixed codec grammar prefixes are encoded once with
+  identical v1 fingerprints. Ninety-five focused checks and independent review
+  pass, including byte-format goldens, foreign-object refusal and expiry. An
+  independent fresh-process read-only audit improved from 19.2234 to 10.1688
+  seconds with 946 fingerprints instead of 3,784; 531 read statements and 17
+  PRAGMAs remain unchanged. Peak RSS stays about 470 MiB and remains an explicit
+  resource limit; reduced repeated CPU does not establish reduced peak memory.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

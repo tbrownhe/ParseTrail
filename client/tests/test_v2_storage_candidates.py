@@ -32,6 +32,70 @@ def insert(db, evidence):
     insert_import_candidates(db, evidence)
 
 
+def test_joint_audit_fingerprints_each_reconstructed_extraction_once(monkeypatch):
+    from parsetrail.core import v2_extraction_storage as extraction
+    from parsetrail.core import v2_storage_candidates as candidates
+
+    with profile() as db:
+        originals = [envelope("loan"), envelope("activity").model_copy(update={"source_sha256": "b" * 64})]
+        for evidence in originals:
+            insert(db, evidence)
+        db.commit()
+        db.execute("BEGIN")
+        calls = []
+        original_fingerprint = extraction.extraction_fingerprint
+
+        def fingerprint(evidence):
+            calls.append(evidence.source_sha256)
+            return original_fingerprint(evidence)
+
+        def redundant(*_args, **_kwargs):
+            raise AssertionError("A verified snapshot must not revalidate or refingerprint its frozen model")
+
+        monkeypatch.setattr(extraction, "extraction_fingerprint", fingerprint)
+        monkeypatch.setattr(candidates, "extraction_fingerprint", redundant)
+        monkeypatch.setattr(candidates, "_validated", redundant)
+        with command_transaction(db, write=False):
+            source_snapshot = facts._SourceFactAuditSnapshot(db)
+            candidate_snapshot = _InitialCandidateAuditSnapshot(
+                db, source_snapshot.source_ids, verified_sources=source_snapshot
+            )
+            for original in originals:
+                saved = source_snapshot.evidence_for(original.source_sha256)
+                source_snapshot.audit_verified(saved)
+                candidate_snapshot.audit_verified(saved)
+            source_snapshot.finish()
+            candidate_snapshot.finish()
+            assert sorted(calls) == sorted(item.source_sha256 for item in originals)
+            source_snapshot.close()
+            with pytest.raises(facts.SourceFactError, match="snapshot_changed"):
+                source_snapshot._verified_fingerprint(saved)
+            candidate_snapshot.close()
+
+
+def test_joint_audit_refuses_foreign_models_and_expired_source_snapshot():
+    with profile() as db:
+        evidence = envelope("loan")
+        insert(db, evidence)
+        db.commit()
+        db.execute("BEGIN")
+        with command_transaction(db, write=False):
+            source_snapshot = facts._SourceFactAuditSnapshot(db)
+            candidate_snapshot = _InitialCandidateAuditSnapshot(
+                db, source_snapshot.source_ids, verified_sources=source_snapshot
+            )
+            # Equal content is not the exact object independently verified by
+            # this snapshot; callers cannot supply their own fast-path proof.
+            with pytest.raises(facts.SourceFactError, match="source_inventory"):
+                candidate_snapshot.audit_verified(evidence)
+            saved = source_snapshot.evidence_for(evidence.source_sha256)
+            invalidate_snapshot(db)
+            with pytest.raises((facts.SourceFactError, CandidateStorageError), match="snapshot_changed"):
+                candidate_snapshot.audit_verified(saved)
+            candidate_snapshot.close()
+            source_snapshot.close()
+
+
 @pytest.mark.parametrize("family", ("activity", "statement", "loan", "summary", "header_charge"))
 @pytest.mark.parametrize("empty", (False, True))
 def test_complete_candidates_include_nonactivity_and_empty_sources_without_default_blockers(family, empty):

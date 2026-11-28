@@ -39,6 +39,11 @@ def candidate_records(evidence):
     """Derive portable expected facts independently of stored local IDs."""
     evidence = _validated(evidence)
     fingerprint = extraction_fingerprint(evidence).hex()
+    return _candidate_records(evidence, fingerprint)
+
+
+def _candidate_records(evidence, fingerprint):
+    """Derive from an already validated immutable extraction and its fingerprint."""
     rows = (
         (row for section in evidence.payload.accounts for row in section.rows)
         if evidence.payload.kind == "statement"
@@ -228,7 +233,7 @@ def audit_import_candidates(connection, evidence):
 class _InitialCandidateAuditSnapshot:
     """Bounded-query initial inventory owned only by one complete audit snapshot."""
 
-    def __init__(self, connection, source_ids, *, cancelled=None):
+    def __init__(self, connection, source_ids, *, cancelled=None, verified_sources=None):
         from parsetrail.core.v2_transactions import snapshot_generation
 
         self.connection, self.cancelled = connection, cancelled
@@ -238,8 +243,19 @@ class _InitialCandidateAuditSnapshot:
         self.remaining = set(source_ids)
         self.records = {}
         self.bad_heads = set()
+        self.verified_sources = verified_sources
         try:
             self.check()
+            if verified_sources is not None:
+                from parsetrail.core.v2_extraction_storage import _SourceFactAuditSnapshot
+
+                if (
+                    type(verified_sources) is not _SourceFactAuditSnapshot
+                    or verified_sources.connection is not connection
+                    or verified_sources.source_ids != self.source_ids
+                ):
+                    raise CandidateStorageError("draft_audit_snapshot_changed")
+                verified_sources.check()
             self.records = _collect(connection, check=self.check)
             self.bad_heads = _head_errors(connection)
             if (
@@ -271,7 +287,10 @@ class _InitialCandidateAuditSnapshot:
         source = evidence.source_sha256
         if source not in self.remaining:
             raise CandidateStorageError("draft_candidate_inventory_mismatch")
-        expected = candidate_records(evidence)
+        if self.verified_sources is None:
+            expected = candidate_records(evidence)
+        else:
+            expected = _candidate_records(evidence, self.verified_sources._verified_fingerprint(evidence).hex())
         for table, groups in self.records.items():
             self.check()
             if set(groups.pop(source, ())) != set(expected[table]):
@@ -291,6 +310,7 @@ class _InitialCandidateAuditSnapshot:
         self.bad_heads.clear()
         self.remaining.clear()
         self.source_ids = frozenset()
+        self.verified_sources = None
         self.connection = self.cancelled = None
 
 

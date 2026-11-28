@@ -131,14 +131,23 @@ def canonical_bytes(value) -> bytes:
         return b"S" + str(len(raw)).encode("ascii") + b":" + raw
     if type(value) in {tuple, list}:
         return b"L" + str(len(value)).encode("ascii") + b":" + b"".join(canonical_bytes(item) for item in value)
-    fields = _FIELDS.get(type(value))
-    if fields is None:
+    encoding = _MODEL_ENCODING.get(type(value))
+    if encoding is None:
         raise ValueError("unsupported_canonical_value")
-    return (
-        b"M"
-        + canonical_bytes(_MODEL_TAGS[type(value)])
-        + canonical_bytes(tuple((name, getattr(value, name)) for name in fields))
+    prefix, fields = encoding
+    return prefix + b"".join(field_prefix + canonical_bytes(getattr(value, name)) for name, field_prefix in fields)
+
+
+# Model/field grammar is fixed for this version. Encode those constant bytes
+# once rather than constructing and recursively encoding pairs for every scalar.
+# Values still follow the exact same typed grammar, including nulls and ordering.
+_MODEL_ENCODING = {
+    model: (
+        b"M" + canonical_bytes(_MODEL_TAGS[model]) + b"L" + str(len(fields)).encode("ascii") + b":",
+        tuple((name, b"L2:" + canonical_bytes(name)) for name in fields),
     )
+    for model, fields in _FIELDS.items()
+}
 
 
 def extraction_fingerprint(evidence: models.SourceEvidence) -> bytes:

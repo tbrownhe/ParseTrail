@@ -30,6 +30,21 @@ def test_codec_typed_golden_bytes_and_signed_zero():
             canonical.canonical_bytes(value)
 
 
+@pytest.mark.parametrize(
+    "family,expected",
+    [
+        ("activity", "feaf541461aa973e8b4467b5addf6b79142fb60ccb6a4d24e4f698f534c92e2a"),
+        ("statement", "17bfaeaf0b79b3d068999dd0bda4152ac2156f7f4d645f7cf161d7c3c2a03c82"),
+        ("loan", "d49e20a946516bec72c308a623256871ca999584210c78d4a4913fe01ba3222f"),
+        ("summary", "60898b2d437d3de5772bca04e361679875ca68a0c3cc0ecc5f854e77a4e043f0"),
+        ("cash", "f17d09ff8a791518c804dbc48bd5b33be996123eb28c432078cb11202c21cb1a"),
+        ("header_charge", "282a8a2e91329a0080f575b35b09c5c1f79d2db84022b4b1c014450ead95369c"),
+    ],
+)
+def test_v1_fingerprints_survive_constant_grammar_encoding_optimization(family, expected):
+    assert canonical.extraction_fingerprint(envelope(family)).hex() == expected
+
+
 @pytest.mark.parametrize("family", ("activity", "statement", "loan", "summary", "cash", "header_charge"))
 @pytest.mark.parametrize("empty", (False, True))
 def test_complete_independent_model_reconstruction_matches_preprojection_fingerprint(family, empty):
