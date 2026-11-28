@@ -98,13 +98,12 @@ models and proof references, not the retained evidence envelope/object graph.
 Full evidence access is an explicit inspection/verification operation, not a
 hidden prerequisite for rendering a row or confirming its financial effects.
 
-Use a fresh database and reimport for breaking format changes. The current
-development format is 32; further necessary development breaks
-recreate disposable profiles rather than creating migrations. There is one
-current implementation, with no format-31 adapter, aliases, dual writes to an old
-store or legacy-runtime fallback. Preserve the independent released 1.x fallback.
-The final owner-test profile is prepared only after integrated cutover gates pass.
-The owner's implementation instruction requires a complete database reset:
+The current schema 33 is the owner-adopted Alembic baseline. Small forward changes
+migrate existing work; difficult restructuring/reset requires explicit owner
+authorization. There is one current implementation, with no pre-baseline adapter,
+aliases, dual writes to an old store or legacy-runtime fallback. Preserve the
+independent released 1.x fallback. The final owner-test profile is prepared only
+after integrated gates pass. The original structural implementation required a reset:
 do not copy any data, account setup, preferences or review history from a
 reference/old database into the new workspace. Do not make a new launcher or
 compatibility layer that continues the old workspace. Develop with fresh

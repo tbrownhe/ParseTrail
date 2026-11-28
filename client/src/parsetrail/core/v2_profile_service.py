@@ -349,10 +349,10 @@ def _preferences_lock(path):
         return _PREFERENCES_LOCKS.setdefault(path, Lock())
 
 
-def _open_store(path):
+def _open_store(path, *, cancelled=None):
     from parsetrail.core.v2_profile_store import V2ProfileStore
 
-    return V2ProfileStore.open(path, audit=False)
+    return V2ProfileStore.open(path, audit=False, cancelled=cancelled)
 
 
 _DDL_ACTIONS = frozenset(
@@ -483,7 +483,11 @@ class ProfileService:
         preferences = load_preferences_snapshot(self.preferences_path) if self.preferences_path is not None else None
         full_audit = not startup or preferences is None or preferences.preferences.full_startup_audit
         instance = _file_instance(self.profile)
-        store = self._factory(self.profile)
+        store = (
+            _open_store(self.profile, cancelled=cancelled)
+            if self._factory is _open_store
+            else self._factory(self.profile)
+        )
         self._store = store
         store.connection.execute(f"PRAGMA cache_size=-{_PROFILE_PAGE_CACHE_KIB}")
         before = store.connection.execute("PRAGMA data_version").fetchone()[0]

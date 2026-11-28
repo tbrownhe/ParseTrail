@@ -264,13 +264,14 @@ These implemented slices do not establish 2.0 release readiness.
 Fresh format 33 stores complete typed source facts, durable unposted candidates,
 normalized posted journals and an indexed journal date/key projection.
 Import/open/audit/recovery verifies retained objects; ordinary browsing and
-financial preflight query SQL without rebuilding
-evidence. One service thread owns each open profile connection and revisions.
+financial preflight query SQL without rebuilding evidence. One service thread
+owns each open profile connection and revisions.
 Startup admits it once with cancellable progress and hands it to the window.
 Hidden views preserve choices and refresh on activation. Confirmed actions enter
 the service queue immediately and survive view destruction or shutdown.
-Earlier development databases are refused; start empty with fresh settings and
-import originals normally. No old accounts or review history are transferred.
+Format 33 is the forward Alembic baseline. Small changes migrate current work;
+difficult restructuring/reset requires explicit owner authorization. Earlier
+pre-baseline databases are refused; their accounts/history are not transferred.
 
 The V2 workspace uses Documents, Accounts, Review, Transfers, Budget and Reports navigation.
 Documents are searchable by saved account/source labels and qualified dates;

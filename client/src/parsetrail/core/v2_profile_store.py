@@ -1740,48 +1740,10 @@ def _validate_institution_records(connection: sqlite3.Connection) -> tuple[Insti
 
 
 def _check_format(connection: sqlite3.Connection, *, full: bool = True) -> None:
+    from parsetrail.core.v2_schema_migrations import inspect_revision
+
     try:
-        marker = connection.execute("PRAGMA application_id").fetchone()[0]
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if marker != APPLICATION_ID or version != SCHEMA_VERSION:
-            raise ProfileFormatError("unsupported_profile_format")
-        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if tables != TABLE_COLUMNS.keys():
-            raise ProfileFormatError("profile_schema_missing")
-        for table, columns in TABLE_COLUMNS.items():
-            actual_columns = tuple(
-                (row[1], row[2], row[3], row[5]) for row in connection.execute(f"PRAGMA table_info({table})")
-            )
-            if actual_columns != columns:
-                raise ProfileFormatError("profile_schema_mismatch")
-            actual_foreign_keys = tuple(
-                (row[3], row[2], row[4]) for row in connection.execute(f"PRAGMA foreign_key_list({table})")
-            )
-            if actual_foreign_keys != FOREIGN_KEYS[table]:
-                raise ProfileFormatError("profile_schema_mismatch")
-        expected_triggers = {
-            f"immutable_{table}_{action}" for table in IMMUTABLE_TABLES for action in ("update", "delete")
-        }
-        persistence_triggers = transaction_schema.expected_objects(connection, revision_tables=REVISION_TABLES)
-        triggers = dict(connection.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
-        if triggers.keys() != expected_triggers | persistence_triggers.keys():
-            raise ProfileFormatError("profile_schema_mismatch")
-        for name, sql in persistence_triggers.items():
-            if triggers[name] != sql:
-                raise ProfileFormatError("profile_schema_mismatch")
-        for table in IMMUTABLE_TABLES:
-            for action in ("UPDATE", "DELETE"):
-                name = f"immutable_{table}_{action.lower()}"
-                expected = (
-                    f"CREATE TRIGGER {name} BEFORE {action} ON {table} "
-                    "BEGIN SELECT RAISE(ABORT,'immutable evidence'); END"
-                )
-                if triggers[name] != expected:
-                    raise ProfileFormatError("profile_schema_mismatch")
-        for name, sql in {**source_facts.OBJECTS, **transaction_schema.OBJECTS}.items():
-            actual = connection.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()
-            if actual != (sql,):
-                raise ProfileFormatError("profile_schema_mismatch")
+        inspect_revision(connection)
         if not full:
             # This is only the pre-open format refusal. Physical, foreign-key
             # and financial admission still run in the owner's pinned audit.
@@ -2223,9 +2185,23 @@ class V2ProfileStore:
 
     @classmethod
     def create(cls, path: Path) -> V2ProfileStore:
-        path = path.resolve()
-        with path.open("xb"):
-            pass
+        from parsetrail.core.v2_schema_migrations import (
+            _file_identity,
+            _verify_protected_rows,
+            capture_created_profile,
+            initialize_created_profile,
+        )
+
+        destination = path.expanduser().resolve()
+        if destination.exists() or path.is_symlink():
+            raise FileExistsError(destination)
+        descriptor, staging_name = tempfile.mkstemp(
+            prefix=f".{destination.name}.", suffix=".create", dir=destination.parent
+        )
+        os.close(descriptor)
+        path = Path(staging_name)
+        created_identity = _file_identity(path)
+        published, staging_changed = False, False
         connection = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
         try:
             connection.execute("PRAGMA foreign_keys=ON")
@@ -2513,19 +2489,47 @@ class V2ProfileStore:
                         f"CREATE TRIGGER immutable_{table}_{action.lower()} "
                         f"BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'immutable evidence'); END"
                     )
-            _check_format(connection)
+            proof = capture_created_profile(connection, path, created_identity)
             connection.execute("COMMIT")
-            return cls(connection, read_only=False)
+            connection.close()
+            initialize_created_profile(path, proof)
+            with cls.open(path, read_only=True, audit=False) as verified:
+                try:
+                    _verify_protected_rows(verified.connection, proof.rows)
+                except ProfileFormatError:
+                    staging_changed = True
+                    raise
+                if _file_identity(path) != created_identity:
+                    raise ProfileFormatError("profile_changed_during_creation")
+            os.link(path, destination)
+            published = True
+            # Publication is the ownership boundary. Subsequent commits belong
+            # to the selected profile; admission failure must never remove it.
+            store = cls.open(destination)
+            try:
+                if _file_identity(destination) != created_identity:
+                    raise ProfileFormatError("profile_changed_during_creation")
+                return store
+            except BaseException:
+                store.connection.close()
+                raise
         except BaseException:
             connection.close()
-            path.unlink(missing_ok=True)
             raise
+        finally:
+            if path.exists() and _file_identity(path) == created_identity and not staging_changed:
+                if not published or destination.exists() and _file_identity(destination) == created_identity:
+                    path.unlink()
 
     @classmethod
-    def open(cls, path: Path, *, read_only: bool = False, audit: bool = True) -> V2ProfileStore:
+    def open(cls, path: Path, *, read_only: bool = False, audit: bool = True, cancelled=None) -> V2ProfileStore:
         """Open/admit a current profile. ``audit=False`` is for the session owner
         that immediately performs ``audit_profile`` in its pinned snapshot.
         """
+        from parsetrail.core.v2_schema_migrations import REVISIONS, inspect_revision, require_current, upgrade_profile
+
+        if cancelled is not None and cancelled():
+            raise ProfileFormatError("profile_admission_cancelled")
         path = path.resolve()
         if not path.is_file():
             raise ProfileFormatError("profile_missing")
@@ -2534,8 +2538,13 @@ class V2ProfileStore:
             try:
                 checked.execute("PRAGMA query_only=ON")
                 _check_format(checked, full=False)
+                revision = inspect_revision(checked)
+                if read_only:
+                    require_current(checked, allow_unstamped=True)
             finally:
                 checked.close()
+            if not read_only and revision != REVISIONS[-1].revision:
+                upgrade_profile(path, cancelled=cancelled)
             mode = "ro" if read_only else "rw"
             connection = sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, isolation_level=None)
             try:
@@ -2543,9 +2552,10 @@ class V2ProfileStore:
                 if read_only:
                     connection.execute("PRAGMA query_only=ON")
                 _check_format(connection, full=False)
+                require_current(connection, allow_unstamped=read_only)
                 store = cls(connection, read_only=read_only)
                 if audit:
-                    store.audit_profile()
+                    store.audit_profile(cancelled=cancelled)
                 return store
             except BaseException:
                 connection.close()
@@ -2556,6 +2566,8 @@ class V2ProfileStore:
     @classmethod
     def snapshot_to(cls, source_path: Path, destination_path: Path) -> Path:
         """Publish a verified SQLite snapshot at a new path without overwriting files."""
+        from parsetrail.core.v2_schema_migrations import REVISIONS, _file_identity, inspect_revision, upgrade_profile
+
         requested = destination_path.expanduser()
         if requested.is_symlink():
             raise ProfileFormatError("profile_destination_exists")
@@ -2564,42 +2576,58 @@ class V2ProfileStore:
             raise ProfileFormatError("profile_destination_exists")
         if not destination.parent.is_dir():
             raise ProfileFormatError("profile_destination_parent_missing")
-        with cls.open(source_path, read_only=True) as source:
+        source_path = source_path.resolve()
+        if not source_path.is_file():
+            raise ProfileFormatError("profile_missing")
+        source = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True, isolation_level=None)
+        try:
+            source.execute("PRAGMA query_only=ON")
+            source.execute("PRAGMA foreign_keys=ON")
+            source.execute("BEGIN")
+            revision = inspect_revision(source)
+            if (
+                source.execute("PRAGMA integrity_check").fetchone() != ("ok",)
+                or source.execute("PRAGMA foreign_key_check").fetchone() is not None
+            ):
+                raise ProfileFormatError("profile_integrity")
+            if revision == REVISIONS[-1].revision or revision is None and len(REVISIONS) == 1:
+                cls(source, read_only=True).audit_profile()
+            # Older registered shapes use frozen structural/physical checks;
+            # the copied artifact receives mandatory HEAD admission after DDL.
             descriptor, partial_name = tempfile.mkstemp(
                 prefix=f".{destination.name}.", suffix=".partial", dir=destination.parent
             )
             os.close(descriptor)
             partial = Path(partial_name)
+            partial_identity = _file_identity(partial)
             try:
                 target = sqlite3.connect(partial)
                 try:
-                    source.connection.backup(target)
+                    source.backup(target)
                 finally:
                     target.close()
+                # The copied artifact owns a coherent snapshot. Release the
+                # source SHARED lock before taking any target/global migration
+                # lock; retaining it would invert the migration lock order.
+                source.close()
+                if _file_identity(partial) != partial_identity:
+                    raise ProfileFormatError("profile_snapshot_changed")
+                upgrade_profile(partial)
                 with cls.open(partial, read_only=True) as verified:
                     if verified.connection.execute("PRAGMA integrity_check").fetchone() != ("ok",):
                         raise ProfileFormatError("profile_snapshot_integrity")
-                    for source_id in verified.source_ids():
-                        verified.load_import(source_id)
-                    verified._validate_journal_retirements()
-                    for account in verified.financial_accounts():
-                        verified.opening_decision_history(account.id)
-                    verified._validate_transfer_history()
-                    verified._validate_source_interpretation_history()
-                    verified._read_binding_corrections()
-                    from parsetrail.core.v2_pending_transfers import read_history
-
-                    read_history(verified)
-                    verified._validate_common_journal_read()
-                    verified._source_overlap_index()
-                    verified._reconciliation_history(None)
+                if _file_identity(partial) != partial_identity:
+                    raise ProfileFormatError("profile_snapshot_changed")
                 try:
                     os.link(partial, destination)
                 except FileExistsError:
                     raise ProfileFormatError("profile_destination_exists") from None
                 return destination
             finally:
-                partial.unlink(missing_ok=True)
+                if partial.exists() and _file_identity(partial) == partial_identity:
+                    partial.unlink()
+        finally:
+            source.close()
 
     def __enter__(self) -> V2ProfileStore:
         return self
@@ -3194,7 +3222,10 @@ class V2ProfileStore:
     @snapshot_read
     def _validate_builtin_categories(self) -> None:
         present = set()
-        for row in self.connection.execute("SELECT * FROM Accounts"):
+        for row in self.connection.execute(
+            "SELECT id,name,kind,currency,role,purpose,institution_key,full_account_number,tracking_scope,product_type "
+            "FROM Accounts"
+        ):
             if type(row[0]) is not str:
                 raise ProfileFormatError("account_identity_integrity")
             if not is_builtin_id_reserved(row[0]):
@@ -5736,7 +5767,10 @@ class V2ProfileStore:
                 raise ProfileFormatError("settlement_fee_requires_expense_category")
 
     def _validate_transfer_clearing(self) -> None:
-        saved = self.connection.execute("SELECT * FROM Accounts WHERE id='internal:transfer-clearing:USD'").fetchone()
+        saved = self.connection.execute(
+            "SELECT id,name,kind,currency,role,purpose,institution_key,full_account_number,tracking_scope,product_type "
+            "FROM Accounts WHERE id='internal:transfer-clearing:USD'"
+        ).fetchone()
         if saved is not None and saved != (
             "internal:transfer-clearing:USD",
             "Transfer clearing",
@@ -10935,7 +10969,10 @@ class V2ProfileStore:
             ("Sources", "sha256"),
             ("EvidenceSnapshots", "source_sha256,definition_sha256,sha256"),
             ("SourceObservations", "*"),
-            ("Accounts", "*"),
+            (
+                "Accounts",
+                "id,name,kind,currency,role,purpose,institution_key,full_account_number,tracking_scope,product_type",
+            ),
             ("AccountConsolidations", "*"),
             ("SourceAccountBindings", "*"),
             ("FileAccountAssertions", "*"),

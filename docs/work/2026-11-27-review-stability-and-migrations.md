@@ -4,10 +4,10 @@ Date: 2026-11-27. Components: V2 desktop, local persistence and native integrati
 Authorization: owner adopts current schema 33 as the Alembic baseline, authorizes
 fresh-start/recovery verification and ordinary transaction editing at statement
 and profile scope, and requests an empty database with installed parsers.
-Implementation: planned.
+Implementation: active.
 Automated verification: pending implementation; baseline diagnosis recorded below.
 Design verification: focused agent design review and rendered baseline inspection complete.
-Independent review: implementation review pending.
+Independent review: R1 actual implementation and final failure paths pass; R2 pending.
 Owner acceptance: not performed; owner will import, configure accounts and categorize.
 Release authorization: not granted; no publication, signing or daily-profile replacement.
 
@@ -98,7 +98,64 @@ No new application cancellation defect is established by this diagnosis alone.
 
 ## Result and verification
 
-Pending. Record tested commits, exact financial/migration checks, native process
+The initial policy/design plan is committed as `d2049b4` before implementation.
+Independent migration review requires a frozen baseline fingerprint separate from
+future HEAD metadata, exact singleton version-table validation, no financial
+revision/digest changes from stamping, transactional SQLAlchemy/Alembic ownership,
+mandatory full adoption audit and physical-file/stamp revalidation under lock.
+These are implementation gates, not a passing actual-diff review.
+
+R4's first native cancellation/restart/exact-duplicate case passes **1 test** in
+3.25 seconds, raw exit 0. It drives actual first-use consent and forwards the real
+service to the importer; no production cancellation defect is found in that path.
+This is preliminary evidence before integrated migration/editing completion.
+Artifacts: `scratch/review-stability-r4/native-cancel-01`.
+
+R4's complete fresh-child native group subsequently passes **5 cases**, all raw
+process exits 0, in 21.54 seconds. It drives actual Create/Install formats and
+first-import consent, cancel/restart/duplicate, save/correct/report/source recovery,
+backup/restore and reopen at 1050/1280 widths. Four import/review journeys assert
+normal GC and zero remaining jobs/services; startup records all three native
+windows destroyed on the GUI thread. Readable representative captures are
+inspected from 52 PNGs. The reopened original viewer is asynchronously Loading
+in one frame; original recovery/evidence equality is asserted independently.
+An initial new test cleanup double-delete is corrected with explicit ownership;
+the full final sequence is clean. Artifacts:
+`scratch/review-stability-r4/native-final-01`. This precedes final integrated R1/R2/R3 checks.
+
+R1 implements an isolated package-local baseline/version registry, protected
+original-column row digests and explicit SQLAlchemy connection/transaction
+ownership. Tests cover true future-head creation and added fields/tables consumed
+by the head auditor, source read-only backup restoration into an upgraded new
+target, cancellation and replacement-file-safe cleanup. Initial final groups
+pass **186 focused checks** before the final creation/lock fixes. Independent
+review found that the source read had to close after copying and before waiting
+for target migration's global command lock. It also reproduced a creation-error
+cleanup deleting a concurrent committed category. Creation now initializes and
+verifies a private file before atomic publication at a new path; a published
+target is never deleted on a subsequent admission failure. Unexpected changed
+private staging data is retained on refusal. The source read closes immediately
+after backup, before target upgrade. **50 migration/snapshot checks** pass in
+24.28 seconds, including committed-data preservation and a second-connection
+exclusive lock proving source release. Independent actual-diff review finds both
+issues resolved and independently passes the same **50 checks** in 25.52 seconds,
+raw exit 0. No private profiles are accessed by that review.
+
+The new empty-create path performs two full audits, of the private initialized
+file and the independently opened published target, with zero original-object
+loads. Five tiny synthetic probes measure 434 ms cold and 170 ms warm median;
+these are not a populated-profile benchmark. Ordinary stamped admission retains
+one optional full audit; baseline adoption always validates its locked source.
+
+R2's shared DTO contract includes explicit headless allowed-purpose capabilities,
+preserved saved monetary dates, complete effect/receipt rows and one aggregate
+pending/reviewed action. A newly authored reason means explicit fresh input;
+identical meaningful historical text is permitted, while the reserved Initial
+Review default cannot authorize a saved edit. Turning a category into a pending
+transfer reverses on the saved date but retains established source-date/provenance
+policy for the new no-money intent; preview must disclose that distinction.
+
+Continue recording tested commits, exact financial/migration checks, native process
 exits/screenshots, independent findings/resolution and actual handoff here. Fresh
 uncoached discovery remains distinct from scripted native behavior and owner
 acceptance. Existing CUA targeting limitations must be rechecked honestly rather

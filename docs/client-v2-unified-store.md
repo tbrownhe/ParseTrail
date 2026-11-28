@@ -51,6 +51,23 @@ Pre-33 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
 fallback. V2 migrations are independent of the retained 1.x migration environment.
 
+`core/v2_migrations` is the V2 Alembic tree; its runner accepts only an explicit
+profile path and uses `v2_alembic_version`. It never imports the legacy Alembic
+environment or discovers a database through application settings. Keep the
+frozen `v2_0033` fingerprint in `v2_schema_migrations.py` unchanged and append
+reviewed revisions with exact target fingerprints. A revision uses the runner's
+single transaction, never independent commits, `executescript`, attached
+databases or an autocommit block. Future changes must test a populated previous
+revision, failed/cancelled upgrade, newly created head and backup restoration.
+
+The runner rechecks physical identity, revision and source schema under its write
+lock, preserves original-column rows, and audits the resulting head before the
+sole commit. Baseline adoption also fully audits the locked source. A known older
+backup is read without modification and upgraded only in the new restore target.
+New profile creation verifies a private file before atomic new-path publication;
+failure after publication never deletes the target. A migration failure preserves
+the existing profile and is reported for recovery, rather than resetting data.
+
 Current imports/readers require evidence-envelope version 3, including explicit
 graphic provenance. Earlier development envelopes and profile formats are
 refused. Fresh source import produces current evidence; snapshots are never
@@ -813,7 +830,8 @@ coexist with actual receipts in one manifest. Later receipt evidence uses whole
 replacement. Retained history protects destination kind/scope even after retirement.
 Legacy whole-pair APIs retain their shape; generic history exposes the full
 manifest without pretending it is one pair. Whole replacement/withdrawal retains
-every dated inverse and source-use history. Earlier pilot formats are recreated.
+every dated inverse and source-use history. Pre-baseline pilot formats remain
+outside forward migrations from schema 33.
 
 Code-owned clearing identity/class/role/purpose/scope and sole active allocation
 for each transfer source leg are checked in common reads/backups. Reserved
@@ -1257,8 +1275,8 @@ against profile-wide input versions. Positions distinguish latest saved cutoff,
 currently valid saved cutoff and a newly computed live cutoff. Snapshot backup
 validates this retained history independently of current reconciliation availability
 before publishing a new copy. A saved snapshot digest detects accidental changes;
-it does not authenticate a profile against hostile modification. Earlier disposable
-pilot schemas must be recreated, without a migration or 1.x alias.
+it does not authenticate a profile against hostile modification. Pre-baseline
+pilot schemas and 1.x remain outside the format-33 forward migration boundary.
 
 Reconciliation rule 6 retains balance/tracking scope explicitly, compares loan
 principal using normalized printed components, and qualifies HSA success as

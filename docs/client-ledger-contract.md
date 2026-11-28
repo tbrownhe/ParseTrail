@@ -469,8 +469,9 @@ The 1.4.2 database, archive and application remain separate and untouched.
 
 The [cutover contract](client-v2-cutover.md) defines the independent fallback
 and fresh-format boundary. The [roadmap](../ROADMAP.md#v2-7) records remaining
-cutover and release gates. Ordinary 2.x migrations apply only between released
-2.x revisions; earlier disposable pilot schemas are refused and recreated.
+cutover and release gates. Schema 33 is the forward Alembic baseline, including
+development: small changes migrate existing work. Pre-baseline schemas remain
+refused; a difficult restructuring/reset requires explicit owner authorization.
 Historical rebuilds, shadow conversions and legacy category preservation are
 read-only research evidence, not runtime migration requirements.
 

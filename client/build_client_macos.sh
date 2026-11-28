@@ -116,6 +116,7 @@ uv run --no-env-file --no-sync --python "$RELEASE_PYTHON" --no-python-downloads 
     --add-data "licenses:licenses" \
     --add-data "migrations:migrations" \
     --add-data "alembic.ini:." \
+    --add-data "src/parsetrail/core/v2_migrations:parsetrail/core/v2_migrations" \
     --add-data "assets:assets" \
     --icon "assets/parsetrail.icns" \
     "$MODULE_PATH" \
