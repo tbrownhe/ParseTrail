@@ -109,6 +109,7 @@ post-confirmed-commit filing without a database schema change. The duplicate
 shortcut also files. Uncertain source COMMIT acknowledgments re-admit and check
 the exact saved hash before retry/filing; true commit and rollback injections
 both retain one saved source and no premature filesystem action.
+The independently reviewed core is committed as `ce2402d`.
 
 Import-only settings live in `profile.import-settings.json`, independently of
 financial `V2Preferences`: adding paths to those preferences would serialize them
@@ -161,3 +162,15 @@ reports pending BEFORE copying; guarded folder batches refuse before import.
 Advisory POSIX locks cannot authorize race-free pathname deletion. No non-Windows
 filing support is claimed; native implementation/verification remains a release
 limit. Actual second-volume and power-loss experiments are also unperformed.
+
+M5's public 100-file probes retain one archive filename inventory per batch. An
+all-duplicate batch initially constructs 100 speculative parser sessions despite
+only one source being saved. A batch-local, lock-protected saved-hash hint reduces
+that to the two already-running lookahead sessions. SQL still decides duplicates;
+a false hint or rolled-back source cannot grant saved authority, independently
+probed. Current integration group passes **16 checks**, and independent focused
+hint/retry/rollback review passes **5 checks**. Small-CSV elapsed time remains
+about 0.86 seconds for 100 duplicate copies; no speedup is claimed from this tiny
+fixture. A 100-unique-source batch completes in 4.5–4.7 seconds (21–22 files/s),
+with exact counts, all successful intake removed and one archive inventory. This
+does not measure owner PDF throughput. Artifacts: `scratch/managed-import-m5/`.

@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
+from threading import Lock
 from uuid import uuid4
 
 from parsetrail.core.v2_format_recognition import ImportCancelled
@@ -76,6 +77,22 @@ def _dispose(value):
     value.close()
 
 
+class _KnownSources:
+    """Batch-only speculative-work hint; current SQL still decides duplicates."""
+
+    def __init__(self, values):
+        self._values = set(values)
+        self._lock = Lock()
+
+    def __contains__(self, digest):
+        with self._lock:
+            return digest in self._values
+
+    def add(self, digest):
+        with self._lock:
+            self._values.add(digest)
+
+
 class _Batch:
     def __init__(self, request, known):
         self.id = uuid4().hex
@@ -86,9 +103,10 @@ class _Batch:
         self.automation_attempted = False
         self.established = frozenset()
         self.cancelled = lambda: False
+        self.known = _KnownSources(known)
         self.queue = OrderedPreparation(
             request.paths,
-            partial(_prepare, catalog=request.catalog, known=known),
+            partial(_prepare, catalog=request.catalog, known=self.known),
             dispose=_dispose,
             workers=request.workers,
             cancelled=lambda: self.cancelled(),
@@ -173,6 +191,7 @@ def next_import(store, arguments, cancelled):
         raise prepared.error
     digest = hashlib.sha256(source).hexdigest()
     if store.source_imported(source):
+        batch.known.add(digest)
         saved = store.load_import(digest)
         return ImportStep(
             batch.id, batch.index, prepared.path, result=SourceImportResult("already_imported", digest, saved.evidence)
@@ -242,6 +261,9 @@ def commit(store, arguments, cancelled):
             before_write=check_current_inputs,
         )
     batch.result = result
+    # This can precede COMMIT: it grants no saved-source authority. next_import
+    # always checks SQL and constructs preparation if a hinted source is absent.
+    batch.known.add(result.source_sha256)
     return result
 
 

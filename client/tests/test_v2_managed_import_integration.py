@@ -408,3 +408,28 @@ except ValueError as error:
             if child.poll() is None:
                 child.kill()
                 child.wait(5)
+
+
+def test_duplicate_intake_copies_reuse_batch_knowledge_without_reparsing_every_file(tmp_path, monkeypatch):
+    from parsetrail.core import v2_profile_imports
+
+    workspace = _workspace(tmp_path)
+    root = tmp_path / "intake"
+    root.mkdir()
+    for index in range(40):
+        (root / f"{index:02}.csv").write_bytes(SOURCE)
+    discovery = managed.discover_imports(root)
+    constructor = v2_profile_imports.PreparedImportSession
+    prepared = []
+
+    def counted(*args, **kwargs):
+        prepared.append(True)
+        return constructor(*args, **kwargs)
+
+    monkeypatch.setattr(v2_profile_imports, "PreparedImportSession", counted)
+    result = workspace.import_files(discovery.paths, discovery=discovery, preparation_workers=2)
+    assert 1 <= len(prepared) <= 2  # Only the already-running initial lookahead.
+    assert sum(item.status == "imported" for item in result.files) == 1
+    assert sum(item.status == "already_imported" for item in result.files) == 39
+    assert all(item.organization.status != "pending" for item in result.files)
+    assert len(workspace.source_ids()) == 1 and not list(root.iterdir())
