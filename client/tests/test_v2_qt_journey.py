@@ -24,6 +24,10 @@ def test_cancel_in_flight_import_restores_recovery_actions(pytestconfig, tmp_pat
     run_journey_case("test_cancel_in_flight_import_restores_recovery_actions", pytestconfig, tmp_path)
 
 
+def test_fresh_start_installs_signed_formats_and_reopens_empty_profile(pytestconfig, tmp_path):
+    run_journey_case("test_fresh_start_installs_signed_formats_and_reopens_empty_profile", pytestconfig, tmp_path)
+
+
 def __getattr__(name):
     # Compatibility for existing scratch diagnostics, without importing the Qt
     # scenario fixtures during pytest collection of this lightweight wrapper.

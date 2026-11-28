@@ -7,6 +7,8 @@ This is a scripted software test, not evidence of unfamiliar-person usability.
 
 from __future__ import annotations
 
+import gc
+import json
 from datetime import date
 from pathlib import Path
 from threading import Event
@@ -20,9 +22,11 @@ from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_categories import V2CategoryDialog
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
+from parsetrail.gui.v2_profile_startup import V2ProfileStartupDialog
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
+from parsetrail.gui.v2_workspace_help import V2GettingStarted
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QThread, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QDateTimeEdit,
@@ -33,6 +37,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
 )
 from scripts.v2_catalog_release import signed_catalog_bytes
+from shiboken6 import isValid
 
 from .qt_account_import_helpers import confirm_new_import
 from .qt_journey_helpers import (
@@ -47,6 +52,7 @@ from .qt_journey_helpers import (
     select_file,
 )
 from .v2_documents_helpers import document_text
+from .v2_job_wait import wait_for_jobs
 
 SOURCE = (
     b"Date,Account,Description,Amount,ReportedBalance\n"
@@ -58,14 +64,15 @@ SOURCE = (
 
 @pytest.fixture(autouse=True)
 def qt_file_dialogs(qapp):
+    assert gc.isenabled()
     previous = qapp.testAttribute(Qt.AA_DontUseNativeDialogs)
     qapp.setAttribute(Qt.AA_DontUseNativeDialogs, True)
     yield
+    assert gc.isenabled()
     qapp.setAttribute(Qt.AA_DontUseNativeDialogs, previous)
 
 
-@pytest.fixture
-def empty_workspace(tmp_path):
+def signed_catalog(tmp_path):
     private = Ed25519PrivateKey.generate()
     public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     definitions = tmp_path / "definitions"
@@ -73,10 +80,16 @@ def empty_workspace(tmp_path):
     definition = Path(__file__).parents[2] / "devtools/v2_fresh_slice/synthetic-posted-cash-definition.json"
     (definitions / "cash-definition.json").write_bytes(definition.read_bytes())
     catalog, signature, _ = signed_catalog_bytes(definitions, private, release_sequence=1, source_revision="a" * 40)
+    return catalog, signature, {key_id_for_public_key(public): public}
+
+
+@pytest.fixture
+def empty_workspace(tmp_path):
+    catalog, signature, trusted_keys = signed_catalog(tmp_path)
     workspace = V2Workspace.create(
         tmp_path / "fresh.db",
         tmp_path / "catalog",
-        trusted_keys={key_id_for_public_key(public): public},
+        trusted_keys=trusted_keys,
         preferences_path=tmp_path / "preferences.json",
     )
     workspace.catalog_cache.activate(catalog, signature)
@@ -106,6 +119,36 @@ def assert_books(profile, *, entries, corrections=0, pending=3):
         assert summaries[0].pending_activity_rows == pending
 
 
+def accept_first_import(qtbot, dialog, artifacts):
+    """Use the real first-import preference confirmation before any decoding."""
+    assert dialog.first_import and dialog.save.isEnabled()
+    profile = dialog.workspace.profile_path
+    before = profile.read_bytes()
+    artifacts.capture("00-first-import-choices", dialog)
+    qtbot.mouseClick(dialog.save, Qt.LeftButton)
+    assert dialog.workspace.preferences().import_intro_profiles
+    assert profile.read_bytes() == before
+    with V2ProfileStore.open(profile, read_only=True) as store:
+        assert store.source_ids() == () and store.financial_accounts() == ()
+        assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+
+
+def close_journey(qtbot, window, artifacts):
+    from parsetrail.gui.v2_profile_jobs import _JOBS, _SERVICES, finish_profile_jobs
+
+    service = window.profile_jobs.service
+    assert window.thread() == QThread.currentThread()
+    window.close()
+    qtbot.waitUntil(lambda: not service._thread.is_alive(), timeout=15000)
+    finish_profile_jobs()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not _JOBS and not _SERVICES and gc.isenabled()
+    (artifacts.directory / "cleanup.json").write_text(
+        json.dumps({"gc_enabled": True, "jobs": 0, "services": 0, "window_owned_on_gui_thread": True}),
+        encoding="utf-8",
+    )
+
+
 def prepare_close(qtbot, _window):
     """A failed assertion may leave a draft; discard only during test teardown."""
 
@@ -120,6 +163,91 @@ def prepare_close(qtbot, _window):
             qtbot.mouseClick(modal.button(QMessageBox.Yes), Qt.LeftButton)
 
     QTimer.singleShot(0, discard)
+
+
+def test_fresh_start_installs_signed_formats_and_reopens_empty_profile(
+    qtbot, qapp, tmp_path, journey_artifacts, request
+):
+    owned = []
+
+    def dispose_owned():
+        from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+        remaining = [view for view in owned if isValid(view)]
+        for view in remaining:
+            view.close()
+        if remaining:
+            finish_profile_jobs()
+            for view in remaining:
+                if isValid(view):
+                    view.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    request.addfinalizer(dispose_owned)
+    catalog, signature, trusted_keys = signed_catalog(tmp_path)
+    release = tmp_path / "public-synthetic-release"
+    release.mkdir()
+    (release / "catalog.json").write_bytes(catalog)
+    (release / "catalog.sig").write_bytes(signature)
+    profile, cache, preferences = tmp_path / "new-empty.db", tmp_path / "installed-formats", tmp_path / "choices.json"
+    startup = V2ProfileStartupDialog(cache, trusted_keys=trusted_keys, preferences_path=preferences)
+    owned.append(startup)
+    startup.show()
+    modals = ModalSteps(qtbot)
+    modals.arm((QFileDialog, lambda dialog: select_file(qtbot, dialog, profile)))
+    qtbot.mouseClick(startup.create_button, Qt.LeftButton)
+    modals.finish()
+    assert startup.result() == QDialog.Accepted and startup.workspace.profile_path == profile
+    workspace = startup.workspace
+    window = V2WorkspaceWindow(workspace, profile_jobs=startup.take_profile_jobs())
+    owned.append(window)
+    window.resize(1050, 700)
+    window.show()
+    ready(qtbot, window)
+    assert not cache.exists() and not preferences.exists()
+    assert not window.import_button.isEnabled() and window.install_catalog_button.isEnabled()
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
+    artifacts.capture("01-fresh-start-needs-statement-formats", window)
+    modals.arm((QFileDialog, lambda dialog: select_file(qtbot, dialog, release)))
+    qtbot.mouseClick(window.install_catalog_button, Qt.LeftButton)
+    modals.finish()
+    ready(qtbot, window)
+    assert "Verified catalog release 1" in window.catalog_label.text()
+    assert window.import_button.isEnabled() and not preferences.exists()
+    assert workspace.catalog_cache.load_current().release_sequence == 1
+    with V2ProfileStore.open(profile, read_only=True) as store:
+        assert store.source_ids() == () and store.financial_accounts() == ()
+        assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+    artifacts.capture("02-installed-formats-empty-profile", window)
+    service = window.profile_jobs.service
+    window.close()
+    qtbot.waitUntil(lambda: not service._thread.is_alive(), timeout=15000)
+    reopened = V2WorkspaceWindow(
+        V2Workspace.open(profile, cache, trusted_keys=trusted_keys, preferences_path=preferences)
+    )
+    owned.append(reopened)
+    reopened.resize(1050, 700)
+    reopened.show()
+    ready(qtbot, reopened)
+    assert reopened.sources.model().rowCount() == 0 and reopened.import_button.isEnabled()
+    assert "Verified catalog release 1" in reopened.catalog_label.text()
+    artifacts.capture("03-reopened-empty-profile-with-installed-formats", reopened)
+    destroyed = []
+    gui = QThread.currentThread()
+    for view in (startup, window, reopened):
+        view.destroyed.connect(lambda: destroyed.append(QThread.currentThread() == gui), Qt.DirectConnection)
+    service = reopened.profile_jobs.service
+    reopened.close()
+    qtbot.waitUntil(lambda: not service._thread.is_alive(), timeout=15000)
+    for view in (startup, window, reopened):
+        view.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not any(isValid(view) for view in (startup, window, reopened))
+    assert destroyed == [True, True, True]
+    assert gc.isenabled()
+    (artifacts.directory / "cleanup.json").write_text(
+        json.dumps({"gc_enabled": True, "destroyed_on_gui_thread": destroyed}), encoding="utf-8"
+    )
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050x700", "1280x800"])
@@ -147,6 +275,7 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     assert window.sources.model().rowCount() == 0
     modals.arm(
         (QFileDialog, lambda dialog: select_file(qtbot, dialog, source)),
+        (V2GettingStarted, lambda dialog: accept_first_import(qtbot, dialog, artifacts)),
         (V2ImportAccountReview, lambda dialog: confirm_new_import(qtbot, dialog)),
     )
     qtbot.mouseClick(window.import_button, Qt.LeftButton)
@@ -179,12 +308,14 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     assert review.manage_categories_button.isEnabled()
 
     def author_categories(dialog):
+        wait_for_jobs(dialog)
         for name, kind in (("Food", "expense"), ("Travel", "expense"), ("Salary", "income")):
             if not dialog.add_panel.isVisible():
                 qtbot.mouseClick(dialog.new_category_button, Qt.LeftButton)
             enter_text(qtbot, dialog.add_name, name)
             choose_combo(qtbot, dialog.add_kind, kind)
             qtbot.mouseClick(dialog.add_button, Qt.LeftButton)
+            wait_for_jobs(dialog)
         assert dialog.categories.count() == 4
         assert any(
             dialog.categories.item(index).data(Qt.UserRole) == "builtin:loan-interest"
@@ -321,6 +452,7 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     click_table_text(qtbot, reports.table, "Food")
 
     def open_correction(dialog):
+        wait_for_jobs(dialog)
         assert dialog.model.rowCount() == 1
         assert "Coffee" in dialog.model.data(dialog.model.index(0, 1))
         assert "Everyday checking" in dialog.source.currentText()
@@ -397,7 +529,9 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
         assert store.load_import(source_id).evidence == original_evidence
         assert store.load_import(source_id).source == SOURCE
     artifacts.capture("14-restored-profile-keeps-source-and-review", window)
+    service = window.profile_jobs.service
     window.close()
+    qtbot.waitUntil(lambda: not service._thread.is_alive(), timeout=15000)
     reopened = V2WorkspaceWindow(
         V2Workspace.open(
             restored,
@@ -413,6 +547,7 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     assert reopened.sources.model().rowCount() == 1 and "Review 1 row" in document_text(reopened)
     assert_books(restored, entries=4, corrections=1, pending=1)
     artifacts.capture("15-reopened-restored-profile", reopened)
+    close_journey(qtbot, reopened, artifacts)
 
 
 def test_refused_import_can_retry_without_losing_source_or_creating_entries(
@@ -439,6 +574,7 @@ def test_refused_import_can_retry_without_losing_source_or_creating_entries(
 
     modals.arm(
         (QFileDialog, lambda dialog: select_file(qtbot, dialog, unsupported)),
+        (V2GettingStarted, lambda dialog: accept_first_import(qtbot, dialog, artifacts)),
         (QMessageBox, acknowledge_refusal),
     )
     qtbot.mouseClick(window.import_button, Qt.LeftButton)
@@ -471,6 +607,7 @@ def test_refused_import_can_retry_without_losing_source_or_creating_entries(
     assert "already imported" in window.status.text()
     assert valid_source.read_bytes() == SOURCE
     artifacts.capture("04-exact-retry-keeps-one-source-pending", window)
+    close_journey(qtbot, window, artifacts)
 
 
 def test_cancel_in_flight_import_restores_recovery_actions(
@@ -483,13 +620,13 @@ def test_cancel_in_flight_import_restores_recovery_actions(
     original_import = workspace.import_file
     started, release = Event(), Event()
 
-    def pause_before_decoding(path, *, cancelled, review_import=None):
+    def pause_before_decoding(path, *, service, cancelled, review_import=None):
         # Hold only the pre-decoder test boundary; the real importer receives
         # the actual worker cancellation flag and performs its normal refusal.
         started.set()
         while not cancelled() and not release.wait(0.01):
             pass
-        return original_import(path, cancelled=cancelled, review_import=review_import)
+        return original_import(path, service=service, cancelled=cancelled, review_import=review_import)
 
     monkeypatch.setattr(workspace, "import_file", pause_before_decoding)
     modals = ModalSteps(qtbot)
@@ -499,7 +636,10 @@ def test_cancel_in_flight_import_restores_recovery_actions(
     window.show()
     ready(qtbot, window)
     try:
-        modals.arm((QFileDialog, lambda dialog: select_file(qtbot, dialog, source)))
+        modals.arm(
+            (QFileDialog, lambda dialog: select_file(qtbot, dialog, source)),
+            (V2GettingStarted, lambda dialog: accept_first_import(qtbot, dialog, artifacts)),
+        )
         qtbot.mouseClick(window.import_button, Qt.LeftButton)
         modals.finish()
         qtbot.waitUntil(started.is_set, timeout=15000)
@@ -518,5 +658,26 @@ def test_cancel_in_flight_import_restores_recovery_actions(
             assert store.source_ids() == ()
             assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
         artifacts.capture("02-cancelled-import-recovery-actions-restored", window)
+        release.set()
+        modals.arm(
+            (QFileDialog, lambda dialog: select_file(qtbot, dialog, source)),
+            (V2ImportAccountReview, lambda dialog: confirm_new_import(qtbot, dialog)),
+        )
+        qtbot.mouseClick(window.import_button, Qt.LeftButton)
+        modals.finish()
+        qtbot.waitUntil(lambda: window.import_worker is None, timeout=20000)
+        ready(qtbot, window)
+        assert window.sources.model().rowCount() == 1
+        assert_books(workspace.profile_path, entries=0)
+        modals.arm((QFileDialog, lambda dialog: select_file(qtbot, dialog, source)))
+        qtbot.mouseClick(window.import_button, Qt.LeftButton)
+        modals.finish()
+        qtbot.waitUntil(lambda: window.import_worker is None, timeout=20000)
+        ready(qtbot, window)
+        assert "already imported" in window.status.text()
+        assert window.sources.model().rowCount() == 1 and source.read_bytes() == SOURCE
+        assert_books(workspace.profile_path, entries=0)
+        artifacts.capture("03-restarted-import-and-exact-duplicate", window)
+        close_journey(qtbot, window, artifacts)
     finally:
         release.set()
