@@ -409,6 +409,16 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   keep compact inline locations. This is a synthetic type mix, not a promised
   populated-profile saving. Parser pilot's focused pure-evidence checks also
   pass (58 tests); signed-catalog/store integration remains pending.
+- Journal foundation: immutable canonical manifests materialize integer-keyed
+  postings/typed source-or-derived allocations; a required connection-owned
+  validator uses exact Python integer balance and fails closed when unavailable.
+  Seventeen focused tests cover malformed raw writes, large balanced sums,
+  rollback/corrections, normalized parity and exact retry. Independent review
+  found sequence/current-head retry omissions and NULL/overflow SQL guards;
+  selected reads now verify chronology/activity against history and the validator
+  rejects malformed manifests without floating arithmetic. Finite source-use and
+  binding readers project portable references; their controls are also exercised
+  by the focused financial-read tests. Runtime integration remains in progress.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and
