@@ -11,6 +11,7 @@ from parsetrail.core.v2_origination import OriginationSnapshot
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_source_facts import read_source_facts
+from parsetrail.core.v2_storage_ids import digest_bytes
 from parsetrail.core.v2_transactions import require_transaction_start, transaction_scope
 
 
@@ -44,7 +45,12 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
                     raise ProfileFormatError("loan_document_cancelled")
 
             check()
-            if store.connection.execute("SELECT 1 FROM Sources WHERE sha256=?", (source_sha256,)).fetchone() is None:
+            if (
+                store.connection.execute(
+                    "SELECT 1 FROM Sources WHERE sha256=?", (digest_bytes(source_sha256),)
+                ).fetchone()
+                is None
+            ):
                 raise ProfileFormatError("source_missing")
             source = read_source_facts(store.connection, source_sha256)
             if source.parser_id not in LOAN_PARSERS:

@@ -117,10 +117,13 @@ EMPTY_ACCOUNT_JOURNAL = AccountJournalIndex((), (), (0,))
 
 
 def read_journal_entries(connection, *, active_only=False, entry_keys=None):
-    """Use the sole complete normalized reader and its controlling checks."""
+    """Read complete existing members; a not-yet-created lookup key is absent.
+
+    Known-entry retry/audit uses the storage reader's strict default instead.
+    """
     from parsetrail.core.v2_storage_journals import read_journals
 
-    return read_journals(connection, active_only=active_only, entry_keys=entry_keys)
+    return read_journals(connection, active_only=active_only, entry_keys=entry_keys, allow_missing=True)
 
 
 @dataclass
@@ -133,6 +136,11 @@ class JournalIndex:
 
 def journal_index(store):
     connection = store.connection
+    if not connection.in_transaction:
+        from parsetrail.core.v2_transactions import transaction_scope
+
+        with transaction_scope(store):
+            return journal_index(store)
     epoch = connection.total_changes
     # The public command scope pins one snapshot. Its fresh token avoids a
     # revision SELECT for every selected row; total_changes still sees rollback.

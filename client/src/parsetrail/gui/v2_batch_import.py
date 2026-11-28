@@ -492,7 +492,7 @@ class V2BatchImportReport(QDialog):
         if workspace is not None and self.loan_sources:
             from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
-            self.jobs = ProfileJobs(self, workspace.profile_path)
+            self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
             self.jobs.completed.connect(self._loan_tasks_loaded)
             self.jobs.failed.connect(self._loan_tasks_failed)
             sources = self.loan_sources

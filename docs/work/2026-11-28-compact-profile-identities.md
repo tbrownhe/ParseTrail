@@ -449,6 +449,15 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   Source-count-independent controls retain one coherent read/write snapshot and
   deny archive/proof reads on ordinary paths. Existing whole-store journeys and
   native verification remain separate integration gates.
+- Loan/origination integration: 39 checks pass for source landing reads,
+  component review, ordinary acquisition and deferred bank-funded setup. Another
+  35 task-queue/origination desktop checks pass with Windows offscreen Qt.
+  Independent review repeated nine acquisition tests and four setup rollback,
+  stale-preview and ownership cases. It found a same-original/different-extraction
+  pointer gap; history now verifies the exact saved context fingerprint, with
+  regression cases for both normal and bank-funded events. Bank funding preserves
+  the distinct bank receipt and loan-statement proof contexts. Native screenshot
+  discovery remains pending.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

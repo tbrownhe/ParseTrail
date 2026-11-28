@@ -7,12 +7,16 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
+from parsetrail.core import v2_financial_bindings as financial_bindings
 from parsetrail.core.ledger import Allocation, JournalEntry, Observation, Posting, validate_entry
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_loan_payments import CLEARING, digest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_resolution import error, now, reason_text
 from parsetrail.core.v2_settlements import TransferMovement
 from parsetrail.core.v2_source_facts import read_source_facts, read_source_headers, read_source_observations
+from parsetrail.core.v2_storage_ids import digest_bytes, entity_ids, observation_ids
+from parsetrail.core.v2_storage_journals import read_source_uses
 from parsetrail.core.v2_transactions import require_transaction_start, transaction_scope
 
 
@@ -104,7 +108,7 @@ def _tangible(store, account_id):
     if type(account_id) is not str:
         raise error("origination_tangible_destination_required")
     account = store.connection.execute(
-        "SELECT name,kind,role,tracking_scope,product_type FROM Accounts WHERE id=?", (account_id,)
+        "SELECT name,kind,role,tracking_scope,product_type FROM Accounts WHERE key=?", (account_id,)
     ).fetchone()
     if account is None or account[1:] != ("asset", "financial", "account_total", "tangible_asset"):
         raise error("origination_tangible_destination_required")
@@ -117,7 +121,7 @@ def _destination(store, account_id, source_account_id):
     if type(account_id) is not str:
         raise error("origination_destination_unsupported")
     account = store.connection.execute(
-        "SELECT kind,role,tracking_scope,product_type FROM Accounts WHERE id=?", (account_id,)
+        "SELECT kind,role,tracking_scope,product_type FROM Accounts WHERE key=?", (account_id,)
     ).fetchone()
     if (
         account is None
@@ -190,7 +194,9 @@ def _value_request(store, account_id, value_date, amount_minor, annual_rate_basi
 
 def value_history(store):
     result = []
-    for saved in store.connection.execute("SELECT * FROM TangibleAssetValues ORDER BY revision_id"):
+    for saved in store.connection.execute(
+        "SELECT v.revision_id,a.key,v.value_date,v.amount_minor,v.annual_rate_basis_points,v.reason,lower(hex(v.record_sha256)),v.created_at FROM TangibleAssetValues v JOIN Accounts a ON a.id=v.account_id ORDER BY v.revision_id"
+    ):
         number, account, day, amount, rate, reason, checksum, created = saved
         try:
             point_date = date.fromisoformat(day)
@@ -258,7 +264,13 @@ def set_value(
             record = (number, account_id, value_date.isoformat(), amount_minor, annual_rate_basis_points, reason)
             store.connection.execute(
                 "INSERT INTO TangibleAssetValues VALUES (?,?,?,?,?,?,?,?)",
-                (*record, digest([*record, created]), created),
+                (
+                    number,
+                    entity_ids(store.connection, "account", (account_id,))[account_id],
+                    *record[2:],
+                    digest_bytes(digest([*record, created])),
+                    created,
+                ),
             )
         return next(value for value in values(store, as_of=value_date) if value.account_id == account_id)
 
@@ -293,7 +305,7 @@ def _source_proof_context(store, source_sha256=None):
         {
             account: (kind, role, scope)
             for account, kind, role, scope in store.connection.execute(
-                "SELECT id,kind,role,tracking_scope FROM Accounts"
+                "SELECT key,kind,role,tracking_scope FROM Accounts"
             )
         },
     )
@@ -301,12 +313,8 @@ def _source_proof_context(store, source_sha256=None):
 
 def _source_proof(store, row_id, *, account_id=None, active=True, _context=None):
     if _context is None:
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
-        ).fetchone()
-        if source is None:
-            raise error("origination_source_unavailable")
-        _context = _source_proof_context(store, source[0])
+        reference = decode_source_allocation(row_id)
+        _context = _source_proof_context(store, reference.source_sha256)
     headers, rows, bindings, accounts = _context
     row = rows.get(row_id)
     if row is None:
@@ -400,7 +408,94 @@ def _entries(data, event_id, reason):
     return tuple(result)
 
 
+def stored_actions(store):
+    return tuple(
+        store.connection.execute(
+            "SELECT a.action_id,e.key,a.expected_version,a.reason,a.request_basis,lower(hex(a.record_sha256)),a.created_at "
+            "FROM LoanOriginationActions a JOIN LoanOriginationEvents e ON e.event_id=a.event_id ORDER BY a.action_id"
+        )
+    )
+
+
+def stored_events(store):
+    records = []
+    for saved in store.connection.execute(
+        "SELECT e.key," + financial_bindings.REFERENCE_SQL + ",lower(hex(context_source.sha256)),a.key,d.key,"
+        "CASE WHEN bo.row_id IS NULL THEN NULL ELSE 'source:v1:'||lower(hex(bs.sha256))||':'||lower(hex(bx.canonical_sha256))||':'||lower(hex(bn.logical_id)) END,"
+        "e.manifest,e.entry_versions,e.reason,e.request_basis,lower(hex(e.record_sha256)),e.created_at,lower(hex(context.canonical_sha256)) "
+        "FROM LoanOriginationEvents e JOIN SourceObservations o ON o.row_id=e.row_id "
+        "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+        "JOIN SourceExtractions context ON context.id=e.extraction_id JOIN Sources context_source ON context_source.id=context.source_id "
+        "JOIN Accounts a ON a.id=e.account_id LEFT JOIN Accounts d ON d.id=e.destination_account_id "
+        "LEFT JOIN SourceObservations bo ON bo.row_id=e.bank_row_id LEFT JOIN SourceFactNodes bn ON bn.node_id=bo.row_id "
+        "LEFT JOIN SourceExtractions bx ON bx.id=bo.extraction_id LEFT JOIN Sources bs ON bs.id=bx.source_id ORDER BY e.created_at,e.event_id"
+    ):
+        record, context_fingerprint = saved[:-1], saved[-1]
+        try:
+            matches_context = json.loads(record[6])["proof"]["evidence_sha256"] == context_fingerprint
+        except (KeyError, TypeError, ValueError):
+            matches_context = False
+        if not matches_context:
+            raise error("origination_history_integrity")
+        records.append(record)
+    return tuple(records)
+
+
+def _insert_event_record(store, record, created):
+    """Store logical proof/context separately from its integer relationships."""
+    event, row, source, account, destination, bank_row, manifest, versions, reason, basis = record
+    if not store.connection.in_transaction:
+        raise error("origination_requires_transaction")
+    context = read_source_facts(store.connection, source)
+    data = json.loads(manifest)
+    if data["proof"]["evidence_sha256"] != context.evidence_sha256:
+        raise error("origination_source_changed")
+    reference = decode_source_allocation(row)
+    if data.get("mode") != "bank_funding" and (
+        reference.source_sha256 != source or reference.extraction_sha256 != context.evidence_sha256
+    ):
+        raise error("origination_source_changed")
+    references = {value: decode_source_allocation(value) for value in (row, bank_row) if value is not None}
+    nodes = observation_ids(store.connection, references.values())
+    accounts = entity_ids(store.connection, "account", (key for key in (account, destination) if key is not None))
+    return store.connection.execute(
+        "INSERT INTO LoanOriginationEvents(key,row_id,extraction_id,account_id,destination_account_id,bank_row_id,"
+        "manifest,entry_versions,reason,request_basis,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+        "RETURNING event_id",
+        (
+            event,
+            nodes[references[row]],
+            context.extraction_id,
+            accounts[account],
+            accounts[destination] if destination is not None else None,
+            nodes[references[bank_row]] if bank_row is not None else None,
+            manifest,
+            versions,
+            reason,
+            basis,
+            digest_bytes(digest([*record, created])),
+            created,
+        ),
+    ).fetchone()[0]
+
+
+def stored_source_uses(store):
+    return tuple(
+        store.connection.execute(
+            "SELECT e.key,j.key,"
+            + financial_bindings.REFERENCE_SQL
+            + ",u.amount_minor FROM LoanOriginationSourceUses u "
+            "JOIN LoanOriginationEvents e ON e.event_id=u.event_id JOIN JournalEntries j ON j.entry_id=u.entry_id "
+            "JOIN SourceObservations o ON o.row_id=u.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id "
+            "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+        )
+    )
+
+
 def history(store):
+    if not store.connection.in_transaction:
+        with transaction_scope(store):
+            return history(store)
     from parsetrail.core.v2_journal_reads import selected_journal_entries
 
     # All origination history is still verified, including off-period and
@@ -408,14 +503,14 @@ def history(store):
     keys = tuple(
         key
         for (key,) in store.connection.execute(
-            "SELECT entry_key FROM JournalEntryFacts WHERE event_id IN (SELECT event_id FROM LoanOriginationEvents)"
+            "SELECT j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id WHERE f.event_id IN (SELECT key FROM LoanOriginationEvents)"
         )
     )
     entries_by_key = selected_journal_entries(store, keys)
-    from parsetrail.core.v2_profile_store import _INACTIVE_JOURNAL_SQL, _journal_payload
+    from parsetrail.core.v2_profile_store import _journal_payload
 
     actions = {}
-    for saved in store.connection.execute("SELECT * FROM LoanOriginationActions ORDER BY action_id"):
+    for saved in stored_actions(store):
         number, event, version, reason, basis, checksum, created = saved
         if (
             number <= 0
@@ -425,12 +520,12 @@ def history(store):
         ):
             raise error("origination_history_integrity")
         actions[event] = saved
-    inactive = {key for (key,) in store.connection.execute(_INACTIVE_JOURNAL_SQL)}
+    inactive = store._inactive_journal_keys()
     result, expected_uses, expected_keys, active_rows = [], set(), set(), set()
     receipt_legs = None
     proof_contexts = {}
     setup_context = None
-    for saved in store.connection.execute("SELECT * FROM LoanOriginationEvents ORDER BY created_at,event_id"):
+    for saved in stored_events(store):
         (
             event_id,
             row_id,
@@ -467,7 +562,8 @@ def history(store):
                     raise ValueError
                 if not active and any(
                     store.connection.execute(
-                        "SELECT reason FROM JournalRetirements WHERE original_key=?", (key,)
+                        "SELECT reason FROM JournalRetirements WHERE original_id=(SELECT entry_id FROM JournalEntries WHERE key=?)",
+                        (key,),
                     ).fetchone()
                     != (actions[event_id][3],)
                     for key in event.entry_keys
@@ -537,16 +633,18 @@ def history(store):
                 ]
                 if (
                     entries_by_key.get(entry.key) != entry
-                    or store.connection.execute(
-                        "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (entry.key,)
-                    ).fetchall()
+                    or [
+                        (reference, amount)
+                        for _key, reference, amount in read_source_uses(store.connection, entry_keys=(entry.key,))
+                    ]
                     != allocations
                     or (entry.key in inactive) == active
                 ):
                     raise ValueError
                 expected_keys.add(entry.key)
                 if not active and store.connection.execute(
-                    "SELECT reason FROM JournalRetirements WHERE original_key=?", (entry.key,)
+                    "SELECT reason FROM JournalRetirements WHERE original_id=(SELECT entry_id FROM JournalEntries WHERE key=?)",
+                    (entry.key,),
                 ).fetchone() != (actions[event_id][3],):
                     raise ValueError
             expected_uses.add((event_id, entries[0].key, row_id, row.amount.minor))
@@ -579,9 +677,7 @@ def history(store):
             )
         except (ValueError, TypeError, KeyError):
             raise error("origination_history_integrity") from None
-    if expected_uses != set(store.connection.execute("SELECT * FROM LoanOriginationSourceUses")) or set(actions) - {
-        item.event_id for item in result
-    }:
+    if expected_uses != set(stored_source_uses(store)) or set(actions) - {item.event_id for item in result}:
         raise error("origination_history_integrity")
     for event in result:
         if (
@@ -596,7 +692,7 @@ def history(store):
         ):
             raise error("origination_history_integrity")
     for key, origin in store.connection.execute(
-        "SELECT entry_key,origin FROM JournalEntryFacts WHERE entry_key LIKE 'review:origination:%'"
+        "SELECT j.key,f.origin FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id WHERE j.key LIKE 'review:origination:%'"
     ):
         if key not in expected_keys and origin != "reversal":
             raise error("origination_history_integrity")
@@ -609,7 +705,7 @@ def snapshot(store, source_sha256=None, *, include_bank=True, _basis_sha256=None
     rows = []
     context = _source_proof_context(store, source_sha256)
     headers, facts, bindings, _accounts = context
-    names = dict(store.connection.execute("SELECT id,name FROM Accounts"))
+    names = dict(store.connection.execute("SELECT key,name FROM Accounts"))
     for row in facts.values():
         source = row.source_sha256
         if headers[source].parser_id != "pdf_capitaloneauto_202402":
@@ -863,7 +959,7 @@ def post(store, preview):
     with transaction_scope(store, write=True):
         for event in history(store):
             record = store.connection.execute(
-                "SELECT manifest,request_basis FROM LoanOriginationEvents WHERE event_id=?", (event.event_id,)
+                "SELECT manifest,request_basis FROM LoanOriginationEvents WHERE key=?", (event.event_id,)
             ).fetchone()
             if record == (preview.proof, preview.basis_sha256) and event.reason == preview.reason:
                 if event.status != "active":
@@ -896,15 +992,7 @@ def post(store, preview):
         store._ensure_transfer_clearing()
         created = now(store)
         for entry in preview.entries:
-            store.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-            )
-            for posting in entry.postings:
-                for allocation in posting.allocations:
-                    store.connection.execute(
-                        "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                        (entry.key, allocation.observation_id, allocation.amount_minor),
-                    )
+            store._insert_source_journal(entry)
         event_id = preview.entries[0].event_id
         versions = json.dumps(
             [[entry.key, digest(_journal_payload(entry))] for entry in preview.entries], separators=(",", ":")
@@ -921,13 +1009,13 @@ def post(store, preview):
             preview.reason,
             preview.basis_sha256,
         )
-        store.connection.execute(
-            "INSERT INTO LoanOriginationEvents VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (*record, digest([*record, created]), created),
-        )
+        physical_event = _insert_event_record(store, record, created)
+        reference = decode_source_allocation(preview.row_id)
+        physical_row = observation_ids(store.connection, (reference,))[reference]
+        physical_entry = entity_ids(store.connection, "journal", (preview.entries[0].key,))[preview.entries[0].key]
         store.connection.execute(
             "INSERT INTO LoanOriginationSourceUses VALUES (?,?,?,?)",
-            (event_id, preview.entries[0].key, preview.row_id, preview.principal_minor),
+            (physical_event, physical_entry, physical_row, preview.principal_minor),
         )
         result = next(event for event in history(store) if event.event_id == event_id)
         return result
@@ -949,7 +1037,8 @@ def withdraw(store, event_id, *, expected_version, reason):
             if event is None or event.version != expected_version:
                 raise error("origination_event_changed")
             prior = store.connection.execute(
-                "SELECT reason FROM LoanOriginationActions WHERE event_id=?", (event_id,)
+                "SELECT a.reason FROM LoanOriginationActions a JOIN LoanOriginationEvents e ON e.event_id=a.event_id WHERE e.key=?",
+                (event_id,),
             ).fetchone()
             if prior:
                 if prior != (reason,):
@@ -970,7 +1059,15 @@ def withdraw(store, event_id, *, expected_version, reason):
                 record = (number, event_id, expected_version, reason, basis)
                 store.connection.execute(
                     "INSERT INTO LoanOriginationActions VALUES (?,?,?,?,?,?,?)",
-                    (*record, digest([*record, created]), created),
+                    (
+                        number,
+                        entity_ids(store.connection, "origination", (event_id,))[event_id],
+                        expected_version,
+                        reason,
+                        basis,
+                        digest_bytes(digest([*record, created])),
+                        created,
+                    ),
                 )
                 store._origination_mutating = False
             history(store)

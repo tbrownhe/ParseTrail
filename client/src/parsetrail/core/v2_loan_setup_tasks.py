@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from parsetrail.core.v2_account_consolidation import identity_map
+from parsetrail.core.v2_financial_bindings import file_bindings, row_bindings, source_bindings
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ def tasks(store, source_sha256s=None):
     context = _source_proof_context(store)
     headers, observations, bindings, _accounts = context
     canonical = identity_map(store)
-    names = dict(store.connection.execute("SELECT id,name FROM Accounts"))
+    names = dict(store.connection.execute("SELECT key,name FROM Accounts"))
     for row in observations.values():
         facts = headers[row.source_sha256]
         if (
@@ -138,16 +139,14 @@ def tasks(store, source_sha256s=None):
         ):
             raise ProfileFormatError("loan_setup_task_sources_invalid")
         selected = set(source_sha256s)
-        accounts = set()
-        for source in selected:
-            for (account,) in store.connection.execute(
-                "SELECT ledger_account_id FROM SourceAccountBindings WHERE source_sha256=? "
-                "UNION SELECT ledger_account_id FROM FileAccountAssertions WHERE source_sha256=? "
-                "UNION SELECT a.ledger_account_id FROM RowAccountAssignments a JOIN SourceObservations o "
-                "ON o.row_id=a.row_id WHERE o.source_sha256=?",
-                (source, source, source),
-            ):
-                accounts.add(canonical.get(account, account))
+        # Read each complete current association family once, then apply the
+        # requested source scope without one set of queries per statement.
+        associated = (
+            *((source, account) for source, _identity, _form, account in source_bindings(store.connection)),
+            *file_bindings(store.connection),
+            *((source, account) for source, _row, account in row_bindings(store.connection)),
+        )
+        accounts = {canonical.get(account, account) for source, account in associated if source in selected}
         groups = tuple(
             group
             for group in groups

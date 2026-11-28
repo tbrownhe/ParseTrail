@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import parsetrail.core.v2_loan_setup as loan_setup_module
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_loan_setup import funding_receipts_for_setup
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 
@@ -17,9 +18,7 @@ def test_landing_matches_full_component_proofs_history_and_statuses_without_cand
     _bank, rows = _profile(path)
     with V2ProfileStore.open(path) as store:
         _post(store, None, rows)
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
-        ).fetchone()[0]
+        source = decode_source_allocation(rows[0]).source_sha256
         full = store.loan_review_snapshot(PREFERENCES, source_sha256=source)
         origination = store.origination_snapshot(source)
         setup = store.loan_setup_snapshot(source)
@@ -34,14 +33,14 @@ def test_landing_matches_full_component_proofs_history_and_statuses_without_cand
     calls = []
     verify = V2ProfileStore._verified_saved_import
 
-    def checked(source, row, observations):
+    def checked(current, source, row, **kwargs):
         calls.append(source)
-        return verify(source, row, observations)
+        return verify(current, source, row, **kwargs)
 
     def unused(*_args, **_kwargs):
         raise AssertionError("Loan landing must not enumerate unused bank/receipt/transfer candidates")
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(checked))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", checked)
     monkeypatch.setattr(V2ProfileStore, "_transfer_movements", unused)
     with V2ProfileStore.open(path, read_only=True) as store:
         calls.clear()  # Opening independently audits the archive; ordinary reads do not.
@@ -118,13 +117,15 @@ def test_unselected_source_corruption_still_refuses_and_clears_operation(tmp_pat
     path = tmp_path / "corrupt.db"
     bank, rows = _profile(path)
     with V2ProfileStore.open(path) as store:
-        selected = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
-        ).fetchone()[0]
-        other = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (bank,)
-        ).fetchone()[0]
-    _tamper(path, other, "Sources", "UPDATE Sources SET content=? WHERE sha256=?", lambda source: (b"changed", source))
+        selected = decode_source_allocation(rows[0]).source_sha256
+        other = decode_source_allocation(bank).source_sha256
+    _tamper(
+        path,
+        other,
+        "SourceOriginals",
+        "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+        lambda source: (b"changed", bytes.fromhex(source)),
+    )
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
         with V2ProfileStore.open(path, read_only=True) as store:
             if operation == "landing":
@@ -137,12 +138,8 @@ def test_wrong_source_missing_source_and_cancelled_read_never_return_partial_lan
     path = tmp_path / "wrong.db"
     bank, rows = _profile(path)
     with V2ProfileStore.open(path, read_only=True) as store:
-        wrong = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (bank,)
-        ).fetchone()[0]
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
-        ).fetchone()[0]
+        wrong = decode_source_allocation(bank).source_sha256
+        source = decode_source_allocation(rows[0]).source_sha256
         with pytest.raises(ProfileFormatError, match="unsupported"):
             store.loan_document_snapshot(PREFERENCES, source_sha256=wrong)
         with pytest.raises(ProfileFormatError, match="source_missing"):
@@ -169,16 +166,14 @@ def test_full_manual_payment_read_uses_facts_and_retains_complete_bank_candidate
     calls = []
     original = V2ProfileStore._verified_saved_import
 
-    def verified(source, row, observations):
+    def verified(current, source, row, **kwargs):
         calls.append(source)
-        return original(source, row, observations)
+        return original(current, source, row, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(verified))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", verified)
     with V2ProfileStore.open(path, read_only=True) as store:
         calls.clear()
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
-        ).fetchone()[0]
+        source = decode_source_allocation(rows[0]).source_sha256
         full = store.loan_review_snapshot(PREFERENCES, source_sha256=source)
         assert full.candidates_prepared and len(full.bank_movements) == 1 and len(full.components) == 1
         assert calls == []

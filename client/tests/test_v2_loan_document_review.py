@@ -1,6 +1,7 @@
 """Loan source review exposes printed components without implying a posting."""
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_loan_history_lines import parse_loan_history
 from parsetrail.core.v2_preferences import save_preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
@@ -70,10 +71,7 @@ def test_printed_components_and_exact_source_handoff_without_date_permission(
     workspace = V2Workspace.open(
         path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
     )
-    with V2ProfileStore.open(path, read_only=True) as store:
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
-        ).fetchone()[0]
+    source = decode_source_allocation(rows[0]).source_sha256
     before = path.read_bytes()
     window = V2WorkspaceWindow(workspace)
     qtbot.addWidget(window)
@@ -125,12 +123,9 @@ def test_printed_components_and_exact_source_handoff_without_date_permission(
 
 def test_missing_equal_bank_outflow_explains_waiting_without_hiding_components(qtbot, tmp_path):
     path = tmp_path / "waiting.db"
-    _profile(path, amount=12345)
+    _, rows = _profile(path, amount=12345)
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
-    with V2ProfileStore.open(path, read_only=True) as store:
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceAccountBindings WHERE ledger_account_id='loan'"
-        ).fetchone()[0]
+    source = decode_source_allocation(rows[0]).source_sha256
     view = V2LoanDocumentReview(workspace, source)
     qtbot.addWidget(view)
     wait_for_jobs(view)
@@ -167,7 +162,9 @@ def test_source_history_retains_whole_event_siblings_and_excludes_other_sources(
     }
     assert checked == set(rows) and len(checked) == 2
     assert not view.reason.text()
+    service = view.jobs.service
     view.close()
+    qtbot.waitUntil(lambda: service.close(timeout=0))
     other = V2LoanPaymentReview(workspace, source_sha256=evidence.source_sha256, event_id=event.event_id)
     qtbot.addWidget(other)
     wait_for_jobs(other)

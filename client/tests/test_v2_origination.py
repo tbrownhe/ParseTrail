@@ -218,9 +218,9 @@ def test_saved_origination_history_proves_active_and_withdrawn_events_without_un
             first.event_id, expected_version=first.version, reason="Review the vehicle acquisition again"
         )
         second = store.post_loan_origination(preview(store, row))
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row,)
-        ).fetchone()[0]
+        from parsetrail.core.v2_evidence_reference import decode_source_allocation
+
+        source = decode_source_allocation(row).source_sha256
         assert len(store.source_ids()) == 2
         contexts = []
         original = origination._source_proof_context
@@ -238,3 +238,43 @@ def test_saved_origination_history_proves_active_and_withdrawn_events_without_un
             second.event_id: "active",
         }
         assert all(event.principal_minor == 1000000 for event in history)
+
+
+@pytest.mark.parametrize("bank_funding", [False, True])
+def test_saved_context_is_bound_to_the_exact_extraction_revision(tmp_path, bank_funding):
+    from parsetrail.core import v2_origination as origination
+
+    from .test_v2_loan_setup import preview as funding_preview
+    from .test_v2_loan_setup import setup_profile
+
+    path = tmp_path / "context.db"
+    if bank_funding:
+        _, bank = setup_profile(path)
+    else:
+        _, row = origination_profile(path)
+    with V2ProfileStore.open(path) as store:
+        if bank_funding:
+            store.post_loan_setup_funding(funding_preview(store, bank))
+        else:
+            store.post_loan_origination(preview(store, row))
+        assert len(origination.stored_events(store)) == 1
+        # Deliberately damage only the typed context pointer. The source SHA and
+        # original logical manifest remain unchanged, so neither can prove the
+        # precise extraction revision on its own.
+        db = store.connection
+        changed = db.execute(
+            "INSERT INTO SourceExtractions(source_id,definition_id,canonical_sha256,canonical_version,"
+            "schema_version,parser_id,definition_revision,engine_version,extractor_version) "
+            "SELECT source_id,definition_id,?,canonical_version,schema_version,parser_id,definition_revision,"
+            "engine_version,extractor_version FROM SourceExtractions WHERE id="
+            "(SELECT extraction_id FROM LoanOriginationEvents) RETURNING id",
+            (b"\xff" * 32,),
+        ).fetchone()[0]
+        trigger = db.execute(
+            "SELECT sql FROM sqlite_master WHERE name='immutable_LoanOriginationEvents_update'"
+        ).fetchone()[0]
+        db.execute("DROP TRIGGER immutable_LoanOriginationEvents_update")
+        db.execute("UPDATE LoanOriginationEvents SET extraction_id=?", (changed,))
+        db.execute(trigger)
+        with pytest.raises(ProfileFormatError, match="origination_history_integrity"):
+            origination.stored_events(store)

@@ -1,5 +1,6 @@
 """Loan setup handoffs include waiting and blocked decisions without posting."""
 
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_profile_store import V2ProfileStore
 
 from .test_v2_account_anchors import manual
@@ -66,9 +67,7 @@ def test_source_scope_includes_earlier_pending_task_on_touched_account(tmp_path)
         earlier = import_earlier_statement(store)
         scoped = store.loan_setup_tasks((original,))
         assert len(scoped) == 1 and scoped[0].tasks[0].source_sha256 == earlier
-        bank_source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (bank,)
-        ).fetchone()[0]
+        bank_source = decode_source_allocation(bank).source_sha256
         assert store.loan_setup_tasks((bank_source,)) == ()
         assert store.loan_setup_tasks(()) == ()
 

@@ -23,6 +23,7 @@ from parsetrail.core.v2_source_facts import (
     read_source_headers,
     read_source_sections,
 )
+from parsetrail.core.v2_storage_ids import digest_bytes, entity_ids
 from parsetrail.core.v2_transactions import require_transaction_start, transaction_scope
 from parsetrail.core.v2_transfer_batch import profile_identity
 
@@ -97,8 +98,8 @@ def funding_receipts_for_setup(snapshot: LoanSetupSnapshot, setup_id: str) -> tu
     )
 
 
-def _setup_id(source, identity, account):
-    return "loan-setup:" + digest([source, identity, account])
+def _setup_id(source, identity, account, extraction):
+    return "loan-setup:v2:" + digest([source, extraction, identity, account])
 
 
 def _setup_proof_context(store, source=None):
@@ -111,18 +112,19 @@ def _setup_proof_context(store, source=None):
     }
     dispositions = {(item.source_sha256, item.code) for item in read_source_dispositions(store.connection, source)}
     occupied = {
-        section for (section,) in store.connection.execute("SELECT DISTINCT section_id FROM SourceObservations")
+        section
+        for (section,) in store.connection.execute(
+            "SELECT DISTINCT 'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id)) "
+            "FROM SourceSections z JOIN SourceFactNodes n ON n.node_id=z.section_id JOIN SourceExtractions x ON x.id=z.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id JOIN CurrentExtractions h ON h.source_id=s.id AND h.extraction_id=x.id "
+            "WHERE EXISTS(SELECT 1 FROM SourceObservations o WHERE o.section_id=z.section_id)"
+        )
     }
     accounts = {
         account: (kind, role, scope)
-        for account, kind, role, scope in store.connection.execute("SELECT id,kind,role,tracking_scope FROM Accounts")
+        for account, kind, role, scope in store.connection.execute("SELECT key,kind,role,tracking_scope FROM Accounts")
     }
-    bindings = {
-        (sha, identity, form): account
-        for sha, identity, form, account in store.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
-        )
-    }
+    bindings = {(sha, identity, form): account for sha, identity, form, account in store._source_account_binding_rows()}
     return {header.source_sha256: header for header in headers}, sections, dispositions, occupied, accounts, bindings
 
 
@@ -178,7 +180,7 @@ def discover(store):
     context = _setup_proof_context(store)
     headers, _sections, _dispositions, _occupied, _accounts, bindings = context
     canonical = identity_map(store)
-    names = dict(store.connection.execute("SELECT id,name FROM Accounts"))
+    names = dict(store.connection.execute("SELECT key,name FROM Accounts"))
     for (source, identity, _form), account in bindings.items():
         facts = headers[source]
         if facts.parser_id != "pdf_wfloanper_202306" or facts.kind != "statement":
@@ -238,7 +240,7 @@ def discover(store):
                 blockers.append("loan_setup_first_statement_ambiguous")
         result.append(
             LoanSetupRow(
-                _setup_id(proof["source_sha256"], proof["source_identity"], account),
+                _setup_id(proof["source_sha256"], proof["source_identity"], account, proof["evidence_sha256"]),
                 proof["source_sha256"],
                 account,
                 names.get(canonical_account, account),
@@ -272,7 +274,7 @@ def _receipts(store):
         if item.status == "withdrawn" or item.direction != "incoming":
             continue
         raw = store.connection.execute(
-            "SELECT movement_payload FROM UnresolvedTransferLegs WHERE event_id=?", (item.id,)
+            "SELECT movement_payload FROM UnresolvedTransferLegs WHERE key=?", (item.id,)
         ).fetchone()
         movement = TransferMovement(**json.loads(raw[0]))
         if movement.account_kind != "asset":
@@ -398,7 +400,7 @@ def build_preview(store, setup_id, bank_row_id, *, expected_basis_sha256, reason
 def validate_saved(store, saved, *, active, receipt_legs, _context=None):
     """Validate the new codec within the existing immutable origination history."""
     from parsetrail.core.v2_origination import OriginationEvent
-    from parsetrail.core.v2_profile_store import _INACTIVE_JOURNAL_SQL, _journal_payload
+    from parsetrail.core.v2_profile_store import _journal_payload
 
     event_id, row_id, source, account, destination, bank_row, manifest, versions, reason, basis, version, created = (
         saved
@@ -432,19 +434,22 @@ def validate_saved(store, saved, *, active, receipt_legs, _context=None):
     journal = entries(data, event_id, reason)
     if versions != json.dumps([[e.key, digest(_journal_payload(e))] for e in journal], separators=(",", ":")):
         raise ValueError
-    inactive = {key for (key,) in store.connection.execute(_INACTIVE_JOURNAL_SQL)}
+    inactive = store._inactive_journal_keys()
     for entry in journal:
         validate_entry(entry, store._ledger_accounts(), {}, {})
         if (
             journal_index(store).entries.get(entry.key) != entry
             or (entry.key in inactive) == active
-            or store.connection.execute("SELECT 1 FROM JournalAllocations WHERE entry_key=?", (entry.key,)).fetchone()
+            or store.connection.execute(
+                "SELECT 1 FROM JournalAllocations a JOIN JournalEntries j ON j.entry_id=a.entry_id WHERE j.key=?",
+                (entry.key,),
+            ).fetchone()
         ):
             raise ValueError
     # The actual receipt leg has its own independent source allocation and history.
     receipt_id = data["receipt_event_id"] or "review:unresolved:" + digest([canonical(data["bank"]), basis, reason])
     leg = store.connection.execute(
-        "SELECT movement_payload FROM UnresolvedTransferLegs WHERE event_id=?", (receipt_id,)
+        "SELECT movement_payload FROM UnresolvedTransferLegs WHERE key=?", (receipt_id,)
     ).fetchone()
     if leg is None or json.loads(leg[0]) != data["bank"]:
         raise ValueError
@@ -472,9 +477,16 @@ def validate_saved(store, saved, *, active, receipt_legs, _context=None):
 
 
 def post(store, preview):
-    from parsetrail.core.v2_origination import history
+    from parsetrail.core.v2_origination import _insert_event_record, history
     from parsetrail.core.v2_profile_store import _journal_payload
-    from parsetrail.core.v2_resolution import insert_leg, links, loan_items, origination_items, transfer_legs
+    from parsetrail.core.v2_resolution import (
+        insert_leg,
+        insert_link,
+        links,
+        loan_items,
+        origination_items,
+        transfer_legs,
+    )
 
     if type(preview) is not LoanSetupFundingPreview:
         raise error("loan_setup_preview_invalid")
@@ -516,9 +528,7 @@ def post(store, preview):
         store._ensure_transfer_clearing()
         created = now(store)
         for entry in preview.entries:
-            store.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-            )
+            store._insert_source_journal(entry)
         versions = json.dumps([[e.key, digest(_journal_payload(e))] for e in preview.entries], separators=(",", ":"))
         values = (
             event_id,
@@ -532,28 +542,18 @@ def post(store, preview):
             preview.reason,
             preview.basis_sha256,
         )
-        store.connection.execute(
-            "INSERT INTO LoanOriginationEvents VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (*values, digest([*values, created]), created),
-        )
+        _insert_event_record(store, values, created)
         items = transfer_legs(store) + loan_items(store) + origination_items(store)
         outgoing = next(i for i in items if i.id == event_id)
         incoming = next(i for i in items if i.id == receipt_id)
-        link_id = "resolution:" + digest(
-            [event_id, receipt_id, outgoing.version, incoming.version, preview.basis_sha256, preview.reason]
-        )
-        values = (
-            link_id,
+        insert_link(
+            store,
             event_id,
             receipt_id,
             outgoing.version,
             incoming.version,
-            preview.reason,
-            preview.basis_sha256,
-        )
-        store.connection.execute(
-            "INSERT INTO TransferResolutionLinks VALUES (?,?,?,?,?,?,?,?,?)",
-            (*values, digest([*values, created]), created),
+            basis=preview.basis_sha256,
+            reason=preview.reason,
         )
         links(store, items)
         result = next(e for e in history(store) if e.event_id == event_id)
@@ -565,7 +565,8 @@ def _validate_preview_fields(preview, data, event_id):
     if (
         type(preview.principal_minor) is not int
         or type(preview.accounting_date) is not date
-        or preview.setup_id != _setup_id(proof["source_sha256"], proof["source_identity"], proof["account_id"])
+        or preview.setup_id
+        != _setup_id(proof["source_sha256"], proof["source_identity"], proof["account_id"], proof["evidence_sha256"])
         or preview.loan_source_sha256 != proof["source_sha256"]
         or preview.loan_account_id != proof["account_id"]
         or preview.principal_minor != proof["principal_minor"]
@@ -606,14 +607,16 @@ def withdraw(store, event_id, *, expected_version, reason):
             if event is None or event.mode != "bank_funding" or event.version != expected_version:
                 raise error("origination_event_changed")
             prior = store.connection.execute(
-                "SELECT reason FROM LoanOriginationActions WHERE event_id=?", (event_id,)
+                "SELECT a.reason FROM LoanOriginationActions a JOIN LoanOriginationEvents e ON e.event_id=a.event_id "
+                "WHERE e.key=?",
+                (event_id,),
             ).fetchone()
             if prior:
                 if prior != (reason,):
                     raise error("origination_event_changed")
                 return
             manifest, request_basis = store.connection.execute(
-                "SELECT manifest,request_basis FROM LoanOriginationEvents WHERE event_id=?", (event_id,)
+                "SELECT manifest,request_basis FROM LoanOriginationEvents WHERE key=?", (event_id,)
             ).fetchone()
             data = json.loads(manifest)
             receipt_id = data["receipt_event_id"] or "review:unresolved:" + digest(
@@ -653,7 +656,16 @@ def withdraw(store, event_id, *, expected_version, reason):
                 values = (number, original_link.link_id, original_link.version, reason)
                 store.connection.execute(
                     "INSERT INTO TransferResolutionActions VALUES (?,?,?,?,?,?)",
-                    (*values, digest([*values, created]), created),
+                    (
+                        number,
+                        entity_ids(store.connection, "transfer_resolution", (original_link.link_id,))[
+                            original_link.link_id
+                        ],
+                        original_link.version,
+                        reason,
+                        digest_bytes(digest([*values, created])),
+                        created,
+                    ),
                 )
             store._origination_mutating = True
             for key in event.entry_keys:
@@ -669,7 +681,15 @@ def withdraw(store, event_id, *, expected_version, reason):
                 values = (number, receipt_id, receipt.version, reason, basis)
                 store.connection.execute(
                     "INSERT INTO UnresolvedTransferActions VALUES (?,?,?,?,?,?,?)",
-                    (*values, digest([*values, created]), created),
+                    (
+                        number,
+                        entity_ids(store.connection, "unresolved_transfer", (receipt_id,))[receipt_id],
+                        receipt.version,
+                        reason,
+                        basis,
+                        digest_bytes(digest([*values, created])),
+                        created,
+                    ),
                 )
             number = store.connection.execute(
                 "SELECT COALESCE(MAX(action_id),0)+1 FROM LoanOriginationActions"
@@ -677,7 +697,15 @@ def withdraw(store, event_id, *, expected_version, reason):
             values = (number, event_id, expected_version, reason, basis)
             store.connection.execute(
                 "INSERT INTO LoanOriginationActions VALUES (?,?,?,?,?,?,?)",
-                (*values, digest([*values, created]), created),
+                (
+                    number,
+                    entity_ids(store.connection, "origination", (event_id,))[event_id],
+                    expected_version,
+                    reason,
+                    basis,
+                    digest_bytes(digest([*values, created])),
+                    created,
+                ),
             )
             store._origination_mutating = False
             validate_history(store)

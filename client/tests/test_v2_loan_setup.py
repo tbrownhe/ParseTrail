@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -55,7 +56,7 @@ def setup_profile(path, *, receipt=10000, day="01/15/2026", bank=True, provenanc
             store.import_source(raw, definition, cash, suffix=".csv")
             add_test_financial_account(store, FinancialAccount("bank", "Checking", "asset", "synthetic"))
             store.bind_source_account(cash.source_sha256, "Checking A", "opaque", "bank")
-    return evidence.source_sha256, cash.payload.rows[0].row_id
+    return evidence.source_sha256, source_observation_reference(cash, cash.payload.rows[0].row_id)
 
 
 def preview(store, row_id):
