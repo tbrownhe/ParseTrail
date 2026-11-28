@@ -5,6 +5,9 @@ Components: desktop client store, admission, commands/readers and verification.
 Authorization: owner requested an optimized proposal and explicitly authorized
 another database reset for this restructuring. This record proposes the work;
 implementation, reset and runtime replacement have not begun.
+On November 28 the owner also agreed to remove persisted JSON extraction
+snapshots, retain complete immutable SQL facts and their canonical fingerprints,
+and use explicit original re-extraction for suspected damage/parser upgrades.
 Implementation: proposed.
 Automated verification: read-only storage census and original-byte/hash checks;
 no replacement-schema or runtime tests yet.
@@ -12,7 +15,7 @@ Design verification: no intended navigation or interaction change; existing
 import, review, transfer, report and recovery journeys must remain usable.
 Independent review: ledger design investigation and integrity review of current
 identity, parity, receipt and ownership boundaries; implementation review pending.
-Owner acceptance: pending proposal discussion and eventual integrated testing.
+Owner acceptance: storage direction agreed; integrated implementation testing pending.
 Release authorization: not authorized.
 
 ## Scope and controlling decisions
@@ -25,9 +28,12 @@ conversion would leave repeated long keys in downstream relationships.
 
 Keep exact money, dates, every evidence occurrence and original bytes. Preserve
 complete typed SQL facts for routine reads, separate unposted candidates from
-posted authority, and retain immutable evidence snapshots for audit/recovery.
-No ordinary read, grouping, preflight or report may decode archived evidence to
-recover identity or facts. This is a physical identity/storage change, not a
+posted authority, and retain immutable extraction revisions in those SQL facts.
+Remove `EvidenceSnapshots.content` rather than retaining or compressing a second
+complete parsed representation. Original bytes, declarations, extraction metadata
+and canonical fingerprints remain. No ordinary read, grouping, preflight or
+report may reparse originals or reconstruct a complete extraction to recover
+identity or facts. This is a physical identity/storage change, not a
 change to financial or parser policy, signing, backend APIs or archive naming.
 
 The owner has authorized a reset rather than conversion of the populated
@@ -67,11 +73,13 @@ order; one redundant copy occupies approximately 3.3 MB.
   with `CHECK(typeof(sha256)='blob' AND length(sha256)=32)` or equivalent strict
   enforcement; a BLOB declaration and length alone do not reject TEXT. Keep the
   digest on its owning entity, rather than adding a generic global hash registry.
-  A one-to-one snapshot/fact root
-  can use `source_id` itself as its integer primary/foreign key.
+  Each extraction revision has a separate integer identity and fingerprint;
+  its one-to-one fact header can use `extraction_id` as its primary/foreign key.
 - Source nodes retain their stable logical identity once, with its required
-  source/kind association, while sections, observations, fragments and components
-  reference integer node/parent keys. Actual SHA-256 identities use 32-byte BLOBs;
+  extraction/kind association, while sections, observations, fragments and
+  components reference integer node/parent keys. Namespace logical node identity
+  by extraction; the same logical ID may recur in another revision. Actual
+  SHA-256 identities use 32-byte BLOBs;
   meaningful public string keys and UUIDs retain their domain format. Do not
   assume every existing identifier is a SHA-256 value.
 - Draft/version, account/category, journal/event and request entities keep a
@@ -93,9 +101,14 @@ Conceptual shape (other typed columns and ownership constraints omitted here):
 ```text
 Sources(id INTEGER PK, sha256 BLOB UNIQUE, original_bytes, ...)
 Definitions(id INTEGER PK, sha256 BLOB UNIQUE, declaration_bytes, ...)
-EvidenceSnapshots(source_id INTEGER PK/FK, definition_id INTEGER FK,
-                  sha256 BLOB, evidence_json, ...)
-SourceNodes(id INTEGER PK, source_id INTEGER FK, logical_id BLOB UNIQUE, kind)
+SourceExtractions(id INTEGER PK, source_id INTEGER FK, definition_id INTEGER FK,
+                  canonical_sha256 BLOB, canonical_version, extraction_versions, ...)
+CurrentExtractions(source_id INTEGER PK/FK, extraction_id INTEGER FK)
+ExtractionActivations(id INTEGER PK, source_id INTEGER FK,
+                      prior_extraction_id INTEGER FK, extraction_id INTEGER FK, ...)
+SourceFacts(extraction_id INTEGER PK/FK, complete_typed_header, ...)
+SourceNodes(id INTEGER PK, extraction_id INTEGER FK, logical_id BLOB, kind,
+            UNIQUE(extraction_id, logical_id))
 SourceObservations(id INTEGER PK/FK -> SourceNodes, section_id INTEGER FK, ...)
 DraftTransactions(id INTEGER PK, observation_id INTEGER UNIQUE FK, ...)
 DraftVersions(id INTEGER PK, draft_id INTEGER FK, prior_version_id INTEGER FK, ...)
@@ -105,22 +118,23 @@ DraftVersionBlockers(version_id INTEGER FK, code, PRIMARY KEY(version_id, code))
 ### Provenance and relational constraints
 
 Benchmark two compact location layouts before selecting the final DDL: inline
-typed values in the integer-key association table, versus source-scoped unique
+typed values in the integer-key association table, versus extraction-scoped unique
 location entities plus `(node_id, field, ordinal, location_id)` links. Choose
 interning only if it reduces net allocated storage with acceptable complete
 evidence-read/import costs. Repetition counts alone do not establish savings.
 
-If interned, location equality includes source identity, kind and every typed
+If interned, location equality includes extraction identity, kind and every typed
 field (including sheet, image digest/fingerprint version, region coordinates,
 ordinal and null/presence distinctions). Links retain field association, order
 and multiplicity. A nullable multi-column UNIQUE constraint is insufficient for
 exact deduplication. Use an explicitly canonical comparison/identity strategy
 and verify the complete value on any digest-based match.
 
-Remove duplicated source keys when ownership is unambiguously derived. Where
-retaining `source_id` materially improves source-scoped reads, enforce coherence
+Remove duplicated source/extraction keys when ownership is unambiguously derived.
+Where retaining them materially improves scoped reads, enforce coherence
 with composite ownership FKs/constraints or equivalent verified guards. Independent
-valid references to source A and node B must not permit cross-source attachment.
+valid references to extraction A and node B must not permit cross-extraction
+or cross-source attachment.
 Enforce draft/version/head and prior-version ownership as well.
 
 Journal posting allocations can currently refer to an imported observation or a
@@ -129,8 +143,92 @@ use explicit `source_observation_id` and `derived_observation_id` foreign keys
 with a constraint requiring exactly one. Do not turn all allocations into
 source-observation FKs or invent synthetic imported rows for derived facts.
 
-Keep exact raw text in the complete SQL facts and evidence archive. Do not add
-text interning, JSON compression or lossy provenance reduction to this packet.
+Keep exact raw text in the complete SQL facts and exact original files. Do not
+add text interning, JSON compression or lossy provenance reduction to this packet.
+
+### Canonical SQL extraction record
+
+Compute a versioned canonical extraction fingerprint from the independently
+validated in-memory parser result before projecting it into SQL. Persist that
+fingerprint and complete extraction metadata, not a copy of the JSON bytes.
+Reconstruct the complete model from independently read SQL facts during import
+and compare the canonical result before admitting the extraction. This gate must
+detect omissions in the projection itself, not merely compare rows with the same
+incomplete projector's expected rows.
+
+The canonical codec explicitly defines fields/defaults, ordered occurrences,
+optional/present/unknown distinctions, text encoding and finite geometry values.
+Retain raw text exactly; do not trim or normalize literal source values. Normalize
+geometry signed zero consistently before fingerprinting, or preserve its sign
+explicitly. A source review confirmed that SQL retains all current model fields,
+but SQLite REAL changes permitted `-0.0` to `0.0`; current tuple equality does not
+prove canonical-byte equality. Canonical codec/semantic recipe versions must be
+independent of incidental Python model/JSON library formatting and local IDs.
+
+Explicit audit reconstructs each complete extraction from SQL and verifies its
+recorded fingerprint, ownership, complete inventory and financial histories.
+This detects mismatches; it no longer compares two independently retained full
+parsed representations. Do not claim that a hash reconstructs missing facts or
+proves the parser interpreted a PDF correctly. Ordinary views continue focused
+SQL reads without complete-model construction.
+
+Damage recovery first verifies original bytes/declaration identities. An exact
+reparse may reproduce a historical extraction only if its full fingerprint and
+historical identity bindings can be verified. If the decoder is unavailable or
+the result differs, report that limit and stage a new extraction or use verified
+backup recovery; do not silently overwrite the old result. Recovery is explicit
+and exceptional, not a startup/click fallback. Preserve export/recovery of a
+verified intact original even when unrelated parsed facts need repair.
+
+### Supersession boundary
+
+An original file is immutable; an extraction is a versioned interpretation of
+that file. Every parsed node/fact belongs to an extraction revision, while
+reviewed decisions, journals, allocations, source-value proofs and receipts
+retain the exact immutable extraction references used when they were saved.
+Changing the current extraction must never retarget historical references.
+Serialized references identify the extraction as well as the logical node; a
+bare row hash cannot resolve ambiguously across revisions. Namespace derived
+candidate/version identities by extraction or include the extraction fingerprint
+in their explicitly versioned identity recipe.
+
+A candidate extraction is written and independently verified atomically. It
+supplies no live pending candidates, account/binding authority or financial
+effects until activated. Initial activation records an append-only activation
+event and publishes the source's current extraction together. Future activation
+compares the expected current head/profile revision, records the reviewed basis
+and updates the head in one transaction; proposals/read models are invalidated.
+Rollback is another guarded activation, not deletion or financial reversal.
+
+The immediate cleanup implements revision ownership, canonical reconstruction,
+initial activation and head-aware reads. General reparse matching, replacement
+activation and its conflict-review UI are a separate future workflow. A reparse
+comparison may be reconstructed on demand; replacement activation remains
+explicitly unavailable until cross-revision occurrence/consumption semantics
+have been implemented and independently verified. Catalog updates and exact-source
+retry never implicitly create or activate a new interpretation.
+
+Design that later workflow around durable source transaction occurrences,
+separate from extraction-row IDs. Map proven corresponding observations directly
+to an occurrence, not through recursive chains of old/new row aliases. Monetary
+consumption is checked across revisions for that occurrence; each allocation
+still retains its exact historical observation proof. Repeated observations keep
+their multiplicity, and a revision cannot map two financial observations onto
+one occurrence. The later implementation needs an explicit occurrence entity,
+source/extraction-coherent links and ownership/uniqueness constraints; do not
+enable replacement activation merely by changing the head in the initial schema.
+
+Current row IDs can depend on extraction/declaration identity, so a different row
+ID is not proof of new activity. Equal date/amount/description is insufficient
+proof of correspondence. Unique unchanged observations with reliable source
+anchors may propose one-to-one matches. Changed amounts/signs/date roles/account
+meaning/components or material qualifications, missing consumed rows, unmatched
+new rows, duplicate ambiguity and split/merge cases require explicit resolution.
+Changed sections/periods/endpoints also affect bindings, opening/value decisions
+and completeness. Do not automatically redistribute consumption, change posted
+amounts or create balancing entries. All affected decisions must be accounted
+for before replacement activation; unchanged correspondence alone grants no new
+posting authority.
 
 ### Efficient reads and stable audit boundaries
 
@@ -147,16 +245,16 @@ changed digest recipe requires an explicit domain/recipe version. In-memory loca
 references require profile/session/revision binding, including across reset.
 
 Rewrite admission/parity comparisons as canonical semantic projections: derive
-expected facts independently from the validated envelope, join stored facts to
-their logical identities, and compare complete typed inventories. Do not derive
+expected facts independently from the validated in-memory extraction, join stored
+facts to their logical identities, and compare complete typed inventories. Do not derive
 expected facts from the database's own identity mapping. Detect missing/extra
 nodes, associations, candidates and histories, corrupted mappings, wrong source
 ownership and duplicate occurrences. Identical originals imported in different
 orders must produce equivalent logical inventories despite different local IDs.
 
-Original, declaration, snapshot, typed facts and initial drafts still commit
+Original, declaration, extraction metadata, typed facts and initial drafts still commit
 atomically. Unique digests enforce exact retry identity; conflicting saved
-evidence/definition/suffix refuses. Never use replacement writes that can silently
+extraction/definition/suffix refuses. Never use replacement writes that can silently
 replace the previously admitted source. Preserve cancellation, uncertain-commit
 receipt reconciliation and append-only financial histories.
 Update exact trigger/change-count guards with the revised DML; do not bypass
@@ -171,10 +269,10 @@ child/foreign-key or source-scoped indexes merely because integers are smaller.
 
 | Chunk | Deliverable | Gate before its logical commit |
 | --- | --- | --- |
-| 1. Identity/DDL foundation | Final key inventory, digest codec, new fresh schema and strict fingerprint; compact source/fact keys, ownership constraints and chosen location layout. One integrator owns shared store/schema files. | Synthetic exact-shape/FK/type checks, null/ownership corruption cases, inline-versus-interned location measurement and unchanged original-byte hashing. |
-| 2. Atomic import and independent admission | Bulk logical-to-local mapping, complete SQL fact/candidate insertion, semantic parity, idempotent retry and cancellable full audit. | Different import orders, zero/empty/nonactivity sources, missing/extra/corrupt mappings, rollback/cancellation, conflicting exact retries and bounded query counts. |
+| 1. Identity/DDL foundation | Final key inventory, digest/canonical codec, new fresh schema and strict fingerprint; extraction revisions/current heads, compact fact keys, ownership constraints and chosen location layout. No retained extraction JSON. One integrator owns shared store/schema files. | Synthetic exact-shape/FK/type checks, null/ownership corruption cases, inline-versus-interned location measurement, unchanged original-byte hashing and complete model/SQL/canonical reconstruction across every evidence variant. |
+| 2. Atomic import and independent admission | Bulk logical-to-local mapping, complete SQL fact/candidate insertion, initial activation, canonical parity, idempotent retry and cancellable full audit. | Different import orders, zero/empty/nonactivity sources, missing/extra/corrupt mappings, rollback/cancellation, conflicting exact retries, inactive facts excluded from live work, unsupported replacement activation refused and bounded query counts. |
 | 3. Financial lifecycle and relational consumers | Integer references across accounts, drafts, postings, allocations, review/transfer/specialist histories and service readers; stable canonical manifests/receipts. | Balanced exact journals, unique active consumption, source versus derived allocations, correction/withdrawal/repost, stale bases, category rename, statement/profile bulk operations and uncertain COMMIT reconciliation. |
-| 4. Storage/index and integrated verification | One index inventory, cold/warm SQL plans and query counts, no ordinary evidence-blob reads, scale latency/storage census. Update current contracts only when implementation is coherent. | Fresh private full-archive reimport; compare logical source/candidate/accounting results, file hashes, table/index sizes and import/audit/review/transfer/report latency. Independent integrity review plus native import/review/transfer/report/recovery walkthrough and clean process shutdown. |
+| 4. Storage/index and integrated verification | One index inventory, cold/warm SQL plans and query counts, no ordinary original-blob reads/full extraction reconstruction, scale latency/storage census. Update current contracts only when implementation is coherent. | Fresh private full-archive reimport; compare logical source/candidate/accounting results, file hashes, canonical extraction fingerprints, table/index sizes and import/audit/review/transfer/report latency. Explicit reparse comparison, corruption refusal, verified-original recovery and backup/restore; independent integrity review plus native journeys and clean process shutdown. |
 | 5. Authorized clean reset and handoff | Fresh profile identity and installed signed parsers, verified launcher/runtime, preserved Originals/settings/catalog. No old-row copy or compatibility runtime. | All prior gates pass; old application/services/workers stopped; explicit target and SQLite sidecars handled consistently; Originals pre/post hashes match; new open/save/backup/restore pass. Report exact reset scope and measured result. |
 
 Chunks may involve several focused commits; no broken intermediate schema is
@@ -201,8 +299,8 @@ does not become the owner's workspace by copying its database into place.
 
 Record physical DB/table/index allocation, logical blob sizes, full import time
 and batch-progress curve, full startup audit, cold/warm reads and complete save/
-refresh/paint timings under equivalent conditions. Confirm zero original/evidence
-blob reads on ordinary paths. No fixed percentage saving or latency improvement
+refresh/paint timings under equivalent conditions. Confirm zero original-blob
+reads/full extraction reconstruction on ordinary paths. No fixed percentage saving or latency improvement
 is promised before the rebuilt profile is measured; original bytes themselves
 remain the same size. Check native Windows behavior and raw process exits;
 other-platform results and owner acceptance remain separate.
@@ -215,6 +313,12 @@ explicit handling rather than a mechanical TEXT-to-INTEGER replacement. Those
 requirements are incorporated above. Implementation and independent diff review
 remain pending. Independent review of the written proposal found no material
 design blockers; its digest-storage type enforcement clarification is included.
+Following the owner's removal decision, evidence review identified complete
+relational coverage and the signed-zero canonicalization gap. Ledger/integrity
+design review identified extraction-scoped uniqueness, immutable historical
+references and cross-revision consumption as prerequisites for supersession;
+the boundary above incorporates those findings. General replacement activation
+is deferred rather than presented as an implemented parser-upgrade feature.
 This proposal introduces no new product feature or user approval
 gate; the current user request asks for the proposal, not execution of the reset.
 

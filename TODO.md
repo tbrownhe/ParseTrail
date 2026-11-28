@@ -9,6 +9,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 [Compact relational identities](docs/work/2026-11-28-compact-profile-identities.md)
 is proposed after the populated storage census: integer entity/foreign keys,
 separate stable hashes, compact associations and measured provenance/index choices.
+The owner also selects SQL-only retained extraction facts with canonical
+fingerprints; extraction revisions preserve historical references. Initial
+activation belongs to the cleanup; general reparse supersession stays deferred
+until occurrence correspondence and consumption are implemented and verified.
 The owner authorizes a database reset for this restructuring; implementation and
 reset have not begun. Preserve Originals/catalog/settings; retain exact logical
 audit identities and financial histories in the new model, with no old-row copy

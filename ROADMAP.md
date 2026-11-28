@@ -42,6 +42,10 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 The [compact-identity proposal](docs/work/2026-11-28-compact-profile-identities.md)
 defines the next physical-storage cleanup: integer relational keys, separately
 retained content/logical identities and measured provenance/index layouts. The
+owner agrees to remove persisted extraction JSON: complete immutable SQL facts,
+canonical fingerprints and extraction revisions retain the parsed record.
+General parser-upgrade replacement activation is deferred until cross-revision
+occurrence/consumption and conflict handling are verified. The
 owner explicitly authorizes another development DB reset for this restructuring;
 the current format-33 runtime remains unchanged while the proposal is discussed.
 No data conversion or compatibility layer is planned. Originals/catalog/settings
