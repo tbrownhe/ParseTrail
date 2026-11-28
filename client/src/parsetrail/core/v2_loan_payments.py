@@ -103,10 +103,17 @@ def validate_component(proof: LoanComponentProof) -> LoanComponentProof:
         or any(c not in "0123456789abcdef" for c in proof.source_sha256)
         or len(proof.evidence_sha256) != 64
         or any(c not in "0123456789abcdef" for c in proof.evidence_sha256)
-        or len(proof.row_id) != 64
-        or any(c not in "0123456789abcdef" for c in proof.row_id)
-        or len(proof.section_id) != 64
-        or any(c not in "0123456789abcdef" for c in proof.section_id)
+    ):
+        raise ValueError("loan_component_invalid")
+    from parsetrail.core.v2_evidence_reference import decode_source_allocation
+
+    row_reference = decode_source_allocation(proof.row_id)
+    section_reference = decode_source_allocation(proof.section_id)
+    if (
+        row_reference.source_sha256 != proof.source_sha256
+        or row_reference.extraction_sha256 != proof.evidence_sha256
+        or section_reference.source_sha256 != proof.source_sha256
+        or section_reference.extraction_sha256 != proof.evidence_sha256
     ):
         raise ValueError("loan_component_invalid")
     if (
@@ -246,7 +253,9 @@ def component_proof(
 
 
 def principal_id(event_id: str, row_id: str) -> str:
-    return "loan-principal:" + digest((event_id, row_id))
+    from parsetrail.core.v2_evidence_reference import encode_derived_allocation
+
+    return encode_derived_allocation("loan-principal:v2:" + digest((event_id, row_id)))
 
 
 def component_entry(proof: LoanComponentProof, event_id: str, reason: str) -> JournalEntry:

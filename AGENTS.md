@@ -127,7 +127,7 @@ examples; component contracts still govern verification and ownership boundaries
     memory, query/decode counts and tested limits proportionately; protect live
     profiles and private data.
 12. **Fix structural waste at its source while preserving current work.** V2 schema
-    33 is the Alembic migration baseline; small forward changes migrate existing
+    34 is the Alembic migration baseline; small forward changes migrate existing
     profiles. Difficult restructuring or a reset requires explicit owner
     authorization. Earlier formats and 1.x remain outside this migration boundary.
     Preserve live-data and activation authorization boundaries.
@@ -189,7 +189,7 @@ every future native failure.
   explicitly authorizes otherwise. Keep private content, credentials and signing
   material out of Git and routine logs; do not load root `.env` to discover data.
 - The current client uses one authoritative fresh profile with an independent
-  1.x fallback. Follow its lifecycle contract and V2 Alembic baseline at format 33;
+  1.x fallback. Follow its lifecycle contract and V2 Alembic baseline at format 34;
   do not introduce pre-baseline migrations or aliases by interpreting historical
   experiments as current requirements. Never automatically reset current work.
 - The service receives ordinary finance data only through the explicit statement

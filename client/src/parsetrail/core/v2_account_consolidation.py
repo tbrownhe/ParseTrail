@@ -10,31 +10,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from types import MappingProxyType
 
+from parsetrail.core import v2_storage_schema as storage_schema
+from parsetrail.core.v2_storage_ids import digest_bytes, entity_ids
+
 TABLE = "AccountConsolidations"
-COLUMNS = (
-    ("consolidation_id", "INTEGER", 0, 1),
-    ("kept_account_id", "TEXT", 1, 0),
-    ("absorbed_account_id", "TEXT", 1, 0),
-    ("members_payload", "TEXT", 1, 0),
-    ("request_basis", "TEXT", 1, 0),
-    ("profile_sha256", "TEXT", 1, 0),
-    ("reason", "TEXT", 1, 0),
-    ("reference", "TEXT", 1, 0),
-    ("record_sha256", "TEXT", 1, 0),
-    ("created_at", "TEXT", 1, 0),
-)
-FOREIGN_KEYS = (("absorbed_account_id", "Accounts", "id"), ("kept_account_id", "Accounts", "id"))
-SQL = """
-CREATE TABLE AccountConsolidations (
-    consolidation_id INTEGER PRIMARY KEY,
-    kept_account_id TEXT NOT NULL REFERENCES Accounts(id),
-    absorbed_account_id TEXT NOT NULL UNIQUE REFERENCES Accounts(id),
-    members_payload TEXT NOT NULL, request_basis TEXT NOT NULL,
-    profile_sha256 TEXT NOT NULL, reason TEXT NOT NULL, reference TEXT NOT NULL,
-    record_sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
-    CHECK(kept_account_id != absorbed_account_id)
-);
-"""
+COLUMNS = storage_schema.TABLES[TABLE]
+FOREIGN_KEYS = storage_schema.FOREIGN_KEYS[TABLE]
+SQL = storage_schema.OBJECTS[TABLE] + ";"
 
 
 def _digest(value):
@@ -78,12 +60,17 @@ def history(store):
     accounts = {
         row[0]: row[1:]
         for row in store.connection.execute(
-            "SELECT id,kind,currency,institution_key,tracking_scope,product_type FROM Accounts WHERE role='financial'"
+            "SELECT a.key,a.kind,a.currency,i.key,a.tracking_scope,a.product_type FROM Accounts a LEFT JOIN Institutions i ON i.id=a.institution_id WHERE a.role='financial'"
         )
     }
     parents, result = {}, []
-    for row in store.connection.execute("SELECT * FROM AccountConsolidations ORDER BY consolidation_id"):
-        identity, kept, absorbed, raw_members, basis, profile, reason, reference, checksum, created = row
+    for stored in store.connection.execute(
+        "SELECT c.consolidation_id,k.key,a.key,c.members_payload,c.request_basis,c.profile_sha256,c.reason,c.reference,c.record_sha256,c.created_at "
+        "FROM AccountConsolidations c JOIN Accounts k ON k.id=c.kept_account_id JOIN Accounts a ON a.id=c.absorbed_account_id ORDER BY c.consolidation_id"
+    ):
+        identity, kept, absorbed, raw_members, basis, profile_hash, reason, reference, checksum_hash, created = stored
+        profile, checksum = profile_hash.hex(), checksum_hash.hex()
+        row = (identity, kept, absorbed, raw_members, basis, profile, reason, reference, checksum, created)
         try:
             members = tuple(json.loads(raw_members))
             expected_members = tuple(
@@ -228,7 +215,7 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
     member_set = set(members)
     metadata = list(
         store.connection.execute(
-            "SELECT id,kind,currency,institution_key,tracking_scope,product_type FROM Accounts WHERE role='financial'"
+            "SELECT a.key,a.kind,a.currency,i.key,a.tracking_scope,a.product_type FROM Accounts a LEFT JOIN Institutions i ON i.id=a.institution_id WHERE a.role='financial'"
         )
     )
     signatures = {row[1:] for row in metadata if row[0] in member_set}
@@ -313,20 +300,23 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
         ("DerivedFinancialObservations", "account_id", "Loan component histories are not supported for consolidation"),
         ("LoanOriginationEvents", "account_id", "Loan origination histories are not supported for consolidation"),
     ):
-        if any(row[0] in member_set for row in store.connection.execute(f"SELECT {column} FROM {table}")):
+        if any(
+            row[0] in member_set
+            for row in store.connection.execute(f"SELECT a.key FROM {table} h JOIN Accounts a ON a.id=h.{column}")
+        ):
             blockers.append(message)
     bindings, sources, activity = 0, set(), set()
     sources.update(
         source
         for source, account in store.connection.execute(
-            "SELECT source_sha256,ledger_account_id FROM SourceAccountBindings UNION SELECT source_sha256,ledger_account_id FROM FileAccountAssertions"
+            "SELECT lower(hex(s.sha256)),a.key FROM (SELECT extraction_id,ledger_account_id FROM SourceAccountBindings UNION SELECT extraction_id,ledger_account_id FROM FileAccountAssertions) b JOIN SourceExtractions x ON x.id=b.extraction_id JOIN Sources s ON s.id=x.source_id JOIN Accounts a ON a.id=b.ledger_account_id"
         )
         if account in member_set
     )
     activity_roles = {
         row_id: (source_id, role)
         for row_id, source_id, role in store.connection.execute(
-            "SELECT row_id,source_sha256,row_role FROM SourceObservations"
+            "SELECT 'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id)),lower(hex(s.sha256)),o.row_role FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id JOIN CurrentExtractions h ON h.source_id=s.id AND h.extraction_id=x.id"
         )
     }
     for binding in store.current_account_bindings():
@@ -337,7 +327,10 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
             if role == "activity":
                 activity.add(binding.row_id)
     bindings = sum(
-        row[0] in member_set for row in store.connection.execute("SELECT ledger_account_id FROM SourceAccountBindings")
+        row[0] in member_set
+        for row in store.connection.execute(
+            "SELECT a.key FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id"
+        )
     )
     rows, _index, _reviews, _aliases = store._source_overlap_index(_with_locations=False)
     proposed = [replace(row, account_id=kept.id) for row in rows.values() if row.account_id in member_set]
@@ -383,7 +376,7 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
                 {
                     (identity, form)
                     for identity, form, bound in store.connection.execute(
-                        "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
+                        "SELECT b.source_identity,b.source_identity_form,a.key FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id"
                     )
                     if bound in member_set
                 }
@@ -453,9 +446,21 @@ def consolidate(
                 reason.strip(),
                 reference.strip(),
             )
+            accounts = entity_ids(store.connection, "account", (kept_account_id, absorbed_account_id))
             store.connection.execute(
                 "INSERT INTO AccountConsolidations VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (*fields, _digest(fields + (created,)), created),
+                (
+                    identity,
+                    accounts[kept_account_id],
+                    accounts[absorbed_account_id],
+                    fields[3],
+                    expected_basis_sha256,
+                    digest_bytes(preview.profile_sha256),
+                    reason.strip(),
+                    reference.strip(),
+                    digest_bytes(_digest(fields + (created,))),
+                    created,
+                ),
             )
             _cancel(cancelled)
             result = history(store)[-1]

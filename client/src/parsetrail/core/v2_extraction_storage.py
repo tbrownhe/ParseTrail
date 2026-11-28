@@ -86,10 +86,22 @@ def _validated(evidence):
         raise SourceFactError("invalid_source_evidence") from None
 
 
-def _rows(connection, sql, parameters=()):
+def _rows(connection, sql, parameters=(), *, check=None):
     cursor = connection.execute(sql, parameters)
     fields = tuple(item[0] for item in cursor.description)
-    return [dict(zip(fields, row, strict=True)) for row in cursor]
+    rows = []
+    try:
+        while True:
+            if check is not None:
+                check()
+            batch = cursor.fetchmany(2048)
+            if check is not None:
+                check()
+            if not batch:
+                return rows
+            rows.extend(dict(zip(fields, row, strict=True)) for row in batch)
+    finally:
+        cursor.close()
 
 
 def _scope(source=None, extraction_id=None, *, current=True):
@@ -887,7 +899,7 @@ class _SourceFactAuditSnapshot:
                 query = f"SELECT t.*,n.extraction_id FROM {table} t JOIN SourceFactNodes n ON n.node_id=t.node_id"
             else:
                 query = "SELECT * FROM SourceFactNodes"
-            for row in _rows(connection, query):
+            for row in _rows(connection, query, check=self.check):
                 records.setdefault(row["extraction_id"], {}).setdefault(table, []).append(row)
         active = {
             row[0].hex(): row[1]

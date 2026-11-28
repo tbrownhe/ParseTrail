@@ -78,7 +78,8 @@ def test_graphic_evidence_and_legacy_bytes_survive_reopen_and_snapshot(tmp_path:
     with V2ProfileStore.create(profile) as store:
         store.import_source(CSV, CSV_DEFINITION, original, suffix=".csv")
         store.import_source(pdf, DEFINITION_BYTES, graphic, suffix=".pdf")
-        snapshots = store.connection.execute("SELECT * FROM EvidenceSnapshots ORDER BY rowid").fetchall()
+        extractions = store.connection.execute("SELECT * FROM SourceExtractions ORDER BY id").fetchall()
+        originals = store.connection.execute("SELECT * FROM SourceOriginals ORDER BY source_id").fetchall()
         assert store.load_import(graphic.source_sha256).evidence == graphic
         assert not store.import_source(pdf, DEFINITION_BYTES, graphic, suffix=".pdf")
     V2ProfileStore.snapshot_to(profile, backup)
@@ -87,7 +88,8 @@ def test_graphic_evidence_and_legacy_bytes_survive_reopen_and_snapshot(tmp_path:
         with V2ProfileStore.open(selected, read_only=True) as store:
             assert store.load_import(original.source_sha256).evidence == original
             assert store.load_import(graphic.source_sha256).evidence == graphic
-            assert store.connection.execute("SELECT * FROM EvidenceSnapshots ORDER BY rowid").fetchall() == snapshots
+            assert store.connection.execute("SELECT * FROM SourceExtractions ORDER BY id").fetchall() == extractions
+            assert store.connection.execute("SELECT * FROM SourceOriginals ORDER BY source_id").fetchall() == originals
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert selected.read_bytes() == before
 
@@ -145,10 +147,10 @@ def test_saved_blob_integrity_is_checked_on_reopen(tmp_path: Path) -> None:
         store.import_source(CSV, CSV_DEFINITION, evidence, suffix=".csv")
     with sqlite3.connect(path) as connection:
         trigger = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE name='immutable_EvidenceSnapshots_update'"
+            "SELECT sql FROM sqlite_master WHERE name='immutable_SourceOriginals_update'"
         ).fetchone()[0]
-        connection.execute("DROP TRIGGER immutable_EvidenceSnapshots_update")
-        connection.execute("UPDATE EvidenceSnapshots SET content=?", (b"{}",))
+        connection.execute("DROP TRIGGER immutable_SourceOriginals_update")
+        connection.execute("UPDATE SourceOriginals SET content=?", (b"{}",))
         connection.execute(trigger)
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
         V2ProfileStore.open(path, read_only=True)

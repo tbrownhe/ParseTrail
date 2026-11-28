@@ -90,8 +90,21 @@ def transaction_scope(store, *, write=False):
         yield
         connection.execute("COMMIT" if write else "ROLLBACK")
     except BaseException:
-        if connection.in_transaction:
-            connection.execute("ROLLBACK")
+        # Preserve the original write/COMMIT error even when SQLite has
+        # already rolled back, or cleanup also fails. A COMMIT error with no
+        # live transaction remains an uncertain outcome for caller recovery.
+        try:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+        except BaseException:
+            pass
+        finally:
+            invalidate = getattr(store, "_invalidate_rollback_caches", None)
+            if callable(invalidate):
+                try:
+                    invalidate()
+                except BaseException:
+                    pass
         raise
     finally:
         _OWNER.reset(token)

@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-v2-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-format-33 model is the forward Alembic baseline. Normal paths use admitted SQL facts. There is
+format-34 model is the forward Alembic baseline. Normal paths use admitted SQL facts. There is
 no fallback to per-click archive replay. Populated/native verification and the
 empty disposable handoff are recorded with their latency/platform qualifications
 in the linked work record; this is not owner acceptance or a shipped release.
@@ -40,21 +40,21 @@ in the linked work record; this is not owner acceptance or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 33; check `SCHEMA_VERSION`
+The current development profile schema is revision 34; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
-are refused. Format 33 is the owner-adopted forward Alembic baseline: small changes
-preserve existing work through migrations. Exact unstamped 33 receives migration
+are refused. Format 34 is the owner-adopted forward Alembic baseline: small changes
+preserve existing work through migrations. Exact unstamped 34 receives migration
 metadata only after verified writable adoption; read-only opens never stamp.
-Pre-33 and 1.x profiles remain refused without migrations or aliases. Difficult
+Pre-34 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
 fallback. V2 migrations are independent of the retained 1.x migration environment.
 
 `core/v2_migrations` is the V2 Alembic tree; its runner accepts only an explicit
 profile path and uses `v2_alembic_version`. It never imports the legacy Alembic
 environment or discovers a database through application settings. Keep the
-frozen `v2_0033` fingerprint in `v2_schema_migrations.py` unchanged and append
+frozen `v2_0034` fingerprint in `v2_schema_migrations.py` unchanged and append
 reviewed revisions with exact target fingerprints. A revision uses the runner's
 single transaction, never independent commits, `executescript`, attached
 databases or an autocommit block. Future changes must test a populated previous
@@ -70,8 +70,8 @@ the existing profile and is reported for recovery, rather than resetting data.
 
 Current imports/readers require evidence-envelope version 3, including explicit
 graphic provenance. Earlier development envelopes and profile formats are
-refused. Fresh source import produces current evidence; snapshots are never
-relabeled or copied from an earlier database.
+refused. Fresh source import produces current evidence; extraction facts are
+never relabeled or copied from an earlier database.
 
 Revision 32 establishes complete typed SQL source facts and durable unposted
 candidates, normalized journal postings/current consumption and transactional
@@ -83,21 +83,45 @@ reset superseded captured-account replay: no data,
 account setup, preferences or history from an old/reference DB populates the new
 workspace. Development uses fresh synthetic profiles and fresh settings.
 
-Imports atomically retain source bytes and digest, exact declaration, immutable
-strict evidence, and source observation identities. An identical source retry
-returns saved evidence; a reparse is a comparison, not an overwrite. Revised
-bytes remain a separate pending source. Failure/cancellation must preserve
-completed imports and leave no partial new source.
+Imports atomically retain original bytes and digest, exact declaration, a complete
+immutable SQL extraction and its portable observation identities. An identical
+source retry returns the saved extraction. Revised bytes remain a separate
+pending source. Failure/cancellation must preserve completed imports and leave
+no partial new source.
 
-`EvidenceSnapshots.content` preserves the complete typed parser result as JSON.
-Complete relational source facts retain sections, observations, components,
-descriptions, dates/provenance, endpoints, qualifications and locations; authored
-accounts/journals remain separate. Ordinary relational readers and preflight use
-these SQL facts, with no full-evidence loader/cache or archive-blob access.
-Full verification belongs to import, default full admission/open, explicit
-audit/recovery and selected evidence inspection. The startup choice described
-below may defer archive parity; it is not repeated on ordinary clicks. A candidate
-is persistent pending work, not an approved or posted financial transaction.
+There is no persisted JSON evidence snapshot. The parser result receives a
+versioned canonical fingerprint before projection. Independent reconstruction
+from SQL must reproduce it before admission; this checks exact values, raw
+fields, provenance, ordered multiplicity, locations and parent ownership. The
+original bytes and declaration remain available for an explicit reparse if
+damage or a parser upgrade warrants one. Routine reads use distilled SQL facts
+and never decode the original PDF or rebuild the complete evidence object.
+
+`Sources` contains small metadata; `SourceOriginals` contains the one retained
+byte copy in the same database. Original preview/recovery reads bounded,
+digest-verified bytes directly without requiring healthy extraction facts.
+Relational entities use integer primary/foreign keys; source, declaration and
+canonical extraction hashes are strict 32-byte BLOBs retained once at their
+identity boundary. Stable public keys remain portable and do not expose local
+integer IDs in canonical proofs or receipts. Source allocation references bind
+source SHA, extraction fingerprint and logical observation identity; derived
+observations have a separate namespace and typed ownership.
+
+`SourceExtractions` owns immutable facts and declaration/engine versions. Current
+heads and initial activation history are explicit; only initial activation is
+supported. Parser-upgrade replacement needs a separately implemented atomic
+supersession/correspondence workflow that preserves historical references and
+prevents duplicate consumption. It is refused today. Assessment runs are
+versioned independently, so changed evaluation policy does not rewrite extraction
+facts. Draft readiness is derived from current facts and decisions rather than
+copied default blocker rows. Posted journals retain their canonical financial
+audit manifests and normalized projections; removing evidence JSON does not
+remove exact financial history.
+
+Full verification belongs to import, default full admission/open and explicit
+audit. Selected evidence inspection reconstructs only the requested extraction.
+The startup choice below may defer complete parity; it is not repeated on
+ordinary clicks. A candidate is persistent pending work and authorizes no posting.
 
 Statement-value automation may construct candidates for its newly imported source
 after admission validates the complete relevant source facts and dated-value
@@ -137,8 +161,9 @@ selection and refuses if it changes before publication; file identity and
 same-connection data-version checks still apply.
 
 Full admission collects the complete immutable SQL fact and initial-candidate
-inventories once within that snapshot. Each streamed, strictly decoded original
-still independently determines every expected field and candidate; extra/missing
+inventories once within that snapshot. Reconstructed extraction fingerprints and
+streamed original/declaration byte digests independently verify their respective
+records; PDFs are not reparsed at startup. Extra/missing
 rows, empty/unbound sources and invalid heads remain refusal cases. These private
 inputs require the same connection, owned snapshot generation and write count,
 support cancellation, and are discarded before financial-history checks or on
@@ -152,6 +177,11 @@ invalidate admission. Confirmed writes repeat the physical-file check before
 COMMIT. Durable exact request/effect receipts reconcile an uncertain COMMIT
 without repeating the write; a subsequently superseded save is acknowledged as
 historically saved, without publishing an obsolete current snapshot.
+
+Reconciliation freshness uses an explicit input revision, distinct from the
+global mutation revision. Saving a reconciliation result does not invalidate
+itself. Saved records bind the exact canonical extraction fingerprint; mutable
+inputs make prior results stale without changing the saved result.
 
 The document-summary read queries retained source facts within one consistent
 snapshot and reports recognizable saved identities, explicit account assignments,
@@ -914,7 +944,7 @@ replacement. Retained history protects destination kind/scope even after retirem
 Legacy whole-pair APIs retain their shape; generic history exposes the full
 manifest without pretending it is one pair. Whole replacement/withdrawal retains
 every dated inverse and source-use history. Pre-baseline pilot formats remain
-outside forward migrations from schema 33.
+outside forward migrations from schema 34.
 
 Code-owned clearing identity/class/role/purpose/scope and sole active allocation
 for each transfer source leg are checked in common reads/backups. Reserved
@@ -1359,7 +1389,7 @@ currently valid saved cutoff and a newly computed live cutoff. Snapshot backup
 validates this retained history independently of current reconciliation availability
 before publishing a new copy. A saved snapshot digest detects accidental changes;
 it does not authenticate a profile against hostile modification. Pre-baseline
-pilot schemas and 1.x remain outside the format-33 forward migration boundary.
+pilot schemas and 1.x remain outside the format-34 forward migration boundary.
 
 Reconciliation rule 6 retains balance/tracking scope explicitly, compares loan
 principal using normalized printed components, and qualifies HSA success as

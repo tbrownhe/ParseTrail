@@ -264,10 +264,17 @@ CREATE TABLE UnresolvedTransferActions (
     expected_version TEXT NOT NULL, reason TEXT NOT NULL, request_basis TEXT NOT NULL,
     record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32), created_at TEXT NOT NULL
 );
+CREATE TABLE ResolutionEndpoints (
+    id INTEGER PRIMARY KEY,
+    unresolved_event_id INTEGER UNIQUE REFERENCES UnresolvedTransferLegs(event_id),
+    loan_event_id INTEGER UNIQUE REFERENCES LoanEvents(event_id),
+    origination_event_id INTEGER UNIQUE REFERENCES LoanOriginationEvents(event_id),
+    CHECK((unresolved_event_id IS NOT NULL)+(loan_event_id IS NOT NULL)+(origination_event_id IS NOT NULL)=1)
+);
 CREATE TABLE TransferResolutionLinks (
     link_id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
-    outgoing_id INTEGER NOT NULL REFERENCES UnresolvedTransferLegs(event_id),
-    incoming_id INTEGER NOT NULL REFERENCES UnresolvedTransferLegs(event_id),
+    outgoing_id INTEGER NOT NULL REFERENCES ResolutionEndpoints(id),
+    incoming_id INTEGER NOT NULL REFERENCES ResolutionEndpoints(id),
     outgoing_version TEXT NOT NULL, incoming_version TEXT NOT NULL, reason TEXT NOT NULL, request_basis TEXT NOT NULL,
     record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32), created_at TEXT NOT NULL,
     CHECK(outgoing_id<>incoming_id)
@@ -299,8 +306,7 @@ CREATE TABLE LoanOriginationEvents (
     extraction_id INTEGER NOT NULL REFERENCES SourceExtractions(id), account_id INTEGER NOT NULL REFERENCES Accounts(id),
     destination_account_id INTEGER REFERENCES Accounts(id), bank_row_id INTEGER REFERENCES SourceObservations(row_id),
     manifest TEXT NOT NULL, entry_versions TEXT NOT NULL, reason TEXT NOT NULL, request_basis TEXT NOT NULL,
-    record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32), created_at TEXT NOT NULL,
-    FOREIGN KEY(row_id,extraction_id) REFERENCES SourceObservations(row_id,extraction_id)
+    record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32), created_at TEXT NOT NULL
 );
 CREATE TABLE LoanOriginationActions (
     action_id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL UNIQUE REFERENCES LoanOriginationEvents(event_id),
@@ -333,7 +339,8 @@ CREATE TABLE AccountConsolidations (
 TRANSACTION_SQL = """
 CREATE TABLE ProfileState (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile_id TEXT NOT NULL UNIQUE,
-    commit_revision INTEGER NOT NULL CHECK(typeof(commit_revision)='integer' AND commit_revision>=0)
+    commit_revision INTEGER NOT NULL CHECK(typeof(commit_revision)='integer' AND commit_revision>=0),
+    reconciliation_revision INTEGER NOT NULL DEFAULT 0 CHECK(typeof(reconciliation_revision)='integer' AND reconciliation_revision>=0)
 );
 CREATE TABLE DraftTransactions (
     draft_id INTEGER PRIMARY KEY,

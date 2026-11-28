@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal, TypeVar
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from parsetrail.core.source_evidence import (
     DateValue,
@@ -92,7 +92,7 @@ class SourceValueProof(EvidenceModel):
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     evidence_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     definition_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    section_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    section_id: str
     parser_id: str = Field(min_length=1, max_length=80)
     definition_revision: str = Field(min_length=1, max_length=80)
     source_identity: str = Field(min_length=1, max_length=4096)
@@ -104,15 +104,31 @@ class SourceValueProof(EvidenceModel):
     value_date: DateValue
     review_annotation: SourceValueReviewAnnotation | None = None
 
+    @model_validator(mode="after")
+    def extraction_reference(self):
+        from parsetrail.core.v2_evidence_reference import decode_source_allocation
+
+        reference = decode_source_allocation(self.section_id)
+        if reference.source_sha256 != self.source_sha256 or reference.extraction_sha256 != self.evidence_sha256:
+            raise ValueError("source_value_extraction_reference_mismatch")
+        return self
+
     @property
     def amount_minor(self) -> int:
         return self.closing.minor * (-1 if self.sign_rule == "positive-owed-negate-1" else 1)
 
 
-def source_value_candidate_id(source_sha256: str, section: SourceSectionFacts) -> str:
+def source_value_candidate_id(source_sha256: str, section: SourceSectionFacts | SourceValueProof) -> str:
     return hashlib.sha256(
         json.dumps(
-            (source_sha256, section.source_identity, section.source_identity_form), separators=(",", ":")
+            (
+                "source-value-candidate-v2",
+                source_sha256,
+                section.section_id,
+                section.source_identity,
+                section.source_identity_form,
+            ),
+            separators=(",", ":"),
         ).encode()
     ).hexdigest()
 

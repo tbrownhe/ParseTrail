@@ -277,7 +277,8 @@ and coverage remain separate. V2 source imports use the finite
 [signed parser catalog](../docs/client-v2-parsing.md), not the 1.x bytecode loader.
 These implemented slices do not establish 2.0 release readiness.
 
-Fresh format 33 stores complete typed source facts, durable unposted candidates,
+Fresh format 34 stores complete typed SQL extractions with compact integer keys,
+one embedded original-byte copy, durable unposted candidates,
 normalized posted journals and an indexed journal date/key projection.
 Import/open/audit/recovery verifies retained objects; ordinary browsing and
 financial preflight query SQL without rebuilding evidence. One service thread
@@ -285,7 +286,7 @@ owns each open profile connection and revisions.
 Startup admits it once with cancellable progress and hands it to the window.
 Hidden views preserve choices and refresh on activation. Confirmed actions enter
 the service queue immediately and survive view destruction or shutdown.
-Format 33 is the forward Alembic baseline. Small changes migrate current work;
+Format 34 is the forward Alembic baseline. Small changes migrate current work;
 difficult restructuring/reset requires explicit owner authorization. Earlier
 pre-baseline databases are refused; their accounts/history are not transferred.
 

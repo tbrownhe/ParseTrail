@@ -475,6 +475,20 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   seconds with 946 fingerprints instead of 3,784; 531 read statements and 17
   PRAGMAs remain unchanged. Peak RSS stays about 470 MiB and remains an explicit
   resource limit; reduced repeated CPU does not establish reduced peak memory.
+- Integrated financial review: typed Store import/binding/posting, source and
+  derived allocations, histories, continuing-account identity, source values,
+  openings, reconciliation and backup publication have a targeted independent
+  review. Its inherited full-rollback error finding is resolved: vanished
+  savepoints no longer mask the original failure, failed scopes invalidate
+  caches and a lost COMMIT response remains uncertain for actor reconciliation.
+  Independent recheck passes 55 focused error/cancellation/opening tests. Existing
+  anchor/value/reconciliation families pass 166 checks together; binding,
+  consolidation and settlement families pass 59, plus 13 accountless/binding
+  checks. These are targeted controls, not an exhaustive Store attestation.
+- Raw audit inventory fetches now check cancellation before and after each
+  2,048-row batch and close their cursor explicitly. Thirty-six updated complete
+  admission tests preserve every-table corruption, parent ownership, head,
+  generation/rollback expiry, cancellation and release-before-financial checks.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

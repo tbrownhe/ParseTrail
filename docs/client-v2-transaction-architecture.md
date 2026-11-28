@@ -98,7 +98,7 @@ models and proof references, not the retained evidence envelope/object graph.
 Full evidence access is an explicit inspection/verification operation, not a
 hidden prerequisite for rendering a row or confirming its financial effects.
 
-The current schema 33 is the owner-adopted Alembic baseline. Small forward changes
+The current schema 34 is the owner-adopted Alembic baseline. Small forward changes
 migrate existing work; difficult restructuring/reset requires explicit owner
 authorization. There is one current implementation, with no pre-baseline adapter,
 aliases, dual writes to an old store or legacy-runtime fallback. Preserve the
@@ -117,7 +117,8 @@ Existing names should be extended where appropriate rather than duplicated.
 
 | Records | Responsibility and required shape |
 | --- | --- |
-| `Sources`, `Definitions`, `EvidenceSnapshots` | Immutable originals, declarations and strict extraction context. Retained JSON supports detail/audit/recovery. Source/evidence/engine/recipe identities remain discoverable. |
+| `Sources`, `SourceOriginals`, `Definitions`, `SourceExtractions` | Small indexed metadata, one embedded original-byte copy, exact declarations and immutable extraction revisions. Complete SQL facts reconstruct to an independently computed canonical fingerprint; no evidence JSON is retained. Source/extraction/engine/recipe identities remain discoverable. |
+| Current extraction heads, activation and assessment runs | Initial extraction activation only; replacement/supersession refuses until its history/correspondence workflow exists. Evaluation policy runs are versioned separately from immutable extraction facts. |
 | `SourceSections` and complete `SourceObservations` | Stable source/section/occurrence identity; extracted source account identity/scope, separate from authored bindings/canonical accounts; row role; literal description; exact signed minor units/currency; typed source and alternate dates with separate provenance; statement endpoints and explicit absence/unknowns. Preserve empty sections and unsupported content. |
 | Observation components and evidence locations | Ordered component roles/amounts, source locations and contextual/supporting proof. Link full details to their exact saved evidence. Parent gross and components are a proof tree, not separately spendable copies. |
 | `DraftTransactions`, immutable draft versions/effects | Stable proposed-event identity, current interpretation head and versioned proposed dated effects. Incomplete effects are allowed here. Import-created candidates have no posting authorization. |
@@ -128,7 +129,14 @@ Existing names should be extended where appropriate rather than duplicated.
 | Posting requests, corrections and retirements | Durable full-set receipts and original/reversal/replacement relationships. Current active heads update atomically with immutable history and effects. |
 | Transfer relationships | Versioned matching/unmatching between separately dated sides. Linking existing posted sides creates no journals. Posting a missing side requires explicit authorization. |
 | Openings, dated values, lifecycle and reconciliation | Separate claim types with existing scope/coverage qualifications. Printed endpoints and market/period summaries do not become draft spending or balancing transactions. |
-| Profile identity and commit revisions | Stable profile identity plus a distinct file/session instance, rule/recipe versions and transactional revisions. Initially use a conservative global financial/matching revision; narrow it only with proven dependency closure. |
+| Profile identity and commit revisions | Stable profile identity plus a distinct file/session instance, rule/recipe versions and transactional revisions. A separate reconciliation input revision excludes saved reconciliation outputs; global financial/matching revision remains conservative. |
+
+Relational primary and foreign keys are integers. Actual SHA-256 identities are
+strict 32-byte values at their owning records. Portable proofs use stable domain
+keys and extraction-qualified source references, never local storage IDs. The
+canonical codec preserves exact money, unknowns, ordered duplicate occurrences
+and source locations. Raw parser objects exist transiently during import and
+explicit verification; common consumers query the distilled fields they need.
 
 ### State and cardinality rules
 

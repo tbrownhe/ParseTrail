@@ -127,6 +127,22 @@ def configure_journal_connection(connection: sqlite3.Connection) -> None:
 
     connection.create_function("parsetrail_journal_manifest_valid", 2, valid, deterministic=True)
 
+    class ExactBalance:
+        def __init__(self):
+            self.total = 0
+            self.valid = True
+
+        def step(self, amount):
+            if type(amount) is not int or not -(2**63) < amount < 2**63 or amount == 0:
+                self.valid = False
+            else:
+                self.total += amount
+
+        def finalize(self):
+            return int(self.valid and self.total == 0)
+
+    connection.create_aggregate("parsetrail_exact_balance", 1, ExactBalance)
+
 
 def insert_journal(connection: sqlite3.Connection, entry: JournalEntry) -> tuple[int, bool]:
     """Insert a canonical manifest after complete set identity resolution.
@@ -139,13 +155,12 @@ def insert_journal(connection: sqlite3.Connection, entry: JournalEntry) -> tuple
     payload = journal_payload(entry)
     if decode_journal(payload) != entry:
         raise JournalStorageError("journal_entry_invalid")
-    prior = connection.execute("SELECT entry_id,payload FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
+    prior = connection.execute("SELECT entry_id FROM JournalEntries WHERE key=?", (entry.key,)).fetchone()
     if prior is not None:
-        if prior[1] != payload:
-            raise JournalStorageError("journal_key_conflict")
-        # A retry cannot bless missing or changed mandatory projections.
+        # Admission verifies the immutable manifest. Routine retry uses the
+        # mandatory normalized projection and never opens the cold payload.
         if read_journals(connection, entry_keys=(entry.key,)) != (entry,):
-            raise JournalStorageError("journal_projection_integrity")
+            raise JournalStorageError("journal_key_conflict")
         return prior[0], False
     entity_ids(connection, "account", (p.account_id for p in entry.postings))
     source_refs = []
@@ -172,7 +187,9 @@ def _selection(keys):
     return " WHERE j.key IN (SELECT value FROM json_each(?))", (json.dumps(tuple(dict.fromkeys(keys))),)
 
 
-def read_journals(connection: sqlite3.Connection, *, entry_keys=None, active_only=False) -> tuple[JournalEntry, ...]:
+def read_journals(
+    connection: sqlite3.Connection, *, entry_keys=None, active_only=False, allow_missing=False
+) -> tuple[JournalEntry, ...]:
     """Read complete normalized entries in three queries, with boundary joins."""
     if not connection.in_transaction:
         raise JournalStorageError("journal_read_requires_snapshot")
@@ -217,7 +234,12 @@ def read_journals(connection: sqlite3.Connection, *, entry_keys=None, active_onl
         "(co.original_id IS NULL AND ci.reversal_id IS NULL AND ro.original_id IS NULL AND ri.reversal_id IS NULL)"
     )
     where = selected + (
-        (" AND " if selected else " WHERE ") + "(c.active=1 OR " + expected_active + ")" if active_only else ""
+        (" AND " if selected else " WHERE ")
+        + "(e.entry_id IS NULL OR c.entry_id IS NULL OR c.active=1 OR "
+        + expected_active
+        + ")"
+        if active_only
+        else ""
     )
     entries = []
     for (
@@ -236,25 +258,32 @@ def read_journals(connection: sqlite3.Connection, *, entry_keys=None, active_onl
         "SELECT j.key,e.event_id,e.posting_date,e.description,e.origin,e.reviewed,e.reason,j.entry_id,e.sequence,c.active,"
         + expected_active
         + " "
-        "FROM JournalEntryFacts e JOIN JournalEntries j ON j.entry_id=e.entry_id "
-        "JOIN CurrentJournalEntries c ON c.entry_id=e.entry_id "
-        "LEFT JOIN JournalCorrections co ON co.original_id=e.entry_id "
-        "LEFT JOIN JournalCorrections ci ON ci.reversal_id=e.entry_id "
-        "LEFT JOIN JournalRetirements ro ON ro.original_id=e.entry_id "
-        "LEFT JOIN JournalRetirements ri ON ri.reversal_id=e.entry_id" + where + " ORDER BY e.sequence",
+        "FROM JournalEntries j LEFT JOIN JournalEntryFacts e ON e.entry_id=j.entry_id "
+        "LEFT JOIN CurrentJournalEntries c ON c.entry_id=j.entry_id "
+        "LEFT JOIN JournalCorrections co ON co.original_id=j.entry_id "
+        "LEFT JOIN JournalCorrections ci ON ci.reversal_id=j.entry_id "
+        "LEFT JOIN JournalRetirements ro ON ro.original_id=j.entry_id "
+        "LEFT JOIN JournalRetirements ri ON ri.reversal_id=j.entry_id" + where + " ORDER BY j.entry_id",
         args,
     ):
         if type(sequence) is not int or sequence != identifier:
             raise JournalStorageError("journal_projection_integrity")
         if type(active) is not int or active != expected:
             raise JournalStorageError("journal_current_integrity")
+        selected_postings = tuple(postings.get(key, ()))
+        if (
+            len(selected_postings) < 2
+            or any(type(p.amount_minor) is not int or p.amount_minor == 0 for p in selected_postings)
+            or sum(p.amount_minor for p in selected_postings) != 0
+        ):
+            raise JournalStorageError("journal_projection_integrity")
         entries.append(
             JournalEntry(
                 key,
                 event,
                 date.fromisoformat(day),
                 description,
-                tuple(postings.get(key, ())),
+                selected_postings,
                 origin,
                 bool(reviewed),
                 reason,
@@ -263,7 +292,7 @@ def read_journals(connection: sqlite3.Connection, *, entry_keys=None, active_onl
     entries = tuple(entries)
     if not active_only and (
         set(postings) - {entry.key for entry in entries}
-        or (entry_keys is not None and {entry.key for entry in entries} != set(entry_keys))
+        or (not allow_missing and entry_keys is not None and {entry.key for entry in entries} != set(entry_keys))
     ):
         raise JournalStorageError("journal_projection_integrity")
     return entries

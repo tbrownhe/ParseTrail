@@ -120,7 +120,6 @@ def validate_movement(movement: TransferMovement) -> None:
             )
         )
         or re.fullmatch(r"[0-9a-f]{64}", movement.source_sha256) is None
-        or re.fullmatch(r"[0-9a-f]{64}", movement.row_id) is None
         or len(movement.account_id) > 80
         or len(movement.account_name) > 200
         or len(movement.description) > 4096
@@ -134,6 +133,10 @@ def validate_movement(movement: TransferMovement) -> None:
         or movement.tracking_scope not in {"account_total", "cash_component", "principal_component"}
         or type(movement.source_description_known) is not bool
     ):
+        raise ValueError("settlement_movement_invalid")
+    from parsetrail.core.v2_evidence_reference import decode_source_allocation
+
+    if decode_source_allocation(movement.row_id).source_sha256 != movement.source_sha256:
         raise ValueError("settlement_movement_invalid")
     if date.fromisoformat(movement.posting_date).isoformat() != movement.posting_date:
         raise ValueError("settlement_movement_invalid")

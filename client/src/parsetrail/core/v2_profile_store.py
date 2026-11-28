@@ -25,7 +25,11 @@ from typing import Literal
 from pydantic import ValidationError
 
 from parsetrail.core import v2_account_consolidation as consolidation
+from parsetrail.core import v2_financial_bindings as financial_bindings
 from parsetrail.core import v2_source_facts as source_facts
+from parsetrail.core import v2_storage_draft_history as storage_draft_history
+from parsetrail.core import v2_storage_journals as storage_journals
+from parsetrail.core import v2_storage_schema as storage_schema
 from parsetrail.core import v2_transaction_drafts as transaction_drafts
 from parsetrail.core import v2_transaction_schema as transaction_schema
 from parsetrail.core.ledger import (
@@ -54,6 +58,8 @@ from parsetrail.core.v2_cash_source_policy import (
     cash_tracking_scope,
 )
 from parsetrail.core.v2_command_serialization import command_fields, command_json_default
+from parsetrail.core.v2_evidence_reference import decode_derived_allocation, decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint
 from parsetrail.core.v2_institutions import (
     BUILTIN_INSTITUTIONS,
     Institution,
@@ -88,9 +94,6 @@ from parsetrail.core.v2_loan_payments import (
 from parsetrail.core.v2_pending_transfers import PendingTransferReview, PendingTransferState
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_read_indexes import group_rows, snapshot_read
-from parsetrail.core.v2_resolution_schema import FOREIGN_KEYS as RESOLUTION_FOREIGN_KEYS
-from parsetrail.core.v2_resolution_schema import SQL as RESOLUTION_SQL
-from parsetrail.core.v2_resolution_schema import TABLES as RESOLUTION_TABLES
 from parsetrail.core.v2_review_dates import permitted_posting_date, posting_date_candidate
 from parsetrail.core.v2_settlements import (
     MAX_SETTLEMENT_PAYLOAD,
@@ -106,6 +109,7 @@ from parsetrail.core.v2_settlements import (
     validate_movement,
     validate_settlement,
 )
+from parsetrail.core.v2_source_originals import SourceOriginalError, read_source_original
 from parsetrail.core.v2_source_overlap import (
     OVERLAP_RULE,
     NearbySourceIndex,
@@ -132,6 +136,7 @@ from parsetrail.core.v2_statement_summary_review import (
     StatementSummarySnapshot,
     summary_value_state,
 )
+from parsetrail.core.v2_storage_ids import StorageIdentityError, digest_bytes, entity_ids, observation_ids
 from parsetrail.core.v2_transactions import (
     authorization_generation as transaction_authorization_generation,
 )
@@ -145,7 +150,7 @@ from parsetrail.core.v2_transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -169,468 +174,32 @@ def _category_purpose(amount: int, kind: str) -> CategoryPurpose:
 MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_DEFINITION_BYTES = 64 * 1024
 MAX_EVIDENCE_BYTES = 32 * 1024 * 1024
-TABLE_COLUMNS = {
-    "PendingTransferReviews": (
-        ("revision_id", "INTEGER", 0, 1),
-        ("row_id", "TEXT", 1, 0),
-        ("source_sha256", "TEXT", 1, 0),
-        ("account_id", "TEXT", 1, 0),
-        ("movement_payload", "TEXT", 1, 0),
-        ("context_sha256", "TEXT", 1, 0),
-        ("prior_revision_id", "INTEGER", 0, 0),
-        ("action", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "Institutions": (("id", "TEXT", 0, 1), ("name", "TEXT", 1, 0)),
-    "BindingCorrections": (
-        ("correction_id", "INTEGER", 0, 1),
-        ("source_sha256", "TEXT", 1, 0),
-        ("target_payload", "TEXT", 1, 0),
-        ("prior_payload", "TEXT", 1, 0),
-        ("new_payload", "TEXT", 1, 0),
-        ("invalidations_payload", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "Sources": (
-        ("sha256", "TEXT", 0, 1),
-        ("suffix", "TEXT", 1, 0),
-        ("size", "INTEGER", 1, 0),
-        ("content", "BLOB", 1, 0),
-    ),
-    "Definitions": (("sha256", "TEXT", 0, 1), ("size", "INTEGER", 1, 0), ("content", "BLOB", 1, 0)),
-    "EvidenceSnapshots": (
-        ("source_sha256", "TEXT", 0, 1),
-        ("definition_sha256", "TEXT", 1, 0),
-        ("size", "INTEGER", 1, 0),
-        ("sha256", "TEXT", 1, 0),
-        ("content", "BLOB", 1, 0),
-    ),
-    "SourceObservations": (
-        ("row_id", "TEXT", 0, 1),
-        ("source_sha256", "TEXT", 1, 0),
-        ("source_account", "TEXT", 0, 0),
-        ("source_account_form", "TEXT", 0, 0),
-        ("row_role", "TEXT", 1, 0),
-        ("date_role", "TEXT", 1, 0),
-        ("observed_date", "TEXT", 1, 0),
-        ("amount_minor", "INTEGER", 1, 0),
-    ),
-    "Accounts": (
-        ("id", "TEXT", 0, 1),
-        ("name", "TEXT", 1, 0),
-        ("kind", "TEXT", 1, 0),
-        ("currency", "TEXT", 1, 0),
-        ("role", "TEXT", 1, 0),
-        ("purpose", "TEXT", 1, 0),
-        ("institution_key", "TEXT", 0, 0),
-        ("full_account_number", "TEXT", 0, 0),
-        ("tracking_scope", "TEXT", 1, 0),
-        ("product_type", "TEXT", 0, 0),
-    ),
-    "CategoryBudgetRates": (
-        ("category_id", "TEXT", 1, 1),
-        ("effective_month", "TEXT", 1, 2),
-        ("amount_minor", "INTEGER", 0, 0),
-    ),
-    "FileAccountAssertions": (
-        ("source_sha256", "TEXT", 0, 1),
-        ("ledger_account_id", "TEXT", 1, 0),
-    ),
-    "RowAccountAssignments": (
-        ("row_id", "TEXT", 0, 1),
-        ("ledger_account_id", "TEXT", 1, 0),
-    ),
-    "SourceAccountBindings": (
-        ("source_sha256", "TEXT", 1, 1),
-        ("source_identity", "TEXT", 1, 2),
-        ("source_identity_form", "TEXT", 1, 3),
-        ("ledger_account_id", "TEXT", 1, 0),
-    ),
-    "JournalEntries": (
-        ("key", "TEXT", 0, 1),
-        ("payload", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "JournalAllocations": (
-        ("entry_key", "TEXT", 1, 1),
-        ("row_id", "TEXT", 1, 2),
-        ("amount_minor", "INTEGER", 1, 0),
-    ),
-    "JournalCorrections": (
-        ("original_key", "TEXT", 0, 1),
-        ("reversal_key", "TEXT", 1, 0),
-        ("replacement_key", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "JournalRetirements": (
-        ("original_key", "TEXT", 0, 1),
-        ("reversal_key", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "StatementSourceReviews": (
-        ("revision_id", "INTEGER", 0, 1),
-        ("account_id", "TEXT", 1, 0),
-        ("source_sha256", "TEXT", 1, 0),
-        ("opening_origin", "TEXT", 1, 0),
-        ("closing_origin", "TEXT", 1, 0),
-        ("timing_confirmed", "INTEGER", 1, 0),
-        ("posting_dates", "TEXT", 1, 0),
-        ("source_reference", "TEXT", 1, 0),
-        ("note", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-        ("source_identity", "TEXT", 1, 0),
-        ("source_identity_form", "TEXT", 1, 0),
-    ),
-    "OpeningDecisions": (
-        ("account_id", "TEXT", 0, 1),
-        ("basis_sha256", "TEXT", 1, 0),
-        ("amount_minor", "INTEGER", 0, 0),
-        ("cutoff_date", "TEXT", 0, 0),
-        ("entry_key", "TEXT", 0, 0),
-        ("decision_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-        ("origin", "TEXT", 1, 0),
-        ("state", "TEXT", 1, 0),
-        ("tracking_scope", "TEXT", 1, 0),
-        ("reference", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-    ),
-    "OpeningDecisionRevisions": (
-        ("revision_id", "INTEGER", 0, 1),
-        ("account_id", "TEXT", 1, 0),
-        ("prior_version", "TEXT", 1, 0),
-        ("basis_sha256", "TEXT", 1, 0),
-        ("amount_minor", "INTEGER", 0, 0),
-        ("cutoff_date", "TEXT", 0, 0),
-        ("entry_key", "TEXT", 0, 0),
-        ("reason", "TEXT", 1, 0),
-        ("decision_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-        ("origin", "TEXT", 1, 0),
-        ("state", "TEXT", 1, 0),
-        ("tracking_scope", "TEXT", 1, 0),
-        ("reference", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-    ),
-    "AccountDatedValues": (
-        ("value_id", "INTEGER", 0, 1),
-        ("account_id", "TEXT", 1, 0),
-        ("value_date", "TEXT", 1, 0),
-        ("amount_minor", "INTEGER", 1, 0),
-        ("tracking_scope", "TEXT", 1, 0),
-        ("reference", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("corrects_value_id", "INTEGER", 0, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-        ("origin", "TEXT", 1, 0),
-        ("source_proof", "TEXT", 0, 0),
-        ("allow_conflict", "INTEGER", 1, 0),
-    ),
-    "DatedValueWithdrawals": (
-        ("withdrawal_id", "INTEGER", 0, 1),
-        ("value_id", "INTEGER", 1, 0),
-        ("prior_version", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "AccountLifecycleDecisions": (
-        ("revision_id", "INTEGER", 0, 1),
-        ("account_id", "TEXT", 1, 0),
-        ("state", "TEXT", 1, 0),
-        ("effective_date", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("prior_version", "TEXT", 0, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "SourceOverlapReviews": (
-        ("revision_id", "INTEGER", 0, 1),
-        ("left_row_id", "TEXT", 1, 0),
-        ("right_row_id", "TEXT", 1, 0),
-        ("decision", "TEXT", 1, 0),
-        ("retained_row_id", "TEXT", 0, 0),
-        ("basis_sha256", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "ReconciliationDecisions": (
-        ("decision_id", "INTEGER", 0, 1),
-        ("account_id", "TEXT", 1, 0),
-        ("source_sha256", "TEXT", 1, 0),
-        ("cutoff_date", "TEXT", 1, 0),
-        ("rule", "TEXT", 1, 0),
-        ("input_version", "TEXT", 1, 0),
-        ("check_payload", "TEXT", 1, 0),
-        ("journal_versions", "TEXT", 1, 0),
-        ("snapshot_sha256", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "TransferEvents": (
-        ("event_id", "TEXT", 0, 1),
-        ("sequence", "INTEGER", 1, 0),
-        ("outgoing_row_id", "TEXT", 1, 0),
-        ("incoming_row_id", "TEXT", 0, 0),
-        ("pair_payload", "TEXT", 1, 0),
-        ("entry_versions", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "TransferEventActions": (
-        ("event_id", "TEXT", 0, 1),
-        ("action", "TEXT", 1, 0),
-        ("replacement_event_id", "TEXT", 0, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "TransferPairReviews": (
-        ("revision_id", "INTEGER", 0, 1),
-        ("outgoing_row_id", "TEXT", 1, 0),
-        ("incoming_row_id", "TEXT", 1, 0),
-        ("pair_payload", "TEXT", 1, 0),
-        ("context_sha256", "TEXT", 1, 0),
-        ("decision", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "SourceInterpretationActions": (
-        ("action_id", "INTEGER", 0, 1),
-        ("row_id", "TEXT", 1, 0),
-        ("entry_key", "TEXT", 1, 0),
-        ("reversal_key", "TEXT", 1, 0),
-        ("kind", "TEXT", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("original_sha256", "TEXT", 1, 0),
-        ("inverse_sha256", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-    "PostedRepeatRepairs": (
-        ("repair_id", "INTEGER", 0, 1),
-        ("retained_row_id", "TEXT", 1, 0),
-        ("redundant_row_id", "TEXT", 1, 0),
-        ("retained_entry_key", "TEXT", 1, 0),
-        ("redundant_entry_key", "TEXT", 1, 0),
-        ("action_id", "INTEGER", 1, 0),
-        ("review_revision_id", "INTEGER", 1, 0),
-        ("request_basis", "TEXT", 1, 0),
-        ("retained_sha256", "TEXT", 1, 0),
-        ("review_sha256", "TEXT", 1, 0),
-        ("reason", "TEXT", 1, 0),
-        ("record_sha256", "TEXT", 1, 0),
-        ("created_at", "TEXT", 1, 0),
-    ),
-}
-TABLE_COLUMNS.update(
-    {
-        "LoanEvents": (
-            ("event_id", "TEXT", 0, 1),
-            ("sequence", "INTEGER", 1, 0),
-            ("manifest", "TEXT", 1, 0),
-            ("entry_versions", "TEXT", 1, 0),
-            ("reference", "TEXT", 1, 0),
-            ("reason", "TEXT", 1, 0),
-            ("request_basis", "TEXT", 1, 0),
-            ("record_sha256", "TEXT", 1, 0),
-            ("created_at", "TEXT", 1, 0),
-        ),
-        "LoanEventActions": (
-            ("action_id", "INTEGER", 0, 1),
-            ("event_id", "TEXT", 1, 0),
-            ("expected_version", "TEXT", 1, 0),
-            ("replacement_event_id", "TEXT", 0, 0),
-            ("reason", "TEXT", 1, 0),
-            ("request_basis", "TEXT", 1, 0),
-            ("record_sha256", "TEXT", 1, 0),
-            ("created_at", "TEXT", 1, 0),
-        ),
-        "LoanSourceUses": (
-            ("event_id", "TEXT", 1, 1),
-            ("entry_key", "TEXT", 1, 0),
-            ("row_id", "TEXT", 1, 2),
-            ("amount_minor", "INTEGER", 1, 0),
-        ),
-        "DerivedFinancialObservations": (
-            ("observation_id", "TEXT", 0, 1),
-            ("event_id", "TEXT", 1, 0),
-            ("row_id", "TEXT", 1, 0),
-            ("account_id", "TEXT", 1, 0),
-            ("amount_minor", "INTEGER", 1, 0),
-            ("effective_date", "TEXT", 1, 0),
-        ),
-        "JournalDerivedAllocations": (
-            ("entry_key", "TEXT", 1, 1),
-            ("observation_id", "TEXT", 1, 2),
-            ("amount_minor", "INTEGER", 1, 0),
-        ),
-    }
+TABLE_COLUMNS = {**storage_schema.TABLES, **source_facts.TABLES}
+FOREIGN_KEYS = {**storage_schema.FOREIGN_KEYS, **source_facts.FOREIGN_KEYS}
+IMMUTABLE_TABLES = storage_schema.IMMUTABLE_TABLES + tuple(
+    name for name in source_facts.TABLES if name != "CurrentSourceAssessments"
 )
-FOREIGN_KEYS = {
-    "PendingTransferReviews": (
-        ("prior_revision_id", "PendingTransferReviews", "revision_id"),
-        ("account_id", "Accounts", "id"),
-        ("source_sha256", "Sources", "sha256"),
-        ("row_id", "SourceObservations", "row_id"),
-    ),
-    "DatedValueWithdrawals": (("value_id", "AccountDatedValues", "value_id"),),
-    "AccountDatedValues": (("corrects_value_id", "AccountDatedValues", "value_id"), ("account_id", "Accounts", "id")),
-    "AccountLifecycleDecisions": (("account_id", "Accounts", "id"),),
-    "BindingCorrections": (("source_sha256", "Sources", "sha256"),),
-    "Sources": (),
-    "Definitions": (),
-    "EvidenceSnapshots": (("definition_sha256", "Definitions", "sha256"), ("source_sha256", "Sources", "sha256")),
-    "SourceObservations": (("source_sha256", "Sources", "sha256"),),
-    "Institutions": (),
-    "Accounts": (("institution_key", "Institutions", "id"),),
-    "CategoryBudgetRates": (("category_id", "Accounts", "id"),),
-    "FileAccountAssertions": (("ledger_account_id", "Accounts", "id"), ("source_sha256", "Sources", "sha256")),
-    "RowAccountAssignments": (
-        ("ledger_account_id", "Accounts", "id"),
-        ("row_id", "SourceObservations", "row_id"),
-    ),
-    "SourceAccountBindings": (
-        ("ledger_account_id", "Accounts", "id"),
-        ("source_sha256", "Sources", "sha256"),
-    ),
-    "JournalEntries": (),
-    "JournalAllocations": (("row_id", "SourceObservations", "row_id"), ("entry_key", "JournalEntries", "key")),
-    "JournalCorrections": (
-        ("replacement_key", "JournalEntries", "key"),
-        ("reversal_key", "JournalEntries", "key"),
-        ("original_key", "JournalEntries", "key"),
-    ),
-    "JournalRetirements": (("reversal_key", "JournalEntries", "key"), ("original_key", "JournalEntries", "key")),
-    "StatementSourceReviews": (("source_sha256", "Sources", "sha256"), ("account_id", "Accounts", "id")),
-    "OpeningDecisions": (("entry_key", "JournalEntries", "key"), ("account_id", "Accounts", "id")),
-    "OpeningDecisionRevisions": (("entry_key", "JournalEntries", "key"), ("account_id", "Accounts", "id")),
-    "SourceOverlapReviews": (
-        ("retained_row_id", "SourceObservations", "row_id"),
-        ("right_row_id", "SourceObservations", "row_id"),
-        ("left_row_id", "SourceObservations", "row_id"),
-    ),
-    "ReconciliationDecisions": (("source_sha256", "Sources", "sha256"), ("account_id", "Accounts", "id")),
-    "TransferEvents": (
-        ("incoming_row_id", "SourceObservations", "row_id"),
-        ("outgoing_row_id", "SourceObservations", "row_id"),
-    ),
-    "TransferEventActions": (
-        ("replacement_event_id", "TransferEvents", "event_id"),
-        ("event_id", "TransferEvents", "event_id"),
-    ),
-    "TransferPairReviews": (
-        ("incoming_row_id", "SourceObservations", "row_id"),
-        ("outgoing_row_id", "SourceObservations", "row_id"),
-    ),
-    "SourceInterpretationActions": (
-        ("reversal_key", "JournalEntries", "key"),
-        ("entry_key", "JournalEntries", "key"),
-        ("row_id", "SourceObservations", "row_id"),
-    ),
-    "PostedRepeatRepairs": (
-        ("review_revision_id", "SourceOverlapReviews", "revision_id"),
-        ("action_id", "SourceInterpretationActions", "action_id"),
-        ("redundant_entry_key", "JournalEntries", "key"),
-        ("retained_entry_key", "JournalEntries", "key"),
-        ("redundant_row_id", "SourceObservations", "row_id"),
-        ("retained_row_id", "SourceObservations", "row_id"),
-    ),
-}
-
-FOREIGN_KEYS.update(
-    {
-        "LoanEvents": (),
-        "LoanEventActions": (
-            ("replacement_event_id", "LoanEvents", "event_id"),
-            ("event_id", "LoanEvents", "event_id"),
-        ),
-        "LoanSourceUses": (
-            ("row_id", "SourceObservations", "row_id"),
-            ("entry_key", "JournalEntries", "key"),
-            ("event_id", "LoanEvents", "event_id"),
-        ),
-        "DerivedFinancialObservations": (
-            ("account_id", "Accounts", "id"),
-            ("row_id", "SourceObservations", "row_id"),
-            ("event_id", "LoanEvents", "event_id"),
-        ),
-        "JournalDerivedAllocations": (
-            ("observation_id", "DerivedFinancialObservations", "observation_id"),
-            ("entry_key", "JournalEntries", "key"),
-        ),
-    }
-)
-
-IMMUTABLE_TABLES = (
-    "PendingTransferReviews",
-    "Institutions",
-    "LoanEvents",
-    "LoanEventActions",
-    "LoanSourceUses",
-    "DerivedFinancialObservations",
-    "JournalDerivedAllocations",
-    "DatedValueWithdrawals",
-    "AccountDatedValues",
-    "AccountLifecycleDecisions",
-    "BindingCorrections",
-    "Sources",
-    "Definitions",
-    "EvidenceSnapshots",
-    "SourceObservations",
-    "JournalEntries",
-    "JournalAllocations",
-    "JournalCorrections",
-    "JournalRetirements",
-    "StatementSourceReviews",
-    "OpeningDecisions",
-    "OpeningDecisionRevisions",
-    "SourceOverlapReviews",
-    "ReconciliationDecisions",
-    "TransferEvents",
-    "TransferEventActions",
-    "TransferPairReviews",
-    "SourceInterpretationActions",
-    "PostedRepeatRepairs",
-)
-
-TABLE_COLUMNS.update(RESOLUTION_TABLES)
-TABLE_COLUMNS[consolidation.TABLE] = consolidation.COLUMNS
-FOREIGN_KEYS.update(RESOLUTION_FOREIGN_KEYS)
-FOREIGN_KEYS[consolidation.TABLE] = consolidation.FOREIGN_KEYS
-IMMUTABLE_TABLES += tuple(RESOLUTION_TABLES)
-IMMUTABLE_TABLES += (consolidation.TABLE,)
-TABLE_COLUMNS.update(source_facts.TABLES)
-TABLE_COLUMNS.update(transaction_schema.TABLES)
-FOREIGN_KEYS.update(source_facts.FOREIGN_KEYS)
-FOREIGN_KEYS.update(transaction_schema.FOREIGN_KEYS)
-IMMUTABLE_TABLES += tuple(name for name in source_facts.TABLES if name not in IMMUTABLE_TABLES)
-IMMUTABLE_TABLES += transaction_schema.IMMUTABLE_TABLES
 REVISION_TABLES = tuple(name for name in TABLE_COLUMNS if name != "ProfileState")
 
-_INACTIVE_JOURNAL_SQL = (
-    "SELECT original_key FROM JournalCorrections UNION SELECT reversal_key FROM JournalCorrections "
-    "UNION SELECT original_key FROM JournalRetirements UNION SELECT reversal_key FROM JournalRetirements"
-)
+
+def current_profile_sql() -> str:
+    """One code-owned fresh schema; no profile data, aliases, or migration DDL."""
+    statements = [storage_schema.SQL, source_facts.SQL, storage_journals.JOURNAL_SQL, storage_draft_history.SQL]
+    statements.extend(
+        transaction_schema.revision_trigger_sql(table, action)
+        for table in REVISION_TABLES
+        for action in ("INSERT", "UPDATE", "DELETE")
+    )
+    statements.extend(
+        f"CREATE TRIGGER immutable_{table}_{action.lower()} BEFORE {action} ON {table} "
+        "BEGIN SELECT RAISE(ABORT,'immutable evidence'); END;"
+        for table in IMMUTABLE_TABLES
+        for action in ("UPDATE", "DELETE")
+    )
+    return "\n".join(statements)
+
+
+_INACTIVE_JOURNAL_SQL = "SELECT entry_id FROM CurrentJournalEntries WHERE active=0"
 _UNSET_REVIEW_REVISION = object()
 _ORDINARY_BINDING_BLOCKER_ORDER = (
     "account_binding_has_pending_transfer",
@@ -1642,7 +1211,7 @@ def _reconciliation_payload(check: StatementReconciliationCheck) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
-STATEMENT_RECONCILIATION_RULE = "v2-statement-reconciliation-6"
+STATEMENT_RECONCILIATION_RULE = "v2-statement-reconciliation-7"
 
 RECONCILIATION_WARNINGS = frozenset(
     {
@@ -1656,10 +1225,15 @@ RECONCILIATION_WARNINGS = frozenset(
 )
 
 
-def _reconciliation_snapshot_digest(check_payload: str, journal_versions: str) -> str:
+def _reconciliation_snapshot_digest(check_payload: str, journal_versions: str, extraction_sha256: str) -> str:
     """Detect accidental snapshot changes; this is not database authentication."""
     canonical = json.dumps(
-        {"check": json.loads(check_payload), "journal_versions": json.loads(journal_versions)},
+        {
+            "recipe": "reconciliation-snapshot-v2",
+            "extraction_sha256": digest_bytes(extraction_sha256).hex(),
+            "check": json.loads(check_payload),
+            "journal_versions": json.loads(journal_versions),
+        },
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -1729,7 +1303,7 @@ def _decode_reconciliation_check(payload: str) -> StatementReconciliationCheck:
 def _validate_institution_records(connection: sqlite3.Connection) -> tuple[Institution, ...]:
     try:
         institutions = merge_institutions(
-            Institution(*row) for row in connection.execute("SELECT id,name FROM Institutions ORDER BY name,id")
+            Institution(*row) for row in connection.execute("SELECT key,name FROM Institutions ORDER BY name,key")
         )
         current = {institution.id: institution for institution in institutions}
         if any(current.get(institution.id) != institution for institution in BUILTIN_INSTITUTIONS):
@@ -1755,7 +1329,7 @@ def _check_format(connection: sqlite3.Connection, *, full: bool = True) -> None:
         _validate_institution_records(connection)
         consolidation.history(V2ProfileStore(connection, read_only=True))
         for kind, role, scope, product_type, institution, number in connection.execute(
-            "SELECT kind,role,tracking_scope,product_type,institution_key,full_account_number FROM Accounts"
+            "SELECT kind,role,tracking_scope,product_type,institution_id,full_account_number FROM Accounts"
         ):
             try:
                 if role != "financial" and product_type is not None:
@@ -1837,6 +1411,7 @@ class V2ProfileStore:
 
     def __init__(self, connection: sqlite3.Connection, *, read_only: bool):
         self.connection = connection
+        storage_journals.configure_journal_connection(connection)
         self.read_only = read_only
         self._transfer_mutating = False
         self._loan_mutating = False
@@ -1853,9 +1428,7 @@ class V2ProfileStore:
         self._source_read_retained_sources = None
         self._source_read_posting_overlap = None
         self._source_read_dated_values = None
-        self._source_read_dated_inventory = None
         self._source_read_loan_history = None
-        self._dated_inventory_pass_epoch = None
         self._deferred_dated_proofs = None
         self._source_scope_active = False
         self._source_scope_token = None
@@ -1894,29 +1467,51 @@ class V2ProfileStore:
         self._require_writable()
         if type(savepoint) is not str or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", savepoint) is None:
             raise ProfileFormatError("profile_savepoint_invalid")
-        with transaction_scope(self, write=True):
-            self.connection.execute(f"SAVEPOINT {savepoint}")
-            try:
-                yield
-                self.connection.execute(f"RELEASE {savepoint}")
-            except BaseException:
-                self.connection.execute(f"ROLLBACK TO {savepoint}")
+        completed = False
+        try:
+            with transaction_scope(self, write=True):
+                self.connection.execute(f"SAVEPOINT {savepoint}")
+                try:
+                    yield
+                    self.connection.execute(f"RELEASE {savepoint}")
+                except BaseException:
+                    # RAISE(ROLLBACK) and several SQLite failures already end
+                    # the entire transaction, including this savepoint.
+                    try:
+                        if self.connection.in_transaction:
+                            self.connection.execute(f"ROLLBACK TO {savepoint}")
+                            self.connection.execute(f"RELEASE {savepoint}")
+                    except sqlite3.Error:
+                        # A failed local rollback cannot leave a partially
+                        # applied suboperation available to a catching caller.
+                        try:
+                            if self.connection.in_transaction:
+                                self.connection.execute("ROLLBACK")
+                        except sqlite3.Error:
+                            pass
+                    raise
+            completed = True
+        finally:
+            if not completed:
                 self._invalidate_rollback_caches()
-                self.connection.execute(f"RELEASE {savepoint}")
-                raise
 
     def _invalidate_rollback_caches(self):
         """Expire post-write derivations even when ROLLBACK TO changes no counters."""
-        invalidate_snapshot(self.connection)
+        epoch = None
+        try:
+            invalidate_snapshot(self.connection)
+            if self._source_scope_active:
+                epoch = self.connection.total_changes
+        except sqlite3.Error:
+            # A lost/closed connection must still release every derived cache.
+            pass
         self._source_scope_token = object() if self._source_scope_active else None
-        self._source_read_epoch = self.connection.total_changes if self._source_scope_active else None
+        self._source_read_epoch = epoch
         self._source_read_evidence = {} if self._source_scope_active and self._audit_in_progress else None
         self._source_read_periods = {} if self._source_scope_active else None
         self._source_read_posting_overlap = None
         self._source_read_dated_values = None
-        self._source_read_dated_inventory = None
         self._source_read_loan_history = None
-        self._dated_inventory_pass_epoch = None
         self._deferred_dated_proofs = None
         self._transfer_history_cache = None
         self._transfer_history_epoch = None
@@ -1954,7 +1549,7 @@ class V2ProfileStore:
             else:
                 source_facts.audit_source_facts(self.connection, evidence, cancelled=self._source_read_cancelled)
                 transaction_drafts.audit_import_candidates(self.connection, evidence)
-        except source_facts.SourceFactError as exc:
+        except (source_facts.SourceFactError, transaction_drafts.CandidateStorageError) as exc:
             raise ProfileFormatError(str(exc)) from None
 
     @contextmanager
@@ -1966,14 +1561,14 @@ class V2ProfileStore:
         try:
             facts = source_facts._SourceFactAuditSnapshot(self.connection, cancelled=cancelled)
             candidates = transaction_drafts._InitialCandidateAuditSnapshot(
-                self.connection, facts.source_ids, cancelled=cancelled
+                self.connection, facts.source_ids, cancelled=cancelled, verified_sources=facts
             )
             self._source_fact_audit_snapshot = facts
             self._initial_candidate_audit_snapshot = candidates
             yield
             facts.finish()
             candidates.finish()
-        except source_facts.SourceFactError as exc:
+        except (source_facts.SourceFactError, transaction_drafts.CandidateStorageError) as exc:
             raise ProfileFormatError(str(exc)) from None
         finally:
             self._source_fact_audit_snapshot = None
@@ -2034,9 +1629,7 @@ class V2ProfileStore:
         self._transfer_history_cache = None
         self._source_read_loan_history = None
         self._source_read_dated_values = None
-        self._source_read_dated_inventory = None
         self._source_read_posting_overlap = None
-        self._dated_inventory_pass_epoch = None
         self._consolidation_identity_cache = None
         self._normal_fact_inventory = None
         self._normal_source_metadata = None
@@ -2101,7 +1694,6 @@ class V2ProfileStore:
         self._source_read_retained_sources = retained_sources
         self._source_read_posting_overlap = None
         self._source_read_dated_values = None
-        self._source_read_dated_inventory = None
         self._source_read_loan_history = None
         try:
             yield
@@ -2115,7 +1707,6 @@ class V2ProfileStore:
             self._source_read_retained_sources = None
             self._source_read_posting_overlap = None
             self._source_read_dated_values = None
-            self._source_read_dated_inventory = None
             self._source_read_loan_history = None
             self._transfer_history_cache = None
 
@@ -2153,14 +1744,10 @@ class V2ProfileStore:
         state = self._deferred_dated_proofs
         if state is None:
             raise ProfileFormatError("statement_summary_read_context_invalid")
-        if state[1]:
-            self._prime_dated_source_inventory()
         while state[1]:
             source_id = next(iter(state[1]))
             header = source_facts.read_source_facts(self.connection, source_id)
-            digest = self.connection.execute(
-                "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (source_id,)
-            ).fetchone()[0]
+            digest = header.extraction_sha256
             self._validate_deferred_dated_source(source_id, header, digest)
 
     @contextmanager
@@ -2205,290 +1792,23 @@ class V2ProfileStore:
         connection = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
         try:
             connection.execute("PRAGMA foreign_keys=ON")
-            connection.executescript(f"""
-                BEGIN IMMEDIATE;
-                PRAGMA application_id={APPLICATION_ID};
-                PRAGMA user_version={SCHEMA_VERSION};
-                CREATE TABLE Sources (
-                    sha256 TEXT PRIMARY KEY, suffix TEXT NOT NULL CHECK(suffix IN ('.csv','.pdf')),
-                    size INTEGER NOT NULL, content BLOB NOT NULL
-                );
-                CREATE TABLE Definitions (
-                    sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, content BLOB NOT NULL
-                );
-                CREATE TABLE EvidenceSnapshots (
-                    source_sha256 TEXT PRIMARY KEY REFERENCES Sources(sha256),
-                    definition_sha256 TEXT NOT NULL REFERENCES Definitions(sha256),
-                    size INTEGER NOT NULL, sha256 TEXT NOT NULL, content BLOB NOT NULL
-                );
-                {source_facts.SQL}
-                CREATE TABLE Institutions (
-                    id TEXT PRIMARY KEY, name TEXT NOT NULL
-                );
-                CREATE TABLE Accounts (
-                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
-                    kind TEXT NOT NULL CHECK(kind IN ('asset','liability','equity','income','expense')),
-                    currency TEXT NOT NULL CHECK(currency='USD'),
-                    role TEXT NOT NULL CHECK(role IN ('financial','category','internal')),
-                    purpose TEXT NOT NULL CHECK(purpose IN ('normal','clearing','opening_equity','suspense')),
-                    institution_key TEXT REFERENCES Institutions(id), full_account_number TEXT,
-                    tracking_scope TEXT NOT NULL DEFAULT 'account_total' CHECK(tracking_scope IN ('account_total','principal_component','cash_component')),
-                    product_type TEXT CHECK(product_type IN ('checking','savings','credit_card','loan','hsa','investment','cash','tangible_asset')),
-                    CHECK(
-                        (role='financial' AND kind IN ('asset','liability') AND purpose='normal')
-                        OR (role='category' AND kind IN ('income','expense') AND purpose='normal'
-                            AND institution_key IS NULL AND full_account_number IS NULL)
-                        OR (role='internal' AND institution_key IS NULL AND full_account_number IS NULL)
-                    )
-                );
-                CREATE TABLE CategoryBudgetRates (
-                    category_id TEXT NOT NULL REFERENCES Accounts(id),
-                    effective_month TEXT NOT NULL,
-                    amount_minor INTEGER CHECK(amount_minor>=0),
-                    PRIMARY KEY(category_id,effective_month)
-                );
-                CREATE TABLE FileAccountAssertions (
-                    source_sha256 TEXT PRIMARY KEY REFERENCES Sources(sha256),
-                    ledger_account_id TEXT NOT NULL REFERENCES Accounts(id)
-                );
-                CREATE TABLE RowAccountAssignments (
-                    row_id TEXT PRIMARY KEY REFERENCES SourceObservations(row_id),
-                    ledger_account_id TEXT NOT NULL REFERENCES Accounts(id)
-                );
-                CREATE TABLE SourceAccountBindings (
-                    source_sha256 TEXT NOT NULL REFERENCES Sources(sha256),
-                    source_identity TEXT NOT NULL,
-                    source_identity_form TEXT NOT NULL CHECK(source_identity_form IN ('full','last_four','opaque')),
-                    ledger_account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    PRIMARY KEY(source_sha256,source_identity,source_identity_form)
-                );
-                CREATE TABLE JournalEntries (
-                    key TEXT PRIMARY KEY, payload TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE JournalAllocations (
-                    entry_key TEXT NOT NULL REFERENCES JournalEntries(key),
-                    row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    amount_minor INTEGER NOT NULL CHECK(amount_minor<>0),
-                    PRIMARY KEY(entry_key,row_id)
-                );
-                CREATE TABLE LoanEvents (
-                    event_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE,
-                    manifest TEXT NOT NULL, entry_versions TEXT NOT NULL,
-                    reference TEXT NOT NULL, reason TEXT NOT NULL, request_basis TEXT NOT NULL,
-                    record_sha256 TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE TABLE LoanEventActions (
-                    action_id INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE REFERENCES LoanEvents(event_id),
-                    expected_version TEXT NOT NULL, replacement_event_id TEXT REFERENCES LoanEvents(event_id),
-                    reason TEXT NOT NULL, request_basis TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE TABLE LoanSourceUses (
-                    event_id TEXT NOT NULL REFERENCES LoanEvents(event_id),
-                    entry_key TEXT NOT NULL REFERENCES JournalEntries(key),
-                    row_id TEXT NOT NULL REFERENCES SourceObservations(row_id), amount_minor INTEGER NOT NULL,
-                    PRIMARY KEY(event_id,row_id)
-                );
-                CREATE TABLE DerivedFinancialObservations (
-                    observation_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES LoanEvents(event_id),
-                    row_id TEXT NOT NULL REFERENCES SourceObservations(row_id), account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    amount_minor INTEGER NOT NULL, effective_date TEXT NOT NULL
-                );
-                CREATE TABLE JournalDerivedAllocations (
-                    entry_key TEXT NOT NULL REFERENCES JournalEntries(key),
-                    observation_id TEXT NOT NULL REFERENCES DerivedFinancialObservations(observation_id),
-                    amount_minor INTEGER NOT NULL, PRIMARY KEY(entry_key,observation_id)
-                );
-                CREATE TABLE JournalCorrections (
-                    original_key TEXT PRIMARY KEY REFERENCES JournalEntries(key),
-                    reversal_key TEXT NOT NULL UNIQUE REFERENCES JournalEntries(key),
-                    replacement_key TEXT NOT NULL UNIQUE REFERENCES JournalEntries(key),
-                    reason TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE JournalRetirements (
-                    original_key TEXT PRIMARY KEY REFERENCES JournalEntries(key),
-                    reversal_key TEXT NOT NULL UNIQUE REFERENCES JournalEntries(key),
-                    reason TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE StatementSourceReviews (
-                    revision_id INTEGER PRIMARY KEY,
-                    account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    source_sha256 TEXT NOT NULL REFERENCES Sources(sha256),
-                    opening_origin TEXT NOT NULL CHECK(opening_origin IN ('reported','unestablished')),
-                    closing_origin TEXT NOT NULL CHECK(closing_origin IN ('reported','unestablished')),
-                    timing_confirmed INTEGER NOT NULL CHECK(timing_confirmed IN (0,1)),
-                    posting_dates TEXT NOT NULL CHECK(posting_dates IN ('reported','estimated','unverified')),
-                    source_reference TEXT NOT NULL,
-                    note TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    source_identity TEXT NOT NULL,
-                    source_identity_form TEXT NOT NULL CHECK(source_identity_form IN ('full','last_four','opaque'))
-                );
-                CREATE TABLE OpeningDecisions (
-                    account_id TEXT PRIMARY KEY REFERENCES Accounts(id),
-                    basis_sha256 TEXT NOT NULL,
-                    amount_minor INTEGER,
-                    cutoff_date TEXT,
-                    entry_key TEXT REFERENCES JournalEntries(key),
-                    decision_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    origin TEXT NOT NULL, state TEXT NOT NULL, tracking_scope TEXT NOT NULL,
-                    reference TEXT NOT NULL, reason TEXT NOT NULL, request_basis TEXT NOT NULL
-                );
-                CREATE TABLE OpeningDecisionRevisions (
-                    revision_id INTEGER PRIMARY KEY,
-                    account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    prior_version TEXT NOT NULL,
-                    basis_sha256 TEXT NOT NULL, amount_minor INTEGER,
-                    cutoff_date TEXT, entry_key TEXT REFERENCES JournalEntries(key),
-                    reason TEXT NOT NULL,
-                    decision_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    origin TEXT NOT NULL, state TEXT NOT NULL, tracking_scope TEXT NOT NULL,
-                    reference TEXT NOT NULL, request_basis TEXT NOT NULL,
-                    UNIQUE(account_id,prior_version)
-                );
-                CREATE TABLE AccountDatedValues (
-                    value_id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    value_date TEXT NOT NULL, amount_minor INTEGER NOT NULL, tracking_scope TEXT NOT NULL,
-                    reference TEXT NOT NULL, reason TEXT NOT NULL,
-                    corrects_value_id INTEGER UNIQUE REFERENCES AccountDatedValues(value_id),
-                    request_basis TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    origin TEXT NOT NULL, source_proof TEXT,
-                    allow_conflict INTEGER NOT NULL CHECK(allow_conflict IN (0,1))
-                );
-                CREATE TABLE DatedValueWithdrawals (
-                    withdrawal_id INTEGER PRIMARY KEY, value_id INTEGER NOT NULL UNIQUE REFERENCES AccountDatedValues(value_id),
-                    prior_version TEXT NOT NULL, request_basis TEXT NOT NULL, reason TEXT NOT NULL,
-                    record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE AccountLifecycleDecisions (
-                    revision_id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    state TEXT NOT NULL, effective_date TEXT NOT NULL, reason TEXT NOT NULL, prior_version TEXT,
-                    request_basis TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE SourceOverlapReviews (
-                    revision_id INTEGER PRIMARY KEY,
-                    left_row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    right_row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    decision TEXT NOT NULL CHECK(decision IN ('pending','distinct','repeat')),
-                    retained_row_id TEXT REFERENCES SourceObservations(row_id),
-                    basis_sha256 TEXT NOT NULL, reason TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    CHECK(left_row_id < right_row_id),
-                    CHECK((decision='repeat' AND retained_row_id IS NOT NULL
-                        AND retained_row_id IN (left_row_id,right_row_id))
-                        OR (decision<>'repeat' AND retained_row_id IS NULL))
-                );
-                CREATE TABLE ReconciliationDecisions (
-                    decision_id INTEGER PRIMARY KEY,
-                    account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    source_sha256 TEXT NOT NULL REFERENCES Sources(sha256),
-                    cutoff_date TEXT NOT NULL, rule TEXT NOT NULL, input_version TEXT NOT NULL,
-                    check_payload TEXT NOT NULL, journal_versions TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    UNIQUE(account_id,source_sha256,rule,input_version)
-                );
-                CREATE TABLE TransferEvents (
-                    event_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE,
-                    outgoing_row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    incoming_row_id TEXT REFERENCES SourceObservations(row_id),
-                    pair_payload TEXT NOT NULL, entry_versions TEXT NOT NULL,
-                    reason TEXT NOT NULL, request_basis TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE TransferEventActions (
-                    event_id TEXT PRIMARY KEY REFERENCES TransferEvents(event_id),
-                    action TEXT NOT NULL CHECK(action IN ('cancel','replace')),
-                    replacement_event_id TEXT REFERENCES TransferEvents(event_id),
-                    request_basis TEXT NOT NULL, reason TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    CHECK((action='cancel' AND replacement_event_id IS NULL)
-                        OR (action='replace' AND replacement_event_id IS NOT NULL))
-                );
-                CREATE TABLE TransferPairReviews (
-                    revision_id INTEGER PRIMARY KEY,
-                    outgoing_row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    incoming_row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    pair_payload TEXT NOT NULL, context_sha256 TEXT NOT NULL,
-                    decision TEXT NOT NULL CHECK(decision IN ('dismiss','reopen')),
-                    request_basis TEXT NOT NULL, reason TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE SourceInterpretationActions (
-                    action_id INTEGER PRIMARY KEY,
-                    row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    entry_key TEXT NOT NULL UNIQUE REFERENCES JournalEntries(key),
-                    reversal_key TEXT NOT NULL UNIQUE REFERENCES JournalEntries(key),
-                    kind TEXT NOT NULL CHECK(kind IN ('withdraw','repeat_repair')),
-                    request_basis TEXT NOT NULL, original_sha256 TEXT NOT NULL, inverse_sha256 TEXT NOT NULL,
-                    reason TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE PostedRepeatRepairs (
-                    repair_id INTEGER PRIMARY KEY,
-                    retained_row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    redundant_row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    retained_entry_key TEXT NOT NULL REFERENCES JournalEntries(key),
-                    redundant_entry_key TEXT NOT NULL REFERENCES JournalEntries(key),
-                    action_id INTEGER NOT NULL UNIQUE REFERENCES SourceInterpretationActions(action_id),
-                    review_revision_id INTEGER NOT NULL UNIQUE REFERENCES SourceOverlapReviews(revision_id),
-                    request_basis TEXT NOT NULL, retained_sha256 TEXT NOT NULL, review_sha256 TEXT NOT NULL,
-                    reason TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE BindingCorrections (
-                    correction_id INTEGER PRIMARY KEY,
-                    source_sha256 TEXT NOT NULL REFERENCES Sources(sha256),
-                    target_payload TEXT NOT NULL, prior_payload TEXT NOT NULL, new_payload TEXT NOT NULL,
-                    invalidations_payload TEXT NOT NULL, request_basis TEXT NOT NULL,
-                    reason TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                );
-                CREATE TABLE PendingTransferReviews (
-                    revision_id INTEGER PRIMARY KEY,
-                    row_id TEXT NOT NULL REFERENCES SourceObservations(row_id),
-                    source_sha256 TEXT NOT NULL REFERENCES Sources(sha256),
-                    account_id TEXT NOT NULL REFERENCES Accounts(id),
-                    movement_payload TEXT NOT NULL, context_sha256 TEXT NOT NULL,
-                    prior_revision_id INTEGER REFERENCES PendingTransferReviews(revision_id),
-                    action TEXT NOT NULL CHECK(action IN ('pending','withdrawn')),
-                    request_basis TEXT NOT NULL, reason TEXT NOT NULL, record_sha256 TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                COMMIT;
-            """)
-            common_sql = transaction_schema.JOURNAL_TRIGGER_SQL + "".join(
-                transaction_schema.claim_trigger_sql(table)
-                for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses")
-            )
+            storage_journals.configure_journal_connection(connection)
             connection.executescript(
-                "BEGIN IMMEDIATE;" + RESOLUTION_SQL + consolidation.SQL + transaction_schema.SQL + common_sql
+                "BEGIN IMMEDIATE;"
+                + f"PRAGMA application_id={APPLICATION_ID};PRAGMA user_version={SCHEMA_VERSION};"
+                + current_profile_sql()
             )
-            connection.execute("INSERT INTO ProfileState VALUES (1,?,0)", (str(uuid.uuid4()),))
-            for table in REVISION_TABLES:
-                for action in ("INSERT", "UPDATE", "DELETE"):
-                    connection.execute(transaction_schema.revision_trigger_sql(table, action))
-            connection.executemany(
-                "INSERT INTO Institutions VALUES (?,?)", ((item.id, item.name) for item in BUILTIN_INSTITUTIONS)
+            connection.execute(
+                "INSERT INTO ProfileState(singleton,profile_id,commit_revision) VALUES (1,?,0)", (str(uuid.uuid4()),)
             )
             connection.executemany(
-                "INSERT INTO Accounts VALUES (?,?,?,'USD','category','normal',NULL,NULL,'account_total',NULL)",
+                "INSERT INTO Institutions(key,name) VALUES (?,?)",
+                ((item.id, item.name) for item in BUILTIN_INSTITUTIONS),
+            )
+            connection.executemany(
+                "INSERT INTO Accounts(key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type) VALUES (?,?,?,'USD','category','normal',NULL,NULL,'account_total',NULL)",
                 ((category.account_id, category.name, category.kind) for category in BUILTIN_CATEGORIES),
             )
-            for table in IMMUTABLE_TABLES:
-                for action in ("UPDATE", "DELETE"):
-                    connection.execute(
-                        f"CREATE TRIGGER immutable_{table}_{action.lower()} "
-                        f"BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'immutable evidence'); END"
-                    )
             proof = capture_created_profile(connection, path, created_identity)
             connection.execute("COMMIT")
             connection.close()
@@ -2662,10 +1982,10 @@ class V2ProfileStore:
             except ValueError as exc:
                 raise ProfileFormatError(str(exc)) from None
             self.connection.execute(
-                "INSERT INTO Institutions(id,name) VALUES (?,?) ON CONFLICT(id) DO NOTHING",
+                "INSERT INTO Institutions(key,name) VALUES (?,?) ON CONFLICT(key) DO NOTHING",
                 (institution.id, institution.name),
             )
-            if self.connection.execute("SELECT name FROM Institutions WHERE id=?", (institution.id,)).fetchone() != (
+            if self.connection.execute("SELECT name FROM Institutions WHERE key=?", (institution.id,)).fetchone() != (
                 institution.name,
             ):
                 raise ProfileFormatError("institution_identity_conflict")
@@ -2724,7 +2044,8 @@ class V2ProfileStore:
         name, institution_key, full_number = self._financial_account_values(account)
         self._require_registered_institution(institution_key)
         self.connection.execute(
-            "INSERT INTO Accounts VALUES (?,?,?,'USD','financial','normal',?,?,?,?)",
+            "INSERT INTO Accounts(key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type) "
+            "VALUES (?,?,?,'USD','financial','normal',(SELECT id FROM Institutions WHERE key=?),?,?,?)",
             (
                 account.id,
                 name,
@@ -2812,7 +2133,7 @@ class V2ProfileStore:
                 self.register_catalog_institutions(catalog)
             self._require_registered_institution(institution_key)
             current = self.connection.execute(
-                "SELECT kind,tracking_scope,product_type FROM Accounts WHERE id=? AND role='financial'", (account.id,)
+                "SELECT kind,tracking_scope,product_type FROM Accounts WHERE key=? AND role='financial'", (account.id,)
             ).fetchone()
             if current is None:
                 raise ProfileFormatError("financial_account_missing")
@@ -2825,7 +2146,9 @@ class V2ProfileStore:
                 raise ProfileFormatError("tangible_asset_has_no_bank_identity")
             if (product_type == "tangible_asset") != (current[2] == "tangible_asset"):
                 assigned = self.connection.execute(
-                    "SELECT 1 FROM SourceAccountBindings WHERE ledger_account_id=? UNION SELECT 1 FROM FileAccountAssertions WHERE ledger_account_id=? UNION SELECT 1 FROM RowAccountAssignments WHERE ledger_account_id=? LIMIT 1",
+                    "SELECT 1 FROM SourceAccountBindings WHERE ledger_account_id=(SELECT id FROM Accounts WHERE key=?) "
+                    "UNION SELECT 1 FROM FileAccountAssertions WHERE ledger_account_id=(SELECT id FROM Accounts WHERE key=?) "
+                    "UNION SELECT 1 FROM RowAccountAssignments WHERE ledger_account_id=(SELECT id FROM Accounts WHERE key=?) LIMIT 1",
                     (account.id, account.id, account.id),
                 ).fetchone()
                 if assigned or self.financial_account_scope_locked(account.id):
@@ -2835,7 +2158,7 @@ class V2ProfileStore:
             except ValueError as exc:
                 raise ProfileFormatError(str(exc)) from None
             self.connection.execute(
-                "UPDATE Accounts SET name=?,institution_key=?,full_account_number=?,tracking_scope=?,product_type=? WHERE id=? AND role='financial'",
+                "UPDATE Accounts SET name=?,institution_id=(SELECT id FROM Institutions WHERE key=?),full_account_number=?,tracking_scope=?,product_type=? WHERE key=? AND role='financial'",
                 (name, institution_key, full_number, account.tracking_scope, product_type, account.id),
             )
         except BaseException:
@@ -2847,8 +2170,8 @@ class V2ProfileStore:
         return tuple(
             FinancialAccount(*row)
             for row in self.connection.execute(
-                "SELECT id,name,kind,institution_key,full_account_number,tracking_scope,product_type FROM Accounts "
-                "WHERE role='financial' ORDER BY name,id"
+                "SELECT a.key,a.name,a.kind,i.key,a.full_account_number,a.tracking_scope,a.product_type FROM Accounts a "
+                "LEFT JOIN Institutions i ON i.id=a.institution_id WHERE a.role='financial' ORDER BY a.name,a.key"
             )
         )
 
@@ -2876,7 +2199,7 @@ class V2ProfileStore:
     def effective_account_name(self, account_id):
         canonical = self.canonical_account_id(account_id)
         names = self._read_snapshot_cached(
-            "all_account_names", lambda: dict(self.connection.execute("SELECT id,name FROM Accounts"))
+            "all_account_names", lambda: dict(self.connection.execute("SELECT key,name FROM Accounts"))
         )
         return names.get(canonical, account_id)
 
@@ -2890,7 +2213,7 @@ class V2ProfileStore:
                 {
                     (identity, form)
                     for identity, form, bound in self.connection.execute(
-                        "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
+                        "SELECT b.source_identity,b.source_identity_form,a.key FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id"
                     )
                     if bound in members
                 }
@@ -3112,11 +2435,13 @@ class V2ProfileStore:
             action="withdrawn",
         )
 
+    @_store_transaction(write=False, source_scope=False)
     def financial_account_scope_locked(self, account_id: str) -> bool:
         """One policy for metadata editing and interpretation-history scope locks."""
         self._require_financial_account(account_id)
+        physical_account = entity_ids(self.connection, "account", (account_id,))[account_id]
         if self.connection.execute(
-            "SELECT 1 FROM JournalPostings WHERE account_id=? LIMIT 1", (account_id,)
+            "SELECT 1 FROM JournalPostings WHERE account_id=? LIMIT 1", (physical_account,)
         ).fetchone():
             return True
         for table in (
@@ -3128,10 +2453,12 @@ class V2ProfileStore:
             "TangibleAssetValues",
             "ZeroAmountReviews",
         ):
-            if self.connection.execute(f"SELECT 1 FROM {table} WHERE account_id=? LIMIT 1", (account_id,)).fetchone():
+            if self.connection.execute(
+                f"SELECT 1 FROM {table} WHERE account_id=? LIMIT 1", (physical_account,)
+            ).fetchone():
                 return True
         if self.connection.execute(
-            "SELECT 1 FROM LoanOriginationEvents WHERE destination_account_id=? LIMIT 1", (account_id,)
+            "SELECT 1 FROM LoanOriginationEvents WHERE destination_account_id=? LIMIT 1", (physical_account,)
         ).fetchone():
             return True
         if any(
@@ -3139,11 +2466,7 @@ class V2ProfileStore:
             for record in self._read_binding_corrections()
         ):
             return True
-        reviewed_rows = {
-            r
-            for left, right in self.connection.execute("SELECT left_row_id,right_row_id FROM SourceOverlapReviews")
-            for r in (left, right)
-        }
+        reviewed_rows = {r for review in self._source_overlap_review_rows() for r in (review[1], review[2])}
         if reviewed_rows:
             for source_id in self.source_ids():
                 if any(
@@ -3169,7 +2492,7 @@ class V2ProfileStore:
 
     def _require_statement_account(self, account_id: str) -> None:
         self._require_financial_account(account_id)
-        if self.connection.execute("SELECT product_type FROM Accounts WHERE id=?", (account_id,)).fetchone() == (
+        if self.connection.execute("SELECT product_type FROM Accounts WHERE key=?", (account_id,)).fetchone() == (
             "tangible_asset",
         ):
             raise ProfileFormatError("tangible_asset_cannot_bind_statement")
@@ -3190,7 +2513,7 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("invalid_category_account")
         self.connection.execute(
-            "INSERT INTO Accounts VALUES (?,?,?,'USD','category','normal',NULL,NULL,'account_total',NULL)",
+            "INSERT INTO Accounts(key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type) VALUES (?,?,?,'USD','category','normal',NULL,NULL,'account_total',NULL)",
             (account_id, name, kind),
         )
 
@@ -3200,7 +2523,7 @@ class V2ProfileStore:
         return tuple(
             CategoryAccount(*row)
             for row in self.connection.execute(
-                "SELECT id,name,kind FROM Accounts WHERE role='category' ORDER BY name,id"
+                "SELECT key,name,kind FROM Accounts WHERE role='category' ORDER BY name,key"
             )
         )
 
@@ -3213,8 +2536,8 @@ class V2ProfileStore:
             raise ProfileFormatError("builtin_category_unknown")
         self._validate_builtin_categories()
         self.connection.execute(
-            "INSERT INTO Accounts VALUES (?,?,?,'USD','category','normal',NULL,NULL,'account_total',NULL) "
-            "ON CONFLICT(id) DO NOTHING",
+            "INSERT INTO Accounts(key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type) "
+            "VALUES (?,?,?,'USD','category','normal',NULL,NULL,'account_total',NULL) ON CONFLICT(key) DO NOTHING",
             (category.account_id, category.name, category.kind),
         )
         return CategoryAccount(category.account_id, category.name, category.kind)
@@ -3223,7 +2546,7 @@ class V2ProfileStore:
     def _validate_builtin_categories(self) -> None:
         present = set()
         for row in self.connection.execute(
-            "SELECT id,name,kind,currency,role,purpose,institution_key,full_account_number,tracking_scope,product_type "
+            "SELECT key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type "
             "FROM Accounts"
         ):
             if type(row[0]) is not str:
@@ -3258,7 +2581,7 @@ class V2ProfileStore:
         if type(name) is not str or not 0 < len(name.strip()) <= 200:
             raise ProfileFormatError("invalid_category_name")
         cursor = self.connection.execute(
-            "UPDATE Accounts SET name=? WHERE id=? AND role='category'", (name.strip(), account_id)
+            "UPDATE Accounts SET name=? WHERE key=? AND role='category'", (name.strip(), account_id)
         )
         if cursor.rowcount != 1:
             raise ProfileFormatError("category_account_missing")
@@ -3280,12 +2603,12 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("budget_amount_invalid")
         if (
-            self.connection.execute("SELECT 1 FROM Accounts WHERE id=? AND role='category'", (category_id,)).fetchone()
+            self.connection.execute("SELECT 1 FROM Accounts WHERE key=? AND role='category'", (category_id,)).fetchone()
             is None
         ):
             raise ProfileFormatError("category_account_missing")
         self.connection.execute(
-            "INSERT INTO CategoryBudgetRates(category_id,effective_month,amount_minor) VALUES (?,?,?) "
+            "INSERT INTO CategoryBudgetRates(category_id,effective_month,amount_minor) VALUES ((SELECT id FROM Accounts WHERE key=?),?,?) "
             "ON CONFLICT(category_id,effective_month) DO UPDATE SET amount_minor=excluded.amount_minor",
             (category_id, month_key, amount_minor),
         )
@@ -3293,7 +2616,7 @@ class V2ProfileStore:
     def category_budget_history(self, category_id: str) -> tuple[CategoryBudgetRate, ...]:
         self._validate_builtin_categories()
         if (
-            self.connection.execute("SELECT 1 FROM Accounts WHERE id=? AND role='category'", (category_id,)).fetchone()
+            self.connection.execute("SELECT 1 FROM Accounts WHERE key=? AND role='category'", (category_id,)).fetchone()
             is None
         ):
             raise ProfileFormatError("category_account_missing")
@@ -3301,7 +2624,7 @@ class V2ProfileStore:
             CategoryBudgetRate(category_id, date.fromisoformat(month_key + "-01"), amount_minor)
             for month_key, amount_minor in self.connection.execute(
                 "SELECT effective_month,amount_minor FROM CategoryBudgetRates "
-                "WHERE category_id=? ORDER BY effective_month",
+                "WHERE category_id=(SELECT id FROM Accounts WHERE key=?) ORDER BY effective_month",
                 (category_id,),
             )
         )
@@ -3310,8 +2633,8 @@ class V2ProfileStore:
         month_key = self._budget_month(month)
         active: dict[str, tuple[date, int | None]] = {}
         for category_id, effective_key, amount_minor in self.connection.execute(
-            "SELECT category_id,effective_month,amount_minor FROM CategoryBudgetRates "
-            "WHERE effective_month<=? ORDER BY category_id,effective_month",
+            "SELECT a.key,b.effective_month,b.amount_minor FROM CategoryBudgetRates b JOIN Accounts a ON a.id=b.category_id "
+            "WHERE b.effective_month<=? ORDER BY a.key,b.effective_month",
             (month_key,),
         ):
             active[category_id] = (date.fromisoformat(effective_key + "-01"), amount_minor)
@@ -3359,7 +2682,7 @@ class V2ProfileStore:
             raise ProfileFormatError("source_observation_index_mismatch")
         financial = (
             self.connection.execute(
-                "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (financial_id,)
+                "SELECT kind,role,tracking_scope FROM Accounts WHERE key=?", (financial_id,)
             ).fetchone()
             if _source_context is None
             else _source_context.financial_account(self, financial_id)
@@ -3383,7 +2706,7 @@ class V2ProfileStore:
     def _ledger_account_index(self):
         self._validate_builtin_categories()
         self._validate_transfer_clearing()
-        account_rows = self.connection.execute("SELECT id,name,kind,currency,role,purpose FROM Accounts").fetchall()
+        account_rows = self.connection.execute("SELECT key,name,kind,currency,role,purpose FROM Accounts").fetchall()
         return {
             account_id: LedgerAccount(
                 account_id,
@@ -3428,7 +2751,7 @@ class V2ProfileStore:
             raise ProfileFormatError("source_observation_index_mismatch")
         financial = (
             self.connection.execute(
-                "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (financial_id,)
+                "SELECT kind,role,tracking_scope FROM Accounts WHERE key=?", (financial_id,)
             ).fetchone()
             if _source_context is None
             else _source_context.financial_account(self, financial_id)
@@ -3445,15 +2768,45 @@ class V2ProfileStore:
             candidate,
         )
 
+    def _insert_source_journal(self, entry: JournalEntry) -> int:
+        """Persist a caller-validated entry and all source claims in its transaction."""
+        allocations = tuple(allocation for posting in entry.postings for allocation in posting.allocations)
+        references = tuple(decode_source_allocation(allocation.observation_id) for allocation in allocations)
+        observations = observation_ids(self.connection, references)
+        identifier, _ = storage_journals.insert_journal(self.connection, entry)
+        self.connection.executemany(
+            "INSERT INTO JournalAllocations VALUES (?,?,?)",
+            (
+                (identifier, observations[reference], allocation.amount_minor)
+                for reference, allocation in zip(references, allocations, strict=True)
+            ),
+        )
+        return identifier
+
+    def _journal_source_allocations(self, entry_key):
+        return [
+            (row, amount)
+            for _key, row, amount in storage_journals.read_source_uses(self.connection, entry_keys=(entry_key,))
+        ]
+
+    def _active_source_entry_keys(self, row_id, table="JournalAllocations"):
+        if table not in {"JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"}:
+            raise ProfileFormatError("source_use_table_invalid")
+        local = self._storage_row_ids((row_id,), current=False)[0]
+        return self.connection.execute(
+            "SELECT j.key FROM " + table + " u JOIN JournalEntries j ON j.entry_id=u.entry_id "
+            "JOIN CurrentJournalEntries c ON c.entry_id=u.entry_id AND c.active=1 WHERE u.row_id=?",
+            (local,),
+        ).fetchall()
+
+    @_store_transaction(write=False, source_scope=False)
     def _active_consumed(self, *, excluding: str | None = None) -> dict[str, int]:
-        """Read current consumption; full history validation belongs to admission/audit."""
-        result = dict(self.connection.execute("SELECT row_id,amount_minor FROM CurrentSourceConsumption"))
+        """Read exact current consumption with portable extraction references."""
+        result = storage_journals.read_current_consumption(self.connection)
         if excluding is not None:
             for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"):
-                for row_id, amount in self.connection.execute(
-                    f"SELECT a.row_id,a.amount_minor FROM {table} a JOIN CurrentJournalEntries c "
-                    "ON c.entry_key=a.entry_key AND c.active=1 WHERE a.entry_key=?",
-                    (excluding,),
+                for _key, row_id, amount in storage_journals.read_source_uses(
+                    self.connection, table, active_only=True, entry_keys=(excluding,)
                 ):
                     result[row_id] = result.get(row_id, 0) - amount
         return result
@@ -3461,17 +2814,22 @@ class V2ProfileStore:
     @snapshot_read
     def _inactive_journal_keys(self) -> frozenset[str]:
         return frozenset(
-            key for (key,) in self.connection.execute("SELECT entry_key FROM CurrentJournalEntries WHERE active=0")
+            key
+            for (key,) in self.connection.execute(
+                "SELECT j.key FROM CurrentJournalEntries c JOIN JournalEntries j ON j.entry_id=c.entry_id WHERE c.active=0"
+            )
         )
 
     @snapshot_read
     def _validate_journal_retirements(self) -> None:
         """A persisted retirement is exactly its original's reviewed inverse."""
-        rows = self.connection.execute("SELECT original_key,reversal_key,reason FROM JournalRetirements").fetchall()
+        rows = self.connection.execute(
+            "SELECT o.key,r.key,t.reason FROM JournalRetirements t JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id"
+        ).fetchall()
         if not rows:
             return
         corrections = self.connection.execute(
-            "SELECT original_key,reversal_key,replacement_key FROM JournalCorrections"
+            "SELECT o.key,r.key,p.key FROM JournalCorrections t JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id JOIN JournalEntries p ON p.entry_id=t.replacement_id"
         ).fetchall()
         correction_inactive = {key for row in corrections for key in row[:2]}
         correction_keys = {key for row in corrections for key in row}
@@ -3507,15 +2865,18 @@ class V2ProfileStore:
                     or not 0 < len(reason.strip()) <= 500
                     or inverse.reason != reason
                     or self.connection.execute(
-                        "SELECT 1 FROM JournalAllocations WHERE entry_key=? LIMIT 1", (inverse_key,)
+                        "SELECT 1 FROM JournalAllocations WHERE entry_id=(SELECT entry_id FROM JournalEntries WHERE key=?) LIMIT 1",
+                        (inverse_key,),
                     ).fetchone()
                     is not None
                     or self.connection.execute(
-                        "SELECT 1 FROM JournalDerivedAllocations WHERE entry_key=? LIMIT 1", (inverse_key,)
+                        "SELECT 1 FROM JournalDerivedAllocations WHERE entry_id=(SELECT entry_id FROM JournalEntries WHERE key=?) LIMIT 1",
+                        (inverse_key,),
                     ).fetchone()
                     is not None
                     or self.connection.execute(
-                        "SELECT 1 FROM LoanSourceUses WHERE entry_key=? LIMIT 1", (inverse_key,)
+                        "SELECT 1 FROM LoanSourceUses WHERE entry_id=(SELECT entry_id FROM JournalEntries WHERE key=?) LIMIT 1",
+                        (inverse_key,),
                     ).fetchone()
                     is not None
                     or len(original.postings) < 2
@@ -3538,12 +2899,15 @@ class V2ProfileStore:
     def _opening_journal_keys(self) -> frozenset[str]:
         """Opening inverses retain their distinct position-claim classification."""
         openings = {
-            key for (key,) in self.connection.execute("SELECT entry_key FROM JournalEntryFacts WHERE origin='opening'")
+            key
+            for (key,) in self.connection.execute(
+                "SELECT j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id WHERE f.origin='opening'"
+            )
         }
         openings.update(
             reversal
             for original, reversal in self.connection.execute(
-                "SELECT original_key,reversal_key FROM JournalRetirements"
+                "SELECT o.key,r.key FROM JournalRetirements t JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id"
             )
             if original in openings
         )
@@ -3564,7 +2928,7 @@ class V2ProfileStore:
         return frozenset(
             key
             for (key,) in self.connection.execute(
-                "SELECT e.entry_key FROM JournalEntryFacts e JOIN CurrentJournalEntries c ON c.entry_key=e.entry_key"
+                "SELECT j.key FROM JournalEntryFacts e JOIN CurrentJournalEntries c ON c.entry_id=e.entry_id JOIN JournalEntries j ON j.entry_id=e.entry_id"
             )
         )
 
@@ -3572,7 +2936,7 @@ class V2ProfileStore:
     def _journal_event_keys(self):
         return group_rows(
             self.connection.execute(
-                "SELECT event_id,entry_key FROM JournalEntryFacts WHERE origin<>'reversal' ORDER BY sequence"
+                "SELECT f.event_id,j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id WHERE f.origin<>'reversal' ORDER BY f.sequence"
             )
         )
 
@@ -3580,6 +2944,23 @@ class V2ProfileStore:
         from parsetrail.core.v2_journal_reads import journal_index
 
         return {key: _digest(_journal_payload(entry).encode()) for key, entry in journal_index(self).entries.items()}
+
+    def _current_extraction_id(self, source_sha256):
+        row = self.connection.execute(
+            "SELECT h.extraction_id FROM Sources s JOIN CurrentExtractions h ON h.source_id=s.id WHERE s.sha256=?",
+            (digest_bytes(source_sha256),),
+        ).fetchone()
+        if row is None:
+            raise ProfileFormatError("source_missing")
+        return row[0]
+
+    def _storage_row_ids(self, row_ids, *, current=True):
+        try:
+            references = tuple(decode_source_allocation(row) for row in row_ids)
+            identifiers = observation_ids(self.connection, references, current=current)
+            return tuple(identifiers[reference] for reference in references)
+        except (ValueError, StorageIdentityError):
+            raise ProfileFormatError("observation_missing") from None
 
     def _require_unposted_rows(self, row_ids: tuple[str, ...]) -> None:
         from parsetrail.core.v2_pending_transfers import read_history
@@ -3592,8 +2973,9 @@ class V2ProfileStore:
         latest = {r.row_id: r for r in read_history(self)}
         if any(row in latest and latest[row].action == "pending" for row in row_ids):
             raise ProfileFormatError("account_binding_has_pending_transfer")
-        for offset in range(0, len(row_ids), 500):
-            batch = row_ids[offset : offset + 500]
+        local_rows = self._storage_row_ids(row_ids)
+        for offset in range(0, len(local_rows), 200):
+            batch = local_rows[offset : offset + 200]
             placeholders = ",".join("?" for _ in batch)
             if self.connection.execute(
                 f"SELECT 1 FROM JournalAllocations WHERE row_id IN ({placeholders}) UNION SELECT 1 FROM LoanSourceUses WHERE row_id IN ({placeholders}) UNION SELECT 1 FROM LoanOriginationSourceUses WHERE row_id IN ({placeholders}) LIMIT 1",
@@ -3618,7 +3000,8 @@ class V2ProfileStore:
         associated.update(
             row[0]
             for row in self.connection.execute(
-                "SELECT DISTINCT account_id FROM StatementSourceReviews WHERE source_sha256=?", (target.source_sha256,)
+                "SELECT DISTINCT a.key FROM StatementSourceReviews r JOIN Accounts a ON a.id=r.account_id WHERE r.extraction_id=?",
+                (self._current_extraction_id(target.source_sha256),),
             )
         )
         return tuple(
@@ -3652,8 +3035,8 @@ class V2ProfileStore:
             return False
         for (manifest,) in self.connection.execute(
             "SELECT e.manifest FROM LoanOriginationEvents e LEFT JOIN LoanOriginationActions a "
-            "ON a.event_id=e.event_id WHERE e.source_sha256=? AND a.event_id IS NULL",
-            (target.source_sha256,),
+            "ON a.event_id=e.event_id WHERE e.extraction_id=? AND a.event_id IS NULL",
+            (self._current_extraction_id(target.source_sha256),),
         ):
             data = json.loads(manifest)
             if data.get("mode") == "bank_funding" and data["proof"]["source_identity"] == target.source_identity:
@@ -3678,9 +3061,11 @@ class V2ProfileStore:
         return frozenset(
             row_id
             for (row_id,) in self.connection.execute(
-                "SELECT o.row_id FROM SourceObservations o WHERE o.source_sha256=? AND EXISTS ("
+                "SELECT "
+                + financial_bindings.REFERENCE_SQL
+                + " FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id WHERE s.sha256=? AND EXISTS ("
                 "SELECT 1 FROM SourceOverlapReviews r WHERE r.left_row_id=o.row_id OR r.right_row_id=o.row_id)",
-                (source_sha256,),
+                (digest_bytes(source_sha256),),
             )
         )
 
@@ -3708,25 +3093,22 @@ class V2ProfileStore:
         proven_support = set()
         if not self._source_interpretation_mutating:
             proven_support = {
-                row_id for (row_id,) in self.connection.execute("SELECT redundant_row_id FROM PostedRepeatRepairs")
-            }
-            proven_support.update(
-                row_id
-                for (row_id,) in self.connection.execute(
-                    "SELECT DISTINCT u.row_id FROM LoanSourceUses u JOIN LoanEventActions a ON a.event_id=u.event_id"
+                row[0]
+                for row in self.connection.execute(
+                    "SELECT "
+                    + financial_bindings.REFERENCE_SQL
+                    + " FROM SourceObservations o"
+                    + financial_bindings.OBSERVATION_JOINS
+                    + "WHERE o.row_id IN (SELECT redundant_row_id FROM PostedRepeatRepairs UNION SELECT u.row_id FROM LoanSourceUses u JOIN LoanEventActions a ON a.event_id=u.event_id)"
                 )
-            )
+            }
         history = {
-            row[0]
-            for row in self.connection.execute(
-                "SELECT row_id FROM JournalAllocations UNION SELECT row_id FROM LoanSourceUses"
-            )
+            row
+            for table in ("JournalAllocations", "LoanSourceUses")
+            for _entry, row, _amount in storage_journals.read_source_uses(self.connection, table)
         }
         reviews = {}
-        for revision, left, right, decision, retained in self.connection.execute(
-            "SELECT revision_id,left_row_id,right_row_id,decision,retained_row_id "
-            "FROM SourceOverlapReviews ORDER BY revision_id"
-        ):
+        for revision, left, right, decision, retained, _basis, _reason, _created in self._source_overlap_review_rows():
             reviews[left, right] = (revision, decision, retained)
         reviewed_rows = {row_id for pair in reviews for row_id in pair}
         # Financial guards need scalar occurrence identity/capacity. Only the
@@ -3736,8 +3118,10 @@ class V2ProfileStore:
         all_facts = None
         if _posting_only or not _with_locations:
             projected = self.connection.execute(
-                "SELECT row_id,source_sha256,row_role,observed_date,date_role,date_provenance,"
-                "amount_minor,description_text FROM SourceObservations"
+                "SELECT "
+                + financial_bindings.REFERENCE_SQL
+                + ",lower(hex(s.sha256)),o.row_role,o.observed_date,o.date_role,o.date_provenance,"
+                "o.amount_minor,o.description_text FROM SourceObservations o" + financial_bindings.OBSERVATION_JOINS
             ).fetchall()
             all_row_ids = {row[0] for row in projected}
         else:
@@ -3808,7 +3192,12 @@ class V2ProfileStore:
                 if component_signatures is None:
                     component_signatures = {}
                     for row_id, role, amount in self.connection.execute(
-                        "SELECT row_id,role,amount_minor FROM SourceObservationComponents ORDER BY row_id,ordinal"
+                        "SELECT "
+                        + financial_bindings.REFERENCE_SQL
+                        + ",p.role,p.amount_minor FROM SourceObservationComponents p "
+                        "JOIN SourceObservations o ON o.row_id=p.row_id"
+                        + financial_bindings.OBSERVATION_JOINS
+                        + " ORDER BY o.row_id,p.ordinal"
                     ):
                         component_signatures.setdefault(row_id, []).append((role, amount))
                 if component_signatures.get(left, ()) != component_signatures.get(right, ()):
@@ -4074,9 +3463,7 @@ class V2ProfileStore:
             if decision == "repeat":
                 raw_components = []
                 for selected in (left_id, right_id):
-                    source_id = self.connection.execute(
-                        "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (selected,)
-                    ).fetchone()[0]
+                    source_id = decode_source_allocation(selected).source_sha256
                     row = next(
                         r
                         for r in source_facts.read_source_observations(self.connection, source_id)
@@ -4097,7 +3484,7 @@ class V2ProfileStore:
                         and self._source_interpretation_mutating
                         and self.connection.execute(
                             "SELECT 1 FROM SourceInterpretationActions WHERE row_id=? AND kind='repeat_repair'",
-                            (excluded,),
+                            self._storage_row_ids((excluded,)),
                         ).fetchone()
                         is not None
                         and not self._active_consumed().get(excluded, 0)
@@ -4132,10 +3519,19 @@ class V2ProfileStore:
                 else None
             )
             if not (old is not None and old[1:] == (decision, retained_row_id) and prior_reason == (reason.strip(),)):
+                local = dict(zip((left_id, right_id), self._storage_row_ids((left_id, right_id)), strict=True))
+                physical_left, physical_right = sorted(local.values())
                 self.connection.execute(
                     "INSERT INTO SourceOverlapReviews "
                     "(left_row_id,right_row_id,decision,retained_row_id,basis_sha256,reason) VALUES (?,?,?,?,?,?)",
-                    (left_id, right_id, decision, retained_row_id, expected_basis_sha256, reason.strip()),
+                    (
+                        physical_left,
+                        physical_right,
+                        decision,
+                        local[retained_row_id] if retained_row_id is not None else None,
+                        digest_bytes(expected_basis_sha256),
+                        reason.strip(),
+                    ),
                 )
             _rows_index, _buckets, reviews, aliases = self._source_overlap_index()
             result = self._source_overlap_candidate(left, right, reviews, aliases, self._source_overlap_basis())
@@ -4144,17 +3540,23 @@ class V2ProfileStore:
         return result
 
     def _row_assignments(self, row_ids: tuple[str, ...]) -> dict[str, str]:
-        assigned = {}
-        for offset in range(0, len(row_ids), 500):
-            batch = row_ids[offset : offset + 500]
-            placeholders = ",".join("?" for _ in batch)
-            assigned.update(
+        local = self._storage_row_ids(row_ids)
+        result = {}
+        for offset in range(0, len(local), 200):
+            batch = local[offset : offset + 200]
+            markers = ",".join("?" for _ in batch)
+            result.update(
                 self.connection.execute(
-                    f"SELECT row_id,ledger_account_id FROM RowAccountAssignments WHERE row_id IN ({placeholders})",
+                    "SELECT " + financial_bindings.REFERENCE_SQL + ",a.key FROM RowAccountAssignments b "
+                    "JOIN SourceObservations o ON o.row_id=b.row_id"
+                    + financial_bindings.OBSERVATION_JOINS
+                    + "JOIN Accounts a ON a.id=b.ledger_account_id WHERE b.row_id IN ("
+                    + markers
+                    + ")",
                     batch,
                 )
             )
-        return assigned
+        return result
 
     def _ordinary_category_entry(
         self, entry_key: str, *, active: bool = True, _cache: dict | None = None
@@ -4172,9 +3574,7 @@ class V2ProfileStore:
         indexed = (
             cache["allocations"].get(entry_key, [])
             if "allocations" in cache
-            else self.connection.execute(
-                "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (entry_key,)
-            ).fetchall()
+            else self._journal_source_allocations(entry_key)
         )
         if (
             entry.key != entry_key
@@ -4192,13 +3592,7 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("source_interpretation_unsupported")
         row_id, amount = indexed[0]
-        source = (
-            (cache["observation_sources"][row_id],)
-            if "observation_sources" in cache and row_id in cache["observation_sources"]
-            else self.connection.execute(
-                "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
-            ).fetchone()
-        )
+        source = (decode_source_allocation(row_id).source_sha256,)
         if source is None:
             raise ProfileFormatError("source_interpretation_unsupported")
         contexts = cache.setdefault("fact_contexts", {})
@@ -4207,12 +3601,12 @@ class V2ProfileStore:
         evidence, source_rows, _bindings, cash_scopes, card_scopes, register_scopes = contexts[source[0]]
         row = source_rows[row_id]
         if "tracking_scopes" not in cache:
-            cache["tracking_scopes"] = dict(self.connection.execute("SELECT id,tracking_scope FROM Accounts"))
+            cache["tracking_scopes"] = dict(self.connection.execute("SELECT key,tracking_scope FROM Accounts"))
         scopes = cache.setdefault("review_scopes", {})
         scopes[source[0]] = (cash_scopes, card_scopes, register_scopes)
         if "accounts" not in cache:
             cache["accounts"] = self._ledger_accounts()
-            cache["roles"] = dict(self.connection.execute("SELECT id,role FROM Accounts"))
+            cache["roles"] = dict(self.connection.execute("SELECT key,role FROM Accounts"))
         accounts = cache["accounts"]
         financial = accounts.get(entry.postings[0].account_id)
         category = accounts.get(entry.postings[1].account_id)
@@ -4279,12 +3673,40 @@ class V2ProfileStore:
             bindings = {b.row_id: b.ledger_account_id for b in self.account_bindings(source[0])}
             usage = self._active_consumed()
             active_keys = self.connection.execute(
-                f"SELECT entry_key FROM JournalAllocations WHERE row_id=? AND entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})",
-                (row_id,),
+                "SELECT j.key FROM JournalAllocations a JOIN JournalEntries j ON j.entry_id=a.entry_id JOIN CurrentJournalEntries c ON c.entry_id=a.entry_id AND c.active=1 WHERE a.row_id=?",
+                self._storage_row_ids((row_id,)),
             ).fetchall()
             if bindings.get(row_id) != financial.id or usage.get(row_id) != amount or active_keys != [(entry_key,)]:
                 raise ProfileFormatError("source_interpretation_not_active")
         return entry, row_id
+
+    def _source_overlap_review_rows(self, revision_id=None):
+        left = (
+            "'source:v1:'||lower(hex(ls.sha256))||':'||lower(hex(lx.canonical_sha256))||':'||lower(hex(ln.logical_id))"
+        )
+        right = (
+            "'source:v1:'||lower(hex(rs.sha256))||':'||lower(hex(rx.canonical_sha256))||':'||lower(hex(rn.logical_id))"
+        )
+        where, args = ("", ()) if revision_id is None else (" WHERE r.revision_id=?", (revision_id,))
+        records = self.connection.execute(
+            "SELECT r.revision_id," + left + "," + right + ",r.decision,CASE WHEN r.retained_row_id IS NULL THEN NULL "
+            "WHEN r.retained_row_id=r.left_row_id THEN "
+            + left
+            + " ELSE "
+            + right
+            + " END,lower(hex(r.basis_sha256)),r.reason,r.created_at "
+            "FROM SourceOverlapReviews r JOIN SourceObservations lo ON lo.row_id=r.left_row_id "
+            "JOIN SourceFactNodes ln ON ln.node_id=lo.row_id JOIN SourceExtractions lx ON lx.id=lo.extraction_id JOIN Sources ls ON ls.id=lx.source_id "
+            "JOIN SourceObservations ro ON ro.row_id=r.right_row_id JOIN SourceFactNodes rn ON rn.node_id=ro.row_id "
+            "JOIN SourceExtractions rx ON rx.id=ro.extraction_id JOIN Sources rs ON rs.id=rx.source_id"
+            + where
+            + " ORDER BY r.revision_id",
+            args,
+        )
+        return tuple(
+            (identity, *sorted((left_id, right_id)), decision, retained, basis, reason, created)
+            for identity, left_id, right_id, decision, retained, basis, reason, created in records
+        )
 
     def _read_source_interpretation_history(
         self,
@@ -4292,7 +3714,12 @@ class V2ProfileStore:
         self._validate_journal_retirements()
         actions, action_details = [], {}
         for row in self.connection.execute(
-            "SELECT action_id,row_id,entry_key,reversal_key,kind,request_basis,original_sha256,inverse_sha256,reason,record_sha256,created_at FROM SourceInterpretationActions ORDER BY action_id DESC"
+            "SELECT a.action_id," + financial_bindings.REFERENCE_SQL + ",j.key,r.key,a.kind,a.request_basis,"
+            "lower(hex(a.original_sha256)),lower(hex(a.inverse_sha256)),a.reason,lower(hex(a.record_sha256)),a.created_at "
+            "FROM SourceInterpretationActions a JOIN SourceObservations o ON o.row_id=a.row_id "
+            "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id JOIN JournalEntries j ON j.entry_id=a.entry_id "
+            "JOIN JournalEntries r ON r.entry_id=a.reversal_id ORDER BY a.action_id DESC"
         ):
             action_id, row_id, key, inverse, kind, basis, original_sha, inverse_sha, reason, checksum, created = row
             if (
@@ -4312,7 +3739,9 @@ class V2ProfileStore:
                 entry, actual_row = self._ordinary_category_entry(key, active=False)
                 saved_inverse = self._journal_entry(inverse)
                 retired = self.connection.execute(
-                    "SELECT reversal_key,reason FROM JournalRetirements WHERE original_key=?", (key,)
+                    "SELECT r.key,t.reason FROM JournalRetirements t JOIN JournalEntries j ON j.entry_id=t.original_id "
+                    "JOIN JournalEntries r ON r.entry_id=t.reversal_id WHERE j.key=?",
+                    (key,),
                 ).fetchone()
                 if (
                     actual_row != row_id
@@ -4328,7 +3757,16 @@ class V2ProfileStore:
             action_details[action_id] = row
         repairs, repair_actions = [], set()
         for row in self.connection.execute(
-            "SELECT repair_id,retained_row_id,redundant_row_id,retained_entry_key,redundant_entry_key,action_id,review_revision_id,request_basis,retained_sha256,review_sha256,reason,record_sha256,created_at FROM PostedRepeatRepairs ORDER BY repair_id DESC"
+            "SELECT p.repair_id,'source:v1:'||lower(hex(rs.sha256))||':'||lower(hex(rx.canonical_sha256))||':'||lower(hex(rn.logical_id)),"
+            "'source:v1:'||lower(hex(ds.sha256))||':'||lower(hex(dx.canonical_sha256))||':'||lower(hex(dn.logical_id)),"
+            "rj.key,dj.key,p.action_id,p.review_revision_id,p.request_basis,lower(hex(p.retained_sha256)),lower(hex(p.review_sha256)),"
+            "p.reason,lower(hex(p.record_sha256)),p.created_at FROM PostedRepeatRepairs p "
+            "JOIN SourceObservations ro ON ro.row_id=p.retained_row_id JOIN SourceFactNodes rn ON rn.node_id=ro.row_id "
+            "JOIN SourceExtractions rx ON rx.id=ro.extraction_id JOIN Sources rs ON rs.id=rx.source_id "
+            "JOIN SourceObservations do ON do.row_id=p.redundant_row_id JOIN SourceFactNodes dn ON dn.node_id=do.row_id "
+            "JOIN SourceExtractions dx ON dx.id=do.extraction_id JOIN Sources ds ON ds.id=dx.source_id "
+            "JOIN JournalEntries rj ON rj.entry_id=p.retained_entry_id JOIN JournalEntries dj ON dj.entry_id=p.redundant_entry_id "
+            "ORDER BY p.repair_id DESC"
         ):
             (
                 repair_id,
@@ -4369,9 +3807,7 @@ class V2ProfileStore:
             try:
                 retained_entry, retained_actual = self._ordinary_category_entry(retained_key, active=False)
                 redundant_entry, redundant_actual = self._ordinary_category_entry(redundant_key, active=False)
-                review = self.connection.execute(
-                    "SELECT * FROM SourceOverlapReviews WHERE revision_id=?", (review_id,)
-                ).fetchone()
+                review = next(iter(self._source_overlap_review_rows(review_id)), None)
                 if (
                     retained_actual != retained
                     or redundant_actual != redundant
@@ -4417,9 +3853,7 @@ class V2ProfileStore:
 
     def _historical_overlap_row(self, row_id: str, account_id: str) -> SourceOverlapRow:
         """Use immutable source dates and the recorded journal account, never today's binding."""
-        source = self.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
-        ).fetchone()
+        source = (decode_source_allocation(row_id).source_sha256,)
         if source is None:
             raise ProfileFormatError("source_interpretation_history_integrity")
         row = next(
@@ -4470,21 +3904,24 @@ class V2ProfileStore:
             origination_history(self)
         active_usage = {}
         for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"):
-            for row_id, amount in self.connection.execute(
-                f"SELECT row_id,SUM(amount_minor) FROM {table} WHERE entry_key NOT IN ({_INACTIVE_JOURNAL_SQL}) GROUP BY row_id"
-            ):
+            for _key, row_id, amount in storage_journals.read_source_uses(self.connection, table, active_only=True):
                 active_usage[row_id] = active_usage.get(row_id, 0) + amount
+        observed_amounts = dict(
+            self.connection.execute(
+                "SELECT " + financial_bindings.REFERENCE_SQL + ",o.amount_minor FROM SourceObservations o "
+                "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id "
+                "JOIN Sources s ON s.id=x.source_id"
+            )
+        )
         for row_id, used in active_usage.items():
-            observed = self.connection.execute(
-                "SELECT amount_minor FROM SourceObservations WHERE row_id=?", (row_id,)
-            ).fetchone()
+            observed = observed_amounts.get(row_id)
             if observed is None or (
                 used
                 and (
-                    type(observed[0]) is not int
-                    or observed[0] == 0
-                    or (used > 0) != (observed[0] > 0)
-                    or abs(used) > abs(observed[0])
+                    type(observed) is not int
+                    or observed == 0
+                    or (used > 0) != (observed > 0)
+                    or abs(used) > abs(observed)
                 )
             ):
                 raise ProfileFormatError("financial_source_overallocated")
@@ -4500,18 +3937,22 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("journal_entry_invalid")
         allocations = {}
-        for key, row_id, amount in self.connection.execute(
-            "SELECT entry_key,row_id,amount_minor FROM JournalAllocations"
-        ):
+        for key, row_id, amount in storage_journals.read_source_uses(self.connection):
             allocations.setdefault(key, []).append((row_id, amount))
         cache = {
             "journal_payloads": payloads,
             "accounts": accounts,
-            "roles": dict(self.connection.execute("SELECT id,role FROM Accounts")),
+            "roles": dict(self.connection.execute("SELECT key,role FROM Accounts")),
             "allocations": allocations,
-            "observation_sources": dict(self.connection.execute("SELECT row_id,source_sha256 FROM SourceObservations")),
+            "observation_sources": dict(
+                self.connection.execute(
+                    "SELECT "
+                    + financial_bindings.REFERENCE_SQL
+                    + ",lower(hex(s.sha256)) FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+                )
+            ),
         }
-        inactive = frozenset(key for (key,) in self.connection.execute(_INACTIVE_JOURNAL_SQL))
+        inactive = self._inactive_journal_keys()
         active_by_row = {}
         for key, rows in allocations.items():
             if key not in inactive:
@@ -4537,7 +3978,7 @@ class V2ProfileStore:
                     ):
                         raise ValueError
             corrections = self.connection.execute(
-                "SELECT original_key,reversal_key,replacement_key,reason FROM JournalCorrections"
+                "SELECT o.key,r.key,p.key,t.reason FROM JournalCorrections t JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id JOIN JournalEntries p ON p.entry_id=t.replacement_id"
             ).fetchall()
             links = {}
             inverse_keys = {row[1] for row in corrections}
@@ -4601,11 +4042,11 @@ class V2ProfileStore:
     def _validate_current_financial_state(self):
         """Finite mutable authority checks over the admitted normalized records."""
         for _key, count, total in self.connection.execute(
-            "SELECT c.entry_key,count(p.posting_ordinal),sum(p.amount_minor) "
-            "FROM CurrentJournalEntries c LEFT JOIN JournalPostings p ON p.entry_key=c.entry_key "
-            "WHERE c.active=1 GROUP BY c.entry_key"
+            "SELECT c.entry_id,count(p.posting_ordinal),parsetrail_exact_balance(p.amount_minor) "
+            "FROM CurrentJournalEntries c LEFT JOIN JournalPostings p ON p.entry_id=c.entry_id "
+            "WHERE c.active=1 GROUP BY c.entry_id"
         ):
-            if count < 2 or type(total) is not int or total != 0:
+            if count < 2 or type(total) is not int or total != 1:
                 raise ProfileFormatError("journal_current_integrity")
         for used, observed in self.connection.execute(
             "SELECT c.amount_minor,o.amount_minor FROM CurrentSourceConsumption c "
@@ -4628,7 +4069,7 @@ class V2ProfileStore:
         return (
             self.connection.execute(
                 "SELECT 1 FROM PostedRepeatRepairs r JOIN SourceInterpretationActions a ON a.action_id=r.action_id WHERE r.redundant_row_id=? AND a.kind='repeat_repair' LIMIT 1",
-                (row_id,),
+                self._storage_row_ids((row_id,)),
             ).fetchone()
             is not None
         )
@@ -4661,7 +4102,12 @@ class V2ProfileStore:
         source_row_ids = frozenset(
             row[0]
             for row in self.connection.execute(
-                "SELECT row_id FROM SourceObservations WHERE source_sha256=?", (source_sha256,)
+                "SELECT "
+                + financial_bindings.REFERENCE_SQL
+                + " FROM SourceObservations o"
+                + financial_bindings.OBSERVATION_JOINS
+                + " WHERE s.sha256=?",
+                (digest_bytes(source_sha256),),
             )
         )
         projected, _excluded = ordinary_review_rows(
@@ -4678,10 +4124,13 @@ class V2ProfileStore:
         actions = tuple(
             SourceInterpretationAction(*record)
             for record in self.connection.execute(
-                "SELECT a.action_id,a.row_id,a.entry_key,a.reversal_key,a.kind,a.reason,a.created_at,a.record_sha256 "
+                "SELECT a.action_id,"
+                + financial_bindings.REFERENCE_SQL
+                + ",j.key,r.key,a.kind,a.reason,a.created_at,lower(hex(a.record_sha256)) "
                 "FROM SourceInterpretationActions a JOIN SourceObservations o ON o.row_id=a.row_id "
-                "WHERE o.source_sha256=? ORDER BY a.action_id DESC",
-                (source_sha256,),
+                "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+                "JOIN JournalEntries j ON j.entry_id=a.entry_id JOIN JournalEntries r ON r.entry_id=a.reversal_id WHERE s.sha256=? ORDER BY a.action_id DESC",
+                (digest_bytes(source_sha256),),
             )
         )
         return SourceInterpretationSnapshot(
@@ -4781,8 +4230,19 @@ class V2ProfileStore:
             reason,
         )
         self.connection.execute(
-            "INSERT INTO SourceInterpretationActions(action_id,row_id,entry_key,reversal_key,kind,request_basis,original_sha256,inverse_sha256,reason,record_sha256) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (*fields, _transfer_record_digest(*fields)),
+            "INSERT INTO SourceInterpretationActions(action_id,row_id,entry_id,reversal_id,kind,request_basis,original_sha256,inverse_sha256,reason,record_sha256) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                action_id,
+                self._storage_row_ids((row_id,))[0],
+                entity_ids(self.connection, "journal", (entry.key,))[entry.key],
+                entity_ids(self.connection, "journal", (inverse,))[inverse],
+                kind,
+                basis,
+                digest_bytes(fields[6]),
+                digest_bytes(fields[7]),
+                reason,
+                digest_bytes(_transfer_record_digest(*fields)),
+            ),
         )
         return action_id
 
@@ -4836,10 +4296,9 @@ class V2ProfileStore:
                 request = self.connection.execute(
                     "SELECT request_basis FROM PostedRepeatRepairs WHERE repair_id=?", (previous.repair_id,)
                 ).fetchone()[0]
-                latest = self.connection.execute(
-                    "SELECT revision_id,decision,retained_row_id FROM SourceOverlapReviews WHERE left_row_id=? AND right_row_id=? ORDER BY revision_id DESC LIMIT 1",
-                    tuple(sorted((retained_row_id, redundant_row_id))),
-                ).fetchone()
+                pair = tuple(sorted((retained_row_id, redundant_row_id)))
+                prior_reviews = [row for row in self._source_overlap_review_rows() if row[1:3] == pair]
+                latest = (prior_reviews[-1][0], prior_reviews[-1][3], prior_reviews[-1][4]) if prior_reviews else None
                 if (
                     request == expected_basis_sha256
                     and previous.reason == reason
@@ -4860,10 +4319,7 @@ class V2ProfileStore:
                 raise ProfileFormatError("posted_repeat_requires_two_posted_occurrences")
 
             def active_entry(row_id):
-                keys = self.connection.execute(
-                    f"SELECT entry_key FROM JournalAllocations WHERE row_id=? AND entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})",
-                    (row_id,),
-                ).fetchall()
+                keys = self._active_source_entry_keys(row_id)
                 if len(keys) != 1:
                     raise ProfileFormatError("source_interpretation_unsupported")
                 return self._ordinary_category_entry(keys[0][0])[0]
@@ -4882,9 +4338,7 @@ class V2ProfileStore:
                 reason=reason,
                 _repair_proof=True,
             )
-            review = self.connection.execute(
-                "SELECT * FROM SourceOverlapReviews WHERE revision_id=?", (result.revision_id,)
-            ).fetchone()
+            review = self._source_overlap_review_rows(result.revision_id)[0]
             repair_id = self.connection.execute(
                 "SELECT COALESCE(MAX(repair_id),0)+1 FROM PostedRepeatRepairs"
             ).fetchone()[0]
@@ -4902,8 +4356,20 @@ class V2ProfileStore:
                 reason,
             )
             self.connection.execute(
-                "INSERT INTO PostedRepeatRepairs(repair_id,retained_row_id,redundant_row_id,retained_entry_key,redundant_entry_key,action_id,review_revision_id,request_basis,retained_sha256,review_sha256,reason,record_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (*fields, _transfer_record_digest(*fields)),
+                "INSERT INTO PostedRepeatRepairs(repair_id,retained_row_id,redundant_row_id,retained_entry_id,redundant_entry_id,action_id,review_revision_id,request_basis,retained_sha256,review_sha256,reason,record_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    repair_id,
+                    *self._storage_row_ids((retained_row_id, redundant_row_id)),
+                    entity_ids(self.connection, "journal", (retained_entry.key,))[retained_entry.key],
+                    entity_ids(self.connection, "journal", (redundant_entry.key,))[redundant_entry.key],
+                    action_id,
+                    result.revision_id,
+                    expected_basis_sha256,
+                    digest_bytes(fields[8]),
+                    digest_bytes(fields[9]),
+                    reason,
+                    digest_bytes(_transfer_record_digest(*fields)),
+                ),
             )
             self._source_interpretation_mutating = False
             saved = self._read_source_interpretation_history()[1][0]
@@ -5087,9 +4553,7 @@ class V2ProfileStore:
         accounts = {account.id: account for account in self.financial_accounts()}
         consumed = self._active_consumed()
         for key in releasing_entry_keys:
-            for row_id, amount in self.connection.execute(
-                "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (key,)
-            ):
+            for row_id, amount in self._journal_source_allocations(key):
                 consumed[row_id] = consumed.get(row_id, 0) - amount
         movements = []
 
@@ -5097,14 +4561,17 @@ class V2ProfileStore:
         # Matching consumes only these scalar claims. Printed locations and
         # component proof details remain in their separate inspection readers.
         projected = self.connection.execute(
-            "SELECT o.row_id,o.source_sha256,s.kind,s.parser_id,z.balance_scope,o.date_role,"
+            "SELECT "
+            + financial_bindings.REFERENCE_SQL
+            + ",lower(hex(s.sha256)),f.kind,x.parser_id,z.balance_scope,o.date_role,"
             "o.observed_date,o.date_provenance,o.posting_date_guess_present,"
             "o.posting_date_guess_iso,o.posting_date_guess_provenance,o.amount_minor,o.description_text "
-            "FROM SourceObservations o JOIN SourceFacts s ON s.source_sha256=o.source_sha256 "
-            "JOIN SourceSections z ON z.section_id=o.section_id "
-            "WHERE o.row_role='activity' AND o.amount_minor<>0 AND o.amount_provenance='observed' "
+            "FROM SourceObservations o JOIN SourceFacts f ON f.extraction_id=o.extraction_id "
+            "JOIN SourceSections z ON z.section_id=o.section_id"
+            + financial_bindings.OBSERVATION_JOINS
+            + "WHERE o.row_role='activity' AND o.amount_minor<>0 AND o.amount_provenance='observed' "
             "AND NOT EXISTS(SELECT 1 FROM SourceObservationComponents c WHERE c.row_id=o.row_id) "
-            "ORDER BY o.source_sha256,z.ordinal,o.ordinal"
+            "ORDER BY s.sha256,z.ordinal,o.ordinal"
         )
         for (
             row_id,
@@ -5226,7 +4693,7 @@ class V2ProfileStore:
         decisions = {
             context: decision
             for revision, context, decision in self.connection.execute(
-                "SELECT revision_id,context_sha256,decision FROM TransferPairReviews ORDER BY revision_id"
+                "SELECT revision_id,lower(hex(context_sha256)),decision FROM TransferPairReviews ORDER BY revision_id"
             )
             if revision not in invalidated
         }
@@ -5453,18 +4920,11 @@ class V2ProfileStore:
 
     def _transfer_source_validation_context(self):
         """Indexes for one validation pass, after its binding corrections check."""
-        file_assignments = dict(
-            self.connection.execute("SELECT source_sha256,ledger_account_id FROM FileAccountAssertions")
-        )
+        file_assignments = dict(financial_bindings.file_bindings(self.connection))
         source_assignments, row_assignments = {}, {}
-        for source_id, identity, form, account_id in self.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
-        ):
+        for source_id, identity, form, account_id in financial_bindings.source_bindings(self.connection):
             source_assignments.setdefault(source_id, {})[identity, form] = account_id
-        for source_id, row_id, account_id in self.connection.execute(
-            "SELECT o.source_sha256,a.row_id,a.ledger_account_id FROM RowAccountAssignments a "
-            "JOIN SourceObservations o ON o.row_id=a.row_id"
-        ):
+        for source_id, row_id, account_id in financial_bindings.row_bindings(self.connection):
             row_assignments.setdefault(source_id, {})[row_id] = account_id
         return {
             "sources": {},
@@ -5474,13 +4934,16 @@ class V2ProfileStore:
             "accounts": {
                 account_id: (kind, role, scope)
                 for account_id, kind, role, scope in self.connection.execute(
-                    "SELECT id,kind,role,tracking_scope FROM Accounts"
+                    "SELECT key,kind,role,tracking_scope FROM Accounts"
                 )
             },
             "observations": {
                 row_id: values
                 for row_id, *values in self.connection.execute(
-                    "SELECT row_id,source_sha256,row_role,date_role,observed_date,amount_minor FROM SourceObservations"
+                    "SELECT "
+                    + financial_bindings.REFERENCE_SQL
+                    + ",lower(hex(s.sha256)),o.row_role,o.date_role,o.observed_date,o.amount_minor "
+                    "FROM SourceObservations o" + financial_bindings.OBSERVATION_JOINS
                 )
             },
         }
@@ -5518,25 +4981,35 @@ class V2ProfileStore:
             sources = {
                 source: (TransactionSource(source, kind, parser), {}, {}, {}, {}, {})
                 for source, kind, parser in self.connection.execute(
-                    "SELECT source_sha256,kind,parser_id FROM SourceFacts"
+                    "SELECT lower(hex(s.sha256)),f.kind,x.parser_id FROM SourceFacts f "
+                    "JOIN SourceExtractions x ON x.id=f.extraction_id JOIN Sources s ON s.id=x.source_id "
+                    "JOIN CurrentExtractions h ON h.source_id=s.id AND h.extraction_id=x.id"
                 )
             }
             components = {}
             for row_id, role, amount in self.connection.execute(
-                "SELECT row_id,role,amount_minor FROM SourceObservationComponents ORDER BY row_id,ordinal"
+                "SELECT "
+                + financial_bindings.REFERENCE_SQL
+                + ",p.role,p.amount_minor FROM SourceObservationComponents p "
+                "JOIN SourceObservations o ON o.row_id=p.row_id"
+                + financial_bindings.OBSERVATION_JOINS
+                + " ORDER BY o.row_id,p.ordinal"
             ):
                 components.setdefault(row_id, []).append((role, amount))
             row_sources = {}
             raw_sources = {}
             for values in self.connection.execute(
-                "SELECT o.row_id,o.source_sha256,o.section_id,o.row_role,o.date_role,"
+                "SELECT " + financial_bindings.REFERENCE_SQL + ",lower(hex(s.sha256)),"
+                "'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(zn.logical_id)),o.row_role,o.date_role,"
                 "o.date_raw,o.observed_date,o.date_provenance,"
                 "o.transaction_date_present,o.transaction_date_raw,o.transaction_date_iso,o.transaction_date_provenance,"
                 "o.posting_date_guess_present,o.posting_date_guess_raw,o.posting_date_guess_iso,"
                 "o.posting_date_guess_provenance,o.amount_raw,o.amount_minor,o.amount_provenance,"
                 "o.description_raw,o.description_text,o.description_provenance,z.balance_scope "
                 "FROM SourceObservations o JOIN SourceSections z ON z.section_id=o.section_id "
-                "ORDER BY o.source_sha256,z.ordinal,o.ordinal"
+                "JOIN SourceFactNodes zn ON zn.node_id=z.section_id"
+                + financial_bindings.OBSERVATION_JOINS
+                + "ORDER BY s.sha256,z.ordinal,o.ordinal"
             ):
                 (
                     row_id,
@@ -5676,7 +5149,7 @@ class V2ProfileStore:
             sections.setdefault(section.source_sha256, []).append(section)
         for row in source_facts.read_source_observations(self.connection):
             rows.setdefault(row.source_sha256, []).append(row)
-        row_sources = dict(self.connection.execute("SELECT row_id,source_sha256 FROM SourceObservations"))
+        row_sources = {row.row_id: row.source_sha256 for source_rows in rows.values() for row in source_rows}
         for binding in self.current_account_bindings():
             bindings.setdefault(row_sources[binding.row_id], []).append(binding)
         result = headers, sections, rows, bindings
@@ -5722,7 +5195,7 @@ class V2ProfileStore:
                 )
                 row = rows.get(movement.row_id)
                 account = self.connection.execute(
-                    "SELECT kind,role,tracking_scope FROM Accounts WHERE id=?", (movement.account_id,)
+                    "SELECT kind,role,tracking_scope FROM Accounts WHERE key=?", (movement.account_id,)
                 ).fetchone()
             else:
                 source = self._transfer_source_context(movement.source_sha256, _context)
@@ -5762,8 +5235,10 @@ class V2ProfileStore:
                     tuple(_context["observations"].get(row.row_id, ()))
                     if _context is not None
                     else self.connection.execute(
-                        "SELECT source_sha256,row_role,date_role,observed_date,amount_minor FROM SourceObservations WHERE row_id=?",
-                        (row.row_id,),
+                        "SELECT lower(hex(s.sha256)),o.row_role,o.date_role,o.observed_date,o.amount_minor FROM SourceObservations o"
+                        + financial_bindings.OBSERVATION_JOINS
+                        + " WHERE o.row_id=?",
+                        self._storage_row_ids((row.row_id,)),
                     ).fetchone()
                 )
                 != (movement.source_sha256, row.row_role, row.date_role, row.date.iso, row.amount.minor)
@@ -5774,14 +5249,14 @@ class V2ProfileStore:
     def _validate_settlement_categories(self, settlement: TransferSettlement) -> None:
         for fee in settlement.fees:
             if self.connection.execute(
-                "SELECT kind,role,currency FROM Accounts WHERE id=?", (fee.category_id,)
+                "SELECT kind,role,currency FROM Accounts WHERE key=?", (fee.category_id,)
             ).fetchone() != ("expense", "category", "USD"):
                 raise ProfileFormatError("settlement_fee_requires_expense_category")
 
     def _validate_transfer_clearing(self) -> None:
         saved = self.connection.execute(
-            "SELECT id,name,kind,currency,role,purpose,institution_key,full_account_number,tracking_scope,product_type "
-            "FROM Accounts WHERE id='internal:transfer-clearing:USD'"
+            "SELECT key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type "
+            "FROM Accounts WHERE key='internal:transfer-clearing:USD'"
         ).fetchone()
         if saved is not None and saved != (
             "internal:transfer-clearing:USD",
@@ -5800,7 +5275,7 @@ class V2ProfileStore:
     def _ensure_transfer_clearing(self) -> None:
         self._validate_transfer_clearing()
         self.connection.execute(
-            "INSERT OR IGNORE INTO Accounts VALUES ('internal:transfer-clearing:USD','Transfer clearing','asset','USD','internal','clearing',NULL,NULL,'account_total',NULL)"
+            "INSERT INTO Accounts(key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type) VALUES ('internal:transfer-clearing:USD','Transfer clearing','asset','USD','internal','clearing',NULL,NULL,'account_total',NULL) ON CONFLICT(key) DO NOTHING"
         )
 
     def _transfer_pair_context_current(self, pair: TransferCandidate, *, _context=None) -> bool:
@@ -5833,6 +5308,41 @@ class V2ProfileStore:
             self._transfer_history_cache = (epoch, self._audit_in_progress, result)
         return result
 
+    def _transfer_event_rows(self):
+        return tuple(
+            self.connection.execute(
+                "SELECT e.key,e.sequence," + financial_bindings.REFERENCE_SQL + ","
+                "CASE WHEN io.row_id IS NULL THEN NULL ELSE 'source:v1:'||lower(hex(ins.sha256))||':'||lower(hex(ix.canonical_sha256))||':'||lower(hex(inn.logical_id)) END,"
+                "e.pair_payload,e.entry_versions,e.reason,e.request_basis,lower(hex(e.record_sha256)),e.created_at "
+                "FROM TransferEvents e JOIN SourceObservations o ON o.row_id=e.outgoing_row_id JOIN SourceFactNodes n ON n.node_id=o.row_id "
+                "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+                "LEFT JOIN SourceObservations io ON io.row_id=e.incoming_row_id LEFT JOIN SourceFactNodes inn ON inn.node_id=io.row_id "
+                "LEFT JOIN SourceExtractions ix ON ix.id=io.extraction_id LEFT JOIN Sources ins ON ins.id=ix.source_id ORDER BY e.sequence"
+            )
+        )
+
+    def _transfer_action_rows(self):
+        return tuple(
+            self.connection.execute(
+                "SELECT e.key,a.action,r.key,a.request_basis,a.reason,lower(hex(a.record_sha256)),a.created_at "
+                "FROM TransferEventActions a JOIN TransferEvents e ON e.event_id=a.event_id "
+                "LEFT JOIN TransferEvents r ON r.event_id=a.replacement_event_id ORDER BY e.sequence"
+            )
+        )
+
+    def _transfer_pair_review_rows(self):
+        return tuple(
+            self.connection.execute(
+                "SELECT r.revision_id," + financial_bindings.REFERENCE_SQL + ","
+                "'source:v1:'||lower(hex(ins.sha256))||':'||lower(hex(ix.canonical_sha256))||':'||lower(hex(inn.logical_id)),"
+                "r.pair_payload,lower(hex(r.context_sha256)),r.decision,r.request_basis,r.reason,lower(hex(r.record_sha256)),r.created_at "
+                "FROM TransferPairReviews r JOIN SourceObservations o ON o.row_id=r.outgoing_row_id JOIN SourceFactNodes n ON n.node_id=o.row_id "
+                "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+                "JOIN SourceObservations io ON io.row_id=r.incoming_row_id JOIN SourceFactNodes inn ON inn.node_id=io.row_id "
+                "JOIN SourceExtractions ix ON ix.id=io.extraction_id JOIN Sources ins ON ins.id=ix.source_id ORDER BY r.revision_id DESC"
+            )
+        )
+
     def _read_transfer_history_uncached(
         self,
     ) -> tuple[tuple[ReviewedTransferEvent, ...], tuple[TransferPairReview, ...]]:
@@ -5844,9 +5354,7 @@ class V2ProfileStore:
             for record in self._read_binding_corrections()
             for revision in record.invalidated_transfer_review_ids
         }
-        event_rows = self.connection.execute(
-            "SELECT event_id,sequence,outgoing_row_id,incoming_row_id,pair_payload,entry_versions,reason,request_basis,record_sha256,created_at FROM TransferEvents ORDER BY sequence"
-        ).fetchall()
+        event_rows = self._transfer_event_rows()
         for event_id, sequence, out_id, in_id, payload, versions, reason, basis, checksum, created in event_rows:
             if (
                 type(sequence) is not int
@@ -5858,9 +5366,7 @@ class V2ProfileStore:
                 or (in_id is not None and (type(in_id) is not str or not in_id))
             ):
                 raise ProfileFormatError("transfer_history_integrity")
-        action_rows = self.connection.execute(
-            "SELECT event_id,action,replacement_event_id,request_basis,reason,record_sha256,created_at FROM TransferEventActions"
-        ).fetchall()
+        action_rows = self._transfer_action_rows()
         for event_id, action, replacement, request, reason, checksum, created in action_rows:
             if any(
                 type(value) is not str or not value for value in (event_id, action, request, reason, checksum, created)
@@ -5880,8 +5386,12 @@ class V2ProfileStore:
         }
         if journal_event_ids != {row[0] for row in event_rows}:
             raise ProfileFormatError("transfer_history_integrity")
-        inactive = frozenset(key for (key,) in self.connection.execute(_INACTIVE_JOURNAL_SQL))
-        retired = dict(self.connection.execute("SELECT original_key,reason FROM JournalRetirements"))
+        inactive = self._inactive_journal_keys()
+        retired = dict(
+            self.connection.execute(
+                "SELECT o.key,t.reason FROM JournalRetirements t JOIN JournalEntries o ON o.entry_id=t.original_id"
+            )
+        )
         accounts = self._ledger_accounts()
         source_context = self._transfer_source_validation_context()
         journals_by_event = {}
@@ -5889,9 +5399,7 @@ class V2ProfileStore:
             if entry.origin != "reversal":
                 journals_by_event.setdefault(entry.event_id, {})[key] = payload
         allocations_by_entry, active_usage_by_row = {}, {}
-        for key, row_id, amount in self.connection.execute(
-            "SELECT entry_key,row_id,amount_minor FROM JournalAllocations"
-        ):
+        for key, row_id, amount in storage_journals.read_source_uses(self.connection):
             allocations_by_entry.setdefault(key, {})[row_id] = amount
             if key not in inactive:
                 active_usage_by_row.setdefault(row_id, []).append((key, amount))
@@ -6025,9 +5533,7 @@ class V2ProfileStore:
             reason,
             checksum,
             created,
-        ) in self.connection.execute(
-            "SELECT revision_id,outgoing_row_id,incoming_row_id,pair_payload,context_sha256,decision,request_basis,reason,record_sha256,created_at FROM TransferPairReviews ORDER BY revision_id DESC"
-        ):
+        ) in self._transfer_pair_review_rows():
             if (
                 type(revision) is not int
                 or revision <= 0
@@ -6071,12 +5577,12 @@ class V2ProfileStore:
         actions = {
             event: (action, replacement, reason)
             for event, action, replacement, reason in self.connection.execute(
-                "SELECT event_id,action,replacement_event_id,reason FROM TransferEventActions"
+                "SELECT e.key,a.action,r.key,a.reason FROM TransferEventActions a JOIN TransferEvents e ON e.event_id=a.event_id LEFT JOIN TransferEvents r ON r.event_id=a.replacement_event_id"
             )
         }
         events = []
         for event, payload, reason, created, version in self.connection.execute(
-            "SELECT event_id,pair_payload,reason,created_at,record_sha256 FROM TransferEvents ORDER BY sequence DESC"
+            "SELECT key,pair_payload,reason,created_at,lower(hex(record_sha256)) FROM TransferEvents ORDER BY sequence DESC"
         ):
             generic = json.loads(payload).get("format") == "settlement-2"
             pair = None if generic else _decode_transfer_pair(payload)
@@ -6106,7 +5612,7 @@ class V2ProfileStore:
         bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
         reviews = []
         for revision, payload, decision, reason, created, version in self.connection.execute(
-            "SELECT revision_id,pair_payload,decision,reason,created_at,record_sha256 FROM TransferPairReviews ORDER BY revision_id DESC"
+            "SELECT revision_id,pair_payload,decision,reason,created_at,lower(hex(record_sha256)) FROM TransferPairReviews ORDER BY revision_id DESC"
         ):
             pair = _decode_transfer_pair(payload)
             current = revision not in invalidated and all(
@@ -6247,7 +5753,7 @@ class V2ProfileStore:
             return None
         self._require_active_account_identity(destination.account_id)
         saved = self.connection.execute(
-            "SELECT name,kind,tracking_scope FROM Accounts WHERE id=? AND role='financial' AND currency='USD'",
+            "SELECT name,kind,tracking_scope FROM Accounts WHERE key=? AND role='financial' AND currency='USD'",
             (destination.account_id,),
         ).fetchone()
         if saved is None or self.canonical_account_id(destination.account_id) == self.canonical_account_id(
@@ -6265,7 +5771,7 @@ class V2ProfileStore:
 
     def _validate_expected_destination(self, destination: ExpectedOwnedDestination | None) -> None:
         if destination is not None and self.connection.execute(
-            "SELECT kind,tracking_scope,role,currency FROM Accounts WHERE id=?", (destination.account_id,)
+            "SELECT kind,tracking_scope,role,currency FROM Accounts WHERE key=?", (destination.account_id,)
         ).fetchone() != (destination.account_kind, destination.tracking_scope, "financial", "USD"):
             raise ProfileFormatError("transfer_history_integrity")
 
@@ -6276,7 +5782,7 @@ class V2ProfileStore:
         accounts = self._ledger_accounts()
         for fee in settlement.fees:
             saved = self.connection.execute(
-                "SELECT kind,role,currency FROM Accounts WHERE id=?", (fee.category_id,)
+                "SELECT kind,role,currency FROM Accounts WHERE key=?", (fee.category_id,)
             ).fetchone()
             category = builtin_category(fee.category_id)
             if saved is None and category is not None and not materialize:
@@ -6342,9 +5848,7 @@ class V2ProfileStore:
     def _validate_settlement_entries_for_posting(self, settlement, entries, accounts, releasing=()) -> None:
         consumed = self._active_consumed()
         for key in releasing:
-            for row_id, amount in self.connection.execute(
-                "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (key,)
-            ):
+            for row_id, amount in self._journal_source_allocations(key):
                 consumed[row_id] = consumed.get(row_id, 0) - amount
         observations = {
             m.row_id: Observation(m.row_id, m.account_id, m.amount_minor, date.fromisoformat(m.posting_date))
@@ -6367,21 +5871,23 @@ class V2ProfileStore:
         entries = settlement_entries(settlement, event_id, reason)
         self._validate_settlement_entries_for_posting(settlement, entries, accounts)
         for entry in entries:
-            self.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-            )
-            for posting in entry.postings:
-                for allocation in posting.allocations:
-                    self.connection.execute(
-                        "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                        (entry.key, allocation.observation_id, allocation.amount_minor),
-                    )
+            self._insert_source_journal(entry)
         manifest = json.dumps([[e.key, _digest(_journal_payload(e).encode())] for e in entries], separators=(",", ":"))
         out_id, in_id = settlement.outgoing.row_id, settlement.incoming[0].row_id if settlement.incoming else None
         checksum = _transfer_record_digest(event_id, sequence, out_id, in_id, payload, manifest, reason, basis)
         self.connection.execute(
-            "INSERT INTO TransferEvents(event_id,sequence,outgoing_row_id,incoming_row_id,pair_payload,entry_versions,reason,request_basis,record_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
-            (event_id, sequence, out_id, in_id, payload, manifest, reason, basis, checksum),
+            "INSERT INTO TransferEvents(key,sequence,outgoing_row_id,incoming_row_id,pair_payload,entry_versions,reason,request_basis,record_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                event_id,
+                sequence,
+                self._storage_row_ids((out_id,))[0],
+                self._storage_row_ids((in_id,))[0] if in_id is not None else None,
+                payload,
+                manifest,
+                reason,
+                basis,
+                digest_bytes(checksum),
+            ),
         )
         return event_id
 
@@ -6408,7 +5914,7 @@ class V2ProfileStore:
                 )
                 if active is not None:
                     original_basis = self.connection.execute(
-                        "SELECT request_basis FROM TransferEvents WHERE event_id=?", (active.event_id,)
+                        "SELECT request_basis FROM TransferEvents WHERE key=?", (active.event_id,)
                     ).fetchone()[0]
                     if active.reason != reason:
                         raise ProfileFormatError("transfer_conflicts_with_prior_decision")
@@ -6451,7 +5957,8 @@ class V2ProfileStore:
                 if event.status == "replaced":
                     replacement = next(e for e in events if e.event_id == event.replacement_event_id)
                     action = self.connection.execute(
-                        "SELECT request_basis,reason FROM TransferEventActions WHERE event_id=?", (event_id,)
+                        "SELECT a.request_basis,a.reason FROM TransferEventActions a JOIN TransferEvents e ON e.event_id=a.event_id WHERE e.key=?",
+                        (event_id,),
                     ).fetchone()
                     if (
                         action == (expected_basis_sha256, reason)
@@ -6544,17 +6051,7 @@ class V2ProfileStore:
         except LedgerError:
             raise ProfileFormatError("transfer_posting_refused") from None
         for entry in entries:
-            self.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-            )
-            self.connection.executemany(
-                "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                (
-                    (entry.key, allocation.observation_id, allocation.amount_minor)
-                    for posting in entry.postings
-                    for allocation in posting.allocations
-                ),
-            )
+            self._insert_source_journal(entry)
         payload = _transfer_pair_payload(pair)
         manifest = json.dumps(
             [[e.key, _digest(_journal_payload(e).encode())] for e in entries],
@@ -6562,8 +6059,18 @@ class V2ProfileStore:
         )
         checksum = _transfer_record_digest(event_id, sequence, out_id, in_id, payload, manifest, reason, basis)
         self.connection.execute(
-            "INSERT INTO TransferEvents(event_id,sequence,outgoing_row_id,incoming_row_id,pair_payload,entry_versions,reason,request_basis,record_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
-            (event_id, sequence, out_id, in_id, payload, manifest, reason, basis, checksum),
+            "INSERT INTO TransferEvents(key,sequence,outgoing_row_id,incoming_row_id,pair_payload,entry_versions,reason,request_basis,record_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                event_id,
+                sequence,
+                self._storage_row_ids((out_id,))[0],
+                self._storage_row_ids((in_id,))[0] if in_id is not None else None,
+                payload,
+                manifest,
+                reason,
+                basis,
+                digest_bytes(checksum),
+            ),
         )
         return event_id
 
@@ -6602,7 +6109,7 @@ class V2ProfileStore:
                 if all(event is not None for event in existing):
                     for pair, event in zip(plan.pairs, existing, strict=True):
                         request = self.connection.execute(
-                            "SELECT request_basis FROM TransferEvents WHERE event_id=?", (event.event_id,)
+                            "SELECT request_basis FROM TransferEvents WHERE key=?", (event.event_id,)
                         ).fetchone()[0]
                         if event.pair != pair or event.reason != reason or request != plan.basis_sha256:
                             raise ProfileFormatError("transfer_conflicts_with_prior_decision")
@@ -6690,7 +6197,7 @@ class V2ProfileStore:
                 if retry:
                     for pair, event in zip(selection.pairs, existing, strict=True):
                         request = self.connection.execute(
-                            "SELECT request_basis FROM TransferEvents WHERE event_id=?", (event.event_id,)
+                            "SELECT request_basis FROM TransferEvents WHERE key=?", (event.event_id,)
                         ).fetchone()[0]
                         if event.pair != pair or event.reason != reason or request != plan.basis_sha256:
                             raise ProfileFormatError("transfer_conflicts_with_prior_decision")
@@ -6777,7 +6284,7 @@ class V2ProfileStore:
                 )
                 if active is not None:
                     original_basis = self.connection.execute(
-                        "SELECT request_basis FROM TransferEvents WHERE event_id=?", (active.event_id,)
+                        "SELECT request_basis FROM TransferEvents WHERE key=?", (active.event_id,)
                     ).fetchone()[0]
                     if active.reason != reason:
                         raise ProfileFormatError("transfer_conflicts_with_prior_decision")
@@ -6861,7 +6368,16 @@ class V2ProfileStore:
                 )
                 self.connection.execute(
                     "INSERT INTO TransferPairReviews(revision_id,outgoing_row_id,incoming_row_id,pair_payload,context_sha256,decision,request_basis,reason,record_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (revision, outgoing_row_id, incoming_row_id, payload, context, decision, basis, reason, checksum),
+                    (
+                        revision,
+                        *self._storage_row_ids((outgoing_row_id, incoming_row_id)),
+                        payload,
+                        digest_bytes(context),
+                        decision,
+                        basis,
+                        reason,
+                        digest_bytes(checksum),
+                    ),
                 )
                 saved = self._read_transfer_history()[1][0]
                 return saved
@@ -6874,7 +6390,16 @@ class V2ProfileStore:
         checksum = _transfer_record_digest(event.event_id, event.version, action, replacement, basis, reason)
         self.connection.execute(
             "INSERT INTO TransferEventActions(event_id,action,replacement_event_id,request_basis,reason,record_sha256) VALUES (?,?,?,?,?,?)",
-            (event.event_id, action, replacement, basis, reason, checksum),
+            (
+                entity_ids(self.connection, "transfer_event", (event.event_id,))[event.event_id],
+                action,
+                entity_ids(self.connection, "transfer_event", (replacement,))[replacement]
+                if replacement is not None
+                else None,
+                basis,
+                reason,
+                digest_bytes(checksum),
+            ),
         )
 
     @_store_transaction(write=True)
@@ -6890,7 +6415,8 @@ class V2ProfileStore:
                     raise ProfileFormatError("transfer_event_missing")
                 if event.status == "cancelled":
                     action = self.connection.execute(
-                        "SELECT request_basis,reason FROM TransferEventActions WHERE event_id=?", (event_id,)
+                        "SELECT a.request_basis,a.reason FROM TransferEventActions a JOIN TransferEvents e ON e.event_id=a.event_id WHERE e.key=?",
+                        (event_id,),
                     ).fetchone()
                     if action == (expected_basis_sha256, reason):
                         return event
@@ -6930,7 +6456,8 @@ class V2ProfileStore:
                 if event.status == "replaced":
                     replacement = next(e for e in events if e.event_id == event.replacement_event_id)
                     action = self.connection.execute(
-                        "SELECT request_basis,reason FROM TransferEventActions WHERE event_id=?", (event_id,)
+                        "SELECT a.request_basis,a.reason FROM TransferEventActions a JOIN TransferEvents e ON e.event_id=a.event_id WHERE e.key=?",
+                        (event_id,),
                     ).fetchone()
                     if (
                         action == (expected_basis_sha256, reason)
@@ -6990,7 +6517,7 @@ class V2ProfileStore:
             except (TypeError, ValueError, AttributeError):
                 raise ProfileFormatError("loan_history_integrity") from None
             if current != proof or self.connection.execute(
-                "SELECT kind,role,tracking_scope,currency FROM Accounts WHERE id=?", (proof.account_id,)
+                "SELECT kind,role,tracking_scope,currency FROM Accounts WHERE key=?", (proof.account_id,)
             ).fetchone() != ("liability", "financial", "principal_component", "USD"):
                 raise ProfileFormatError("loan_history_integrity")
             if header.kind == "statement" and not any(
@@ -7031,11 +6558,11 @@ class V2ProfileStore:
         expected_uses, expected_derived, expected_allocations = set(), set(), set()
         expected_keys, active_uses = set(), {}
         accounts = self._ledger_accounts()
-        inactive = {key for (key,) in self.connection.execute(_INACTIVE_JOURNAL_SQL)}
+        inactive = set(self._inactive_journal_keys())
         action_records = {}
         try:
             for row in self.connection.execute(
-                "SELECT action_id,event_id,expected_version,replacement_event_id,reason,request_basis,record_sha256,created_at FROM LoanEventActions ORDER BY action_id"
+                "SELECT a.action_id,e.key,a.expected_version,r.key,a.reason,a.request_basis,lower(hex(a.record_sha256)),a.created_at FROM LoanEventActions a JOIN LoanEvents e ON e.event_id=a.event_id LEFT JOIN LoanEvents r ON r.event_id=a.replacement_event_id ORDER BY a.action_id"
             ):
                 action_id, event_id, version, replacement, reason, basis, checksum, created = row
                 if (
@@ -7051,7 +6578,7 @@ class V2ProfileStore:
                 action_records[event_id] = row
                 actions.append(LoanEventAction(action_id, event_id, version, reason, replacement, created))
             for row in self.connection.execute(
-                "SELECT event_id,sequence,manifest,entry_versions,reference,reason,request_basis,record_sha256,created_at FROM LoanEvents ORDER BY sequence"
+                "SELECT key,sequence,manifest,entry_versions,reference,reason,request_basis,lower(hex(record_sha256)),created_at FROM LoanEvents ORDER BY sequence"
             ):
                 event_id, sequence, payload, versions, reference, reason, basis, checksum, created = row
                 if (
@@ -7113,9 +6640,7 @@ class V2ProfileStore:
                     ):
                         raise ValueError
                     expected_keys.add(entry.key)
-                    indexed = self.connection.execute(
-                        "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (entry.key,)
-                    ).fetchall()
+                    indexed = self._journal_source_allocations(entry.key)
                     bank_entry = manifest.bank is not None and index == 0
                     if indexed != ([(manifest.bank.row_id, manifest.bank.amount_minor)] if bank_entry else []):
                         raise ValueError
@@ -7129,7 +6654,8 @@ class V2ProfileStore:
                         else (manifest.components[index - (1 if manifest.bank else 0)],),
                     )
                     if action is not None and self.connection.execute(
-                        "SELECT reason FROM JournalRetirements WHERE original_key=?", (entry.key,)
+                        "SELECT reason FROM JournalRetirements WHERE original_id=(SELECT entry_id FROM JournalEntries WHERE key=?)",
+                        (entry.key,),
                     ).fetchone() != (action[4],):
                         raise ValueError
                 if active:
@@ -7165,17 +6691,25 @@ class V2ProfileStore:
                     raise ValueError
             if (
                 expected_uses
-                != set(self.connection.execute("SELECT event_id,entry_key,row_id,amount_minor FROM LoanSourceUses"))
+                != set(
+                    self.connection.execute(
+                        "SELECT e.key,j.key,"
+                        + financial_bindings.REFERENCE_SQL
+                        + ",u.amount_minor FROM LoanSourceUses u JOIN LoanEvents e ON e.event_id=u.event_id JOIN JournalEntries j ON j.entry_id=u.entry_id JOIN SourceObservations o ON o.row_id=u.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+                    )
+                )
                 or expected_derived
                 != set(
                     self.connection.execute(
-                        "SELECT observation_id,event_id,row_id,account_id,amount_minor,effective_date FROM DerivedFinancialObservations"
+                        "SELECT 'derived:v1:'||d.key,e.key,"
+                        + financial_bindings.REFERENCE_SQL
+                        + ",a.key,d.amount_minor,d.effective_date FROM DerivedFinancialObservations d JOIN LoanEvents e ON e.event_id=d.event_id JOIN Accounts a ON a.id=d.account_id JOIN SourceObservations o ON o.row_id=d.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
                     )
                 )
                 or expected_allocations
                 != set(
                     self.connection.execute(
-                        "SELECT entry_key,observation_id,amount_minor FROM JournalDerivedAllocations"
+                        "SELECT j.key,'derived:v1:'||d.key,a.amount_minor FROM JournalDerivedAllocations a JOIN JournalEntries j ON j.entry_id=a.entry_id JOIN DerivedFinancialObservations d ON d.observation_id=a.observation_id"
                     )
                 )
             ):
@@ -7187,10 +6721,7 @@ class V2ProfileStore:
                 raise ValueError
             # Active raw allocations and component uses are independent, exclusive authorities.
             for rid in active_uses:
-                rows = self.connection.execute(
-                    f"SELECT entry_key FROM JournalAllocations WHERE row_id=? AND entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})",
-                    (rid,),
-                ).fetchall()
+                rows = self._active_source_entry_keys(rid)
                 expected_bank = [
                     e.entry_keys[0]
                     for e in events
@@ -7208,14 +6739,14 @@ class V2ProfileStore:
         actions = tuple(
             LoanEventAction(number, event, version, reason, replacement, created)
             for number, event, version, replacement, reason, created in self.connection.execute(
-                "SELECT action_id,event_id,expected_version,replacement_event_id,reason,created_at "
-                "FROM LoanEventActions ORDER BY action_id DESC"
+                "SELECT a.action_id,e.key,a.expected_version,r.key,a.reason,a.created_at "
+                "FROM LoanEventActions a JOIN LoanEvents e ON e.event_id=a.event_id LEFT JOIN LoanEvents r ON r.event_id=a.replacement_event_id ORDER BY a.action_id DESC"
             )
         )
         by_id = {action.event_id: action for action in actions}
         events = []
         for event, payload, reference, reason, created, version in self.connection.execute(
-            "SELECT event_id,manifest,reference,reason,created_at,record_sha256 FROM LoanEvents ORDER BY sequence DESC"
+            "SELECT key,manifest,reference,reason,created_at,lower(hex(record_sha256)) FROM LoanEvents ORDER BY sequence DESC"
         ):
             action = by_id.get(event)
             events.append(
@@ -7275,27 +6806,15 @@ class V2ProfileStore:
             raise ProfileFormatError("loan_preferences_invalid")
         used = self._active_consumed()
         for key in releasing:
-            for rid, amount in self.connection.execute(
-                "SELECT row_id,amount_minor FROM LoanSourceUses WHERE entry_key=?", (key,)
+            for _entry, rid, amount in storage_journals.read_source_uses(
+                self.connection, "LoanSourceUses", entry_keys=(key,)
             ):
                 used[rid] = used.get(rid, 0) - amount
         accounts = {a.id: a for a in self.financial_accounts()}
         result = []
         if row_ids is not None:
-            source_ids = tuple(
-                sorted(
-                    {
-                        saved[0]
-                        for row_id in row_ids
-                        if (
-                            saved := self.connection.execute(
-                                "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
-                            ).fetchone()
-                        )
-                        is not None
-                    }
-                )
-            )
+            self._storage_row_ids(row_ids)
+            source_ids = tuple(sorted({decode_source_allocation(row).source_sha256 for row in row_ids}))
         else:
             source_ids = (source_sha256,) if source_sha256 is not None else self.source_ids()
         for source_id in source_ids:
@@ -7527,34 +7046,45 @@ class V2ProfileStore:
         event_id = f"review:loan:{sequence}:" + _digest(payload.encode())
         entries = payment_entries(manifest, event_id, reason)
         self._loan_validate_entries(manifest, entries, accounts)
-        versions = json.dumps([[e.key, _digest(_journal_payload(e).encode())] for e in entries], separators=(",", ":"))
+        versions = json.dumps(
+            [[entry.key, _digest(_journal_payload(entry).encode())] for entry in entries], separators=(",", ":")
+        )
         created = self.connection.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
         values = (event_id, sequence, payload, versions, reference, reason, basis)
         checksum = loan_digest(values + (created,))
-        self.connection.execute("INSERT INTO LoanEvents VALUES (?,?,?,?,?,?,?,?,?)", values + (checksum, created))
+        event = self.connection.execute(
+            "INSERT INTO LoanEvents(key,sequence,manifest,entry_versions,reference,reason,request_basis,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING event_id",
+            values + (digest_bytes(checksum), created),
+        ).fetchone()[0]
+        local_rows = dict(zip(manifest.row_ids, self._storage_row_ids(manifest.row_ids), strict=True))
+        account_ids = entity_ids(self.connection, "account", (proof.account_id for proof in manifest.components))
         for index, entry in enumerate(entries):
-            self.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-            )
             if manifest.bank is not None and index == 0:
-                self.connection.execute(
-                    "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                    (entry.key, manifest.bank.row_id, manifest.bank.amount_minor),
-                )
+                self._insert_source_journal(entry)
                 continue
             proof = manifest.components[index - (1 if manifest.bank else 0)]
-            self.connection.execute(
-                "INSERT INTO LoanSourceUses VALUES (?,?,?,?)",
-                (event_id, entry.key, proof.row_id, proof.raw_amount_minor),
-            )
+            derived = None
             if proof.principal_minor:
                 oid = principal_id(event_id, proof.row_id)
+                derived = self.connection.execute(
+                    "INSERT INTO DerivedFinancialObservations(key,event_id,row_id,account_id,amount_minor,effective_date) VALUES (?,?,?,?,?,?) RETURNING observation_id",
+                    (
+                        decode_derived_allocation(oid),
+                        event,
+                        local_rows[proof.row_id],
+                        account_ids[proof.account_id],
+                        proof.principal_minor,
+                        proof.effective_date,
+                    ),
+                ).fetchone()[0]
+            entry_id, _ = storage_journals.insert_journal(self.connection, entry)
+            self.connection.execute(
+                "INSERT INTO LoanSourceUses VALUES (?,?,?,?)",
+                (event, entry_id, local_rows[proof.row_id], proof.raw_amount_minor),
+            )
+            if derived is not None:
                 self.connection.execute(
-                    "INSERT INTO DerivedFinancialObservations VALUES (?,?,?,?,?,?)",
-                    (oid, event_id, proof.row_id, proof.account_id, proof.principal_minor, proof.effective_date),
-                )
-                self.connection.execute(
-                    "INSERT INTO JournalDerivedAllocations VALUES (?,?,?)", (entry.key, oid, proof.principal_minor)
+                    "INSERT INTO JournalDerivedAllocations VALUES (?,?,?)", (entry_id, derived, proof.principal_minor)
                 )
         return event_id
 
@@ -7574,7 +7104,7 @@ class V2ProfileStore:
         try:
             for event in self._read_loan_history()[0]:
                 prior_basis = self.connection.execute(
-                    "SELECT request_basis FROM LoanEvents WHERE event_id=?", (event.event_id,)
+                    "SELECT request_basis FROM LoanEvents WHERE key=?", (event.event_id,)
                 ).fetchone()[0]
                 if (
                     prior_basis == expected_basis_sha256
@@ -7607,7 +7137,18 @@ class V2ProfileStore:
         values = (action_id, event.event_id, event.version, replacement, reason, basis)
         self.connection.execute(
             "INSERT INTO LoanEventActions VALUES (?,?,?,?,?,?,?,?)",
-            values + (loan_digest(values + (created,)), created),
+            (
+                action_id,
+                entity_ids(self.connection, "loan_event", (event.event_id,))[event.event_id],
+                event.version,
+                entity_ids(self.connection, "loan_event", (replacement,))[replacement]
+                if replacement is not None
+                else None,
+                reason,
+                basis,
+                digest_bytes(loan_digest(values + (created,))),
+                created,
+            ),
         )
 
     @_store_transaction(write=True)
@@ -7727,12 +7268,12 @@ class V2ProfileStore:
         selected = ""
         parameters = (start.isoformat(), end.isoformat())
         if account_ids is not None:
-            selected = " AND EXISTS (SELECT 1 FROM JournalPostings p WHERE p.entry_key=e.entry_key AND p.account_id IN (SELECT value FROM json_each(?)))"
+            selected = " AND EXISTS (SELECT 1 FROM JournalPostings p JOIN Accounts a ON a.id=p.account_id WHERE p.entry_id=e.entry_id AND a.key IN (SELECT value FROM json_each(?)))"
             parameters += (json.dumps(tuple(account_ids)),)
         keys = tuple(
             key
             for (key,) in self.connection.execute(
-                "SELECT e.entry_key FROM JournalEntryFacts e WHERE e.posting_date>=? AND e.posting_date<?"
+                "SELECT j.key FROM JournalEntryFacts e JOIN JournalEntries j ON j.entry_id=e.entry_id WHERE e.posting_date>=? AND e.posting_date<?"
                 + selected
                 + " ORDER BY e.sequence",
                 parameters,
@@ -7743,7 +7284,8 @@ class V2ProfileStore:
 
     def _unallocated_activity_counts(self) -> tuple[int, int]:
         return self.connection.execute(
-            "SELECT count(*),count(DISTINCT o.source_sha256) FROM SourceObservations o "
+            "SELECT count(*),count(DISTINCT x.source_id) FROM SourceObservations o "
+            "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN CurrentExtractions h ON h.source_id=x.source_id AND h.extraction_id=x.id "
             "LEFT JOIN CurrentSourceConsumption c ON c.row_id=o.row_id "
             "WHERE o.row_role='activity' AND (o.amount_minor IS NULL OR coalesce(c.amount_minor,0)<>o.amount_minor)"
         ).fetchone()
@@ -7752,14 +7294,14 @@ class V2ProfileStore:
     def _period_journal_counts(self, start, end):
         """Whole-period exclusions stay explicit beside account-scoped detail."""
         return self.connection.execute(
-            "WITH openings AS (SELECT entry_key FROM JournalEntryFacts WHERE origin='opening' "
-            "UNION SELECT r.reversal_key FROM JournalRetirements r JOIN JournalEntryFacts e "
-            "ON e.entry_key=r.original_key WHERE e.origin='opening') "
+            "WITH openings AS (SELECT entry_id FROM JournalEntryFacts WHERE origin='opening' "
+            "UNION SELECT r.reversal_id FROM JournalRetirements r JOIN JournalEntryFacts e "
+            "ON e.entry_id=r.original_id WHERE e.origin='opening') "
             "SELECT count(CASE WHEN e.reviewed=0 THEN 1 END),"
-            "count(CASE WHEN e.reviewed=1 AND o.entry_key IS NOT NULL THEN 1 END),"
-            "count(CASE WHEN e.reviewed=1 AND c.active=1 AND o.entry_key IS NULL THEN 1 END) "
-            "FROM JournalEntryFacts e JOIN CurrentJournalEntries c ON c.entry_key=e.entry_key "
-            "LEFT JOIN openings o ON o.entry_key=e.entry_key WHERE e.posting_date>=? AND e.posting_date<?",
+            "count(CASE WHEN e.reviewed=1 AND o.entry_id IS NOT NULL THEN 1 END),"
+            "count(CASE WHEN e.reviewed=1 AND c.active=1 AND o.entry_id IS NULL THEN 1 END) "
+            "FROM JournalEntryFacts e JOIN CurrentJournalEntries c ON c.entry_id=e.entry_id "
+            "LEFT JOIN openings o ON o.entry_id=e.entry_id WHERE e.posting_date>=? AND e.posting_date<?",
             (start.isoformat(), end.isoformat()),
         ).fetchone()
 
@@ -7783,8 +7325,8 @@ class V2ProfileStore:
             totals[account] = direction * amount
         counts = dict(
             self.connection.execute(
-                "SELECT e.reviewed,count(DISTINCT e.entry_key) FROM JournalEntryFacts e "
-                "JOIN JournalPostings p ON p.entry_key=e.entry_key JOIN Accounts a ON a.id=p.account_id "
+                "SELECT e.reviewed,count(DISTINCT e.entry_id) FROM JournalEntryFacts e "
+                "JOIN JournalPostings p ON p.entry_id=e.entry_id JOIN Accounts a ON a.id=p.account_id "
                 "WHERE e.posting_date>=? AND e.posting_date<? AND a.role='category' AND a.kind=? GROUP BY e.reviewed",
                 (start.isoformat(), end.isoformat(), kind),
             )
@@ -7868,8 +7410,8 @@ class V2ProfileStore:
             if is_opening:
                 opening_seen.add(account_id)
         excluded_unreviewed = self.connection.execute(
-            "SELECT count(DISTINCT e.entry_key) FROM JournalEntryFacts e "
-            "JOIN JournalPostings p ON p.entry_key=e.entry_key JOIN Accounts a ON a.id=p.account_id "
+            "SELECT count(DISTINCT e.entry_id) FROM JournalEntryFacts e "
+            "JOIN JournalPostings p ON p.entry_id=e.entry_id JOIN Accounts a ON a.id=p.account_id "
             "WHERE e.posting_date>=? AND e.posting_date<? AND e.reviewed=0 AND a.role='financial'",
             (start.isoformat(), end.isoformat()),
         ).fetchone()[0]
@@ -7924,12 +7466,16 @@ class V2ProfileStore:
                 by_account.setdefault(account_id, []).append((entry, tuple(postings)))
         originals, reversals, replacements = set(), set(), set()
         for original, reversal, replacement in self.connection.execute(
-            "SELECT original_key,reversal_key,replacement_key FROM JournalCorrections"
+            "SELECT o.key,r.key,p.key FROM JournalCorrections t JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id JOIN JournalEntries p ON p.entry_id=t.replacement_id"
         ):
             originals.add(original)
             reversals.add(reversal)
             replacements.add(replacement)
-        retired = dict(self.connection.execute("SELECT original_key,reversal_key FROM JournalRetirements"))
+        retired = dict(
+            self.connection.execute(
+                "SELECT o.key,r.key FROM JournalRetirements t JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id"
+            )
+        )
         retirement_reversals = set(retired.values())
         inactive = self._inactive_journal_keys()
         consumed = self._active_consumed()
@@ -7938,7 +7484,8 @@ class V2ProfileStore:
         unbound = 0
         bindings = {binding.row_id: binding.ledger_account_id for binding in self.current_account_bindings()}
         for row_id, observed_day, amount in self.connection.execute(
-            "SELECT row_id,observed_date,amount_minor FROM SourceObservations WHERE row_role='activity'"
+            "SELECT " + financial_bindings.REFERENCE_SQL + ",o.observed_date,o.amount_minor "
+            "FROM SourceObservations o " + financial_bindings.OBSERVATION_JOINS + " WHERE o.row_role='activity'"
         ):
             account_id = canonical.get(bindings.get(row_id))
             if account_id not in pending:
@@ -8150,25 +7697,26 @@ class V2ProfileStore:
         transfer_actions = tuple(
             JournalExportTransferAction(*row)
             for row in self.connection.execute(
-                "SELECT event_id,action,replacement_event_id,reason,created_at FROM TransferEventActions ORDER BY created_at,event_id"
+                "SELECT e.key,t.action,r.key,t.reason,t.created_at FROM TransferEventActions t JOIN TransferEvents e ON e.event_id=t.event_id LEFT JOIN TransferEvents r ON r.event_id=t.replacement_event_id ORDER BY t.created_at,t.event_id"
             )
             if row[0] in period_events
         )
         corrections = tuple(
             JournalExportCorrection(original_key, reversal_key, replacement_key, reason, created_at)
             for original_key, reversal_key, replacement_key, reason, created_at, posting_day in self.connection.execute(
-                "SELECT c.original_key,c.reversal_key,c.replacement_key,c.reason,c.created_at,e.posting_date "
-                "FROM JournalCorrections c JOIN JournalEntryFacts e ON e.entry_key=c.original_key "
-                "ORDER BY c.created_at,c.original_key"
+                "SELECT o.key,r.key,p.key,c.reason,c.created_at,e.posting_date "
+                "FROM JournalCorrections c JOIN JournalEntryFacts e ON e.entry_id=c.original_id "
+                "JOIN JournalEntries o ON o.entry_id=c.original_id JOIN JournalEntries r ON r.entry_id=c.reversal_id JOIN JournalEntries p ON p.entry_id=c.replacement_id "
+                "ORDER BY c.created_at,c.original_id"
             )
             if start.isoformat() <= posting_day < end.isoformat()
         )
         retirements = tuple(
             JournalExportRetirement(original, reversal, reason, created)
             for original, reversal, reason, created, posting_day in self.connection.execute(
-                "SELECT r.original_key,r.reversal_key,r.reason,r.created_at,e.posting_date "
-                "FROM JournalRetirements r JOIN JournalEntryFacts e ON e.entry_key=r.original_key "
-                "ORDER BY r.created_at,r.original_key"
+                "SELECT o.key,j.key,r.reason,r.created_at,e.posting_date "
+                "FROM JournalRetirements r JOIN JournalEntryFacts e ON e.entry_id=r.original_id "
+                "JOIN JournalEntries o ON o.entry_id=r.original_id JOIN JournalEntries j ON j.entry_id=r.reversal_id ORDER BY r.created_at,r.original_id"
             )
             if start.isoformat() <= posting_day < end.isoformat()
         )
@@ -8186,17 +7734,21 @@ class V2ProfileStore:
         )
         accounts = tuple(
             JournalExportAccount(*row)
-            for row in self.connection.execute("SELECT id,name,kind FROM Accounts ORDER BY id")
+            for row in self.connection.execute("SELECT key,name,kind FROM Accounts ORDER BY key")
         )
         account_ids = {account.id for account in accounts}
         if any(posting.account_id not in account_ids for entry in entries for posting in entry.postings):
             raise ProfileFormatError("journal_export_account_missing")
         source_rows = tuple(
-            self.connection.execute("SELECT row_id,source_sha256 FROM SourceObservations ORDER BY row_id")
+            self.connection.execute(
+                "SELECT "
+                + financial_bindings.REFERENCE_SQL
+                + ",lower(hex(s.sha256)) FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id ORDER BY o.row_id"
+            )
         )
         source_ids = {row_id for row_id, _source_id in source_rows}
         source_ids.update(
-            row[0] for row in self.connection.execute("SELECT observation_id FROM DerivedFinancialObservations")
+            row[0] for row in self.connection.execute("SELECT 'derived:v1:'||key FROM DerivedFinancialObservations")
         )
         if any(
             allocation.observation_id not in source_ids
@@ -8262,7 +7814,6 @@ class V2ProfileStore:
         expected_basis_sha256: str | None = None,
     ) -> str:
         expected_revision = self.profile_revision()
-        payload = _journal_payload(entry)
         prior = self._journal_entry(entry.key)
         if prior is not None:
             if entry.key in self._inactive_journal_keys():
@@ -8278,12 +7829,12 @@ class V2ProfileStore:
                         return current.key
                     raise ProfileFormatError(f"{refusal_prefix}_already_corrected")
                 generation = self.connection.execute(
-                    "SELECT MAX(action_id) FROM SourceInterpretationActions WHERE row_id=?", (row_id,)
+                    "SELECT MAX(action_id) FROM SourceInterpretationActions WHERE row_id=?",
+                    self._storage_row_ids((row_id,)),
                 ).fetchone()[0]
                 if generation is None:
                     raise ProfileFormatError(f"{refusal_prefix}_already_corrected")
                 entry = replace(entry, key=entry.key + f":repost:{generation}")
-                payload = _journal_payload(entry)
             else:
                 if prior != entry:
                     raise ProfileFormatError(f"{refusal_prefix}_conflicts_with_prior_entry")
@@ -8298,8 +7849,9 @@ class V2ProfileStore:
             {row_id: Observation(row_id, financial_id, amount, entry.posting_date)},
             self._active_consumed(),
         )
-        self.connection.execute("INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, payload))
-        self.connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (entry.key, row_id, amount))
+        entry_id, _ = storage_journals.insert_journal(self.connection, entry)
+        observation_id = self._storage_row_ids((row_id,))[0]
+        self.connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (entry_id, observation_id, amount))
         self._category_post_receipt(entry, expected_revision=expected_revision)
         return entry.key
 
@@ -8389,7 +7941,7 @@ class V2ProfileStore:
         category_metadata = (
             {
                 account_id: (kind, role)
-                for account_id, kind, role in self.connection.execute("SELECT id,kind,role FROM Accounts")
+                for account_id, kind, role in self.connection.execute("SELECT key,kind,role FROM Accounts")
             }
             if _source_context is None
             else None
@@ -8911,15 +8463,9 @@ class V2ProfileStore:
             )
             for category_id in dict.fromkeys(item.category_id for item in category_selections):
                 self._category_for_posting(category_id)
-            for entry, item in zip(entries, category_selections, strict=True):
+            for entry, _item in zip(entries, category_selections, strict=True):
                 check_cancelled(cancelled)
-                self.connection.execute(
-                    "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-                )
-                self.connection.execute(
-                    "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                    (entry.key, item.row_id, entry.postings[0].amount_minor),
-                )
+                self._insert_source_journal(entry)
             revision_ids = []
             for item in pending_effects:
                 check_cancelled(cancelled)
@@ -9178,7 +8724,7 @@ class V2ProfileStore:
     def _category_for_posting(self, category_id: str):
         if type(category_id) is str and is_builtin_id_reserved(category_id):
             self.ensure_builtin_category(category_id)
-        return self.connection.execute("SELECT kind,role FROM Accounts WHERE id=?", (category_id,)).fetchone()
+        return self.connection.execute("SELECT kind,role FROM Accounts WHERE key=?", (category_id,)).fetchone()
 
     def _basis_before_builtin_materialization(self, category_id: str, expected: str | None) -> str | None:
         # A selected built-in is authored in this same transaction. Its account
@@ -9186,7 +8732,7 @@ class V2ProfileStore:
         if (
             type(category_id) is str
             and builtin_category(category_id) is not None
-            and self.connection.execute("SELECT 1 FROM Accounts WHERE id=?", (category_id,)).fetchone() is None
+            and self.connection.execute("SELECT 1 FROM Accounts WHERE key=?", (category_id,)).fetchone() is None
         ):
             self._require_source_interpretation_basis(expected)
             return None
@@ -9227,16 +8773,16 @@ class V2ProfileStore:
             {row_id: Observation(row_id, financial_id, amount, replacement.posting_date)},
             self._active_consumed(excluding=original.key),
         )
+        original_id = entity_ids(self.connection, "journal", (original.key,))[original.key]
+        reversal_id, _ = storage_journals.insert_journal(self.connection, reversal)
+        replacement_id, _ = storage_journals.insert_journal(self.connection, replacement)
+        observation_id = self._storage_row_ids((row_id,))[0]
         self.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (reversal.key, _journal_payload(reversal))
+            "INSERT INTO JournalAllocations VALUES (?,?,?)", (replacement_id, observation_id, amount)
         )
         self.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (replacement.key, _journal_payload(replacement))
-        )
-        self.connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (replacement.key, row_id, amount))
-        self.connection.execute(
-            "INSERT INTO JournalCorrections(original_key,reversal_key,replacement_key,reason) VALUES (?,?,?,?)",
-            (original.key, reversal.key, replacement.key, reason),
+            "INSERT INTO JournalCorrections(original_id,reversal_id,replacement_id,reason) VALUES (?,?,?,?)",
+            (original_id, reversal_id, replacement_id, reason),
         )
         from parsetrail.core.v2_transaction_posting import record_request_receipt
 
@@ -9277,7 +8823,8 @@ class V2ProfileStore:
         with transaction_scope(self, write=True):
             try:
                 prior = self.connection.execute(
-                    "SELECT replacement_key,reason FROM JournalCorrections WHERE original_key=?", (original_key,)
+                    "SELECT p.key,c.reason FROM JournalCorrections c JOIN JournalEntries o ON o.entry_id=c.original_id JOIN JournalEntries p ON p.entry_id=c.replacement_id WHERE o.key=?",
+                    (original_key,),
                 ).fetchone()
                 if prior is not None:
                     if prior == (replacement_key, reason) and replacement_key not in self._inactive_journal_keys():
@@ -9290,9 +8837,7 @@ class V2ProfileStore:
                 if original_row is None:
                     raise ProfileFormatError("cash_correction_original_missing")
                 original = original_row
-                allocations = self.connection.execute(
-                    "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (original_key,)
-                ).fetchall()
+                allocations = self._journal_source_allocations(original_key)
                 if (
                     original.key != original_key
                     or original.origin != "imported"
@@ -9308,7 +8853,7 @@ class V2ProfileStore:
                 row_id, amount = allocations[0]
                 old_category_id = original.postings[1].account_id
                 old_category = self.connection.execute(
-                    "SELECT kind,role FROM Accounts WHERE id=?", (old_category_id,)
+                    "SELECT kind,role FROM Accounts WHERE key=?", (old_category_id,)
                 ).fetchone()
                 new_category = self._category_for_posting(category_id)
                 kind = old_category[0] if old_category is not None else None
@@ -9413,7 +8958,8 @@ class V2ProfileStore:
                     f"{original_key}\0{category_id}\0{chosen_date.isoformat()}\0{reason}".encode()
                 ).hexdigest()
                 prior = self.connection.execute(
-                    "SELECT replacement_key,reason FROM JournalCorrections WHERE original_key=?", (original_key,)
+                    "SELECT p.key,c.reason FROM JournalCorrections c JOIN JournalEntries o ON o.entry_id=c.original_id JOIN JournalEntries p ON p.entry_id=c.replacement_id WHERE o.key=?",
+                    (original_key,),
                 ).fetchone()
                 if prior is not None:
                     if prior == (replacement_key, reason) and replacement_key not in self._inactive_journal_keys():
@@ -9422,9 +8968,7 @@ class V2ProfileStore:
                 self._require_source_interpretation_basis(expected_basis_sha256)
                 if original_key in self._inactive_journal_keys():
                     raise ProfileFormatError("card_correction_original_inactive")
-                allocations = self.connection.execute(
-                    "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (original_key,)
-                ).fetchall()
+                allocations = self._journal_source_allocations(original_key)
                 if (
                     original.key != original_key
                     or original.origin != "imported"
@@ -9440,7 +8984,7 @@ class V2ProfileStore:
                 row_id, amount = allocations[0]
                 old_category_id = original.postings[1].account_id
                 old_category = self.connection.execute(
-                    "SELECT kind,role FROM Accounts WHERE id=?", (old_category_id,)
+                    "SELECT kind,role FROM Accounts WHERE key=?", (old_category_id,)
                 ).fetchone()
                 new_category = self._category_for_posting(category_id)
                 row, financial_id, accounts, _candidate = self._card_purchase_source(row_id, _register=_register)
@@ -9532,22 +9076,24 @@ class V2ProfileStore:
         if target.mode == "rows":
             assignments = self._row_assignments(target.row_ids)
             return tuple(assignments.get(row) for row in target.row_ids)
+        extraction = self._current_extraction_id(target.source_sha256)
         if target.mode == "file":
             row = self.connection.execute(
-                "SELECT ledger_account_id FROM FileAccountAssertions WHERE source_sha256=?", (target.source_sha256,)
+                "SELECT a.key FROM FileAccountAssertions b JOIN Accounts a ON a.id=b.ledger_account_id WHERE b.extraction_id=?",
+                (extraction,),
             ).fetchone()
         else:
             row = self.connection.execute(
-                "SELECT ledger_account_id FROM SourceAccountBindings WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
-                (target.source_sha256, target.source_identity, target.source_identity_form),
+                "SELECT a.key FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id WHERE b.extraction_id=? AND b.source_identity=? AND b.source_identity_form=?",
+                (extraction, target.source_identity, target.source_identity_form),
             ).fetchone()
         return (row[0] if row else None,)
 
     def _binding_affected_reviews(self, row_ids: tuple[str, ...], ceiling: int):
         latest = {}
-        for row in self.connection.execute(
-            "SELECT * FROM SourceOverlapReviews WHERE revision_id<=? ORDER BY revision_id", (ceiling,)
-        ):
+        for row in self._source_overlap_review_rows():
+            if row[0] > ceiling:
+                continue
             latest[row[1], row[2]] = row
         affected = set(row_ids)
         while True:
@@ -9561,10 +9107,8 @@ class V2ProfileStore:
         selected = set(row_ids)
         return tuple(
             row
-            for row in self.connection.execute(
-                "SELECT * FROM TransferPairReviews WHERE revision_id<=? ORDER BY revision_id", (ceiling,)
-            )
-            if selected.intersection(row[1:3])
+            for row in reversed(self._transfer_pair_review_rows())
+            if row[0] <= ceiling and selected.intersection(row[1:3])
         )
 
     @staticmethod
@@ -9578,7 +9122,9 @@ class V2ProfileStore:
     def _read_binding_corrections(self) -> tuple[BindingCorrection, ...]:
         """Validate immutable recorded contexts without imposing today's mapping on history."""
         result = []
-        for saved in self.connection.execute("SELECT * FROM BindingCorrections ORDER BY correction_id DESC"):
+        for saved in self.connection.execute(
+            "SELECT c.correction_id,lower(hex(s.sha256)),c.target_payload,c.prior_payload,c.new_payload,c.invalidations_payload,c.request_basis,c.reason,lower(hex(c.record_sha256)),c.created_at FROM BindingCorrections c JOIN SourceExtractions x ON x.id=c.extraction_id JOIN Sources s ON s.id=x.source_id ORDER BY c.correction_id DESC"
+        ):
             number, source, raw_target, raw_prior, raw_new, raw_invalidations, basis, reason, checksum, created = saved
             try:
                 if (
@@ -9669,10 +9215,7 @@ class V2ProfileStore:
                         or type(pending[0]) is not int
                         or pending[0] != ceiling + offset
                         or pending[1:7] != [prior_review[1], prior_review[2], "pending", None, basis, reason]
-                        or self.connection.execute(
-                            "SELECT * FROM SourceOverlapReviews WHERE revision_id=?", (pending[0],)
-                        ).fetchone()
-                        != tuple(pending)
+                        or next(iter(self._source_overlap_review_rows(pending[0])), None) != tuple(pending)
                     ):
                         raise ValueError
                     ids.append(pending[0])
@@ -9744,24 +9287,22 @@ class V2ProfileStore:
         if (
             target.mode == "file"
             and self.connection.execute(
-                "SELECT 1 FROM RowAccountAssignments a JOIN SourceObservations o ON o.row_id=a.row_id WHERE o.source_sha256=? LIMIT 1",
-                (target.source_sha256,),
+                "SELECT 1 FROM RowAccountAssignments a JOIN SourceObservations o ON o.row_id=a.row_id WHERE o.extraction_id=? LIMIT 1",
+                (self._current_extraction_id(target.source_sha256),),
             ).fetchone()
         ):
             blockers.append("row_mode_requires_clear")
         if (
             target.mode == "rows"
             and self.connection.execute(
-                "SELECT 1 FROM FileAccountAssertions WHERE source_sha256=?", (target.source_sha256,)
+                "SELECT 1 FROM FileAccountAssertions WHERE extraction_id=?",
+                (self._current_extraction_id(target.source_sha256),),
             ).fetchone()
         ):
             blockers.append("file_mode_requires_clear")
         consumed = self._active_consumed()
         active_rows = {
-            row
-            for (row,) in self.connection.execute(
-                f"SELECT DISTINCT row_id FROM JournalAllocations WHERE entry_key NOT IN ({_INACTIVE_JOURNAL_SQL})"
-            )
+            row for _key, row, _amount in storage_journals.read_source_uses(self.connection, active_only=True)
         }
         if set(rows).intersection(active_rows) or any(consumed.get(row, 0) for row in rows):
             blockers.append("active_source_consumption")
@@ -9821,8 +9362,8 @@ class V2ProfileStore:
         basis = _transfer_record_digest(
             "v2-binding-correction-1",
             self._source_overlap_basis(),
-            self.connection.execute("SELECT * FROM OpeningDecisions ORDER BY account_id").fetchall(),
-            self.connection.execute("SELECT * FROM StatementSourceReviews ORDER BY revision_id").fetchall(),
+            self.profile_identity(),
+            self.profile_revision(),
             asdict(target),
             destination_account_id,
         )
@@ -9905,47 +9446,56 @@ class V2ProfileStore:
                 "SELECT coalesce(max(revision_id),0) FROM TransferPairReviews"
             ).fetchone()[0]
             transfer_reviews = self._binding_affected_transfer_reviews(selected.affected_row_ids, transfer_ceiling)
+            extraction = self._current_extraction_id(target.source_sha256)
+            destination = (
+                entity_ids(self.connection, "account", (destination_account_id,))[destination_account_id]
+                if destination_account_id is not None
+                else None
+            )
+            local_rows = dict(
+                zip(selected.affected_row_ids, self._storage_row_ids(selected.affected_row_ids), strict=True)
+            )
             if target.mode == "source":
                 self.connection.execute(
-                    "DELETE FROM SourceAccountBindings WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
-                    (target.source_sha256, target.source_identity, target.source_identity_form),
+                    "DELETE FROM SourceAccountBindings WHERE extraction_id=? AND source_identity=? AND source_identity_form=?",
+                    (extraction, target.source_identity, target.source_identity_form),
                 )
                 if destination_account_id is not None:
                     self.connection.execute(
                         "INSERT INTO SourceAccountBindings VALUES (?,?,?,?)",
                         (
-                            target.source_sha256,
+                            extraction,
                             target.source_identity,
                             target.source_identity_form,
-                            destination_account_id,
+                            destination,
                         ),
                     )
             elif target.mode == "file":
-                self.connection.execute(
-                    "DELETE FROM FileAccountAssertions WHERE source_sha256=?", (target.source_sha256,)
-                )
+                self.connection.execute("DELETE FROM FileAccountAssertions WHERE extraction_id=?", (extraction,))
                 if destination_account_id is not None:
-                    self.connection.execute(
-                        "INSERT INTO FileAccountAssertions VALUES (?,?)", (target.source_sha256, destination_account_id)
-                    )
+                    self.connection.execute("INSERT INTO FileAccountAssertions VALUES (?,?)", (extraction, destination))
             else:
                 self.connection.executemany(
-                    "DELETE FROM RowAccountAssignments WHERE row_id=?", ((row,) for row in target.row_ids)
+                    "DELETE FROM RowAccountAssignments WHERE row_id=?", ((local_rows[row],) for row in target.row_ids)
                 )
                 if destination_account_id is not None:
                     self.connection.executemany(
                         "INSERT INTO RowAccountAssignments VALUES (?,?)",
-                        ((row, destination_account_id) for row in target.row_ids),
+                        ((local_rows[row], destination) for row in target.row_ids),
                     )
             edges = []
+            overlap_rows = tuple(dict.fromkeys(row for review in reviews for row in review[1:3]))
+            overlap_ids = dict(zip(overlap_rows, self._storage_row_ids(overlap_rows), strict=True))
             for review in reviews:
                 cursor = self.connection.execute(
                     "INSERT INTO SourceOverlapReviews (left_row_id,right_row_id,decision,retained_row_id,basis_sha256,reason) VALUES (?,?,'pending',NULL,?,?)",
-                    (review[1], review[2], expected_basis_sha256, reason),
+                    (
+                        *sorted((overlap_ids[review[1]], overlap_ids[review[2]])),
+                        digest_bytes(expected_basis_sha256),
+                        reason,
+                    ),
                 )
-                pending = self.connection.execute(
-                    "SELECT * FROM SourceOverlapReviews WHERE revision_id=?", (cursor.lastrowid,)
-                ).fetchone()
+                pending = self._source_overlap_review_rows(cursor.lastrowid)[0]
                 edges.append((review, pending))
             number = self.connection.execute(
                 "SELECT coalesce(max(correction_id),0)+1 FROM BindingCorrections"
@@ -9983,7 +9533,7 @@ class V2ProfileStore:
             )
             self.connection.execute(
                 "INSERT INTO BindingCorrections VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (*fields, _transfer_record_digest(*fields, created), created),
+                (number, extraction, *fields[2:], digest_bytes(_transfer_record_digest(*fields, created)), created),
             )
             result = next(row for row in self._read_binding_corrections() if row.correction_id == number)
             self._validate_common_journal_read()
@@ -10009,8 +9559,8 @@ class V2ProfileStore:
         saved = {
             (identity, form): account
             for identity, form, account in self.connection.execute(
-                "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings WHERE source_sha256=?",
-                (source_sha256,),
+                "SELECT b.source_identity,b.source_identity_form,a.key FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id WHERE b.extraction_id=?",
+                (header.extraction_id,),
             )
         }
         return tuple(SourceAccountBinding(identity, form, saved.get((identity, form))) for identity, form in identities)
@@ -10019,59 +9569,52 @@ class V2ProfileStore:
     def bind_source_account(
         self, source_sha256: str, source_identity: str, source_identity_form: str, account_id: str
     ) -> None:
-        """Bind one printed account identity after an explicit user decision."""
         self._require_writable()
         if (source_identity, source_identity_form) not in {
-            (binding.source_identity, binding.source_identity_form)
-            for binding in self.source_account_bindings(source_sha256)
+            (b.source_identity, b.source_identity_form) for b in self.source_account_bindings(source_sha256)
         }:
             raise ProfileFormatError("source_account_missing")
         self._require_statement_account(account_id)
         self._require_active_account_identity(account_id)
         with self._atomic_write("bind_source_account"):
             self._require_active_account_identity(account_id)
+            extraction = self._current_extraction_id(source_sha256)
+            account = entity_ids(self.connection, "account", (account_id,))[account_id]
             prior = self.connection.execute(
-                "SELECT ledger_account_id FROM SourceAccountBindings "
-                "WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
-                (source_sha256, source_identity, source_identity_form),
+                "SELECT ledger_account_id FROM SourceAccountBindings WHERE extraction_id=? AND source_identity=? AND source_identity_form=?",
+                (extraction, source_identity, source_identity_form),
             ).fetchone()
-            if prior != (account_id,):
+            if prior != (account,):
                 self._require_ordinary_binding_change(
                     BindingCorrectionTarget(source_sha256, "source", source_identity, source_identity_form)
                 )
                 self.connection.execute(
-                    "INSERT INTO SourceAccountBindings VALUES (?,?,?,?) "
-                    "ON CONFLICT(source_sha256,source_identity,source_identity_form) "
-                    "DO UPDATE SET ledger_account_id=excluded.ledger_account_id",
-                    (source_sha256, source_identity, source_identity_form, account_id),
+                    "INSERT INTO SourceAccountBindings VALUES (?,?,?,?) ON CONFLICT(extraction_id,source_identity,source_identity_form) DO UPDATE SET ledger_account_id=excluded.ledger_account_id",
+                    (extraction, source_identity, source_identity_form, account),
                 )
 
     @_store_transaction(write=True)
     def clear_source_account_binding(self, source_sha256: str, source_identity: str, source_identity_form: str) -> None:
         self._require_writable()
         if (source_identity, source_identity_form) not in {
-            (binding.source_identity, binding.source_identity_form)
-            for binding in self.source_account_bindings(source_sha256)
+            (b.source_identity, b.source_identity_form) for b in self.source_account_bindings(source_sha256)
         }:
             raise ProfileFormatError("source_account_missing")
-        try:
-            if self.connection.execute(
-                "SELECT 1 FROM SourceAccountBindings WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
-                (source_sha256, source_identity, source_identity_form),
-            ).fetchone():
-                self._require_ordinary_binding_change(
-                    BindingCorrectionTarget(source_sha256, "source", source_identity, source_identity_form)
-                )
-            self.connection.execute(
-                "DELETE FROM SourceAccountBindings WHERE source_sha256=? AND source_identity=? AND source_identity_form=?",
-                (source_sha256, source_identity, source_identity_form),
+        extraction = self._current_extraction_id(source_sha256)
+        if self.connection.execute(
+            "SELECT 1 FROM SourceAccountBindings WHERE extraction_id=? AND source_identity=? AND source_identity_form=?",
+            (extraction, source_identity, source_identity_form),
+        ).fetchone():
+            self._require_ordinary_binding_change(
+                BindingCorrectionTarget(source_sha256, "source", source_identity, source_identity_form)
             )
-        except BaseException:
-            raise
+        self.connection.execute(
+            "DELETE FROM SourceAccountBindings WHERE extraction_id=? AND source_identity=? AND source_identity_form=?",
+            (extraction, source_identity, source_identity_form),
+        )
 
     @_store_transaction(write=True)
     def assert_file_account(self, source_sha256: str, account_id: str) -> None:
-        """Assert that every accountless row belongs to one financial account."""
         self._require_writable()
         self._require_active_account_identity(account_id)
         self._require_statement_account(account_id)
@@ -10082,49 +9625,33 @@ class V2ProfileStore:
         with self._atomic_write("assert_file_account"):
             self._require_active_account_identity(account_id)
             if self.connection.execute(
-                "SELECT 1 FROM RowAccountAssignments a JOIN SourceObservations o ON o.row_id=a.row_id "
-                "WHERE o.source_sha256=? LIMIT 1",
-                (source_sha256,),
+                "SELECT 1 FROM RowAccountAssignments a JOIN SourceObservations o ON o.row_id=a.row_id WHERE o.extraction_id=? LIMIT 1",
+                (header.extraction_id,),
             ).fetchone():
                 raise ProfileFormatError("file_account_assertion_conflicts_with_row_assignments")
+            account = entity_ids(self.connection, "account", (account_id,))[account_id]
             prior = self.connection.execute(
-                "SELECT ledger_account_id FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
+                "SELECT ledger_account_id FROM FileAccountAssertions WHERE extraction_id=?", (header.extraction_id,)
             ).fetchone()
-            if prior != (account_id,):
+            if prior != (account,):
                 self._require_ordinary_binding_change(BindingCorrectionTarget(source_sha256, "file"))
             self.connection.execute(
-                "INSERT INTO FileAccountAssertions VALUES (?,?) "
-                "ON CONFLICT(source_sha256) DO UPDATE SET ledger_account_id=excluded.ledger_account_id",
-                (source_sha256, account_id),
+                "INSERT INTO FileAccountAssertions VALUES (?,?) ON CONFLICT(extraction_id) DO UPDATE SET ledger_account_id=excluded.ledger_account_id",
+                (header.extraction_id, account),
             )
 
     @_store_transaction(write=True)
     def clear_file_account_assertion(self, source_sha256: str) -> None:
         self._require_writable()
-        try:
-            if self.connection.execute(
-                "SELECT 1 FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
-            ).fetchone():
-                self._require_ordinary_binding_change(BindingCorrectionTarget(source_sha256, "file"))
-            self.connection.execute("DELETE FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,))
-        except BaseException:
-            raise
-
-    @_store_transaction(write=True)
-    def assign_row_account(self, row_id: str, account_id: str) -> None:
-        """Assign one accountless row in an export reviewed row by row."""
-        self._require_writable()
-        self._require_active_account_identity(account_id)
-        row = self.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
-        ).fetchone()
-        if row is None:
-            raise ProfileFormatError("observation_missing")
-        self.assign_rows_account(row[0], (row_id,), account_id)
+        extraction = self._current_extraction_id(source_sha256)
+        if self.connection.execute(
+            "SELECT 1 FROM FileAccountAssertions WHERE extraction_id=?", (extraction,)
+        ).fetchone():
+            self._require_ordinary_binding_change(BindingCorrectionTarget(source_sha256, "file"))
+        self.connection.execute("DELETE FROM FileAccountAssertions WHERE extraction_id=?", (extraction,))
 
     @_store_transaction(write=True)
     def assign_rows_account(self, source_sha256: str, row_ids: tuple[str, ...], account_id: str) -> None:
-        """Atomically assign selected rows in a mixed, accountless export."""
         self._require_writable()
         self._require_active_account_identity(account_id)
         self._require_statement_account(account_id)
@@ -10140,27 +9667,25 @@ class V2ProfileStore:
         with self._atomic_write("assign_rows_account"):
             self._require_active_account_identity(account_id)
             if self.connection.execute(
-                "SELECT 1 FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
+                "SELECT 1 FROM FileAccountAssertions WHERE extraction_id=?", (header.extraction_id,)
             ).fetchone():
                 raise ProfileFormatError("row_account_assignment_conflicts_with_file_assertion")
             prior = self._row_assignments(row_ids)
-            changed = tuple(sorted(row_id for row_id in row_ids if prior.get(row_id) != account_id))
+            changed = tuple(sorted(row for row in row_ids if prior.get(row) != account_id))
             if changed:
                 self._require_ordinary_binding_change(BindingCorrectionTarget(source_sha256, "rows", row_ids=changed))
+            account = entity_ids(self.connection, "account", (account_id,))[account_id]
+            local = self._storage_row_ids(row_ids)
             self.connection.executemany(
-                "INSERT INTO RowAccountAssignments VALUES (?,?) "
-                "ON CONFLICT(row_id) DO UPDATE SET ledger_account_id=excluded.ledger_account_id",
-                ((row_id, account_id) for row_id in row_ids),
+                "INSERT INTO RowAccountAssignments VALUES (?,?) ON CONFLICT(row_id) DO UPDATE SET ledger_account_id=excluded.ledger_account_id",
+                ((row, account) for row in local),
             )
 
     @_store_transaction(write=True)
     def clear_row_account_assignment(self, row_id: str) -> None:
-        row = self.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (row_id,)
-        ).fetchone()
-        if row is None:
-            raise ProfileFormatError("observation_missing")
-        self.clear_row_account_assignments(row[0], (row_id,))
+        reference = decode_source_allocation(row_id)
+        self._storage_row_ids((row_id,))
+        self.clear_row_account_assignments(reference.source_sha256, (row_id,))
 
     @_store_transaction(write=True)
     def clear_row_account_assignments(self, source_sha256: str, row_ids: tuple[str, ...]) -> None:
@@ -10170,17 +9695,14 @@ class V2ProfileStore:
             raise ProfileFormatError("invalid_row_assignment_selection")
         if not row_ids:
             return
-        try:
-            assigned = tuple(self._row_assignments(row_ids))
-            if assigned:
-                self._require_ordinary_binding_change(
-                    BindingCorrectionTarget(source_sha256, "rows", row_ids=tuple(sorted(assigned)))
-                )
-            self.connection.executemany(
-                "DELETE FROM RowAccountAssignments WHERE row_id=?", ((row_id,) for row_id in row_ids)
+        assigned = tuple(self._row_assignments(row_ids))
+        if assigned:
+            self._require_ordinary_binding_change(
+                BindingCorrectionTarget(source_sha256, "rows", row_ids=tuple(sorted(assigned)))
             )
-        except BaseException:
-            raise
+        self.connection.executemany(
+            "DELETE FROM RowAccountAssignments WHERE row_id=?", ((row,) for row in self._storage_row_ids(row_ids))
+        )
 
     def account_bindings(self, source_sha256: str) -> tuple[AccountBinding, ...]:
         """Show effective user decisions; unassigned rows remain unresolved."""
@@ -10193,28 +9715,10 @@ class V2ProfileStore:
         cached = self._normal_account_bindings
         if source_sha256 is None and generation is not None and cached is not None and cached[0] == key:
             return cached[1]
-        where, args = ("", ()) if source_sha256 is None else (" WHERE o.source_sha256=?", (source_sha256,))
-        if (
-            source_sha256 is not None
-            and self.connection.execute("SELECT 1 FROM SourceFacts WHERE source_sha256=?", args).fetchone() is None
-        ):
-            raise ProfileFormatError("source_missing")
+        if source_sha256 is not None:
+            source_facts.read_source_facts(self.connection, source_sha256)
         result = tuple(
-            AccountBinding(*row)
-            for row in self.connection.execute(
-                "SELECT o.row_id,COALESCE(r.ledger_account_id,s.ledger_account_id,"
-                "CASE WHEN o.source_account IS NULL THEN f.ledger_account_id END),"
-                "CASE WHEN r.ledger_account_id IS NOT NULL THEN 'row' WHEN s.ledger_account_id IS NOT NULL THEN 'source' "
-                "WHEN o.source_account IS NULL AND f.ledger_account_id IS NOT NULL THEN 'file' END "
-                "FROM SourceObservations o LEFT JOIN RowAccountAssignments r ON r.row_id=o.row_id "
-                "LEFT JOIN SourceAccountBindings s ON s.source_sha256=o.source_sha256 "
-                "AND s.source_identity=o.source_account AND s.source_identity_form=o.source_account_form "
-                "LEFT JOIN FileAccountAssertions f ON f.source_sha256=o.source_sha256 "
-                "JOIN SourceSections section ON section.section_id=o.section_id"
-                + where
-                + " ORDER BY o.source_sha256,section.ordinal,o.ordinal",
-                args,
-            )
+            AccountBinding(*row) for row in financial_bindings.current_bindings(self.connection, source_sha256)
         )
         if source_sha256 is None and generation is not None:
             self._normal_account_bindings = key, result
@@ -10244,24 +9748,12 @@ class V2ProfileStore:
             if row.source_account is None
         )
         source_rows = {row.row_id for row in source_rows_in_order}
-        posted = frozenset(
-            row_id
-            for (row_id,) in self.connection.execute(
-                "SELECT row_id FROM JournalAllocations UNION SELECT row_id FROM LoanSourceUses"
-            )
-            if row_id in source_rows
-        )
+        posted = self.journal_history_row_ids(source_sha256)
         overlap = frozenset(
-            row_id
-            for pair in self.connection.execute("SELECT left_row_id,right_row_id FROM SourceOverlapReviews")
-            for row_id in pair
-            if row_id in source_rows
+            row_id for pair in self._source_overlap_review_rows() for row_id in pair[1:3] if row_id in source_rows
         )
         transfer = frozenset(
-            row_id
-            for pair in self.connection.execute("SELECT outgoing_row_id,incoming_row_id FROM TransferPairReviews")
-            for row_id in pair
-            if row_id in source_rows
+            row_id for pair in self._transfer_pair_review_rows() for row_id in pair[1:3] if row_id in source_rows
         )
         correction_rows = set()
         for correction in corrections:
@@ -10289,7 +9781,8 @@ class V2ProfileStore:
         source_review_accounts = {
             account_id
             for (account_id,) in self.connection.execute(
-                "SELECT DISTINCT account_id FROM StatementSourceReviews WHERE source_sha256=?", (source_sha256,)
+                "SELECT DISTINCT a.key FROM StatementSourceReviews r JOIN Accounts a ON a.id=r.account_id JOIN SourceExtractions x ON x.id=r.extraction_id JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?",
+                (digest_bytes(source_sha256),),
             )
         }
         source_opening_locked = bool(source_review_accounts.intersection(source_openings))
@@ -10315,7 +9808,8 @@ class V2ProfileStore:
         file_blockers = ()
         if file_eligible:
             file_assignment = self.connection.execute(
-                "SELECT ledger_account_id FROM FileAccountAssertions WHERE source_sha256=?", (source_sha256,)
+                "SELECT a.key FROM FileAccountAssertions b JOIN Accounts a ON a.id=b.ledger_account_id WHERE b.extraction_id=?",
+                (self._current_extraction_id(source_sha256),),
             ).fetchone()
             file_opening_locked = source_opening_locked or (
                 file_assignment is not None and file_assignment[0] in source_openings
@@ -10344,9 +9838,10 @@ class V2ProfileStore:
         return frozenset(
             row_id
             for (row_id,) in self.connection.execute(
-                "SELECT DISTINCT a.row_id FROM JournalAllocations a "
-                "JOIN SourceObservations o ON o.row_id=a.row_id WHERE o.source_sha256=? UNION SELECT a.row_id FROM LoanSourceUses a JOIN SourceObservations o ON o.row_id=a.row_id WHERE o.source_sha256=?",
-                (source_sha256, source_sha256),
+                "SELECT "
+                + financial_bindings.REFERENCE_SQL
+                + " FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id WHERE s.sha256=? AND (EXISTS(SELECT 1 FROM JournalAllocations a WHERE a.row_id=o.row_id) OR EXISTS(SELECT 1 FROM LoanSourceUses a WHERE a.row_id=o.row_id) OR EXISTS(SELECT 1 FROM LoanOriginationSourceUses a WHERE a.row_id=o.row_id))",
+                (digest_bytes(source_sha256),),
             )
         )
 
@@ -10355,12 +9850,15 @@ class V2ProfileStore:
         if type(source) is not bytes or not 0 < len(source) <= MAX_SOURCE_BYTES:
             raise ProfileFormatError("source_size")
         return (
-            self.connection.execute("SELECT 1 FROM Sources WHERE sha256=?", (_digest(source),)).fetchone() is not None
+            self.connection.execute(
+                "SELECT 1 FROM Sources WHERE sha256=?", (hashlib.sha256(source).digest(),)
+            ).fetchone()
+            is not None
         )
 
     def source_ids(self) -> tuple[str, ...]:
         """List saved imports in their original insertion order, newest first."""
-        return tuple(row[0] for row in self.connection.execute("SELECT sha256 FROM Sources ORDER BY rowid DESC"))
+        return tuple(row[0].hex() for row in self.connection.execute("SELECT sha256 FROM Sources ORDER BY id DESC"))
 
     def _summary_value_indexes(self):
         histories, current = {}, {}
@@ -10452,14 +9950,12 @@ class V2ProfileStore:
             assignments = {
                 (identity, form): account_id
                 for identity, form, account_id in self.connection.execute(
-                    "SELECT source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings WHERE source_sha256=?",
-                    (source_sha256,),
+                    "SELECT b.source_identity,b.source_identity_form,a.key FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id WHERE b.extraction_id=?",
+                    (evidence.extraction_id,),
                 )
             }
             assigned = {binding.row_id: binding.ledger_account_id for binding in self.account_bindings(source_sha256)}
-            digest = self.connection.execute(
-                "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (source_sha256,)
-            ).fetchone()[0]
+            digest = evidence.evidence_sha256
             indexes = self._summary_value_indexes()
             basis = self._account_anchor_basis()
             reviews, sections = {}, []
@@ -10537,18 +10033,22 @@ class V2ProfileStore:
         headers, sections = self._financial_source_metadata()
         rows, row_sources, bindings, blockers = {}, {}, {}, {}
         for source, row, section, identity, form, role, amount in self.connection.execute(
-            "SELECT o.source_sha256,o.row_id,o.section_id,o.source_account,o.source_account_form,"
-            "o.row_role,o.amount_minor FROM SourceObservations o "
-            "JOIN SourceSections s ON s.section_id=o.section_id "
-            "ORDER BY o.source_sha256,s.ordinal,o.ordinal"
+            "SELECT lower(hex(s.sha256))," + financial_bindings.REFERENCE_SQL + ","
+            "'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(zn.logical_id)),"
+            "o.source_account,o.source_account_form,o.row_role,o.amount_minor FROM SourceObservations o "
+            "JOIN SourceSections z ON z.section_id=o.section_id JOIN SourceFactNodes zn ON zn.node_id=z.section_id"
+            + financial_bindings.OBSERVATION_JOINS
+            + "ORDER BY s.sha256,z.ordinal,o.ordinal"
         ):
             rows.setdefault(source, []).append(_DocumentObservation(row, section, identity, form, role, amount))
             row_sources[row] = source
         for binding in self.current_account_bindings():
             bindings.setdefault(row_sources[binding.row_id], []).append(binding)
         for source, code in self.connection.execute(
-            "SELECT source_sha256,code FROM SourceFactQualifications WHERE kind='summary_shape' "
-            "ORDER BY source_sha256,ordinal"
+            "SELECT lower(hex(s.sha256)),q.code FROM SourceFactQualifications q "
+            "JOIN SourceAssessmentRuns r ON r.id=q.run_id JOIN CurrentSourceAssessments a ON a.run_id=r.id AND a.extraction_id=r.extraction_id "
+            "JOIN SourceExtractions x ON x.id=r.extraction_id JOIN Sources s ON s.id=x.source_id "
+            "JOIN CurrentExtractions h ON h.source_id=s.id AND h.extraction_id=x.id WHERE q.kind='summary_shape' ORDER BY s.sha256,q.ordinal"
         ):
             blockers.setdefault(source, []).append(code)
         return headers, sections, rows, bindings, blockers
@@ -10568,15 +10068,13 @@ class V2ProfileStore:
         for setup in discover(self):
             if setup.status in {"waiting_for_funding", "blocked"}:
                 pending_setups[setup.source_sha256] = pending_setups.get(setup.source_sha256, 0) + 1
-        for source_id, identity, form, account_id in self.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id FROM SourceAccountBindings"
-        ):
+        for source_id, identity, form, account_id in self._source_account_binding_rows():
             source_accounts.setdefault(source_id, {})[identity, form] = account_id
         summaries = {}
         periods = {}
         summary_indexes = None
-        summary_digests = dict(self.connection.execute("SELECT source_sha256,sha256 FROM EvidenceSnapshots"))
         headers, fact_sections, fact_rows, fact_bindings, shape_blockers = self._document_summary_inputs()
+        summary_digests = {source: header.evidence_sha256 for source, header in headers.items()}
         for source_id in self.source_ids():
             evidence = headers[source_id]
             payload = evidence
@@ -10827,7 +10325,11 @@ class V2ProfileStore:
         headers, fact_sections, fact_rows = self._financial_report_facts()
         inactive_keys = self._inactive_journal_keys()
         derived_parents = dict(
-            self.connection.execute("SELECT observation_id,row_id FROM DerivedFinancialObservations")
+            self.connection.execute(
+                "SELECT 'derived:v1:'||d.key,"
+                + financial_bindings.REFERENCE_SQL
+                + " FROM DerivedFinancialObservations d JOIN SourceObservations o ON o.row_id=d.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+            )
         )
         active_dates: dict[str, list[date]] = {}
         for entry in journal:
@@ -10997,56 +10499,15 @@ class V2ProfileStore:
             self._validate_source_interpretation_history()
             self._validate_common_journal_read()
         rule = STATEMENT_RECONCILIATION_RULE
-        version_tables = (
-            ("LoanEvents", "*"),
-            ("LoanEventActions", "*"),
-            ("LoanSourceUses", "*"),
-            ("DerivedFinancialObservations", "*"),
-            ("JournalDerivedAllocations", "*"),
-            ("Sources", "sha256"),
-            ("EvidenceSnapshots", "source_sha256,definition_sha256,sha256"),
-            ("SourceObservations", "*"),
-            (
-                "Accounts",
-                "id,name,kind,currency,role,purpose,institution_key,full_account_number,tracking_scope,product_type",
-            ),
-            ("AccountConsolidations", "*"),
-            ("SourceAccountBindings", "*"),
-            ("FileAccountAssertions", "*"),
-            ("RowAccountAssignments", "*"),
-            ("BindingCorrections", "*"),
-            ("JournalEntryFacts", "*"),
-            ("JournalPostings", "*"),
-            ("JournalPostingAllocations", "*"),
-            ("CurrentJournalEntries", "*"),
-            ("JournalAllocations", "*"),
-            ("JournalCorrections", "*"),
-            ("JournalRetirements", "*"),
-            ("StatementSourceReviews", "*"),
-            ("OpeningDecisions", "*"),
-            ("OpeningDecisionRevisions", "*"),
-            ("AccountDatedValues", "*"),
-            ("DatedValueWithdrawals", "*"),
-            ("AccountLifecycleDecisions", "*"),
-            ("TransferEvents", "*"),
-            ("TransferEventActions", "*"),
-            ("TransferPairReviews", "*"),
-            ("SourceInterpretationActions", "*"),
-            ("PostedRepeatRepairs", "*"),
-            ("SourceOverlapReviews", "*"),
+        row = self.connection.execute("SELECT reconciliation_revision FROM ProfileState WHERE singleton=1").fetchone()
+        if row is None or type(row[0]) is not int or row[0] < 0:
+            raise ProfileFormatError("profile_revision_integrity")
+        digest = hashlib.sha256(
+            json.dumps(
+                ["reconciliation-inputs-v2", rule, self.profile_identity(), row[0]],
+                separators=(",", ":"),
+            ).encode()
         )
-        digest = hashlib.sha256(rule.encode())
-        for table, columns in version_tables:
-            digest.update(table.encode())
-            # Default ensure_ascii makes byte ordering identical to the original
-            # JSON string ordering. Serialize each row once, preserving its exact
-            # canonical bytes and the complete version-input table set.
-            rows = sorted(
-                json.dumps(row, separators=(",", ":")).encode()
-                for row in self.connection.execute(f"SELECT {columns} FROM {table}")
-            )
-            for row in rows:
-                digest.update(row)
         result = rule, digest.hexdigest()
         if not self._audit_in_progress and generation is not None:
             self._normal_reconciliation_basis = key, result
@@ -11078,7 +10539,11 @@ class V2ProfileStore:
             )
         kinds = {account.id: account.kind for account in self.financial_accounts()}
         derived_parents = dict(
-            self.connection.execute("SELECT observation_id,row_id FROM DerivedFinancialObservations")
+            self.connection.execute(
+                "SELECT 'derived:v1:'||d.key,"
+                + financial_bindings.REFERENCE_SQL
+                + " FROM DerivedFinancialObservations d JOIN SourceObservations o ON o.row_id=d.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+            )
         )
         verified_overlap_index = self._source_overlap_index(_with_locations=False)
         overlap_rows, _buckets, _reviews, overlap_aliases = verified_overlap_index
@@ -11251,10 +10716,15 @@ class V2ProfileStore:
                 raise ProfileFormatError("reconciliation_changed_since_selection")
             if not check.reconciled or check.exceptions or not check.posted_interpretations_reviewed:
                 raise ProfileFormatError("reconciliation_check_not_successful")
+            physical_account = entity_ids(self.connection, "account", (account_id,))[account_id]
+            extraction_id = self._current_extraction_id(source_sha256)
+            extraction_sha256 = self.connection.execute(
+                "SELECT lower(hex(canonical_sha256)) FROM SourceExtractions WHERE id=?", (extraction_id,)
+            ).fetchone()[0]
             prior = self.connection.execute(
                 "SELECT decision_id FROM ReconciliationDecisions "
-                "WHERE account_id=? AND source_sha256=? AND rule=? AND input_version=?",
-                (account_id, source_sha256, check.rule, check.input_version),
+                "WHERE account_id=? AND extraction_id=? AND rule=? AND input_version=?",
+                (physical_account, extraction_id, check.rule, check.input_version),
             ).fetchone()
             if prior is None:
                 journal_versions = tuple(sorted(self._journal_versions().items()))
@@ -11263,17 +10733,19 @@ class V2ProfileStore:
                 versions_payload = json.dumps(journal_versions, separators=(",", ":"))
                 cursor = self.connection.execute(
                     "INSERT INTO ReconciliationDecisions "
-                    "(account_id,source_sha256,cutoff_date,rule,input_version,check_payload,journal_versions,snapshot_sha256,reason) "
+                    "(account_id,extraction_id,cutoff_date,rule,input_version,check_payload,journal_versions,snapshot_sha256,reason) "
                     "VALUES (?,?,?,?,?,?,?,?,?)",
                     (
-                        account_id,
-                        source_sha256,
+                        physical_account,
+                        extraction_id,
                         check.period_end.isoformat(),
                         check.rule,
                         check.input_version,
                         check_payload,
                         versions_payload,
-                        _reconciliation_snapshot_digest(check_payload, versions_payload),
+                        digest_bytes(
+                            _reconciliation_snapshot_digest(check_payload, versions_payload, extraction_sha256)
+                        ),
                         reason.strip(),
                     ),
                 )
@@ -11295,7 +10767,7 @@ class V2ProfileStore:
         query = "SELECT 1 FROM ReconciliationDecisions"
         parameters = ()
         if account_id is not None:
-            query += " WHERE account_id=?"
+            query += " WHERE account_id=(SELECT id FROM Accounts WHERE key=?)"
             parameters = (account_id,)
         if self.connection.execute(query + " LIMIT 1", parameters).fetchone() is None:
             return ()
@@ -11323,7 +10795,7 @@ class V2ProfileStore:
         if checks is None:
             query, arguments = "SELECT 1 FROM ReconciliationDecisions", ()
             if account_id is not None:
-                query += " WHERE account_id=?"
+                query += " WHERE account_id=(SELECT id FROM Accounts WHERE key=?)"
                 arguments = (account_id,)
             if self.connection.execute(query + " LIMIT 1", arguments).fetchone() is None:
                 return ()
@@ -11336,12 +10808,12 @@ class V2ProfileStore:
         current_rule, current_version = self._reconciliation_rule_and_version()
         journal_versions = self._journal_versions()
         query = (
-            "SELECT decision_id,account_id,source_sha256,cutoff_date,rule,input_version,"
-            "check_payload,journal_versions,snapshot_sha256,reason,created_at FROM ReconciliationDecisions"
+            "SELECT d.decision_id,a.key,lower(hex(s.sha256)),d.cutoff_date,d.rule,d.input_version,"
+            "d.check_payload,d.journal_versions,lower(hex(d.snapshot_sha256)),d.reason,d.created_at,lower(hex(x.canonical_sha256)),h.extraction_id=d.extraction_id FROM ReconciliationDecisions d JOIN Accounts a ON a.id=d.account_id JOIN SourceExtractions x ON x.id=d.extraction_id JOIN Sources s ON s.id=x.source_id LEFT JOIN CurrentExtractions h ON h.source_id=x.source_id"
         )
         parameters = ()
         if account_id is not None:
-            query += " WHERE account_id=?"
+            query += " WHERE a.key=?"
             parameters = (account_id,)
         result = []
         for (
@@ -11356,10 +10828,15 @@ class V2ProfileStore:
             snapshot_sha256,
             reason,
             created,
-        ) in self.connection.execute(query + " ORDER BY decision_id DESC", parameters):
+            extraction_sha256,
+            current_extraction,
+        ) in self.connection.execute(query + " ORDER BY d.decision_id DESC", parameters):
             check = _decode_reconciliation_check(payload)
             try:
-                if _reconciliation_snapshot_digest(payload, versions) != snapshot_sha256:
+                if (
+                    current_extraction != 1
+                    or _reconciliation_snapshot_digest(payload, versions, extraction_sha256) != snapshot_sha256
+                ):
                     raise ValueError
                 cutoff_date = date.fromisoformat(cutoff)
                 decoded_versions = json.loads(versions)
@@ -11431,12 +10908,7 @@ class V2ProfileStore:
 
     @snapshot_read
     def _source_account_binding_rows(self):
-        return tuple(
-            self.connection.execute(
-                "SELECT source_sha256,source_identity,source_identity_form,ledger_account_id "
-                "FROM SourceAccountBindings ORDER BY source_sha256,source_identity,source_identity_form"
-            )
-        )
+        return financial_bindings.source_bindings(self.connection)
 
     @snapshot_read
     def _source_account_binding_index(self):
@@ -11451,6 +10923,7 @@ class V2ProfileStore:
             result.setdefault((source, account), []).append((identity, form))
         return result
 
+    @_store_transaction(write=False)
     @snapshot_read
     def statement_source_reviews(self, account_id: str) -> tuple[StatementSourceReview, ...]:
         """Latest assertions whose exact section is currently unambiguously bound."""
@@ -11468,7 +10941,7 @@ class V2ProfileStore:
     def _statement_review_inputs(self):
         result = {}
         for row in self.connection.execute(
-            "SELECT revision_id,account_id,source_sha256,opening_origin,closing_origin,timing_confirmed,posting_dates,source_reference,note,source_identity,source_identity_form,created_at FROM StatementSourceReviews ORDER BY revision_id DESC"
+            "SELECT r.revision_id,a.key,lower(hex(s.sha256)),r.opening_origin,r.closing_origin,r.timing_confirmed,r.posting_dates,r.source_reference,r.note,r.source_identity,r.source_identity_form,r.created_at FROM StatementSourceReviews r JOIN Accounts a ON a.id=r.account_id JOIN SourceExtractions x ON x.id=r.extraction_id JOIN Sources s ON s.id=x.source_id ORDER BY r.revision_id DESC"
         ):
             result.setdefault(row[1], []).append(row)
         return result
@@ -11497,6 +10970,7 @@ class V2ProfileStore:
                 revisions[account, source, revision] = value
         return latest, revisions
 
+    @_store_transaction(write=False)
     @snapshot_read
     def statement_source_review_history(self, account_id: str) -> tuple[StatementSourceReview, ...]:
         self._require_financial_account(account_id)
@@ -11777,11 +11251,11 @@ class V2ProfileStore:
                 return latest.revision_id
             cursor = self.connection.execute(
                 "INSERT INTO StatementSourceReviews "
-                "(account_id,source_sha256,opening_origin,closing_origin,timing_confirmed,posting_dates,source_reference,note,source_identity,source_identity_form) "
+                "(account_id,extraction_id,opening_origin,closing_origin,timing_confirmed,posting_dates,source_reference,note,source_identity,source_identity_form) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
-                    account_id,
-                    source_sha256,
+                    entity_ids(self.connection, "account", (account_id,))[account_id],
+                    self._current_extraction_id(source_sha256),
                     opening_origin,
                     closing_origin,
                     int(timing_confirmed),
@@ -11849,6 +11323,7 @@ class V2ProfileStore:
         }
         return _digest(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
 
+    @_store_transaction(write=False)
     @snapshot_read
     def opening_decision(self, account_id: str) -> OpeningDecision | None:
         self._require_financial_account(account_id)
@@ -11923,16 +11398,19 @@ class V2ProfileStore:
         initial = {
             row[0]: row[1:]
             for row in self.connection.execute(
-                "SELECT account_id,basis_sha256,amount_minor,cutoff_date,entry_key,reason,decision_sha256,created_at,origin,state,tracking_scope,reference,request_basis FROM OpeningDecisions"
+                "SELECT a.key,lower(hex(d.basis_sha256)),d.amount_minor,d.cutoff_date,j.key,d.reason,lower(hex(d.decision_sha256)),d.created_at,d.origin,d.state,d.tracking_scope,d.reference,d.request_basis "
+                "FROM OpeningDecisions d JOIN Accounts a ON a.id=d.account_id LEFT JOIN JournalEntries j ON j.entry_id=d.entry_id"
             )
         }
         revisions = group_rows(
             self.connection.execute(
-                "SELECT account_id,revision_id,prior_version,basis_sha256,amount_minor,cutoff_date,entry_key,reason,decision_sha256,created_at,origin,state,tracking_scope,reference,request_basis FROM OpeningDecisionRevisions ORDER BY revision_id"
+                "SELECT a.key,d.revision_id,d.prior_version,lower(hex(d.basis_sha256)),d.amount_minor,d.cutoff_date,j.key,d.reason,lower(hex(d.decision_sha256)),d.created_at,d.origin,d.state,d.tracking_scope,d.reference,d.request_basis "
+                "FROM OpeningDecisionRevisions d JOIN Accounts a ON a.id=d.account_id LEFT JOIN JournalEntries j ON j.entry_id=d.entry_id ORDER BY d.revision_id"
             )
         )
         return initial, revisions
 
+    @_store_transaction(write=False)
     @snapshot_read
     def opening_decision_history(self, account_id: str) -> tuple[OpeningDecisionHistoryRow, ...]:
         """One immutable source/manual/withdrawal chain; zero and unknown remain distinct."""
@@ -12029,12 +11507,13 @@ class V2ProfileStore:
                         or entry.postings[0] != Posting(account_id, amount)
                         or entry.postings[1] != Posting("internal:opening-equity:USD", -amount)
                         or self.connection.execute(
-                            "SELECT 1 FROM JournalAllocations WHERE entry_key=? LIMIT 1", (key,)
+                            "SELECT 1 FROM JournalAllocations WHERE entry_id=(SELECT entry_id FROM JournalEntries WHERE key=?) LIMIT 1",
+                            (key,),
                         ).fetchone()
                     ):
                         raise ValueError
                     if self.connection.execute(
-                        "SELECT kind,role,purpose,currency FROM Accounts WHERE id='internal:opening-equity:USD'"
+                        "SELECT kind,role,purpose,currency FROM Accounts WHERE key='internal:opening-equity:USD'"
                     ).fetchone() != ("equity", "internal", "opening_equity", "USD"):
                         raise ValueError
                     validate_entry(entry, self._ledger_accounts(), {}, {})
@@ -12078,7 +11557,11 @@ class V2ProfileStore:
                 prior = version
             except (ProfileFormatError, LedgerError, TypeError, ValueError):
                 raise ProfileFormatError("opening_decision_history_invalid") from None
-        retirements = dict(self.connection.execute("SELECT original_key,reason FROM JournalRetirements"))
+        retirements = dict(
+            self.connection.execute(
+                "SELECT o.key,t.reason FROM JournalRetirements t JOIN JournalEntries o ON o.entry_id=t.original_id"
+            )
+        )
         for older, newer in zip(result, result[1:], strict=False):
             if (
                 older.entry_key != newer.entry_key
@@ -12093,7 +11576,7 @@ class V2ProfileStore:
     def _validate_opening_decision_histories(self) -> None:
         """Validate stored decisions without demanding current source review."""
         for (account_id,) in self.connection.execute(
-            "SELECT account_id FROM OpeningDecisions UNION SELECT account_id FROM OpeningDecisionRevisions"
+            "SELECT a.key FROM OpeningDecisions d JOIN Accounts a ON a.id=d.account_id UNION SELECT a.key FROM OpeningDecisionRevisions d JOIN Accounts a ON a.id=d.account_id"
         ).fetchall():
             self.opening_decision_history(account_id)
 
@@ -12195,7 +11678,9 @@ class V2ProfileStore:
 
     def _read_dated_value_withdrawals(self, values: dict[int, ReviewedDatedValue]) -> tuple[DatedValueWithdrawal, ...]:
         result = []
-        for row in self.connection.execute("SELECT * FROM DatedValueWithdrawals ORDER BY withdrawal_id DESC"):
+        for row in self.connection.execute(
+            "SELECT withdrawal_id,value_id,prior_version,request_basis,reason,lower(hex(record_sha256)),created_at FROM DatedValueWithdrawals ORDER BY withdrawal_id DESC"
+        ):
             number, value_id, prior, request, reason, checksum, created = row
             if (
                 type(number) is not int
@@ -12242,64 +11727,15 @@ class V2ProfileStore:
             is not None
         )
 
-    def _prime_dated_source_inventory(self, account_id=None):
-        """One temporary indexed SQL pass; never retain original/PDF models."""
-        epoch = self.connection.total_changes
-        if self._dated_value_read_key() is None and not (
-            self.connection.in_transaction and self._dated_inventory_pass_epoch == epoch
-        ):
-            return
-        accounts = set()
-        if self._source_read_dated_inventory is not None and self._source_read_dated_inventory[0] == epoch:
-            accounts.update(self._source_read_dated_inventory[2])
-            if account_id is None or account_id in accounts:
-                return
-        if account_id is not None:
-            accounts.add(account_id)
-        parameters = tuple(sorted(accounts))
-        bound_sources = (
-            (
-                " UNION SELECT source_sha256 FROM SourceAccountBindings WHERE ledger_account_id IN ("
-                + ",".join("?" for _ in parameters)
-                + ")"
-            )
-            if parameters
-            else ""
-        )
-        inventory = {}
-        for source, row_id, *values in self.connection.execute(
-            "WITH refs AS (SELECT DISTINCT CASE WHEN json_valid(source_proof) "
-            "THEN json_extract(source_proof,'$.source_sha256') END AS source "
-            "FROM AccountDatedValues WHERE origin='source'" + bound_sources + ") "
-            "SELECT r.source,o.row_id,o.source_account,o.source_account_form,o.row_role,o.date_role,o.observed_date,o.amount_minor "
-            "FROM refs r LEFT JOIN SourceObservations o ON o.source_sha256=r.source WHERE r.source IS NOT NULL",
-            parameters,
-        ):
-            if type(source) is not str:
-                continue
-            rows = inventory.setdefault(source, set())
-            if row_id is not None:
-                rows.add((row_id, *values))
-        self._source_read_dated_inventory = epoch, inventory, frozenset(accounts)
-
     def _read_dated_values(self, account_id: str | None = None) -> tuple[ReviewedDatedValue, ...]:
         key = self._dated_value_read_key()
         cached = self._source_read_dated_values
         if key is not None and cached is not None and cached[0][0] == key[0] and cached[0][1] is key[1]:
             return tuple(value for value in cached[1] if account_id is None or value.account_id == account_id)
         epoch = self.connection.total_changes
-        old_pass = self._dated_inventory_pass_epoch
-        old_inventory = self._source_read_dated_inventory
-        self._dated_inventory_pass_epoch = epoch if self.connection.in_transaction else None
-        try:
-            self._prime_dated_source_inventory()
-            result = self._read_dated_values_uncached()
-            if self.connection.total_changes != epoch:
-                raise ProfileFormatError("account_dated_value_history_integrity")
-        finally:
-            self._dated_inventory_pass_epoch = old_pass
-            if key is None:
-                self._source_read_dated_inventory = old_inventory
+        result = self._read_dated_values_uncached()
+        if self.connection.total_changes != epoch:
+            raise ProfileFormatError("account_dated_value_history_integrity")
         current_key = self._dated_value_read_key()
         if key is not None and current_key is not None and current_key[0] == key[0] and current_key[1] is key[1]:
             self._source_read_dated_values = key, result
@@ -12309,7 +11745,9 @@ class V2ProfileStore:
         values = []
         by_id = {}
         corrected = {}
-        for row in self.connection.execute("SELECT * FROM AccountDatedValues ORDER BY value_id"):
+        for row in self.connection.execute(
+            "SELECT v.value_id,a.key,v.value_date,v.amount_minor,v.tracking_scope,v.reference,v.reason,v.corrects_value_id,v.request_basis,lower(hex(v.record_sha256)),v.created_at,v.origin,v.source_proof,v.allow_conflict FROM AccountDatedValues v JOIN Accounts a ON a.id=v.account_id ORDER BY v.value_id"
+        ):
             (
                 number,
                 account,
@@ -12434,7 +11872,9 @@ class V2ProfileStore:
         values = []
         latest = {}
         phases = {}
-        for row in self.connection.execute("SELECT * FROM AccountLifecycleDecisions ORDER BY revision_id"):
+        for row in self.connection.execute(
+            "SELECT v.revision_id,a.key,v.state,v.effective_date,v.reason,v.prior_version,v.request_basis,lower(hex(v.record_sha256)),v.created_at FROM AccountLifecycleDecisions v JOIN Accounts a ON a.id=v.account_id ORDER BY v.revision_id"
+        ):
             number, account, state, day, reason, previous, request, checksum, created = row
             try:
                 if (
@@ -12510,14 +11950,16 @@ class V2ProfileStore:
 
         value_history(self)
         if self.connection.execute(
-            "SELECT 1 FROM Accounts WHERE product_type='tangible_asset' AND (institution_key IS NOT NULL OR full_account_number IS NOT NULL) LIMIT 1"
+            "SELECT 1 FROM Accounts WHERE product_type='tangible_asset' AND (institution_id IS NOT NULL OR full_account_number IS NOT NULL) LIMIT 1"
         ).fetchone():
             raise ProfileFormatError("tangible_asset_has_no_bank_identity")
         if self.connection.execute(
             "SELECT 1 FROM Accounts a JOIN (SELECT ledger_account_id FROM SourceAccountBindings UNION SELECT ledger_account_id FROM FileAccountAssertions UNION SELECT ledger_account_id FROM RowAccountAssignments) b ON a.id=b.ledger_account_id WHERE a.product_type='tangible_asset' LIMIT 1"
         ).fetchone():
             raise ProfileFormatError("tangible_asset_cannot_bind_statement")
-        for (account_id,) in self.connection.execute("SELECT DISTINCT account_id FROM StatementSourceReviews"):
+        for (account_id,) in self.connection.execute(
+            "SELECT DISTINCT a.key FROM StatementSourceReviews r JOIN Accounts a ON a.id=r.account_id"
+        ):
             self.statement_source_review_history(account_id)
         if not self._account_anchors_mutating:
             if any(
@@ -12535,13 +11977,12 @@ class V2ProfileStore:
         self._require_financial_account(account_id)
         review_history = {r.revision_id: r for r in self.statement_source_review_history(account_id)}
         account = next(a for a in self.financial_accounts() if a.id == account_id)
-        self._prime_dated_source_inventory(account_id)
         candidates = []
-        bindings = self.connection.execute(
-            "SELECT source_sha256,source_identity,source_identity_form FROM SourceAccountBindings "
-            "WHERE ledger_account_id=? ORDER BY source_sha256,source_identity,source_identity_form",
-            (account_id,),
-        ).fetchall()
+        bindings = sorted(
+            (source, identity, form)
+            for source, identity, form, account_key in self._source_account_binding_rows()
+            if account_key == account_id
+        )
         for source_id, identity, form in bindings:
             evidence = self._financial_source_metadata()[0][source_id]
             if evidence.kind != "statement":
@@ -12558,9 +11999,7 @@ class V2ProfileStore:
             # admission and bound-section existence checks above still run.
             if source_sha256 is not None and source_id != source_sha256:
                 continue
-            digest = self.connection.execute(
-                "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (source_id,)
-            ).fetchone()[0]
+            digest = evidence.evidence_sha256
             candidates.append(
                 self._source_value_candidate(account, source_id, section, evidence, digest, review_history)
             )
@@ -12750,10 +12189,11 @@ class V2ProfileStore:
         origin = "source" if source_proof is not None else "manual"
         raw_proof = proof_payload(source_proof) if source_proof is not None else None
         history = self._read_dated_values(account_id)
+        physical_account = entity_ids(self.connection, "account", (account_id,))[account_id]
         prior = self.connection.execute(
             "SELECT value_id FROM AccountDatedValues WHERE account_id=? AND value_date=? AND amount_minor=? AND tracking_scope=? AND reference=? AND reason=? AND corrects_value_id IS ? AND request_basis=? AND origin=? AND source_proof IS ? AND allow_conflict=?",
             (
-                account_id,
+                physical_account,
                 value_date.isoformat(),
                 amount_minor,
                 tracking_scope,
@@ -12802,7 +12242,16 @@ class V2ProfileStore:
         checksum = _transfer_record_digest(*fields, created, origin, raw_proof, int(allow_conflict))
         self.connection.execute(
             "INSERT INTO AccountDatedValues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (*fields, checksum, created, origin, raw_proof, int(allow_conflict)),
+            (
+                fields[0],
+                physical_account,
+                *fields[2:],
+                digest_bytes(checksum),
+                created,
+                origin,
+                raw_proof,
+                int(allow_conflict),
+            ),
         )
         return next(v for v in self._read_dated_values(account_id) if v.value_id == number)
 
@@ -12870,13 +12319,7 @@ class V2ProfileStore:
                         or value.allow_conflict != allow_conflict
                     ):
                         continue
-                    # Candidate IDs use the same finite source/section tuple.
-                    source_id = _digest(
-                        json.dumps(
-                            (proof.source_sha256, proof.source_identity, proof.source_identity_form),
-                            separators=(",", ":"),
-                        ).encode()
-                    )
+                    source_id = source_value_candidate_id(proof.source_sha256, proof)
                     old_version = _transfer_record_digest(
                         source_id,
                         account_id,
@@ -12970,7 +12413,7 @@ class V2ProfileStore:
             fields = (number, value_id, selected.version, expected_basis_sha256, reason.strip())
             self.connection.execute(
                 "INSERT INTO DatedValueWithdrawals VALUES (?,?,?,?,?,?,?)",
-                (*fields, _transfer_record_digest(*fields, created), created),
+                (*fields, digest_bytes(_transfer_record_digest(*fields, created)), created),
             )
             result = next(v.withdrawal for v in self._read_dated_values(account_id) if v.value_id == value_id)
             return result
@@ -13042,7 +12485,13 @@ class V2ProfileStore:
             )
             self.connection.execute(
                 "INSERT INTO AccountLifecycleDecisions VALUES (?,?,?,?,?,?,?,?,?)",
-                (*fields, _transfer_record_digest(*fields, created), created),
+                (
+                    fields[0],
+                    entity_ids(self.connection, "account", (account_id,))[account_id],
+                    *fields[2:],
+                    digest_bytes(_transfer_record_digest(*fields, created)),
+                    created,
+                ),
             )
             result = self._read_account_lifecycle(account_id)[0]
             return result
@@ -13091,6 +12540,7 @@ class V2ProfileStore:
             raise ProfileFormatError("financial_account_missing")
         return self._opening_basis(candidate, self.statement_source_reviews(account_id))
 
+    @_store_transaction(write=False)
     @snapshot_read
     def earliest_source_openings(self) -> tuple[EarliestSourceOpening, ...]:
         """Inventory earliest explicitly bound statement openings without posting them."""
@@ -13210,10 +12660,12 @@ class V2ProfileStore:
         openings = {key for key, entry in entries.items() if entry.origin == "opening"}
         openings.update(
             inverse
-            for original, inverse in self.connection.execute("SELECT original_key,reversal_key FROM JournalRetirements")
+            for original, inverse in self.connection.execute(
+                "SELECT o.key,r.key FROM JournalRetirements t JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id"
+            )
             if original in openings
         )
-        inactive = frozenset(key for (key,) in self.connection.execute(_INACTIVE_JOURNAL_SQL))
+        inactive = self._inactive_journal_keys()
         bounds.extend(
             AccountOpeningBoundary(entry.posting_date, "journal", False, reference=key)
             for key, entry in entries.items()
@@ -13229,7 +12681,8 @@ class V2ProfileStore:
         associated = {
             source
             for (source,) in self.connection.execute(
-                "SELECT DISTINCT source_sha256 FROM SourceAccountBindings WHERE ledger_account_id=?", (account_id,)
+                "SELECT DISTINCT lower(hex(s.sha256)) FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id JOIN SourceExtractions x ON x.id=b.extraction_id JOIN Sources s ON s.id=x.source_id JOIN CurrentExtractions h ON h.source_id=x.source_id AND h.extraction_id=x.id WHERE a.key=?",
+                (account_id,),
             )
         }
         for source_id in associated:
@@ -13335,7 +12788,7 @@ class V2ProfileStore:
                 if state == "active" and amount != 0:
                     equity = "internal:opening-equity:USD"
                     self.connection.execute(
-                        "INSERT OR IGNORE INTO Accounts VALUES (?,?,?,'USD','internal','opening_equity',NULL,NULL,'account_total',NULL)",
+                        "INSERT OR IGNORE INTO Accounts(key,name,kind,currency,role,purpose,institution_id,full_account_number,tracking_scope,product_type) VALUES (?,?,?,'USD','internal','opening_equity',NULL,NULL,'account_total',NULL)",
                         (equity, "Opening equity", "equity"),
                     )
                     if current is None:
@@ -13355,9 +12808,7 @@ class V2ProfileStore:
                         reason=reason,
                     )
                     validate_entry(entry, self._ledger_accounts(), {}, {})
-                    self.connection.execute(
-                        "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (key, _journal_payload(entry))
-                    )
+                    storage_journals.insert_journal(self.connection, entry)
             revision = (
                 0
                 if current is None
@@ -13386,14 +12837,14 @@ class V2ProfileStore:
             )
             if current is None:
                 self.connection.execute(
-                    "INSERT INTO OpeningDecisions (account_id,basis_sha256,amount_minor,cutoff_date,entry_key,decision_sha256,origin,state,tracking_scope,reference,reason,request_basis,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO OpeningDecisions (account_id,basis_sha256,amount_minor,cutoff_date,entry_id,decision_sha256,origin,state,tracking_scope,reference,reason,request_basis,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
-                        account_id,
-                        basis,
+                        entity_ids(self.connection, "account", (account_id,))[account_id],
+                        digest_bytes(basis),
                         amount,
                         cutoff_text,
-                        key,
-                        version,
+                        entity_ids(self.connection, "journal", (key,))[key] if key is not None else None,
+                        digest_bytes(version),
                         origin,
                         state,
                         account.tracking_scope,
@@ -13405,17 +12856,17 @@ class V2ProfileStore:
                 )
             else:
                 self.connection.execute(
-                    "INSERT INTO OpeningDecisionRevisions (revision_id,account_id,prior_version,basis_sha256,amount_minor,cutoff_date,entry_key,reason,decision_sha256,origin,state,tracking_scope,reference,request_basis,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO OpeningDecisionRevisions (revision_id,account_id,prior_version,basis_sha256,amount_minor,cutoff_date,entry_id,reason,decision_sha256,origin,state,tracking_scope,reference,request_basis,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         revision,
-                        account_id,
+                        entity_ids(self.connection, "account", (account_id,))[account_id],
                         previous,
-                        basis,
+                        digest_bytes(basis),
                         amount,
                         cutoff_text,
-                        key,
+                        entity_ids(self.connection, "journal", (key,))[key] if key is not None else None,
                         reason,
-                        version,
+                        digest_bytes(version),
                         origin,
                         state,
                         account.tracking_scope,
@@ -13498,12 +12949,11 @@ class V2ProfileStore:
         )
         validate_entry(inverse, self._ledger_accounts(), {}, self._active_consumed())
         inverse = replace(inverse, origin="reversal")
+        inverse_id, _ = storage_journals.insert_journal(self.connection, inverse)
+        original_id = entity_ids(self.connection, "journal", (original.key,))[original.key]
         self.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (inverse.key, _journal_payload(inverse))
-        )
-        self.connection.execute(
-            "INSERT INTO JournalRetirements(original_key,reversal_key,reason) VALUES (?,?,?)",
-            (original.key, inverse.key, reason),
+            "INSERT INTO JournalRetirements(original_id,reversal_id,reason) VALUES (?,?,?)",
+            (original_id, inverse_id, reason),
         )
         return inverse.key
 
@@ -13710,13 +13160,13 @@ class V2ProfileStore:
         return tuple(
             source
             for (source,) in self.connection.execute(
-                "SELECT DISTINCT other.source_sha256 FROM SourceFacts current JOIN SourceAccountBindings a ON a.source_sha256=current.source_sha256 "
-                "JOIN SourceAccountBindings b ON b.ledger_account_id=a.ledger_account_id AND b.source_sha256<>current.source_sha256 "
-                "JOIN SourceFacts other ON other.source_sha256=b.source_sha256 "
-                "WHERE current.source_sha256=? AND current.kind='statement' AND other.kind='statement' "
+                "SELECT DISTINCT lower(hex(os.sha256)) FROM SourceFacts current JOIN SourceExtractions cx ON cx.id=current.extraction_id JOIN Sources cs ON cs.id=cx.source_id JOIN CurrentExtractions ch ON ch.source_id=cx.source_id AND ch.extraction_id=cx.id JOIN SourceAccountBindings a ON a.extraction_id=current.extraction_id "
+                "JOIN SourceAccountBindings b ON b.ledger_account_id=a.ledger_account_id AND b.extraction_id<>current.extraction_id "
+                "JOIN SourceFacts other ON other.extraction_id=b.extraction_id JOIN SourceExtractions ox ON ox.id=other.extraction_id JOIN Sources os ON os.id=ox.source_id JOIN CurrentExtractions oh ON oh.source_id=ox.source_id AND oh.extraction_id=ox.id "
+                "WHERE cs.sha256=? AND current.kind='statement' AND other.kind='statement' "
                 "AND current.start_iso IS NOT NULL AND other.start_iso IS NOT NULL "
-                "AND current.start_iso<=other.end_iso AND other.start_iso<=current.end_iso ORDER BY other.source_sha256",
-                (source_sha256,),
+                "AND current.start_iso<=other.end_iso AND other.start_iso<=current.end_iso ORDER BY os.sha256",
+                (digest_bytes(source_sha256),),
             )
         )
 
@@ -13730,7 +13180,7 @@ class V2ProfileStore:
         suffix: Literal[".csv", ".pdf"],
         cancelled=None,
     ) -> bool:
-        """Atomically save one admitted snapshot. False means exact-source retry."""
+        """Atomically admit the first SQL extraction; exact retries never supersede it."""
         self._require_writable()
 
         def check_cancelled():
@@ -13747,13 +13197,14 @@ class V2ProfileStore:
         ):
             raise ProfileFormatError("source_or_definition_size")
         try:
-            saved = evidence.model_dump_json().encode("utf-8")
-            if not 0 < len(saved) <= MAX_EVIDENCE_BYTES:
+            transient = evidence.model_dump_json(warnings=False).encode("utf-8")
+            if not 0 < len(transient) <= MAX_EVIDENCE_BYTES:
                 raise ProfileFormatError("evidence_size")
-            evidence = SourceEvidence.model_validate_json(saved)
+            evidence = SourceEvidence.model_validate_json(transient)
             if evidence.schema_version != 3:
                 raise ProfileFormatError("unsupported_evidence_format")
-        except (AttributeError, ValidationError, ValueError):
+            fingerprint = extraction_fingerprint(evidence)
+        except (AttributeError, TypeError, ValidationError, ValueError):
             raise ProfileFormatError("invalid_evidence") from None
         source_hash, definition_hash = _digest(source), _digest(definition)
         if evidence.source_sha256 != source_hash or evidence.definition_sha256 != definition_hash:
@@ -13762,73 +13213,73 @@ class V2ProfileStore:
         with self._atomic_write("import_source"):
             check_cancelled()
             prior = c.execute(
-                "SELECT e.definition_sha256,e.sha256,s.suffix FROM Sources s "
-                "JOIN EvidenceSnapshots e ON e.source_sha256=s.sha256 WHERE s.sha256=?",
-                (source_hash,),
+                "SELECT d.sha256,x.canonical_sha256,s.suffix FROM Sources s "
+                "LEFT JOIN CurrentExtractions h ON h.source_id=s.id "
+                "LEFT JOIN SourceExtractions x ON x.id=h.extraction_id AND x.source_id=s.id "
+                "LEFT JOIN Definitions d ON d.id=x.definition_id WHERE s.sha256=?",
+                (digest_bytes(source_hash),),
             ).fetchone()
             if prior is not None:
-                if prior != (definition_hash, _digest(saved), suffix):
+                if prior != (digest_bytes(definition_hash), fingerprint, suffix):
                     raise ProfileFormatError("source_import_conflict")
                 self.load_import(source_hash)
                 check_cancelled()
                 return False
-            c.execute(
-                "INSERT OR IGNORE INTO Definitions VALUES (?,?,?)", (definition_hash, len(definition), definition)
-            )
-            c.execute("INSERT INTO Sources VALUES (?,?,?,?)", (source_hash, suffix, len(source), source))
-            c.execute(
-                "INSERT INTO EvidenceSnapshots VALUES (?,?,?,?,?)",
-                (source_hash, definition_hash, len(saved), _digest(saved), saved),
-            )
+            declaration = c.execute(
+                "SELECT id,size,content FROM Definitions WHERE sha256=?", (digest_bytes(definition_hash),)
+            ).fetchone()
+            if declaration is None:
+                c.execute(
+                    "INSERT INTO Definitions(sha256,size,content) VALUES (?,?,?)",
+                    (digest_bytes(definition_hash), len(definition), definition),
+                )
+            elif declaration[1:] != (len(definition), definition):
+                raise ProfileFormatError("saved_definition_integrity")
+            source_id = c.execute(
+                "INSERT INTO Sources(sha256,suffix,size) VALUES (?,?,?) RETURNING id",
+                (digest_bytes(source_hash), suffix, len(source)),
+            ).fetchone()[0]
+            c.execute("INSERT INTO SourceOriginals(source_id,content) VALUES (?,?)", (source_id, source))
             check_cancelled()
             try:
-                source_facts.insert_source_facts(c, evidence, suffix)
+                source_facts.insert_source_facts(c, evidence, suffix, cancelled=cancelled)
                 check_cancelled()
                 transaction_drafts.insert_import_candidates(c, evidence)
-            except source_facts.SourceFactError as exc:
+            except (source_facts.SourceFactError, transaction_drafts.CandidateStorageError) as exc:
                 raise ProfileFormatError(str(exc)) from None
             check_cancelled()
             return True
 
+    def load_original(self, source_sha256: str, *, cancelled=None):
+        """Verify an intact embedded original without touching extraction facts."""
+        try:
+            return read_source_original(self.connection, source_sha256, cancelled=cancelled)
+        except SourceOriginalError as exc:
+            raise ProfileFormatError(str(exc)) from None
+
+    @_store_transaction(source_scope=False)
     def load_import(self, source_sha256: str, *, _retain_in_operation: bool = True) -> SavedImport:
+        """Explicit selected evidence inspection from verified originals and SQL."""
         if self._source_scope_active and not self._audit_in_progress:
             raise ProfileFormatError("normal_operation_requires_relational_facts")
         scoped = self._source_read_evidence is not None and self.connection.total_changes == self._source_read_epoch
         if scoped and source_sha256 in self._source_read_evidence:
             return self._source_read_evidence[source_sha256]
         row = self.connection.execute(
-            "SELECT s.content,s.size,s.suffix,d.content,d.size,e.content,e.size,e.sha256 "
-            "FROM Sources s JOIN EvidenceSnapshots e ON e.source_sha256=s.sha256 "
-            "JOIN Definitions d ON d.sha256=e.definition_sha256 WHERE s.sha256=?",
-            (source_sha256,),
+            "SELECT o.content,s.size,s.suffix,d.content,d.size,d.sha256,x.id "
+            "FROM Sources s JOIN SourceOriginals o ON o.source_id=s.id "
+            "JOIN CurrentExtractions h ON h.source_id=s.id JOIN SourceExtractions x ON x.id=h.extraction_id AND x.source_id=s.id "
+            "JOIN Definitions d ON d.id=x.definition_id WHERE s.sha256=?",
+            (digest_bytes(source_sha256),),
         ).fetchone()
         if row is None:
             raise ProfileFormatError("source_missing")
-        dated_inventory = self._source_read_dated_inventory
-        actual = (
-            dated_inventory[1].get(source_sha256)
-            if (
-                (
-                    self._dated_value_read_key() is not None
-                    or (
-                        self.connection.in_transaction
-                        and self._dated_inventory_pass_epoch == self.connection.total_changes
-                    )
-                )
-                and dated_inventory is not None
-                and dated_inventory[0] == self.connection.total_changes
-            )
+        evidence = (
+            self._source_fact_audit_snapshot.evidence_for(source_sha256)
+            if self._source_fact_audit_snapshot is not None
             else None
         )
-        if actual is None:
-            actual = set(
-                self.connection.execute(
-                    "SELECT row_id,source_account,source_account_form,row_role,date_role,observed_date,amount_minor "
-                    "FROM SourceObservations WHERE source_sha256=?",
-                    (source_sha256,),
-                )
-            )
-        saved = self._verified_saved_import(source_sha256, row, actual)
+        saved = self._verified_saved_import(source_sha256, row, evidence=evidence)
         self._audit_saved_facts(saved.evidence)
         if (
             scoped
@@ -13839,88 +13290,60 @@ class V2ProfileStore:
         return saved
 
     def _iter_verified_imports(self):
-        """Stream every source and its exact inventory without repeated full-table scans.
-
-        Keep one source's raw bytes, parsed evidence and observation inventory at a
-        time. Nothing is cached across calls or transactions. Callers retain their
-        existing read-snapshot ownership and every unbound source is still checked.
-        """
+        """Stream original/declaration bytes once; reuse only the pinned audit inventory."""
         if self._source_scope_active and not self._audit_in_progress:
             raise ProfileFormatError("normal_operation_requires_relational_facts")
-        observations = iter(
-            self.connection.execute(
-                "SELECT source_sha256,row_id,source_account,source_account_form,row_role,date_role,"
-                "observed_date,amount_minor FROM SourceObservations ORDER BY source_sha256,row_id"
-            )
-        )
-        observation = next(observations, None)
         sources = self.connection.execute(
-            "SELECT s.sha256,s.content,s.size,s.suffix,d.content,d.size,e.content,e.size,e.sha256 "
-            "FROM Sources s LEFT JOIN EvidenceSnapshots e ON e.source_sha256=s.sha256 "
-            "LEFT JOIN Definitions d ON d.sha256=e.definition_sha256 ORDER BY s.sha256"
+            "SELECT s.sha256,o.content,s.size,s.suffix,d.content,d.size,d.sha256,x.id "
+            "FROM Sources s LEFT JOIN SourceOriginals o ON o.source_id=s.id "
+            "LEFT JOIN CurrentExtractions h ON h.source_id=s.id "
+            "LEFT JOIN SourceExtractions x ON x.id=h.extraction_id AND x.source_id=s.id "
+            "LEFT JOIN Definitions d ON d.id=x.definition_id ORDER BY s.sha256"
         )
-        for source_sha256, *row in sources:
+        for source_hash, *row in sources:
             if self._source_read_cancelled is not None and self._source_read_cancelled():
-                from parsetrail.core.v2_ordinary_batch import OrdinaryBatchCancelled
-
-                raise OrdinaryBatchCancelled("source_interpretation_cancelled")
-            if row[-1] is None or row[3] is None:
-                raise ProfileFormatError("source_missing")
-            actual = set()
-            if observation is not None and observation[0] < source_sha256:
-                raise ProfileFormatError("observation_inventory_mismatch")
-            while observation is not None and observation[0] == source_sha256:
-                actual.add(observation[1:])
-                observation = next(observations, None)
-            cached = (
-                self._source_read_evidence.get(source_sha256)
-                if self._source_read_evidence is not None and self.connection.total_changes == self._source_read_epoch
+                raise ProfileFormatError("profile_audit_cancelled")
+            source = source_hash.hex()
+            evidence = (
+                self._source_fact_audit_snapshot.evidence_for(source)
+                if self._source_fact_audit_snapshot is not None
                 else None
             )
-            saved = cached or self._verified_saved_import(source_sha256, row, actual)
+            saved = self._verified_saved_import(source, row, evidence=evidence)
             self._audit_saved_facts(saved.evidence)
             if self._source_read_periods is not None and self.connection.total_changes == self._source_read_epoch:
                 payload = saved.evidence.payload
-                self._source_read_periods[source_sha256] = (
+                self._source_read_periods[source] = (
                     (payload.start.iso, payload.end.iso) if isinstance(payload, StatementPayload) else None
                 )
-            yield source_sha256, saved
-        if observation is not None:
-            raise ProfileFormatError("observation_inventory_mismatch")
+            yield source, saved
 
-    @staticmethod
-    def _verified_saved_import(source_sha256: str, row, actual: set[tuple]) -> SavedImport:
-        """Apply the same blob, evidence and inventory checks to single/bulk reads."""
-        source, source_size, suffix, definition, definition_size, content, evidence_size, evidence_hash = row
+    def _verified_saved_import(self, source_sha256: str, row, *, evidence=None) -> SavedImport:
+        source, source_size, suffix, definition, definition_size, definition_hash, extraction_id = row
         if (
-            len(source) != source_size
+            type(source) is not bytes
+            or type(definition) is not bytes
+            or type(source_size) is not int
+            or not 0 < source_size <= MAX_SOURCE_BYTES
+            or len(source) != source_size
+            or type(definition_size) is not int
+            or not 0 < definition_size <= MAX_DEFINITION_BYTES
             or len(definition) != definition_size
-            or len(content) != evidence_size
-            or len(source) > MAX_SOURCE_BYTES
-            or len(definition) > MAX_DEFINITION_BYTES
-            or len(content) > MAX_EVIDENCE_BYTES
+            or type(definition_hash) is not bytes
+            or len(definition_hash) != 32
+            or suffix not in {".csv", ".pdf"}
+            or type(extraction_id) is not int
             or _digest(source) != source_sha256
-            or _digest(content) != evidence_hash
+            or hashlib.sha256(definition).digest() != definition_hash
         ):
             raise ProfileFormatError("saved_snapshot_integrity")
-        try:
-            evidence = SourceEvidence.model_validate_json(content)
-        except ValidationError:
-            raise ProfileFormatError("invalid_saved_evidence") from None
-        if evidence.source_sha256 != source_sha256 or evidence.definition_sha256 != _digest(definition):
+        if evidence is None:
+            try:
+                evidence = source_facts.read_extraction_evidence(
+                    self.connection, extraction_id, cancelled=self._source_read_cancelled
+                )
+            except source_facts.SourceFactError as exc:
+                raise ProfileFormatError(str(exc)) from None
+        if evidence.source_sha256 != source_sha256 or evidence.definition_sha256 != definition_hash.hex():
             raise ProfileFormatError("saved_evidence_mismatch")
-        expected = {
-            (
-                item.row_id,
-                item.source_account,
-                item.source_account_form,
-                item.row_role,
-                item.date_role,
-                item.date.iso,
-                item.amount.minor,
-            )
-            for item in _rows(evidence)
-        }
-        if expected != actual:
-            raise ProfileFormatError("observation_inventory_mismatch")
         return SavedImport(source, definition, evidence, suffix)

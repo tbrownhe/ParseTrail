@@ -2,7 +2,7 @@
 
 The owner-agreed [transaction architecture roadmap](client-v2-transaction-architecture.md)
 selects a fresh storage/read redesign around durable unposted candidates and
-separate balanced posted journals. Fresh format 33 retains this separation and
+separate balanced posted journals. Fresh format 34 retains this separation and
 indexes journal dates for scoped report reads.
 The accounting meaning and scope below remain constraints; schema capability alone
 does not authorize additional posting shapes or turn candidates into posted money.

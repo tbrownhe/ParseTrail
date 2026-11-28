@@ -15,7 +15,7 @@ from pathlib import Path
 from threading import Lock
 
 VERSION_TABLE = "v2_alembic_version"
-BASELINE_REVISION = "v2_0033"
+BASELINE_REVISION = "v2_0034"
 MIGRATIONS_PATH = Path(__file__).with_name("v2_migrations")
 _ALEMBIC_ENV_LOCK = Lock()
 _VERSION_SQL = (
@@ -31,7 +31,10 @@ class SchemaRevision:
     schema_sha256: str
 
 
-BASELINE = SchemaRevision(BASELINE_REVISION, 33, "5397334a27a3526754e776bb9091f3d68fe298c42ec83b1e7d77bcc6c2e10271")
+HISTORICAL_BASELINE_0033 = SchemaRevision(
+    "v2_0033", 33, "5397334a27a3526754e776bb9091f3d68fe298c42ec83b1e7d77bcc6c2e10271"
+)
+BASELINE = SchemaRevision(BASELINE_REVISION, 34, "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993")
 # Every future revision supplies its independently reviewed exact target schema.
 # Preserve BASELINE and append revisions; never derive it from changing HEAD DDL.
 REVISIONS = (BASELINE,)
@@ -189,6 +192,7 @@ def upgrade_profile(path: Path, *, cancelled=None, _created=None):
     from sqlalchemy.pool import NullPool
 
     from parsetrail.core.v2_profile_store import V2ProfileStore, _check_format
+    from parsetrail.core.v2_storage_journals import configure_journal_connection
 
     def check_cancelled():
         if cancelled is not None and cancelled():
@@ -224,6 +228,7 @@ def upgrade_profile(path: Path, *, cancelled=None, _created=None):
             owned.commit()
             owned.exec_driver_sql("BEGIN IMMEDIATE")
             raw = owned.connection.driver_connection
+            configure_journal_connection(raw)
             if cancelled is not None:
                 raw.set_progress_handler(lambda: int(cancelled()), 1000)
             try:

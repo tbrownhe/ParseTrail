@@ -276,3 +276,59 @@ def test_draft_journal_link_requires_its_exact_posted_version_entry(db):
             db.execute("INSERT INTO DraftJournalLinks VALUES (?,1,?)", (entry, version))
     db.execute("INSERT INTO DraftJournalLinks VALUES (1,1,2)")
     assert db.execute("SELECT * FROM DraftJournalLinks").fetchall() == [(1, 1, 2)]
+
+
+def test_resolution_endpoint_registry_supports_distinct_typed_owners(db):
+    _source_id, extraction, row = source(db, "01" * 32, "11" * 32, "ff" * 32)
+    db.execute(
+        "INSERT INTO Accounts(key,name,kind,currency,role,purpose) VALUES ('bank','Bank','asset','USD','financial','normal')"
+    )
+    db.execute("INSERT INTO JournalEntries(key,payload) VALUES ('entry','{}')")
+    db.execute(
+        "INSERT INTO LoanEvents(key,sequence,manifest,entry_versions,reference,reason,request_basis,record_sha256) VALUES ('loan',1,'{}','[]','ref','reason','basis',?)",
+        (bytes(32),),
+    )
+    db.execute(
+        "INSERT INTO UnresolvedTransferLegs(key,row_id,extraction_id,account_id,movement_payload,entry_id,reason,request_basis,record_sha256,created_at) VALUES ('transfer',?,?,1,'{}',1,'reason','basis',?,'now')",
+        (row, extraction, bytes(32)),
+    )
+    db.execute(
+        "INSERT INTO LoanOriginationEvents(key,row_id,extraction_id,account_id,manifest,entry_versions,reason,request_basis,record_sha256,created_at) VALUES ('origination',?,?,1,'{}','[]','reason','basis',?,'now')",
+        (row, extraction, bytes(32)),
+    )
+    for column in ("unresolved_event_id", "loan_event_id", "origination_event_id"):
+        db.execute(f"INSERT INTO ResolutionEndpoints({column}) VALUES (1)")
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(f"INSERT INTO ResolutionEndpoints({column}) VALUES (1)")
+    for values in ((None, None, None), (1, 1, None), (None, 1, 1), (1, 1, 1), (999, None, None)):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO ResolutionEndpoints(unresolved_event_id,loan_event_id,origination_event_id) VALUES (?,?,?)",
+                values,
+            )
+    db.execute(
+        "INSERT INTO TransferResolutionLinks(key,outgoing_id,incoming_id,outgoing_version,incoming_version,reason,request_basis,record_sha256,created_at) VALUES ('link',1,2,'out','in','reason','basis',?,'now')",
+        (bytes(32),),
+    )
+    assert db.execute("SELECT outgoing_id,incoming_id FROM TransferResolutionLinks").fetchone() == (1, 2)
+
+
+def test_bank_funding_anchor_and_loan_extraction_are_independently_referenced(db):
+    _bank_source, bank_extraction, bank_row = source(db, "01" * 32, "11" * 32, "fa" * 32)
+    _loan_source, loan_extraction, _loan_row = source(db, "02" * 32, "22" * 32, "fb" * 32)
+    db.execute(
+        "INSERT INTO Accounts(key,name,kind,currency,role,purpose) VALUES ('loan','Loan','liability','USD','financial','normal')"
+    )
+    statement = (
+        "INSERT INTO LoanOriginationEvents(key,row_id,extraction_id,account_id,bank_row_id,manifest,entry_versions,reason,request_basis,record_sha256,created_at) "
+        "VALUES (?,?,?,1,?,'{\"mode\":\"bank_funding\"}','[]','reason','basis',?,'now')"
+    )
+    db.execute(statement, ("funding", bank_row, loan_extraction, bank_row, bytes(32)))
+    assert bank_extraction != loan_extraction
+    assert db.execute("SELECT row_id,extraction_id FROM LoanOriginationEvents").fetchone() == (
+        bank_row,
+        loan_extraction,
+    )
+    for row, extraction in ((999, loan_extraction), (bank_row, 999)):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(statement, ("invalid", row, extraction, bank_row, bytes(32)))

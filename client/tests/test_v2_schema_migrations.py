@@ -1,4 +1,4 @@
-"""Format-33 adoption and forward migrations never discard saved work."""
+"""Format-34 adoption and forward migrations never discard saved work."""
 
 import os
 import sqlite3
@@ -11,6 +11,7 @@ import pytest
 from alembic import command
 from parsetrail.core import v2_profile_store as store_module
 from parsetrail.core import v2_schema_migrations as migrations
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_service import ProfileOperation, ProfileService, ProfileServiceError
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from sqlalchemy.exc import DatabaseError
@@ -24,12 +25,12 @@ def populated(path):
     with V2ProfileStore.open(path) as store:
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:other", "Other", "expense")
-        row = evidence.payload.rows[0].row_id
+        row = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
         key = store.post_reviewed_cash_category(row, "expense:food", reason="Reviewed synthetic purchase")
         store.correct_reviewed_cash_category(key, "expense:other", reason="New authored correction")
         store.rename_category_account("expense:other", "Dining")
         store.set_category_budget_rate("expense:other", date(2026, 1, 1), 12_345)
-        designate(store, evidence.payload.rows[3].row_id)
+        designate(store, source_observation_reference(evidence, evidence.payload.rows[3].row_id))
     return evidence
 
 
@@ -93,7 +94,7 @@ def test_unsupported_or_malformed_schema_never_adopts_or_mutates(tmp_path, mutat
         pass
     with sqlite3.connect(path) as connection:
         if mutation in {"old", "new", "legacy"}:
-            connection.execute(f"PRAGMA user_version={ {'old': 32, 'new': 34, 'legacy': 1}[mutation] }")
+            connection.execute(f"PRAGMA user_version={ {'old': 33, 'new': 35, 'legacy': 1}[mutation] }")
         elif mutation == "empty":
             connection.execute(f"DELETE FROM {migrations.VERSION_TABLE}")
         elif mutation == "multiple":
@@ -121,13 +122,13 @@ def test_adoption_always_fully_audits_even_when_startup_audit_disabled(tmp_path)
     unstamp(path)
     with sqlite3.connect(path) as connection:
         trigger = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE name='immutable_EvidenceSnapshots_update'"
+            "SELECT sql FROM sqlite_master WHERE name='immutable_SourceObservations_update'"
         ).fetchone()[0]
-        connection.execute("DROP TRIGGER immutable_EvidenceSnapshots_update")
-        connection.execute("UPDATE EvidenceSnapshots SET content=?", (b"{}",))
+        connection.execute("DROP TRIGGER immutable_SourceObservations_update")
+        connection.execute("UPDATE SourceObservations SET amount_minor=amount_minor+1")
         connection.execute(trigger)
     before = path.read_bytes()
-    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+    with pytest.raises(ProfileFormatError, match="source_fact_canonical_mismatch"):
         V2ProfileStore.open(path, audit=False)
     assert path.read_bytes() == before
     with sqlite3.connect(path) as connection:
@@ -179,9 +180,9 @@ def future_revision(
     versions = tree / "versions"
     versions.mkdir(parents=True)
     (tree / "env.py").write_text((migrations.MIGRATIONS_PATH / "env.py").read_text())
-    (versions / "v2_0033.py").write_text((migrations.MIGRATIONS_PATH / "versions/v2_0033.py").read_text())
+    (versions / "v2_0034.py").write_text((migrations.MIGRATIONS_PATH / "versions/v2_0034.py").read_text())
     (versions / "test_next.py").write_text(
-        "from alembic import op\nrevision='test_next'\ndown_revision='v2_0033'\n"
+        "from alembic import op\nrevision='test_next'\ndown_revision='v2_0034'\n"
         "branch_labels=None\ndepends_on=None\ndef upgrade():\n" + "\n".join("    " + line for line in body.splitlines())
     )
     with sqlite3.connect(path) as connection:
@@ -192,7 +193,7 @@ def future_revision(
         connection.rollback()
     monkeypatch.setattr(migrations, "MIGRATIONS_PATH", tree)
     monkeypatch.setattr(
-        migrations, "REVISIONS", (*migrations.REVISIONS, migrations.SchemaRevision("test_next", 34, fingerprint))
+        migrations, "REVISIONS", (*migrations.REVISIONS, migrations.SchemaRevision("test_next", 35, fingerprint))
     )
 
 
@@ -207,7 +208,7 @@ def test_future_additive_upgrade_atomicity_and_preserved_data(tmp_path, monkeypa
     elif failure == "commit":
         body += "\nop.get_bind().exec_driver_sql('COMMIT')"
     elif failure == "authored":
-        body += "\nop.execute(\"UPDATE Accounts SET name='must not change' WHERE id='expense:other'\")"
+        body += "\nop.execute(\"UPDATE Accounts SET name='must not change' WHERE key='expense:other'\")"
     future_revision(tmp_path, monkeypatch, path, body)
     if failure == "precommit":
         monkeypatch.setattr(migrations, "_before_commit", lambda _raw: (_ for _ in ()).throw(RuntimeError("precommit")))
@@ -315,7 +316,7 @@ def test_future_head_fresh_creation_stamps_only_the_trusted_new_file(tmp_path, m
     future_revision(
         tmp_path, monkeypatch, template, "\n".join(f"op.execute({statement!r})" for statement in sql), target_sql=sql
     )
-    monkeypatch.setattr(store_module, "SCHEMA_VERSION", 34)
+    monkeypatch.setattr(store_module, "SCHEMA_VERSION", 35)
     capture = migrations.capture_created_profile
 
     def future_head_ddl(connection, path, identity):
@@ -329,7 +330,7 @@ def test_future_head_fresh_creation_stamps_only_the_trusted_new_file(tmp_path, m
     path = tmp_path / "fresh-head.db"
     with V2ProfileStore.create(path) as store:
         assert migrations.require_current(store.connection) == "test_next"
-        assert store.connection.execute("PRAGMA user_version").fetchone() == (34,)
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (35,)
         assert store.connection.execute("SELECT count(*) FROM ReviewMetadata").fetchone() == (0,)
         assert store.source_ids() == ()
     unstamp(path)

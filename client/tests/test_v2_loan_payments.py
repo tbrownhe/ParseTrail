@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 from parsetrail.core.ledger import AccountKind, LedgerAccount, LedgerError, Observation, validate_entry
+from parsetrail.core.v2_evidence_reference import ExtractionNodeRef, encode_source_allocation
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint, source_observation_reference
 from parsetrail.core.v2_loan_history_lines import parse_loan_history
 from parsetrail.core.v2_loan_payments import (
     CLEARING,
@@ -36,7 +38,7 @@ from parsetrail.core.v2_profile_store import (
 from parsetrail.core.v2_settlements import ExpectedOwnedDestination, TransferMovement
 from parsetrail.core.v2_source_facts import SourceObservationFacts
 from parsetrail.core.v2_source_pipeline import build_source_evidence
-from parsetrail.core.v2_transactions import TransactionOwnershipError
+from parsetrail.core.v2_transactions import TransactionOwnershipError, transaction_scope
 from parsetrail.core.v2_wells_loan_lines import parse_wells_loan
 
 from devtools.parser_engine_pilot import test_loan_history_lines as capital
@@ -52,9 +54,11 @@ def _proof():
     evidence = parse_loan_history(capital.DEFINITION, capital.lines())
     row = evidence.payload.accounts[0].rows[0]
     fact = SourceObservationFacts(
-        row_id=row.row_id,
+        row_id=source_observation_reference(evidence, row.row_id),
         source_sha256=evidence.source_sha256,
-        section_id="c" * 64,
+        section_id=encode_source_allocation(
+            ExtractionNodeRef(evidence.source_sha256, extraction_fingerprint(evidence).hex(), "c" * 64)
+        ),
         ordinal=0,
         occurrence=row.occurrence,
         kind="observation",
@@ -78,7 +82,7 @@ def _proof():
         parser_id=evidence.parser_id,
         account_id="loan",
         account_name="Car principal",
-        evidence_sha256=hashlib.sha256(evidence.model_dump_json().encode()).hexdigest(),
+        evidence_sha256=extraction_fingerprint(evidence).hex(),
     )
 
 
@@ -86,7 +90,7 @@ def _manifest(proof=None):
     proof = proof or _proof()
     return LoanPaymentManifest(
         TransferMovement(
-            "a" * 64,
+            encode_source_allocation(ExtractionNodeRef("b" * 64, "d" * 64, "a" * 64)),
             "b" * 64,
             "bank",
             "Checking",
@@ -232,7 +236,9 @@ def _profile(path, *, amount=22000, bank_day="01/14/2026", evidence=None, defini
             else:
                 for identity in {r.source_account for r in rows}:
                     store.bind_source_account(evidence.source_sha256, identity, "opaque", "loan")
-    return bank.payload.rows[0].row_id, tuple(r.row_id for r in rows)
+    return source_observation_reference(bank, bank.payload.rows[0].row_id), tuple(
+        source_observation_reference(evidence, r.row_id) for r in rows
+    )
 
 
 def _post(store, bank, rows, **changes):
@@ -261,9 +267,9 @@ def test_capital_store_payment_exact_raw_consumption_reports_withdraw_and_backup
         assert store._active_consumed() == {bank: -22000, rows[0]: -22000}
 
         assert store.connection.execute("SELECT amount_minor FROM JournalDerivedAllocations").fetchall() == [(20000,)]
-        assert store.connection.execute("SELECT row_id,amount_minor FROM JournalAllocations").fetchall() == [
-            (bank, -22000)
-        ]
+        with transaction_scope(store, write=False):
+            assert store._journal_source_allocations(event.entry_keys[0]) == [(bank, -22000)]
+        assert store.connection.execute("SELECT typeof(row_id) FROM JournalAllocations").fetchall() == [("integer",)]
         assert store._unallocated_activity_counts() == (0, 0)
         expense = store.reviewed_category_summary(kind="expense", start=date(2026, 1, 1), end=date(2026, 2, 1))
         assert expense.total_minor == 2000
@@ -367,7 +373,7 @@ def test_mohela_identity_modes_zero_interest_and_unknown_balance(tmp_path, defin
         interest = 2000 if selected_index == 0 else 0
         assert event.manifest.interest_minor == interest
         assert event.manifest.principal_minor == amount - interest
-        assert store.connection.execute("SELECT COUNT(*) FROM Accounts WHERE id=?", (INTEREST,)).fetchone() == (1,)
+        assert store.connection.execute("SELECT COUNT(*) FROM Accounts WHERE key=?", (INTEREST,)).fetchone() == (1,)
         assert store.loan_source_links()[0].proof.raw_fee_minor == 0
         assert store.statement_coverage() == ()
         assert store._unallocated_activity_counts()[0] == len(rows) - 1
@@ -438,7 +444,7 @@ def test_initial_payment_failpoints_roll_back_every_fact_and_category(tmp_path, 
             _post(store, bank, rows, expected_basis_sha256=basis)
         assert store._active_consumed() == {} and store.loan_history() == ()
         assert store.connection.execute(
-            "SELECT COUNT(*) FROM Accounts WHERE id IN (?,?)", (INTEREST, CLEARING)
+            "SELECT COUNT(*) FROM Accounts WHERE key IN (?,?)", (INTEREST, CLEARING)
         ).fetchone() == (1,)
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
         assert not store.connection.in_transaction
@@ -455,15 +461,18 @@ def test_obsolete_reconciliation_rule_is_refused_without_repair(tmp_path, hsa_so
         rows = evidence.payload.accounts[0].rows
         for row in (rows[0], rows[2]):
             store.post_reviewed_cash_category(
-                row.row_id, "income:first", purpose="income", reason="Observed cash receipt"
+                source_observation_reference(evidence, row.row_id),
+                "income:first",
+                purpose="income",
+                reason="Observed cash receipt",
             )
         post_missing(
             store,
-            rows[1].row_id,
+            source_observation_reference(evidence, rows[1].row_id),
             destination=ExpectedOwnedDestination("investment", "Owned investment cash movement", True),
         )
         live = store.statement_reconciliation_checks()[0]
-        assert live.rule == "v2-statement-reconciliation-6" and live.reconciled
+        assert live.rule == "v2-statement-reconciliation-7" and live.reconciled
         previous = replace(live, rule="v2-statement-reconciliation-5", input_version="a" * 64)
         payload = _reconciliation_payload(previous)
         versions = json.dumps(
@@ -474,16 +483,18 @@ def test_obsolete_reconciliation_rule_is_refused_without_repair(tmp_path, hsa_so
             separators=(",", ":"),
         )
         store.connection.execute(
-            "INSERT INTO ReconciliationDecisions(account_id,source_sha256,cutoff_date,rule,input_version,check_payload,journal_versions,snapshot_sha256,reason) VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO ReconciliationDecisions(account_id,extraction_id,cutoff_date,rule,input_version,check_payload,journal_versions,snapshot_sha256,reason) VALUES (?,?,?,?,?,?,?,?,?)",
             (
-                "hsa",
-                evidence.source_sha256,
+                store.connection.execute("SELECT id FROM Accounts WHERE key='hsa'").fetchone()[0],
+                store._current_extraction_id(evidence.source_sha256),
                 previous.period_end.isoformat(),
                 previous.rule,
                 previous.input_version,
                 payload,
                 versions,
-                _reconciliation_snapshot_digest(payload, versions),
+                bytes.fromhex(
+                    _reconciliation_snapshot_digest(payload, versions, extraction_fingerprint(evidence).hex())
+                ),
                 "Prior cash-only rule check",
             ),
         )
@@ -669,7 +680,7 @@ def test_overlap_same_gross_changed_components_refuse_repeat_and_cancelled_proof
         store.import_source(raw, capital.DEFINITION, evidence, suffix=".pdf")
         section = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "loan")
-        other = section.rows[0].row_id
+        other = source_observation_reference(evidence, section.rows[0].row_id)
         candidate = store.source_overlap_pair(rows[0], other)
         old = next(r for r in (candidate.left, candidate.right) if r.row_id == rows[0])
         assert old.has_journal_history and old.repeat_support_history_validated
@@ -776,7 +787,8 @@ def test_action_and_journal_corruption_refuse_audit_admission_and_backups(tmp_pa
                 key = event.entry_keys[-1]
                 if target == "inverse":
                     key = store.connection.execute(
-                        "SELECT reversal_key FROM JournalRetirements WHERE original_key=?", (key,)
+                        "SELECT r.key FROM JournalRetirements t JOIN JournalEntries r ON r.entry_id=t.reversal_id JOIN JournalEntries o ON o.entry_id=t.original_id WHERE o.key=?",
+                        (key,),
                     ).fetchone()[0]
                 payload = json.loads(
                     store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]

@@ -29,7 +29,7 @@ Work in either profile is not synchronized or backported. A return to 1.4.2
 opens only its retained 1.x profile; it never reads a 2.x database.
 
 Unknown, damaged, newer and earlier disposable pilot formats are refused before
-writable schema initialization. Schema 33 is the owner-adopted Alembic baseline:
+writable schema initialization. Schema 34 is the owner-adopted Alembic baseline:
 small forward changes migrate existing work, including during development.
 Difficult restructuring/reset requires separate explicit owner authorization;
 migration failure never authorizes a reset. The
@@ -48,13 +48,17 @@ entry does not initialize legacy settings, auth or the 1.x window. The separatel
 retained published application remains the independent 1.x runtime; this cutover
 does not authorize daily-profile activation or release.
 
-Current development uses format 33 as the Alembic baseline, with complete typed
-source facts, durable unposted candidates and separate normalized posted journals.
-Earlier development profiles are refused. Existing exact format-33 profiles may
+Current development uses format 34 as the Alembic baseline, with integer storage
+identities, complete immutable SQL extraction facts, durable unposted candidates
+and separate normalized posted journals. Earlier development profiles are
+refused. Existing exact format-34 profiles may
 receive verified migration metadata without transferring or reconstructing their
 authored data; read-only access never stamps them. The earlier structural reset
 transferred no database content, accounts, preferences or reviews from a retained/
-reference workspace. No adapter for continuing pre-baseline workspaces is added.
+reference workspace. The separately authorized compact-storage reset also copies
+no database rows, accounts or histories; the installed catalog, independent
+preferences and managed Originals remain in place. No adapter for continuing
+pre-baseline workspaces is added.
 One cancellable service admission is handed from the chooser to the window;
 ordinary views and financial preflight then read admitted SQL data. Independent
 audit/detail/recovery retain their thorough verification boundaries.
@@ -89,7 +93,7 @@ isolated and are not financial acceptance. See the
   unique active evidence consumption. Expense/refund, income, transfer/card
   payment, loan components and openings have distinct rules. No balancing plugs.
 - Retain immutable imports, append-only correction/review history and durable
-  decisions across catalog updates. Exact-source retries reuse snapshots;
+  decisions across catalog updates. Exact-source retries reuse saved SQL facts;
   reparse produces a comparison rather than overwriting reviewed history.
 - Preserve revised/overlapping sources for explicit evidence review. Follow the
   [bounded occurrence-review contract](client-v2-source-overlap.md). Supported

@@ -86,6 +86,20 @@ def test_idempotent_retry_and_changed_same_key_refusal(profile):
     assert db.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (1,)
 
 
+def test_selected_absence_is_explicit_and_never_blesses_a_known_retry(profile):
+    db, _evidence, entry = profile
+    assert read_journals(db, entry_keys=(entry.key,), allow_missing=True) == ()
+    with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
+        read_journals(db, entry_keys=(entry.key,))
+    identifier, _ = insert_journal(db, entry)
+    db.execute("DELETE FROM JournalPostingAllocations WHERE entry_id=?", (identifier,))
+    db.execute("DELETE FROM JournalPostings WHERE entry_id=?", (identifier,))
+    db.execute("DELETE FROM CurrentJournalEntries WHERE entry_id=?", (identifier,))
+    db.execute("DELETE FROM JournalEntryFacts WHERE entry_id=?", (identifier,))
+    with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
+        insert_journal(db, entry)
+
+
 def test_missing_or_malformed_evidence_refuses_before_writing(profile):
     db, evidence, entry = profile
     malformed = replace(
@@ -183,7 +197,7 @@ def test_retry_and_audit_reject_changed_normalized_projection(profile):
     db.execute("UPDATE JournalEntryFacts SET description='Changed'")
     with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
         audit_journal_projections(db)
-    with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
+    with pytest.raises(JournalStorageError, match="journal_key_conflict"):
         insert_journal(db, entry)
 
 
@@ -253,3 +267,43 @@ def test_missing_guard_registration_fails_closed(profile):
     with pytest.raises(sqlite3.OperationalError):
         db.execute("INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, journal_payload(entry)))
     assert db.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("active_only", [False, True])
+def test_allow_missing_still_rejects_known_entry_with_missing_projections(profile, active_only):
+    db, _evidence, entry = profile
+    identifier, _ = insert_journal(db, entry)
+    db.execute("DELETE FROM JournalPostingAllocations WHERE entry_id=?", (identifier,))
+    db.execute("DELETE FROM JournalPostings WHERE entry_id=?", (identifier,))
+    db.execute("DELETE FROM JournalEntryFacts WHERE entry_id=?", (identifier,))
+    db.execute("DELETE FROM CurrentJournalEntries WHERE entry_id=?", (identifier,))
+    with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
+        read_journals(db, entry_keys=(entry.key, "absent"), allow_missing=True, active_only=active_only)
+
+
+def test_insert_and_exact_retry_do_not_read_retained_manifest(profile):
+    db, _evidence, entry = profile
+
+    def authorizer(action, table, column, _database, trigger):
+        return (
+            sqlite3.SQLITE_DENY
+            if action == sqlite3.SQLITE_READ
+            and table == "JournalEntries"
+            and column == "payload"
+            and trigger != "materialize_journal_entry"
+            else sqlite3.SQLITE_OK
+        )
+
+    db.set_authorizer(authorizer)
+    assert insert_journal(db, entry) == (1, True)
+    assert insert_journal(db, entry) == (1, False)
+    assert read_journals(db) == (entry,)
+
+
+def test_selected_reader_rejects_known_header_without_mandatory_postings(profile):
+    db, _evidence, entry = profile
+    identifier, _ = insert_journal(db, entry)
+    db.execute("DELETE FROM JournalPostingAllocations WHERE entry_id=?", (identifier,))
+    db.execute("DELETE FROM JournalPostings WHERE entry_id=?", (identifier,))
+    with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
+        read_journals(db, entry_keys=(entry.key,), allow_missing=True)

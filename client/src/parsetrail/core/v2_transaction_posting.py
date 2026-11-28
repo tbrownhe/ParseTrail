@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 
+from parsetrail.core import v2_financial_bindings as financial_bindings
 from parsetrail.core.v2_command_serialization import command_json_default
 
 
@@ -16,7 +17,9 @@ def _error(code):
 
 
 def read_current_consumption(connection):
-    return dict(connection.execute("SELECT row_id,amount_minor FROM CurrentSourceConsumption"))
+    from parsetrail.core.v2_storage_journals import read_current_consumption as read
+
+    return read(connection)
 
 
 def expected_journal_insert_changes(entry):
@@ -31,189 +34,194 @@ def expected_source_allocation_insert_changes(connection, entry, row_id):
     includes the immutable authored version/effects/claim/link, current head and
     each transactional revision update; unrelated DML remains detectable.
     """
-    draft = connection.execute("SELECT draft_id FROM DraftTransactions WHERE row_id=?", (row_id,)).fetchone()
+    from parsetrail.core.v2_evidence_reference import decode_source_allocation
+    from parsetrail.core.v2_storage_ids import observation_ids
+
+    reference = decode_source_allocation(row_id)
+    identifier = observation_ids(connection, (reference,))[reference]
+    draft = connection.execute("SELECT lower(hex(key)) FROM DraftTransactions WHERE row_id=?", (identifier,)).fetchone()
     if draft is None:
         return 2
-    version_id = "journal:" + entry.key + ":" + draft[0]
-    existing = connection.execute("SELECT 1 FROM DraftVersions WHERE version_id=?", (version_id,)).fetchone()
+    version_id = "journal:v2:" + entry.key + ":" + draft[0]
+    existing = connection.execute("SELECT 1 FROM DraftVersions WHERE key=?", (version_id,)).fetchone()
     if existing is not None:
         return 4  # new source-use row plus the deliberate current-head update
     return 10 + 2 * len(entry.postings)
 
 
 def audit_transaction_records(connection, decode_journal):
-    """Recompute typed rows from independently validated immutable journals.
+    """Independently verify manifests, exact authored inventory and financial heads."""
+    from parsetrail.core import v2_financial_bindings as bindings
+    from parsetrail.core import v2_storage_journals as journals
 
-    This intentionally reads journal manifests at audit only. Ordinary queries
-    read the relational tables, and cannot repair missing data from these blobs.
-    """
-    expected_facts, expected_postings, expected_allocations = [], [], []
-    entries = {}
-    for sequence, (key, payload) in enumerate(
-        connection.execute("SELECT key,payload FROM JournalEntries ORDER BY rowid"), 1
-    ):
-        entry = decode_journal(payload)
-        if entry.key != key or _canonical(entry.payload()) != payload:
-            raise _error("journal_projection_integrity")
-        entries[key] = entry
-        expected_facts.append(
-            (
-                key,
-                entry.event_id,
-                entry.posting_date.isoformat(),
-                entry.description,
-                entry.origin,
-                int(entry.reviewed),
-                entry.reason,
-                sequence,
+    try:
+        journals.audit_journal_projections(connection)
+        entries = {
+            key: decode_journal(payload)
+            for key, payload in connection.execute("SELECT key,payload FROM JournalEntries ORDER BY entry_id")
+        }
+        sequence = dict(
+            connection.execute(
+                "SELECT j.key,f.sequence FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id"
             )
         )
-        for ordinal, posting in enumerate(entry.postings):
-            expected_postings.append((key, ordinal, posting.account_id, posting.amount_minor))
-            expected_allocations.extend(
-                (key, ordinal, index, a.observation_id, a.amount_minor) for index, a in enumerate(posting.allocations)
+        inactive = {
+            key
+            for key, active in connection.execute(
+                "SELECT j.key,c.active FROM CurrentJournalEntries c JOIN JournalEntries j ON j.entry_id=c.entry_id"
             )
-    for table, expected in (
-        ("JournalEntryFacts", expected_facts),
-        ("JournalPostings", expected_postings),
-        ("JournalPostingAllocations", expected_allocations),
-    ):
-        actual = connection.execute(f"SELECT * FROM {table}").fetchall()
-        if set(actual) != set(expected):
-            raise _error("journal_projection_integrity")
-    inactive = {
-        key
-        for original, inverse in connection.execute("SELECT original_key,reversal_key FROM JournalCorrections")
-        for key in (original, inverse)
-    }
-    inactive.update(
-        key
-        for original, inverse in connection.execute("SELECT original_key,reversal_key FROM JournalRetirements")
-        for key in (original, inverse)
-    )
-    if set(connection.execute("SELECT entry_key,active FROM CurrentJournalEntries")) != {
-        (key, int(key not in inactive)) for key in entries
-    }:
-        raise _error("journal_current_integrity")
-    expected_usage = {}
-    expected_links = set()
-    drafts = dict(connection.execute("SELECT row_id,draft_id FROM DraftTransactions"))
-    for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"):
-        for key, row_id, amount in connection.execute(f"SELECT entry_key,row_id,amount_minor FROM {table}"):
-            if key not in inactive:
-                expected_usage[row_id] = expected_usage.get(row_id, 0) + amount
-            if row_id in drafts:
-                draft_id = drafts[row_id]
-                expected_links.add((key, draft_id, "journal:" + key + ":" + draft_id))
-    if read_current_consumption(connection) != expected_usage:
-        raise _error("journal_consumption_integrity")
-    if set(connection.execute("SELECT * FROM DraftJournalLinks")) != expected_links:
-        raise _error("draft_journal_integrity")
-    # Derive the complete authored inventory from financial/review histories.
-    # Chain well-formedness alone cannot authorize an invented zero/withdrawal.
-    currencies = dict(connection.execute("SELECT id,currency FROM Accounts"))
-    initial = dict(connection.execute("SELECT draft_id,initial_version_id FROM DraftTransactions"))
-    initial_blockers = {}
-    for draft_id, code in connection.execute(
-        "SELECT d.draft_id,b.code FROM DraftTransactions d JOIN DraftVersionBlockers b ON b.version_id=d.initial_version_id"
-    ):
-        initial_blockers.setdefault(draft_id, set()).add(code)
-    expected_versions = {version_id: (draft_id, "candidate", "", None) for draft_id, version_id in initial.items()}
-    expected_effects, expected_claims, expected_blockers = set(), set(), set()
-    for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"):
-        for key, row_id, amount in connection.execute(f"SELECT entry_key,row_id,amount_minor FROM {table}"):
-            if row_id in drafts:
-                version_id = "journal:" + key + ":" + drafts[row_id]
-                expected_claims.add((version_id, row_id, "monetary", amount))
-    for key, draft_id, version_id in expected_links:
-        entry = entries[key]
-        expected_versions[version_id] = (draft_id, "posted", entry.reason, key)
-        expected_effects.update(
-            (
-                version_id,
-                index,
-                "posting",
-                p.account_id,
-                p.amount_minor,
-                currencies[p.account_id],
-                entry.posting_date.isoformat(),
-                "posting_date",
+            if not active
+        }
+        drafts = dict(
+            connection.execute(
+                "SELECT " + bindings.REFERENCE_SQL + ",lower(hex(d.key)) FROM DraftTransactions d "
+                "JOIN SourceObservations o ON o.row_id=d.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id "
+                "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
             )
-            for index, p in enumerate(entry.postings)
         )
-        if key in inactive:
-            version_id = "inactive:" + key + ":" + draft_id
-            reason_row = connection.execute(
-                "SELECT reason FROM JournalRetirements WHERE original_key=? UNION ALL "
-                "SELECT reason FROM JournalCorrections WHERE original_key=?",
-                (key, key),
-            ).fetchall()
-            if len(reason_row) != 1:
+        initial = dict(
+            connection.execute(
+                "SELECT lower(hex(d.key)),v.key FROM DraftTransactions d JOIN DraftVersions v ON v.draft_id=d.draft_id AND v.version_ordinal=0"
+            )
+        )
+        expected_versions = {key: (draft, "candidate", "", None) for draft, key in initial.items()}
+        expected_usage, expected_links = {}, set()
+        expected_effects, expected_claims = set(), set()
+        currencies = dict(connection.execute("SELECT key,currency FROM Accounts"))
+        for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"):
+            for key, row, amount in journals.read_source_uses(connection, table):
+                if key not in inactive:
+                    expected_usage[row] = expected_usage.get(row, 0) + amount
+                draft = drafts.get(row)
+                if draft is None:
+                    continue
+                version = "journal:v2:" + key + ":" + draft
+                expected_versions[version] = (draft, "posted", entries[key].reason, key)
+                expected_claims.add((version, row, "monetary", amount))
+                expected_links.add((key, draft, version))
+                entry = entries[key]
+                expected_effects.update(
+                    (
+                        version,
+                        index,
+                        "posting",
+                        p.account_id,
+                        p.amount_minor,
+                        currencies[p.account_id],
+                        entry.posting_date.isoformat(),
+                        "posting_date",
+                    )
+                    for index, p in enumerate(entry.postings)
+                )
+        if read_current_consumption(connection) != expected_usage:
+            raise _error("journal_consumption_integrity")
+        reasons = dict(
+            connection.execute(
+                "SELECT j.key,c.reason FROM JournalCorrections c JOIN JournalEntries j ON j.entry_id=c.original_id "
+                "UNION ALL SELECT j.key,r.reason FROM JournalRetirements r JOIN JournalEntries j ON j.entry_id=r.original_id"
+            )
+        )
+        for key, draft, _version in expected_links:
+            if key in inactive:
+                expected_versions["inactive:v2:" + key + ":" + draft] = (draft, "withdrawn", reasons[key], key)
+        zero_order = {}
+        for revision, row, action, reason, checksum, amount in connection.execute(
+            "SELECT r.revision_id,"
+            + bindings.REFERENCE_SQL
+            + ",r.action,r.reason,lower(hex(r.record_sha256)),o.amount_minor "
+            "FROM ZeroAmountReviews r JOIN SourceObservations o ON o.row_id=r.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id "
+            "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id ORDER BY r.revision_id"
+        ):
+            draft = drafts.get(row)
+            if draft is None or amount != 0:
                 raise _error("draft_history_integrity")
-            expected_versions[version_id] = (draft_id, "withdrawn", reason_row[0][0], key)
-            expected_blockers.update((version_id, code) for code in initial_blockers.get(draft_id, ()))
-    for revision, row_id, action, reason in connection.execute(
-        "SELECT revision_id,row_id,action,reason FROM ZeroAmountReviews ORDER BY revision_id"
-    ):
-        draft_id = drafts.get(row_id)
-        if draft_id is None or connection.execute(
-            "SELECT amount_minor FROM SourceObservations WHERE row_id=?", (row_id,)
-        ).fetchone() != (0,):
-            raise _error("draft_history_integrity")
-        version_id = "zero:" + str(revision) + ":" + draft_id
-        expected_versions[version_id] = (
-            draft_id,
-            "zero_reviewed" if action == "reviewed" else "zero_withdrawn",
-            reason,
-            None,
+            version = "zero:v2:" + checksum + ":" + draft
+            expected_versions[version] = (
+                draft,
+                "zero_reviewed" if action == "reviewed" else "zero_withdrawn",
+                reason,
+                None,
+            )
+            expected_claims.add((version, row, "supporting", None))
+            zero_order[version] = revision
+        actual_links = set(
+            connection.execute(
+                "SELECT j.key,lower(hex(d.key)),v.key FROM DraftJournalLinks l JOIN JournalEntries j ON j.entry_id=l.entry_id "
+                "JOIN DraftTransactions d ON d.draft_id=l.draft_id JOIN DraftVersions v ON v.version_id=l.version_id"
+            )
         )
-        expected_claims.add((version_id, row_id, "supporting", None))
-        if action == "withdrawn":
-            expected_blockers.add((version_id, "zero_review_required"))
-    actual_versions = connection.execute(
-        "SELECT version_id,draft_id,prior_version_id,action,reason,entry_key FROM DraftVersions ORDER BY rowid"
-    ).fetchall()
-    if {v: (d, action, reason, key) for v, d, prior, action, reason, key in actual_versions} != expected_versions:
-        raise _error("draft_history_integrity")
-    for table, expected in (
-        ("DraftEffects", expected_effects),
-        ("DraftSourceClaims", expected_claims),
-        ("DraftVersionBlockers", expected_blockers),
-    ):
-        actual = connection.execute(
-            f"SELECT r.* FROM {table} r JOIN DraftVersions v ON v.version_id=r.version_id WHERE v.action<>'candidate'"
+        if actual_links != expected_links:
+            raise _error("draft_journal_integrity")
+        actual_versions = connection.execute(
+            "SELECT v.key,lower(hex(d.key)),p.key,v.action,v.reason,j.key,v.version_ordinal "
+            "FROM DraftVersions v JOIN DraftTransactions d ON d.draft_id=v.draft_id "
+            "LEFT JOIN DraftVersions p ON p.version_id=v.prior_version_id LEFT JOIN JournalEntries j ON j.entry_id=v.entry_id "
+            "ORDER BY v.draft_id,v.version_ordinal"
         ).fetchall()
-        if set(actual) != expected:
+        if {
+            key: (draft, action, reason, entry)
+            for key, draft, _prior, action, reason, entry, _ordinal in actual_versions
+        } != expected_versions:
             raise _error("draft_history_integrity")
-    # Replay only the distilled draft action order, checking exact predecessor
-    # and current heads. Journal money is still independently checked above.
-    heads, active_links = {}, {}
-    sequence = dict(connection.execute("SELECT entry_key,sequence FROM JournalEntryFacts"))
-    last_posted_sequence = {}
-    for version_id, draft_id, prior, action, _reason, key in actual_versions:
-        if prior != heads.get(draft_id):
+        actual_effects = set(
+            connection.execute(
+                "SELECT v.key,f.effect_ordinal,f.effect_role,a.key,f.amount_minor,f.currency,f.effective_date,f.date_role "
+                "FROM DraftEffects f JOIN DraftVersions v ON v.version_id=f.version_id LEFT JOIN Accounts a ON a.id=f.account_id WHERE v.version_ordinal>0"
+            )
+        )
+        actual_claims = set(
+            connection.execute(
+                "SELECT v.key," + bindings.REFERENCE_SQL + ",c.claim_role,c.amount_minor FROM DraftSourceClaims c "
+                "JOIN DraftVersions v ON v.version_id=c.version_id JOIN SourceObservations o ON o.row_id=c.row_id "
+                "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id "
+                "JOIN Sources s ON s.id=x.source_id WHERE v.version_ordinal>0"
+            )
+        )
+        if (
+            actual_effects != expected_effects
+            or actual_claims != expected_claims
+            or connection.execute(
+                "SELECT 1 FROM DraftVersionBlockers b JOIN DraftVersions v ON v.version_id=b.version_id WHERE v.version_ordinal>0 LIMIT 1"
+            ).fetchone()
+        ):
             raise _error("draft_history_integrity")
-        if action == "candidate":
-            if draft_id in heads:
+        # Chronology and current financial authority are deliberately separate.
+        prior_by_draft, ordinals, heads, active_links, last_posted, last_zero = {}, {}, {}, {}, {}, {}
+        for version, draft, prior, action, _reason, key, ordinal in actual_versions:
+            if prior != prior_by_draft.get(draft) or ordinal != ordinals.get(draft, -1) + 1:
                 raise _error("draft_history_integrity")
-            heads[draft_id] = version_id
-        elif action == "posted":
-            if sequence[key] <= last_posted_sequence.get(draft_id, 0):
-                raise _error("draft_history_integrity")
-            last_posted_sequence[draft_id] = sequence[key]
-            active_links.setdefault(draft_id, {})[key] = version_id
-            heads[draft_id] = version_id
-        elif action == "withdrawn":
-            if key not in active_links.get(draft_id, {}):
-                raise _error("draft_history_integrity")
-            del active_links[draft_id][key]
-            remaining = active_links[draft_id]
-            heads[draft_id] = remaining[max(remaining, key=sequence.get)] if remaining else version_id
-        else:
-            heads[draft_id] = version_id
-    if dict(connection.execute("SELECT draft_id,version_id FROM DraftHeads")) != heads:
-        raise _error("draft_head_integrity")
-    audit_request_receipts(connection, decode_journal, entries=entries)
+            prior_by_draft[draft], ordinals[draft] = version, ordinal
+            if action == "candidate":
+                if ordinal != 0 or draft in heads:
+                    raise _error("draft_history_integrity")
+                heads[draft] = version
+            elif action == "posted":
+                if sequence[key] <= last_posted.get(draft, 0):
+                    raise _error("draft_history_integrity")
+                last_posted[draft] = sequence[key]
+                active_links.setdefault(draft, {})[key] = version
+                heads[draft] = version
+            elif action == "withdrawn":
+                if key not in active_links.get(draft, {}):
+                    raise _error("draft_history_integrity")
+                del active_links[draft][key]
+                remaining = active_links[draft]
+                heads[draft] = remaining[max(remaining, key=sequence.get)] if remaining else version
+            else:
+                if zero_order[version] <= last_zero.get(draft, 0):
+                    raise _error("draft_history_integrity")
+                last_zero[draft] = zero_order[version]
+                heads[draft] = version
+        actual_heads = dict(
+            connection.execute(
+                "SELECT lower(hex(d.key)),v.key FROM DraftHeads h JOIN DraftTransactions d ON d.draft_id=h.draft_id JOIN DraftVersions v ON v.version_id=h.version_id"
+            )
+        )
+        if actual_heads != heads:
+            raise _error("draft_head_integrity")
+        audit_request_receipts(connection, decode_journal, entries=entries)
+    except journals.JournalStorageError as exc:
+        raise _error(str(exc)) from None
 
 
 def request_digest(payload):
@@ -267,6 +275,9 @@ _RECEIPT_COLUMNS = (
     "result_sha256",
     "record_sha256",
     "created_at",
+)
+_RECEIPT_SELECT = ",".join(
+    "lower(hex(" + name + "))" if name.endswith("_sha256") else name for name in _RECEIPT_COLUMNS
 )
 
 
@@ -404,22 +415,30 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             raise ValueError
         if kind in {"profile_review", "ordinary_review"}:
             if entries is None:
+                from parsetrail.core.v2_evidence_reference import decode_source_allocation
+                from parsetrail.core.v2_storage_ids import observation_ids
+
                 selected_rows = sorted({selection["row_id"] for child in children for selection in child["selections"]})
-                source_filter = " WHERE row_id IN (SELECT value FROM json_each(?))"
-                source_arguments = (_canonical(selected_rows),)
+                references = tuple(decode_source_allocation(row) for row in selected_rows)
+                identifiers = observation_ids(connection, references, current=False)
+                source_filter = " WHERE o.row_id IN (SELECT value FROM json_each(?))"
+                source_arguments = (_canonical([identifiers[ref] for ref in references]),)
             else:
                 # Admission supplies its independent complete journal oracle.
                 source_filter, source_arguments = "", ()
             source_rows = {
                 row: (source, amount)
                 for row, source, amount in connection.execute(
-                    "SELECT row_id,source_sha256,amount_minor FROM SourceObservations" + source_filter,
+                    "SELECT "
+                    + financial_bindings.REFERENCE_SQL
+                    + ",lower(hex(s.sha256)),o.amount_minor FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+                    + source_filter,
                     source_arguments,
                 )
             }
             categories = {
                 account: (account_kind, role)
-                for account, account_kind, role in connection.execute("SELECT id,kind,role FROM Accounts")
+                for account, account_kind, role in connection.execute("SELECT key,kind,role FROM Accounts")
             }
             seen = set()
             for child in children:
@@ -489,7 +508,7 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             saved_events = {
                 event
                 for (event,) in connection.execute(
-                    "SELECT event_id FROM UnresolvedTransferLegs WHERE event_id IN (SELECT value FROM json_each(?))",
+                    "SELECT key FROM UnresolvedTransferLegs WHERE key IN (SELECT value FROM json_each(?))",
                     (_canonical(expected_events),),
                 )
             }
@@ -509,8 +528,10 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             {
                 row[0]: row[1:]
                 for row in connection.execute(
-                    "SELECT revision_id,row_id,source_sha256,account_id,movement_payload,prior_revision_id,action,request_basis,reason "
-                    "FROM PendingTransferReviews WHERE revision_id IN (SELECT value FROM json_each(?))",
+                    "SELECT p.revision_id,"
+                    + financial_bindings.REFERENCE_SQL
+                    + ",lower(hex(s.sha256)),a.key,p.movement_payload,p.prior_revision_id,p.action,p.request_basis,p.reason "
+                    "FROM PendingTransferReviews p JOIN Accounts a ON a.id=p.account_id JOIN SourceObservations o ON o.row_id=p.row_id AND o.extraction_id=p.extraction_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id WHERE p.revision_id IN (SELECT value FROM json_each(?))",
                     (_canonical(pending_ids),),
                 )
             }
@@ -521,8 +542,10 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             {
                 row[0]: row[1:]
                 for row in connection.execute(
-                    "SELECT revision_id,row_id,source_sha256,account_id,category_id,purpose,prior_revision_id,action,request_basis,reason "
-                    "FROM ZeroAmountReviews WHERE revision_id IN (SELECT value FROM json_each(?))",
+                    "SELECT z.revision_id,"
+                    + financial_bindings.REFERENCE_SQL
+                    + ",lower(hex(s.sha256)),a.key,c.key,z.purpose,z.prior_revision_id,z.action,z.request_basis,z.reason "
+                    "FROM ZeroAmountReviews z JOIN Accounts a ON a.id=z.account_id LEFT JOIN Accounts c ON c.id=z.category_id JOIN SourceObservations o ON o.row_id=z.row_id AND o.extraction_id=z.extraction_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id WHERE z.revision_id IN (SELECT value FROM json_each(?))",
                     (_canonical(zero_ids),),
                 )
             }
@@ -559,7 +582,7 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
                 raise ValueError
         if kind == "category_correction":
             saved = connection.execute(
-                "SELECT reversal_key,replacement_key,reason FROM JournalCorrections WHERE original_key=?",
+                "SELECT r.key,p.key,c.reason FROM JournalCorrections c JOIN JournalEntries o ON o.entry_id=c.original_id JOIN JournalEntries r ON r.entry_id=c.reversal_id JOIN JournalEntries p ON p.entry_id=c.replacement_id WHERE o.key=?",
                 (payload["original_key"],),
             ).fetchone()
             if saved != (keys[0], keys[1], payload["reason"]):
@@ -685,7 +708,9 @@ def _resolution_receipt_effects(connection, payload, result, *, entries=None):
         if entries.get(expected.key) != expected:
             raise ValueError
         saved = connection.execute(
-            "SELECT row_id,movement_payload,entry_key,reason,request_basis,record_sha256 FROM UnresolvedTransferLegs WHERE event_id=?",
+            "SELECT "
+            + financial_bindings.REFERENCE_SQL
+            + ",u.movement_payload,j.key,u.reason,u.request_basis,lower(hex(u.record_sha256)) FROM UnresolvedTransferLegs u JOIN JournalEntries j ON j.entry_id=u.entry_id JOIN SourceObservations o ON o.row_id=u.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id WHERE u.key=?",
             (event,),
         ).fetchone()
         if saved is None or saved[:5] != (movement.row_id, canonical(movement_data), expected.key, reason, basis):
@@ -712,8 +737,10 @@ def _resolution_receipt_effects(connection, payload, result, *, entries=None):
         out_version, in_version = by_id[out_id], by_id[in_id]
         link = "resolution:" + digest([out_id, in_id, out_version, in_version, basis, reason])
         saved = connection.execute(
-            "SELECT outgoing_id,incoming_id,outgoing_version,incoming_version,reason,request_basis "
-            "FROM TransferResolutionLinks WHERE link_id=?",
+            "SELECT COALESCE(ou.key,ol.key,oo.key),COALESCE(iu.key,il.key,io.key),v.outgoing_version,v.incoming_version,v.reason,v.request_basis "
+            "FROM TransferResolutionLinks v JOIN ResolutionEndpoints oe ON oe.id=v.outgoing_id "
+            "LEFT JOIN UnresolvedTransferLegs ou ON ou.event_id=oe.unresolved_event_id LEFT JOIN LoanEvents ol ON ol.event_id=oe.loan_event_id LEFT JOIN LoanOriginationEvents oo ON oo.event_id=oe.origination_event_id "
+            "JOIN ResolutionEndpoints ie ON ie.id=v.incoming_id LEFT JOIN UnresolvedTransferLegs iu ON iu.event_id=ie.unresolved_event_id LEFT JOIN LoanEvents il ON il.event_id=ie.loan_event_id LEFT JOIN LoanOriginationEvents io ON io.event_id=ie.origination_event_id WHERE v.key=?",
             (link,),
         ).fetchone()
         if saved != (out_id, in_id, out_version, in_version, reason, basis):
@@ -727,7 +754,7 @@ def audit_request_receipts(connection, decode_journal, *, entries=None):
     revision = connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()[0]
     receipts = set()
     covered = set()
-    for row in connection.execute("SELECT " + ",".join(_RECEIPT_COLUMNS) + " FROM PostingRequestReceipts"):
+    for row in connection.execute("SELECT " + _RECEIPT_SELECT + " FROM PostingRequestReceipts"):
         payload, result = _checked_receipt(row)
         if row[5] > revision:
             raise _error("posting_receipt_integrity")
@@ -754,8 +781,9 @@ def audit_request_receipts(connection, decode_journal, *, entries=None):
     ordinary = {
         key
         for (key,) in connection.execute(
-            "SELECT entry_key FROM JournalEntryFacts WHERE origin='imported' AND reviewed=1 "
-            "AND (entry_key LIKE 'review:cash:%' OR entry_key LIKE 'review:card:%' OR entry_key LIKE 'review:register:%')"
+            "SELECT j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id "
+            "WHERE f.origin='imported' AND f.reviewed=1 "
+            "AND (j.key LIKE 'review:cash:%' OR j.key LIKE 'review:card:%' OR j.key LIKE 'review:register:%')"
         )
     }
     if required - receipts or ordinary - covered:
@@ -765,7 +793,7 @@ def audit_request_receipts(connection, decode_journal, *, entries=None):
 def read_request_receipt(connection, request_id, payload, *, authorization_generation):
     """Exact full-set retry identity; callers still verify active result heads."""
     row = connection.execute(
-        "SELECT " + ",".join(_RECEIPT_COLUMNS) + " FROM PostingRequestReceipts WHERE request_id=?", (request_id,)
+        "SELECT " + _RECEIPT_SELECT + " FROM PostingRequestReceipts WHERE request_id=?", (request_id,)
     ).fetchone()
     if row is None:
         return None
@@ -802,11 +830,14 @@ def record_request_receipt(
     ]
     row = (*fields[:-1], request_digest(fields), created)
     _checked_receipt(row)
+    from parsetrail.core.v2_storage_ids import digest_bytes
+
+    stored_row = tuple(digest_bytes(value) if index in {2, 8, 9} else value for index, value in enumerate(row))
     connection.execute(
         "INSERT INTO PostingRequestReceipts("
         + ",".join(_RECEIPT_COLUMNS)
         + ") VALUES ("
         + ",".join("?" for _ in row)
         + ")",
-        row,
+        stored_row,
     )
