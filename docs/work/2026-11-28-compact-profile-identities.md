@@ -426,6 +426,14 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   ordinary/specialist preflight retains date consent and posting authority. Initial
   inventory audit uses seven queries for either one or twenty sources and verifies
   actual claimed-row identities independently. Public store integration is pending.
+- Account/overlap/report helper ports: eight focused checks pass for integer
+  binding/history joins, physical-versus-portable pair ordering, exact saved-set
+  retry, two-query current report scalars, six-query journal index and exact
+  positive `2**63` aggregate fallback. Independent review caught a binary-versus-
+  text digest comparison on overlap retry; corrected and covered by the complete
+  retry path. Import-account freshness now uses the mandatory profile identity/
+  revision rather than serializing eight complete tables. Full store revision
+  trigger coverage and native journeys remain integration gates.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

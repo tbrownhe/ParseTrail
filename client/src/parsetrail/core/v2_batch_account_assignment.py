@@ -27,9 +27,13 @@ from parsetrail.core.v2_source_facts import (
     read_source_observations,
     read_source_sections,
 )
+from parsetrail.core.v2_storage_ids import entity_ids
 from parsetrail.core.v2_transactions import transaction_scope
 
 RULE = "explicit-archive-account-assignment-1"
+_ROW_REFERENCE = (
+    "'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id))"
+)
 
 
 class AccountAssignmentCancelled(ProfileFormatError):
@@ -147,14 +151,19 @@ def _binding_guards(store, accounts):
     blocked_rows = {
         row_id
         for (row_id,) in store.connection.execute(
+            "WITH blocked(row_id) AS ("
             "SELECT row_id FROM JournalAllocations UNION SELECT row_id FROM LoanSourceUses "
             "UNION SELECT left_row_id FROM SourceOverlapReviews UNION SELECT right_row_id FROM SourceOverlapReviews "
-            "UNION SELECT outgoing_row_id FROM TransferPairReviews UNION SELECT incoming_row_id FROM TransferPairReviews"
+            "UNION SELECT outgoing_row_id FROM TransferPairReviews UNION SELECT incoming_row_id FROM TransferPairReviews) "
+            "SELECT " + _ROW_REFERENCE + " FROM blocked b JOIN SourceFactNodes n ON n.node_id=b.row_id "
+            "JOIN SourceExtractions x ON x.id=n.extraction_id JOIN Sources s ON s.id=x.source_id"
         )
     }
     source_review_accounts = {}
     for source_id, account_id in store.connection.execute(
-        "SELECT source_sha256,account_id FROM StatementSourceReviews"
+        "SELECT lower(hex(s.sha256)),a.key FROM StatementSourceReviews r "
+        "JOIN SourceExtractions x ON x.id=r.extraction_id JOIN Sources s ON s.id=x.source_id "
+        "JOIN Accounts a ON a.id=r.account_id"
     ):
         source_review_accounts.setdefault(source_id, set()).add(account_id)
     source_openings = {
@@ -208,12 +217,29 @@ def _build_plan(store, catalog, preferences, cancelled=None):
         store, store.financial_accounts()
     )
     assignments = {}
-    for source, identity, form, account in store.connection.execute("SELECT * FROM SourceAccountBindings"):
+    for source, identity, form, account in store.connection.execute(
+        "SELECT lower(hex(s.sha256)),b.source_identity,b.source_identity_form,a.key "
+        "FROM SourceAccountBindings b JOIN SourceExtractions x ON x.id=b.extraction_id "
+        "JOIN CurrentExtractions h ON h.extraction_id=x.id AND h.source_id=x.source_id "
+        "JOIN Sources s ON s.id=x.source_id JOIN Accounts a ON a.id=b.ledger_account_id"
+    ):
         assignments[source, identity, form] = account
     file_assignments = dict(
-        store.connection.execute("SELECT source_sha256,ledger_account_id FROM FileAccountAssertions")
+        store.connection.execute(
+            "SELECT lower(hex(s.sha256)),a.key FROM FileAccountAssertions f "
+            "JOIN SourceExtractions x ON x.id=f.extraction_id "
+            "JOIN CurrentExtractions h ON h.extraction_id=x.id AND h.source_id=x.source_id "
+            "JOIN Sources s ON s.id=x.source_id JOIN Accounts a ON a.id=f.ledger_account_id"
+        )
     )
-    row_assignments = dict(store.connection.execute("SELECT row_id,ledger_account_id FROM RowAccountAssignments"))
+    row_assignments = dict(
+        store.connection.execute(
+            "SELECT " + _ROW_REFERENCE + ",a.key FROM RowAccountAssignments r "
+            "JOIN SourceFactNodes n ON n.node_id=r.row_id JOIN SourceExtractions x ON x.id=n.extraction_id "
+            "JOIN CurrentExtractions h ON h.extraction_id=x.id AND h.source_id=x.source_id "
+            "JOIN Sources s ON s.id=x.source_id JOIN Accounts a ON a.id=r.ledger_account_id"
+        )
+    )
     pending = {}
     seeds = {}
     sections = {}
@@ -487,11 +513,23 @@ def apply_account_assignments(
                 _cancel(cancelled)
                 store.add_financial_account(staged[account_id])
                 created += 1
+        physical_accounts = entity_ids(store.connection, "account", (item[1] for item in selected_targets))
+        current_extractions = {
+            source.hex(): extraction
+            for source, extraction in store.connection.execute(
+                "SELECT s.sha256,h.extraction_id FROM Sources s JOIN CurrentExtractions h ON h.source_id=s.id"
+            )
+        }
         for target, account_id, _existing in selected_targets:
             _cancel(cancelled)
             store.connection.execute(
                 "INSERT INTO SourceAccountBindings VALUES (?,?,?,?)",
-                (target.source_sha256, target.source_identity, target.source_identity_form, account_id),
+                (
+                    current_extractions[target.source_sha256],
+                    target.source_identity,
+                    target.source_identity_form,
+                    physical_accounts[account_id],
+                ),
             )
         _cancel(cancelled)
         return AccountAssignmentResult(len(selected_targets), created)

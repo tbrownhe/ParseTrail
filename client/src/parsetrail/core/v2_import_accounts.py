@@ -106,19 +106,10 @@ def _basis(store):
 
 
 def _uncached_basis(store):
-    values = []
-    for table, columns in (
-        ("Institutions", "*"),
-        ("Accounts", "*"),
-        ("AccountConsolidations", "*"),
-        ("Sources", "sha256,size,suffix"),
-        ("SourceAccountBindings", "*"),
-        ("FileAccountAssertions", "*"),
-        ("RowAccountAssignments", "*"),
-    ):
-        rows = store.connection.execute(f"SELECT {columns} FROM {table}").fetchall()
-        values.append([table, sorted(rows, key=lambda row: json.dumps(row, separators=(",", ":")))])
-    return _digest(values)
+    # The required transaction-owned revision triggers cover every source,
+    # account, binding and consolidation write. Do not serialize whole tables
+    # (including database-local IDs) to recreate that already-owned revision.
+    return _digest(["import-account-basis-v2", store.profile_identity(), store.profile_revision()])
 
 
 def _remembered_accounts(store, catalog, identity, form, eligible, candidate, section):

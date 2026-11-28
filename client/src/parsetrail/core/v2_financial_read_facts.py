@@ -95,23 +95,32 @@ class ReportObservation:
 
 def read_report_observations(connection):
     """Two explicit SQL projections; no fragment/location or retained blob read."""
+    if not connection.in_transaction:
+        raise ValueError("financial_report_requires_snapshot")
     components = {}
     for row_id, role, raw, minor, provenance in connection.execute(
-        "SELECT row_id,role,amount_raw,amount_minor,amount_provenance "
-        "FROM SourceObservationComponents ORDER BY row_id,ordinal"
+        "SELECT c.row_id,c.role,c.amount_raw,c.amount_minor,c.amount_provenance "
+        "FROM SourceObservationComponents c JOIN CurrentExtractions h ON h.extraction_id=c.extraction_id "
+        "ORDER BY c.row_id,c.ordinal"
     ):
         components.setdefault(row_id, []).append(ReportComponent(role, ReportMoney(raw, minor, provenance)))
     result = {}
     for row in connection.execute(
-        "SELECT o.row_id,o.source_sha256,o.section_id,o.row_role,o.date_role,"
+        "SELECT 'source:v1:'||lower(hex(b.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id)),"
+        "lower(hex(b.sha256)),"
+        "'source:v1:'||lower(hex(b.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(z.logical_id)),"
+        "o.row_role,o.date_role,"
         "o.date_raw,o.observed_date,o.date_provenance,"
         "o.transaction_date_present,o.transaction_date_raw,o.transaction_date_iso,o.transaction_date_provenance,"
         "o.posting_date_guess_present,o.posting_date_guess_raw,o.posting_date_guess_iso,o.posting_date_guess_provenance,"
-        "o.amount_raw,o.amount_minor,o.amount_provenance "
+        "o.amount_raw,o.amount_minor,o.amount_provenance,o.row_id "
         "FROM SourceObservations o JOIN SourceSections s ON s.section_id=o.section_id "
-        "ORDER BY o.source_sha256,s.ordinal,o.ordinal"
+        "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceFactNodes z ON z.node_id=s.section_id "
+        "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources b ON b.id=x.source_id "
+        "JOIN CurrentExtractions h ON h.extraction_id=x.id AND h.source_id=x.source_id "
+        "ORDER BY b.sha256,s.ordinal,o.ordinal"
     ):
-        row_id, source, section, role, date_role, *values = row
+        row_id, source, section, role, date_role, *values, storage_row_id = row
         (
             day_raw,
             day,
@@ -140,7 +149,7 @@ def read_report_observations(connection):
             ReportDate(actual_raw, actual, actual_provenance) if actual_present else None,
             ReportDate(guess_raw, guess, guess_provenance) if guess_present else None,
             ReportMoney(amount_raw, amount, amount_provenance),
-            tuple(components.get(row_id, ())),
+            tuple(components.get(storage_row_id, ())),
         )
         result.setdefault(source, []).append(observation)
     return {source: tuple(rows) for source, rows in result.items()}

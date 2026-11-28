@@ -7,8 +7,10 @@ import json
 import re
 from dataclasses import asdict, dataclass, replace
 
+from parsetrail.core.v2_evidence_reference import EvidenceReferenceError, decode_source_allocation
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_source_overlap import OVERLAP_RULE, nearby_source_pair, pairwise_source_group
+from parsetrail.core.v2_storage_ids import StorageIdentityError, digest_bytes, observation_ids
 from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
 from parsetrail.core.v2_transfer_batch import profile_identity
 
@@ -221,6 +223,15 @@ def preview(store, selections, *, reason, expected_basis_sha256, expected_profil
 
 def _apply(store, preview, cancelled):
     reason = _saved_reason(preview)
+    try:
+        references = {
+            key: decode_source_allocation(key)
+            for item in preview.selections
+            for key in (item.left_row_id, item.right_row_id)
+        }
+        identifiers = observation_ids(store.connection, references.values())
+    except (EvidenceReferenceError, StorageIdentityError):
+        raise ProfileFormatError("source_overlap_pair_unavailable") from None
     epoch = store.connection.total_changes
     for item, revision in zip(preview.selections, preview.revision_ids, strict=True):
         _check(cancelled)
@@ -230,11 +241,10 @@ def _apply(store, preview, cancelled):
             "INSERT INTO SourceOverlapReviews(revision_id,left_row_id,right_row_id,decision,retained_row_id,basis_sha256,reason) VALUES (?,?,?,?,?,?,?)",
             (
                 revision,
-                item.left_row_id,
-                item.right_row_id,
+                *sorted((identifiers[references[item.left_row_id]], identifiers[references[item.right_row_id]])),
                 item.decision,
-                item.retained_row_id,
-                preview.basis_sha256,
+                identifiers[references[item.retained_row_id]] if item.retained_row_id is not None else None,
+                digest_bytes(preview.basis_sha256),
                 reason,
             ),
         )
@@ -288,7 +298,7 @@ def post(store, preview, *, cancelled=None):
                     and store.connection.execute(
                         "SELECT basis_sha256,reason FROM SourceOverlapReviews WHERE revision_id=?", (revision,)
                     ).fetchone()
-                    == (preview.basis_sha256, reason)
+                    == (digest_bytes(preview.basis_sha256), reason)
                     for item, revision in zip(preview.selections, preview.revision_ids, strict=True)
                 )
                 if retry:
