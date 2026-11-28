@@ -7,9 +7,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
-is owner-approved: verified post-commit filing and duplicate cleanup, ordinary
-Originals inputs, recursive folder scope and clear pending-file recovery. Embedded
-originals remain authoritative; no DB path links/journal or folder watcher.
+is implemented on Windows: verified post-commit filing/duplicate cleanup,
+recursive scope, ordinary Originals inputs, copyable pending-file recovery and
+long paths. Core, native PDF/first-use and independent reviews pass. The same
+empty workspace has the verified public runtime; its exact external launch check
+awaits explicit authorization after automatic approval rejection. Embedded originals
+remain authoritative; no DB path links/journal or watcher. macOS/Linux safe filing
+and owner/platform/release acceptance remain separate limits.
 
 [Review stability and migration baseline](docs/work/2026-11-27-review-stability-and-migrations.md)
 is implemented and verified: forward Alembic evolution from schema 33, shared

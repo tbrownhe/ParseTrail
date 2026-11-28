@@ -3,10 +3,11 @@
 Date: 2026-11-27. Components: V2 local import, filesystem handling and desktop.
 Final verification continues November 28 on Windows.
 Authorization: owner approved the discussed managed-import design after the
-review-stability handoff. Implementation: active. Automated verification: core
-and initial native groups pass; integrated UI recheck pending.
-Design verification: preimplementation review complete; fresh screenshot review
-identified pending-file recovery improvements being addressed.
+review-stability handoff. Implementation: complete on Windows. Automated
+verification: core and current synthetic native groups pass; exact external
+Documents launch awaits user authorization after automatic approval rejection.
+Design verification: preimplementation and fresh screenshot reviews complete;
+selected recovery/loading/readability findings resolved and rechecked.
 Independent integrity review: frozen M2/M3 actual diff passes. Owner acceptance: pending.
 Release authorization: none; no signing, publication or daily-profile replacement.
 
@@ -255,3 +256,24 @@ all five child raw exits 0, no timeouts, with destination still 290 characters.
 Earlier current-lifecycle **18 managed/PDF native cases** pass. No path shortening,
 source-retention fallback or financial/recovery assertion removal is used to pass.
 Artifacts: `scratch/managed-originals-m4/native-lifecycle-final-03/verification.json`.
+
+Final source commits include `ce2402d` (verified core), `b20cc7a` (bounded duplicate
+preparation reuse), `f2c6def` (native UI/recovery), `c427027` (uncertainty/lifecycle)
+and `e3951fd` (long-path protocol). Only public source is repinned in the same
+stopped handoff workspace to `e3951fdcac46ea99df40e95ebed4e0d0d9045ea4`; no app is
+launched by the update. Final read-only verification passes **368 hashes** and
+proves the DB/preferences/catalog pointer/launcher files unchanged. Source,
+financial-account, journal, review and receipt counts remain zero at `v2_0033`;
+only the normal loan-interest category exists. No Originals directory or import
+sidecar is created before the owner imports/configures. Financial preferences
+retain exactly their nine original fields. Evidence:
+`scratch/managed-import-m5/pinned-smoke-01/read-only-final-verification.json`.
+
+The prepared exact-launch smoke is updated for the final pin and compile-checked,
+not executed. It would open/close the empty app and Settings/Folder dialogs without
+saving, scanning or importing, verify protected hashes and resource shutdown, and
+write its normal outside-repository launcher log. Automatic approval review still
+requires explicit owner authorization for that action. Required Windows source/
+synthetic verification is complete; that specific live-workspace check, actual
+owner acceptance, other-platform implementation/verification and release remain
+separate. The final user reply requests only this concrete remaining permission.

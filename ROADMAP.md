@@ -39,11 +39,14 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
-The owner-approved [managed import packet](docs/work/2026-11-27-managed-originals.md)
-adds post-commit verified filesystem filing, exact duplicate cleanup and recursive
-folder importing. Embedded originals remain self-contained; no DB archive links
-or persistent cleanup journal. Folder watching is deferred. Existing originals
-remain untouched during development; agent checks use public synthetic inputs.
+The [managed import packet](docs/work/2026-11-27-managed-originals.md) is implemented
+and independently reviewed on Windows: post-commit verified filesystem filing,
+exact duplicate cleanup, recursive scope, clear recovery and long paths. Embedded
+originals remain self-contained; no DB archive links or persistent cleanup journal.
+Folder watching is deferred. Native synthetic checks pass; the external handoff
+launch awaits explicit owner authorization after automatic approval rejection.
+Owner originals remain untouched. macOS/Linux safe filing is unimplemented and
+must be resolved before claiming that platform capability or release readiness.
 
 The [current stability packet](docs/work/2026-11-27-review-stability-and-migrations.md)
 adopts schema 33 as the forward Alembic baseline, preserves existing authored work
