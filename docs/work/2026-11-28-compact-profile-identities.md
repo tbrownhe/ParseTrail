@@ -384,6 +384,12 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   Independent integrity review found an unbounded TEXT-length evaluation before
   refusal; short-circuit CASE guards and a regression test resolve that finding.
   Focused Ruff checks/format pass on Windows with the locked client environment.
+- Portable allocation reference foundation: a finite V2 codec binds source,
+  canonical extraction fingerprint and logical observation identity, with a
+  separate namespace for derived allocations. It does not change the generic
+  ledger kernel or grant posting authority. Thirty-seven focused round-trip,
+  malformed/version/namespace tests and independent static integrity review pass.
+  Financial constructors/resolvers are being integrated separately.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and
