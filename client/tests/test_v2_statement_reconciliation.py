@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 
 from .test_v2_statement_journal_comparison import _profile
@@ -24,8 +25,12 @@ def _review_and_post(store: V2ProfileStore, evidence) -> None:
     )
     store.post_reviewed_opening("cash")
     interest, withdrawal = evidence.payload.accounts[0].rows
-    store.post_reviewed_cash_category(interest.row_id, "income:interest", reason="Reviewed interest")
-    store.post_reviewed_cash_category(withdrawal.row_id, "expense:other", reason="Reviewed withdrawal")
+    store.post_reviewed_cash_category(
+        source_observation_reference(evidence, interest.row_id), "income:interest", reason="Reviewed interest"
+    )
+    store.post_reviewed_cash_category(
+        source_observation_reference(evidence, withdrawal.row_id), "expense:other", reason="Reviewed withdrawal"
+    )
 
 
 def test_reconciliation_needs_positions_provenance_and_allocation(tmp_path: Path):
@@ -46,7 +51,9 @@ def test_reconciliation_needs_positions_provenance_and_allocation(tmp_path: Path
         assert checked.source_difference_minor == 0
         assert checked.posted_interpretations_reviewed
         assert checked.input_version != pending.input_version
-        original = f"review:cash:expense:{evidence.payload.accounts[0].rows[1].row_id}"
+        original = (
+            f"review:cash:expense:{source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id)}"
+        )
         store.correct_reviewed_cash_category(original, "expense:travel", reason="Reviewed correction")
         corrected = store.statement_reconciliation_checks()[0]
         assert corrected.reconciled and corrected.input_version != checked.input_version

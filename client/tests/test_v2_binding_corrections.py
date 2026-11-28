@@ -8,6 +8,8 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import (
     BindingCorrectionTarget,
@@ -15,6 +17,7 @@ from parsetrail.core.v2_profile_store import (
     V2ProfileStore,
 )
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import transaction_scope
 
 from .test_v2_account_bindings import DEFINITION, SOURCE
 from .test_v2_reviewed_openings import _profile as opening_profile
@@ -24,6 +27,11 @@ from .test_v2_source_overlap import account, review, setup, source
 from .test_v2_statement_journal_comparison import _profile as bank_profile
 from .test_v2_statement_reconciliation import _review_and_post
 from .test_v2_transfers import _profile as transfer_profile
+
+
+def _overlap_index(store):
+    with transaction_scope(store, write=False):
+        return store._source_overlap_index()
 
 
 def target(evidence):
@@ -56,7 +64,7 @@ def test_source_correction_requires_withdrawal_preserves_historical_accounts_and
         account(store, "other")
         evidence = source(store, "Coffee")
         selected = target(evidence)
-        row_id = evidence.payload.rows[0].row_id
+        row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
         initial = store.post_reviewed_cash_category(row_id, "expense:food", reason="Reviewed coffee")
         key = store.correct_reviewed_cash_category(initial, "expense:other", reason="Correct category")
         frame = store.binding_correction_snapshot(selected, destination_account_id="other")
@@ -74,7 +82,8 @@ def test_source_correction_requires_withdrawal_preserves_historical_accounts_and
         assert store.account_bindings(evidence.source_sha256)[0].ledger_account_id == "other"
         fresh = store.post_reviewed_cash_category(row_id, "expense:food", reason="New account review")
         assert fresh not in {initial, key}
-        assert store._ordinary_category_entry(fresh)[0].postings[0].account_id == "other"
+        with transaction_scope(store, write=False):
+            assert store._ordinary_category_entry(fresh)[0].postings[0].account_id == "other"
         exported = store.reviewed_journal_export(start=date(2026, 10, 1), end=date(2026, 11, 1))
         assert exported.entries[0].postings[0].account_id == "other"
         assert store.binding_correction_history() == (correction,)
@@ -82,7 +91,8 @@ def test_source_correction_requires_withdrawal_preserves_historical_accounts_and
     V2ProfileStore.snapshot_to(path, backup)
     with V2ProfileStore.open(backup, read_only=True) as store:
         assert store.binding_correction_history() == (correction,)
-        assert store._ordinary_category_entry(initial, active=False)[0].postings[0].account_id == "cash"
+        with transaction_scope(store, write=False):
+            assert store._ordinary_category_entry(initial, active=False)[0].postings[0].account_id == "cash"
 
 
 def test_file_and_selected_rows_require_clear_first_and_reconciliation_versions_include_all_modes(tmp_path):
@@ -93,7 +103,7 @@ def test_file_and_selected_rows_require_clear_first_and_reconciliation_versions_
         account(store, "cash")
         account(store, "other")
         file_target = BindingCorrectionTarget(evidence.source_sha256, "file")
-        rows = tuple(row.row_id for row in evidence.payload.rows)
+        rows = tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows)
         row_target = BindingCorrectionTarget(evidence.source_sha256, "rows", row_ids=rows)
         version = store._reconciliation_rule_and_version()[1]
         store.assert_file_account(evidence.source_sha256, "cash")
@@ -130,7 +140,9 @@ def test_entire_connected_repeat_review_graph_invalidated_and_a_b_a_stays_pendin
         setup(store)
         account(store, "other")
         first, second, third = (source(store, label) for label in ("First", "Second", "Third"))
-        left, middle, right = (e.payload.rows[0].row_id for e in (first, second, third))
+        left, middle, right = (
+            source_observation_reference(e, e.payload.rows[0].row_id) for e in (first, second, third)
+        )
         review(store, left, middle, retained=left)
         review(store, left, right, retained=left)
         selected = target(second)
@@ -138,9 +150,10 @@ def test_entire_connected_repeat_review_graph_invalidated_and_a_b_a_stays_pendin
         assert set(frame.affected_review_pairs) == {tuple(sorted((left, middle))), tuple(sorted((left, right)))}
         correction = change(store, selected, "other")
         assert len(correction.invalidated_review_ids) == 2
-        assert not store._source_overlap_index()[3]
+        with transaction_scope(store, write=False):
+            assert not _overlap_index(store)[3]
         change(store, selected, "cash")
-        assert not store._source_overlap_index()[3]
+        assert not _overlap_index(store)[3]
         assert {pair.state for pair in store.source_overlap_inventory().candidates} == {"pending"}
         assert store.source_overlap_posting_blocks((left, middle, right))
         with pytest.raises(ProfileFormatError, match="overlap_review_history"):
@@ -153,15 +166,19 @@ def test_posted_repeat_proof_remains_recoverable_after_rebinding(tmp_path):
     with V2ProfileStore.create(path) as store:
         first, second, first_key, _second_key = _posted_pair(store)
         account(store, "other")
-        left, right = first.payload.rows[0].row_id, second.payload.rows[0].row_id
+        left, right = (
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+        )
         repair = _repair(store, left, right)
         withdraw(store, first_key)
         change(store, target(second), "other")
-        assert store._read_source_interpretation_history()[1] == (repair,)
+        with transaction_scope(store, write=False):
+            assert store._read_source_interpretation_history()[1] == (repair,)
         change(store, target(second), "cash")
-        assert not store._source_overlap_index()[3]
+        assert not _overlap_index(store)[3]
         review(store, left, right, retained=left)
-        assert store._source_overlap_index()[3][right][0] == left
+        assert _overlap_index(store)[3][right][0] == left
         assert store._active_consumed() == {}
     V2ProfileStore.snapshot_to(path, tmp_path / "proof-backup.db")
 
@@ -217,7 +234,10 @@ def test_assignment_invalidation_history_failure_rolls_back_atomically(tmp_path,
         account(store, "other")
         first, second = source(store, "First"), source(store, "Second")
         review(
-            store, first.payload.rows[0].row_id, second.payload.rows[0].row_id, retained=first.payload.rows[0].row_id
+            store,
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+            retained=source_observation_reference(first, first.payload.rows[0].row_id),
         )
         selected = target(second)
         prior = {
@@ -351,9 +371,7 @@ def test_transfer_all_legs_block_then_whole_withdrawal_allows_binding_repair(tmp
     out_id, in_id = transfer_profile(path, bank_date=bank_date)
     with V2ProfileStore.open(path) as store:
         account(store, "other")
-        source_id = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (out_id,)
-        ).fetchone()[0]
+        source_id = decode_source_allocation(out_id).source_sha256
         evidence = store.load_import(source_id).evidence
         selected = target(evidence)
         event = store.post_reviewed_transfer(
@@ -456,7 +474,9 @@ def test_partial_group_invalidation_failure_and_mutated_live_mapping_refuse(tmp_
         setup(store)
         account(store, "other")
         first, second, third = (source(store, label) for label in ("First", "Second", "Third"))
-        left, middle, right = (e.payload.rows[0].row_id for e in (first, second, third))
+        left, middle, right = (
+            source_observation_reference(e, e.payload.rows[0].row_id) for e in (first, second, third)
+        )
         review(store, left, middle, retained=left)
         review(store, left, right, retained=left)
         ceiling = store.connection.execute("SELECT max(revision_id) FROM SourceOverlapReviews").fetchone()[0]
@@ -470,7 +490,8 @@ def test_partial_group_invalidation_failure_and_mutated_live_mapping_refuse(tmp_
         store.connection.execute("DROP TRIGGER fail_second_pending")
         change(store, target(second), "other")
         store.connection.execute(
-            "UPDATE SourceAccountBindings SET ledger_account_id='cash' WHERE source_sha256=?", (second.source_sha256,)
+            "UPDATE SourceAccountBindings SET ledger_account_id=(SELECT id FROM Accounts WHERE key='cash') WHERE extraction_id=?",
+            (store._current_extraction_id(second.source_sha256),),
         )
         with pytest.raises(ProfileFormatError, match="binding_correction_history_integrity"):
             store.binding_correction_history()
@@ -493,9 +514,7 @@ def test_transfer_dismissal_stays_stale_after_binding_a_b_a_and_fresh_dismissal_
             reason="Original pair not a transfer",
         )
         assert saved.context_current and not store.transfer_candidates(preferences=V2Preferences())
-        source_id = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
+        source_id = decode_source_allocation(outgoing).source_sha256
         evidence = store.load_import(source_id).evidence
         preview = store.binding_correction_snapshot(target(evidence), destination_account_id="other")
         assert preview.affected_transfer_review_ids == (saved.revision_id,)
@@ -538,9 +557,7 @@ def test_transfer_pair_review_history_locks_all_ordinary_assignment_modes(tmp_pa
     outgoing, incoming = transfer_profile(path, bank_date="01/05/2026")
     with V2ProfileStore.open(path) as store:
         account(store, "other")
-        original_source_id = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
+        original_source_id = decode_source_allocation(outgoing).source_sha256
         original = store.load_import(original_source_id).evidence
         selected = target(original)
         if mode != "source":
@@ -554,14 +571,14 @@ def test_transfer_pair_review_history_locks_all_ordinary_assignment_modes(tmp_pa
             )
             evidence = build_source_evidence(content, raw_definition, suffix=".csv")
             store.import_source(content, raw_definition, evidence, suffix=".csv")
-            outgoing = evidence.payload.rows[0].row_id
+            outgoing = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
             selected = BindingCorrectionTarget(
                 evidence.source_sha256, mode, row_ids=(outgoing,) if mode == "rows" else ()
             )
             if mode == "file":
                 store.assert_file_account(evidence.source_sha256, "checking")
             else:
-                store.assign_row_account(outgoing, "checking")
+                store.assign_rows_account(evidence.source_sha256, (outgoing,), "checking")
 
         def plain_assign(destination):
             if mode == "source":
@@ -571,7 +588,7 @@ def test_transfer_pair_review_history_locks_all_ordinary_assignment_modes(tmp_pa
             elif mode == "file":
                 store.assert_file_account(selected.source_sha256, destination)
             else:
-                store.assign_row_account(outgoing, destination)
+                store.assign_rows_account(selected.source_sha256, (outgoing,), destination)
 
         def plain_clear():
             if mode == "source":

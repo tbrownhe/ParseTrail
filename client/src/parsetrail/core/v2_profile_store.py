@@ -8010,7 +8010,9 @@ class V2ProfileStore:
                         "source_interpretation_action_heads",
                         lambda: dict(
                             self.connection.execute(
-                                "SELECT row_id,MAX(action_id) FROM SourceInterpretationActions GROUP BY row_id"
+                                "SELECT "
+                                + financial_bindings.REFERENCE_SQL
+                                + ",MAX(a.action_id) FROM SourceInterpretationActions a JOIN SourceObservations o ON o.row_id=a.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id GROUP BY a.row_id"
                             )
                         ),
                     )
@@ -9122,9 +9124,10 @@ class V2ProfileStore:
     def _read_binding_corrections(self) -> tuple[BindingCorrection, ...]:
         """Validate immutable recorded contexts without imposing today's mapping on history."""
         result = []
-        for saved in self.connection.execute(
-            "SELECT c.correction_id,lower(hex(s.sha256)),c.target_payload,c.prior_payload,c.new_payload,c.invalidations_payload,c.request_basis,c.reason,lower(hex(c.record_sha256)),c.created_at FROM BindingCorrections c JOIN SourceExtractions x ON x.id=c.extraction_id JOIN Sources s ON s.id=x.source_id ORDER BY c.correction_id DESC"
+        for physical in self.connection.execute(
+            "SELECT c.correction_id,lower(hex(s.sha256)),c.target_payload,c.prior_payload,c.new_payload,c.invalidations_payload,c.request_basis,c.reason,lower(hex(c.record_sha256)),c.created_at,lower(hex(x.canonical_sha256)),h.extraction_id=c.extraction_id FROM BindingCorrections c LEFT JOIN SourceExtractions x ON x.id=c.extraction_id LEFT JOIN Sources s ON s.id=x.source_id LEFT JOIN CurrentExtractions h ON h.source_id=x.source_id ORDER BY c.correction_id DESC"
         ):
+            saved, extraction_sha256, current_extraction = physical[:10], physical[10], physical[11]
             number, source, raw_target, raw_prior, raw_new, raw_invalidations, basis, reason, checksum, created = saved
             try:
                 if (
@@ -9133,7 +9136,12 @@ class V2ProfileStore:
                     or any(type(value) is not str or not value for value in saved[1:])
                     or any(re.fullmatch(r"[0-9a-f]{64}", value) is None for value in (source, basis, checksum))
                     or not 0 < len(reason.strip()) <= 500
-                    or checksum != _transfer_record_digest(*saved[:8], created)
+                    # Replacement activation is unsupported. Mapping history
+                    # may change; its extraction context must remain exact.
+                    or current_extraction != 1
+                    or re.fullmatch(r"[0-9a-f]{64}", extraction_sha256) is None
+                    or checksum
+                    != _transfer_record_digest("binding-correction-v2", extraction_sha256, *saved[:8], created)
                 ):
                     raise ValueError
                 decoded = json.loads(raw_target)
@@ -9533,7 +9541,17 @@ class V2ProfileStore:
             )
             self.connection.execute(
                 "INSERT INTO BindingCorrections VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (number, extraction, *fields[2:], digest_bytes(_transfer_record_digest(*fields, created)), created),
+                (
+                    number,
+                    extraction,
+                    *fields[2:],
+                    digest_bytes(
+                        _transfer_record_digest(
+                            "binding-correction-v2", selected.facts.evidence_sha256, *fields, created
+                        )
+                    ),
+                    created,
+                ),
             )
             result = next(row for row in self._read_binding_corrections() if row.correction_id == number)
             self._validate_common_journal_read()
@@ -10940,9 +10958,14 @@ class V2ProfileStore:
     @snapshot_read
     def _statement_review_inputs(self):
         result = {}
-        for row in self.connection.execute(
-            "SELECT r.revision_id,a.key,lower(hex(s.sha256)),r.opening_origin,r.closing_origin,r.timing_confirmed,r.posting_dates,r.source_reference,r.note,r.source_identity,r.source_identity_form,r.created_at FROM StatementSourceReviews r JOIN Accounts a ON a.id=r.account_id JOIN SourceExtractions x ON x.id=r.extraction_id JOIN Sources s ON s.id=x.source_id ORDER BY r.revision_id DESC"
+        for physical in self.connection.execute(
+            "SELECT r.revision_id,a.key,lower(hex(s.sha256)),r.opening_origin,r.closing_origin,r.timing_confirmed,r.posting_dates,r.source_reference,r.note,r.source_identity,r.source_identity_form,r.created_at,h.extraction_id=r.extraction_id FROM StatementSourceReviews r LEFT JOIN Accounts a ON a.id=r.account_id LEFT JOIN SourceExtractions x ON x.id=r.extraction_id LEFT JOIN Sources s ON s.id=x.source_id LEFT JOIN CurrentExtractions h ON h.source_id=x.source_id ORDER BY r.revision_id DESC"
         ):
+            row = physical[:12]
+            # The initial head is the only permitted review context until an
+            # explicit supersession/history workflow is implemented.
+            if physical[12] != 1 or type(row[1]) is not str or re.fullmatch(r"[0-9a-f]{64}", row[2]) is None:
+                raise ProfileFormatError("statement_source_review_history_integrity")
             result.setdefault(row[1], []).append(row)
         return result
 

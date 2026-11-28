@@ -2,10 +2,13 @@
 
 from datetime import date
 
+import pytest
 from parsetrail.core.v2_extraction_canonical import source_observation_reference
-from parsetrail.core.v2_profile_store import BindingCorrectionTarget, V2ProfileStore
+from parsetrail.core.v2_profile_store import BindingCorrectionTarget, ProfileFormatError, V2ProfileStore
 
+from .test_v2_opening_corrections import _new_source
 from .test_v2_source_overlap import account, review, setup, source
+from .test_v2_statement_journal_comparison import _profile as statement_profile
 
 
 def test_withdraw_change_binding_repost_preserves_history(tmp_path):
@@ -124,3 +127,107 @@ def test_continuing_account_groups_integer_links_without_rewriting_journals(tmp_
     with V2ProfileStore.open(path, read_only=True) as store:
         assert store.account_consolidation_history() == (saved,)
         assert store.canonical_account_id("old") == "cash"
+
+
+def _alternate_extraction(store, source_sha256):
+    fields = [row[1] for row in store.connection.execute("PRAGMA table_info(SourceExtractions)") if row[1] != "id"]
+    expressions = ["?" if field == "canonical_sha256" else field for field in fields]
+    return store.connection.execute(
+        "INSERT INTO SourceExtractions("
+        + ",".join(fields)
+        + ") SELECT "
+        + ",".join(expressions)
+        + " FROM SourceExtractions WHERE id=? RETURNING id",
+        (b"x" * 32, store._current_extraction_id(source_sha256)),
+    ).fetchone()[0]
+
+
+def _tamper_context(store, table, sql, parameters):
+    trigger = store.connection.execute(
+        "SELECT sql FROM sqlite_master WHERE name=?", (f"immutable_{table}_update",)
+    ).fetchone()[0]
+    store.connection.execute(f"DROP TRIGGER immutable_{table}_update")
+    store.connection.execute(sql, parameters)
+    store.connection.execute(trigger)
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_binding_correction_refuses_same_source_alternate_extraction_pointer(tmp_path, empty):
+    path = tmp_path / "binding-context.db"
+    evidence = statement_profile(path)
+    with V2ProfileStore.open(path) as store:
+        if empty:
+            evidence = _new_source(store, evidence, replace_binding=False)
+        account(store, "other")
+        section = evidence.payload.accounts[0]
+        target = BindingCorrectionTarget(
+            evidence.source_sha256, "source", section.source_identity, section.source_identity_form
+        )
+        frame = store.binding_correction_snapshot(target, destination_account_id="other")
+        store.correct_reviewed_binding(
+            target,
+            destination_account_id="other",
+            expected_basis_sha256=frame.basis_sha256,
+            reason="Verified account context",
+        )
+        alternate = _alternate_extraction(store, evidence.source_sha256)
+        _tamper_context(store, "BindingCorrections", "UPDATE BindingCorrections SET extraction_id=?", (alternate,))
+        with pytest.raises(ProfileFormatError, match="binding_correction_history_integrity"):
+            store.binding_correction_history()
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_statement_review_refuses_same_source_alternate_extraction_pointer(tmp_path, empty):
+    path = tmp_path / "statement-context.db"
+    evidence = statement_profile(path)
+    with V2ProfileStore.open(path) as store:
+        if empty:
+            evidence = _new_source(store, evidence, replace_binding=False)
+        else:
+            store.record_statement_source_review(
+                "cash",
+                evidence.source_sha256,
+                expected_revision_id=None,
+                opening_origin="reported",
+                closing_origin="reported",
+                timing_confirmed=True,
+                posting_dates="reported",
+                source_reference="Verified current printed section",
+            )
+        alternate = _alternate_extraction(store, evidence.source_sha256)
+        _tamper_context(
+            store,
+            "StatementSourceReviews",
+            "UPDATE StatementSourceReviews SET extraction_id=? WHERE extraction_id<>?",
+            (alternate, alternate),
+        )
+        with pytest.raises(ProfileFormatError, match="statement_source_review_history_integrity"):
+            store.statement_source_review_history("cash")
+
+
+def test_empty_binding_correction_checksum_binds_canonical_extraction_fingerprint(tmp_path):
+    path = tmp_path / "binding-fingerprint.db"
+    evidence = statement_profile(path)
+    with V2ProfileStore.open(path) as store:
+        evidence = _new_source(store, evidence, replace_binding=False)
+        account(store, "other")
+        section = evidence.payload.accounts[0]
+        target = BindingCorrectionTarget(
+            evidence.source_sha256, "source", section.source_identity, section.source_identity_form
+        )
+        frame = store.binding_correction_snapshot(target, destination_account_id="other")
+        assert frame.affected_row_ids == ()
+        store.correct_reviewed_binding(
+            target,
+            destination_account_id="other",
+            expected_basis_sha256=frame.basis_sha256,
+            reason="Verified empty statement account",
+        )
+        _tamper_context(
+            store,
+            "SourceExtractions",
+            "UPDATE SourceExtractions SET canonical_sha256=? WHERE id=?",
+            (b"x" * 32, store._current_extraction_id(evidence.source_sha256)),
+        )
+        with pytest.raises(ProfileFormatError, match="binding_correction_history_integrity"):
+            store.binding_correction_history()

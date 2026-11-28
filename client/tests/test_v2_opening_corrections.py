@@ -10,8 +10,14 @@ from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
+from parsetrail.core.ledger import JournalEntry, Posting
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
+from parsetrail.core.v2_storage_ids import entity_ids, observation_ids
+from parsetrail.core.v2_storage_journals import configure_journal_connection, journal_payload
+from parsetrail.core.v2_transactions import transaction_scope
 
 from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITION, SOURCE
 
@@ -146,7 +152,9 @@ def test_changed_cutoff_reverses_at_original_date_and_preserves_as_of_math(tmp_p
         _new_source(store, evidence, amount=8_000, start="2025-12-01", end="2025-12-31", replace_binding=False)
         updated = _correct(store)
         assert updated.cutoff_date == date(2025, 11, 30)
-        inverse = store.connection.execute("SELECT reversal_key FROM JournalRetirements").fetchone()[0]
+        inverse = store.connection.execute(
+            "SELECT j.key FROM JournalRetirements r JOIN JournalEntries j ON j.entry_id=r.reversal_id"
+        ).fetchone()[0]
         payload = json.loads(
             store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (inverse,)).fetchone()[0]
         )
@@ -241,20 +249,17 @@ def test_conflicting_tied_sources_and_preopening_activity_refuse_correction(tmp_
             "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
             (
                 "earlier",
-                json.dumps(
-                    {
-                        "key": "earlier",
-                        "event_id": "earlier",
-                        "posting_date": "2025-12-30",
-                        "description": "Synthetic active earlier movement",
-                        "origin": "manual",
-                        "reviewed": True,
-                        "reason": "Synthetic conflict check",
-                        "postings": [
-                            {"account_id": "cash", "amount_minor": 1, "allocations": []},
-                            {"account_id": "internal:opening-equity:USD", "amount_minor": -1, "allocations": []},
-                        ],
-                    }
+                journal_payload(
+                    JournalEntry(
+                        "earlier",
+                        "earlier",
+                        date(2025, 12, 30),
+                        "Synthetic active earlier movement",
+                        (Posting("cash", 1), Posting("internal:opening-equity:USD", -1)),
+                        origin="manual",
+                        reviewed=True,
+                        reason="Synthetic conflict check",
+                    )
                 ),
             ),
         )
@@ -338,7 +343,7 @@ def test_persisted_decision_digest_refuses_unconfirmed_basis_in_initial_or_revis
             "SELECT sql FROM sqlite_master WHERE name=?", (f"immutable_{table}_update",)
         ).fetchone()[0]
         connection.execute(f"DROP TRIGGER immutable_{table}_update")
-        connection.execute(f"UPDATE {table} SET basis_sha256=?", (basis,))
+        connection.execute(f"UPDATE {table} SET basis_sha256=?", (bytes.fromhex(basis),))
         connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
@@ -360,9 +365,8 @@ def test_latest_opening_cannot_point_at_retired_money_without_a_revision(tmp_pat
         payload = store.connection.execute(
             "SELECT payload FROM JournalEntries WHERE key=?", (initial.entry_key,)
         ).fetchone()[0]
-        store.connection.execute("BEGIN")
-        store._retire_journal_entry(_decode_journal(payload), reason="Synthetic invalid incomplete lifecycle")
-        store.connection.execute("COMMIT")
+        with transaction_scope(store, write=True):
+            store._retire_journal_entry(_decode_journal(payload), reason="Synthetic invalid incomplete lifecycle")
         with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
             store.opening_decision("cash")
     with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
@@ -379,10 +383,18 @@ def test_linked_initial_opening_requires_full_balanced_shape_without_allocations
         _review(store, evidence)
         initial = store.post_reviewed_opening("cash")
     with sqlite3.connect(path) as connection:
+        configure_journal_connection(connection)
+        connection.execute("PRAGMA foreign_keys=ON")
         if corruption == "index_allocation":
+            reference = decode_source_allocation(
+                source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id)
+            )
+            connection.execute("BEGIN")
+            entry_id = entity_ids(connection, "journal", (initial.entry_key,))[initial.entry_key]
+            row_id = observation_ids(connection, (reference,))[reference]
             connection.execute(
                 "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                (initial.entry_key, evidence.payload.accounts[0].rows[0].row_id, 10_000),
+                (entry_id, row_id, 10_000),
             )
         else:
             payload = json.loads(

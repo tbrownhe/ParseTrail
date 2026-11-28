@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_ordinary_batch import OrdinaryBatchCancelled, OrdinaryCategorySelection, preview_digest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -39,7 +40,7 @@ def _preview(store, evidence, *, selections=None, **kwargs):
     snapshot = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
     if selections is None:
         selections = tuple(
-            OrdinaryCategorySelection(row.row_id, category, purpose)
+            OrdinaryCategorySelection(source_observation_reference(evidence, row.row_id), category, purpose)
             for row, category, purpose in zip(
                 evidence.payload.rows,
                 ("expense:food", "expense:food", "income:pay"),
@@ -86,7 +87,9 @@ def test_exact_preview_does_not_write_and_successful_retry_is_deterministic(tmp_
         retry = store.post_reviewed_ordinary_batch(preview)
         assert retry.already_posted and retry.entry_keys == result.entry_keys
         assert _counts(store) == (3, 3, 0, 0)
-        assert store._active_consumed() == {r.row_id: r.amount.minor for r in evidence.payload.rows}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, r.row_id): r.amount.minor for r in evidence.payload.rows
+        }
         summary = store.reviewed_category_summary(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1))
         assert summary.total_minor == 0 and summary.reviewed_entry_count == 2
         empty = store.reviewed_category_summary(kind="expense", start=date(2026, 11, 1), end=date(2026, 12, 1))
@@ -104,7 +107,11 @@ def test_stale_preview_refuses_without_partial_posting(tmp_path, change):
         elif change == "category":
             store.add_category_account("expense:other", "Other", "expense")
         else:
-            store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Other review")
+            store.post_reviewed_cash_category(
+                source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+                "expense:food",
+                reason="Other review",
+            )
         before = _counts(store)
         with pytest.raises(ProfileFormatError, match="changed_since_selection"):
             store.post_reviewed_ordinary_batch(preview)
@@ -116,8 +123,12 @@ def test_invalid_final_selection_cannot_commit_first_valid_row(tmp_path):
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
         items = (
-            OrdinaryCategorySelection(evidence.payload.rows[0].row_id, "expense:food", "expense"),
-            OrdinaryCategorySelection(evidence.payload.rows[1].row_id, "income:pay", "expense_refund"),
+            OrdinaryCategorySelection(
+                source_observation_reference(evidence, evidence.payload.rows[0].row_id), "expense:food", "expense"
+            ),
+            OrdinaryCategorySelection(
+                source_observation_reference(evidence, evidence.payload.rows[1].row_id), "income:pay", "expense_refund"
+            ),
         )
         with pytest.raises(ProfileFormatError, match="purpose_invalid"):
             _preview(store, evidence, selections=items)
@@ -127,7 +138,9 @@ def test_invalid_final_selection_cannot_commit_first_valid_row(tmp_path):
 def test_duplicate_rows_and_blank_shared_reason_are_refused(tmp_path):
     path = tmp_path / "duplicate.db"
     evidence = _profile(path)
-    item = OrdinaryCategorySelection(evidence.payload.rows[0].row_id, "expense:food", "expense")
+    item = OrdinaryCategorySelection(
+        source_observation_reference(evidence, evidence.payload.rows[0].row_id), "expense:food", "expense"
+    )
     with V2ProfileStore.open(path) as store:
         with pytest.raises(ProfileFormatError, match="selection_invalid"):
             _preview(store, evidence, selections=(item, item))
@@ -214,9 +227,9 @@ def test_corrupt_unbound_archive_source_still_blocks_post(tmp_path):
     _tamper(
         path,
         parsed.source_sha256,
-        "Sources",
-        "UPDATE Sources SET content=? WHERE sha256=?",
-        lambda source: (b"bad", source),
+        "SourceOriginals",
+        "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+        lambda source: (b"bad", bytes.fromhex(source)),
     )
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
         V2ProfileStore.open(path)
@@ -229,7 +242,9 @@ def test_card_batch_keeps_source_and_explicit_accounting_dates_separate(tmp_path
     with V2ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="card", preferences=V2Preferences())
-        item = OrdinaryCategorySelection(section.rows[0].row_id, "expense:food", "expense", date(2026, 3, 17))
+        item = OrdinaryCategorySelection(
+            source_observation_reference(evidence, section.rows[0].row_id), "expense:food", "expense", date(2026, 3, 17)
+        )
         preview = store.preview_reviewed_ordinary_batch(
             evidence.source_sha256,
             kind="card",
@@ -259,7 +274,7 @@ def test_withdrawn_batch_is_not_retried_and_fresh_review_preserves_history(tmp_p
         store.withdraw_reviewed_interpretation(
             original.entries[0].key, expected_basis_sha256=basis, reason="Withdraw choice"
         )
-        with pytest.raises(ProfileFormatError, match="retry_changed|preview_changed"):
+        with pytest.raises(ProfileFormatError, match="retry_changed|preview_changed|row_already_reviewed"):
             store.post_reviewed_ordinary_batch(original)
         fresh = _preview(store, evidence, selections=(original.selections[0],))
         result = store.post_reviewed_ordinary_batch(fresh)
@@ -285,15 +300,17 @@ def test_batch_preview_cannot_be_applied_to_restored_profile_identity(tmp_path):
 def test_builtin_category_is_seeded_and_reused_atomically_in_post(tmp_path):
     path = tmp_path / "builtin.db"
     evidence = _profile(path)
-    item = OrdinaryCategorySelection(evidence.payload.rows[0].row_id, "builtin:loan-interest", "expense")
+    item = OrdinaryCategorySelection(
+        source_observation_reference(evidence, evidence.payload.rows[0].row_id), "builtin:loan-interest", "expense"
+    )
     with V2ProfileStore.open(path) as store:
         preview = _preview(store, evidence, selections=(item,))
-        assert store.connection.execute("SELECT name FROM Accounts WHERE id=?", (item.category_id,)).fetchone() == (
+        assert store.connection.execute("SELECT name FROM Accounts WHERE key=?", (item.category_id,)).fetchone() == (
             "Loan interest",
         )
         result = store.post_reviewed_ordinary_batch(preview)
         assert len(result.entry_keys) == 1
-        assert store.connection.execute("SELECT name FROM Accounts WHERE id=?", (item.category_id,)).fetchone() == (
+        assert store.connection.execute("SELECT name FROM Accounts WHERE key=?", (item.category_id,)).fetchone() == (
             "Loan interest",
         )
         assert store.post_reviewed_ordinary_batch(preview).already_posted
@@ -312,7 +329,7 @@ def test_register_batch_retains_printed_transaction_and_posting_dates(tmp_path):
     row = evidence.payload.accounts[0].rows[0]
     with V2ProfileStore.open(path) as store:
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="register")
-        item = OrdinaryCategorySelection(row.row_id, "expense:first", "expense")
+        item = OrdinaryCategorySelection(source_observation_reference(evidence, row.row_id), "expense:first", "expense")
         preview = store.preview_reviewed_ordinary_batch(
             evidence.source_sha256,
             kind="register",
@@ -337,7 +354,12 @@ def test_card_assumed_candidate_requires_enabled_preference_or_different_explici
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="card", preferences=V2Preferences())
         for accounting_date in (None, date(2026, 3, 16)):
-            item = OrdinaryCategorySelection(section.rows[0].row_id, "expense:food", "expense", accounting_date)
+            item = OrdinaryCategorySelection(
+                source_observation_reference(evidence, section.rows[0].row_id),
+                "expense:food",
+                "expense",
+                accounting_date,
+            )
             with pytest.raises(ProfileFormatError, match="assumed_date_disabled"):
                 store.preview_reviewed_ordinary_batch(
                     evidence.source_sha256,
