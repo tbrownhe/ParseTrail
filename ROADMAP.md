@@ -39,6 +39,15 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
+The [compact-identity proposal](docs/work/2026-11-28-compact-profile-identities.md)
+defines the next physical-storage cleanup: integer relational keys, separately
+retained content/logical identities and measured provenance/index layouts. The
+owner explicitly authorizes another development DB reset for this restructuring;
+the current format-33 runtime remains unchanged while the proposal is discussed.
+No data conversion or compatibility layer is planned. Originals/catalog/settings
+are preserved; implementation, independent verification and replacement-baseline
+activation are pending.
+
 The [managed import packet](docs/work/2026-11-27-managed-originals.md) is implemented
 and independently reviewed on Windows: post-commit verified filesystem filing,
 exact duplicate cleanup, recursive scope, clear recovery and long paths. Embedded
