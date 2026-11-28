@@ -1,0 +1,107 @@
+# Managed originals and recursive importing
+
+Date: 2026-11-27. Components: V2 local import, filesystem handling and desktop.
+Authorization: owner approved the discussed managed-import design after the
+review-stability handoff. Implementation: planned. Automated verification: pending.
+Design verification: preimplementation agent review in progress.
+Independent integrity review: required before completion. Owner acceptance: pending.
+Release authorization: none; no signing, publication or daily-profile replacement.
+
+## Scope and controlling decisions
+
+- Keep embedded source bytes authoritative and self-contained. Add no permanent
+  managed-file paths, external-file dependency, rename-on-nickname behavior or
+  persistent filesystem operation journal to the profile database.
+- Commit a new source before filesystem mutation. Publish and verify one managed
+  copy before removing the intake file. Only exact original-byte SHA-256 equality
+  permits duplicate removal; overlapping statements remain distinct evidence.
+- Default managed destination is `Originals` beside the selected profile. Allow
+  an explicit workspace preference override. Use institution/year/readable names
+  with a hash suffix, honest unknown-period fallbacks, safe bounded filenames and
+  one physical copy for multi-account documents. Names remain stable afterward.
+- Read the destination filename inventory once per batch, then verify candidate
+  bytes before trusting them. No repeated whole-tree scan or archive reparsing.
+- All selected folders, including any `Originals`, are eligible inputs. A previous
+  tree imported into a different managed root drains successfully handled files.
+  Never remove the exact canonical file retained in the managed root. Duplicate
+  selections and same-file aliases must not cause self-deletion or false failure.
+- Failed, unsupported, skipped and uncommitted canceled inputs remain unchanged.
+  A saved import with incomplete filing remains saved, retains intake where
+  cleanup is unsafe and reports organization pending separately from import.
+  Retrying intake completes filing without reinserting financial data. Startup
+  and restored backups never replay external deletion instructions automatically.
+- Snapshot supported input files before processing. Import folder includes
+  subfolders by default, with an explicit option for immediate children only.
+  Do not follow directory links/junctions into cycles or outside the chosen tree.
+  Report unreadable scan scope rather than silently claiming completeness.
+- Prune only now-empty input subdirectories after processing; keep the selected
+  root and managed destination root. Unsupported/failed files prevent pruning.
+- Keep two primary actions: Import files… (multiple selection) and Import folder….
+  Explain the move/duplicate policy and show destination/scope before processing.
+  Watching folders is deferred. No FAIL/DUPLICATE folder, checkpoint, autosave or
+  new disposable-workspace product feature is selected.
+- Schema 33 remains the Alembic baseline. This feature is expected to need no
+  financial schema change; any necessary small change must migrate, not reset.
+
+## Journey and observable criteria
+
+Documents exposes the two import actions and a concise, wrapped explanation of
+successful-file movement and untouched failures. Folder setup shows the selected
+root, Include subfolders (default on), current destination, and Import/Cancel in
+one scope surface. Settings offers Originals folder with current/default state,
+Browse and Save/Cancel; changing it affects future operations, not existing files.
+
+Scanning and filesystem I/O stay off the GUI thread. Progress and per-file results
+distinguish imported/already saved from moved/duplicate removed/already in place/
+organization pending. After commit, filing failure never says no source was saved.
+Cancellation stops new files; completed imports remain saved. The final result
+identifies actionable failures/pending work and tells users retry is idempotent.
+Data locations/help explain embedded-original viewing, separate managed files and
+backup scope. Verify empty, mixed failure, recursive, duplicate, same-store, old-tree
+drain, cancellation, retry and long-path states at 900×672 and 1050×700, with focus,
+normal GC, explicit GUI-thread disposal and raw process completion.
+
+## Cohesive implementation chunks and ownership
+
+| Chunk | Owner / write set | Required verification |
+| --- | --- | --- |
+| M1 | Root: this plan, roadmap/TODO/index; commit before runtime edits. | Current contracts and owner decisions recorded; no live data mutations. |
+| M2 | Ledger: NEW managed-original filesystem/discovery/naming modules and focused tests only. | Exact bytes, verified no-clobber publication, identity-safe removal, aliases, changed input, corrupt destination, collisions, cross-volume strategy, recursive snapshot, permission failure and interruption/retry; batch inventory reuse. |
+| M3 | Root: existing core workspace/preferences/commands/import coordinator/result DTO integration and focused core tests. | Filing only after confirmed commit/reconciliation, already-imported shortcut also files, no repeated parsing, saved-versus-pending outcomes, config change/cancel/refusal, no DB path schema. |
+| M4 | Desktop: GUI import actions/options/settings/progress/results/help and focused/native tests; UI design read-only reviewer. | Real multi-file/folder journeys, both recursive modes, safe moves and visible pending recovery, native layout/focus/lifetimes; independent screenshot/discovery review. |
+| M5 | Root + integrity: integrated checks/contracts and pinned runtime handoff. | Independent actual persistence/filesystem review, real synthetic lifecycle/failure injections, scale probes and source-pinned launcher verification; preserve current profile and all existing originals. |
+
+Root owns shared API decisions, documentation, integration, logical tested commits
+and the user conversation. Specialists are not alone, do not revert other writers,
+do not recursively delegate or commit. One writer owns each file. Precommit can
+stash unstaged files, so all writers/tests pause during commits.
+
+## Permitted data and isolation
+
+Use only public synthetic files/profiles and new test directories within the
+workspace for mutating checks. Existing owner profiles, old test originals,
+original statement trees and frozen reference remain untouched. No real batch
+import, root `.env`, private signing keys, network contribution or service change.
+The previously delivered source-pinned workspace may receive a verified public
+runtime update only after checking its current state/process; preserve its DB,
+catalog and preferences. Never reset or repopulate it.
+
+## Initial review findings
+
+The current duplicate fast path bypasses `import.commit`, and import handlers run
+before the actor's actual COMMIT. Therefore filing belongs after the coordinator
+receives a confirmed saved result, including duplicate results; it cannot happen
+inside the SQL handler. Existing `Sources` has hash/suffix/size/blob only and needs
+no external-path fields. Filesystem path/hash checks alone are not sufficient
+deletion authority against replacement races; use platform-appropriate handle/
+identity exclusion and retain intake if safe cleanup cannot be established.
+
+The files picker already supports multiple selection, but its label is singular.
+Folder discovery is currently shallow. Progress/results and help still describe
+leaving originals in place; update these together with the new behavior.
+
+## Result, verification and remaining work
+
+Pending implementation. Record final actual-diff reviews, exact commands/results,
+native captures/process exits, resolved findings, performance and tested-platform
+limits here. Keep agent verification, owner acceptance and release separate.
