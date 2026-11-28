@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_synchrony_source_output import from_synchrony_table
@@ -38,7 +39,7 @@ def test_identified_export_binds_only_selected_identity_and_survives_reopen(tmp_
         store.import_source(CASH_SOURCE, CASH_DEFINITION, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("checking-a", "Checking A", "asset", "synthetic"))
         add_test_financial_account(store, FinancialAccount("checking-b", "Checking B", "asset", "synthetic"))
-        assert store.connection.execute("SELECT role,currency FROM Accounts WHERE id='checking-a'").fetchone() == (
+        assert store.connection.execute("SELECT role,currency FROM Accounts WHERE key='checking-a'").fetchone() == (
             "financial",
             "USD",
         )
@@ -302,8 +303,12 @@ def test_source_account_review_explains_posted_assignment_lock(tmp_path: Path, m
     messages = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: messages.append(message))
     with V2ProfileStore.open(path) as store:
-        store.post_reviewed_cash_category(row.row_id, "expense:food", reason="Reviewed coffee")
-        assert row.row_id in store.journal_history_row_ids(evidence.source_sha256)
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, row.row_id), "expense:food", reason="Reviewed coffee"
+        )
+        assert source_observation_reference(evidence, row.row_id) in store.journal_history_row_ids(
+            evidence.source_sha256
+        )
     stale_dialog.clear_button.click()
     wait_for_jobs(stale_dialog)
     assert "Choices retained" in stale_dialog.status.text()

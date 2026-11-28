@@ -7,8 +7,10 @@ import sqlite3
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_transactions import transaction_scope
 
 from .test_v2_card_purchase_review import _chase_profile
 from .test_v2_source_overlap import review, setup, source
@@ -42,12 +44,16 @@ def test_cash_explicit_purpose_retains_source_and_exact_effect(tmp_path, amount,
         assert before.rows[0].purpose is None
         assert purpose in before.rows[0].allowed_purposes
         key = store.post_reviewed_cash_category(
-            row.row_id, category, purpose=purpose, reason="Explicit review", expected_basis_sha256=before.basis_sha256
+            source_observation_reference(evidence, row.row_id),
+            category,
+            purpose=purpose,
+            reason="Explicit review",
+            expected_basis_sha256=before.basis_sha256,
         )
         assert f":{purpose}:" in key
         assert (
             store.post_reviewed_cash_category(
-                row.row_id,
+                source_observation_reference(evidence, row.row_id),
                 category,
                 purpose=purpose,
                 reason="Explicit review",
@@ -64,7 +70,7 @@ def test_cash_explicit_purpose_retains_source_and_exact_effect(tmp_path, amount,
         assert (
             store.reviewed_category_summary(kind=category.split(":")[0], start=START, end=END).total_minor == expected
         )
-        assert store._active_consumed() == {row.row_id: row.amount.minor}
+        assert store._active_consumed() == {source_observation_reference(evidence, row.row_id): row.amount.minor}
         assert store.load_import(evidence.source_sha256).evidence == evidence
     backup = tmp_path / "backup.db"
     V2ProfileStore.snapshot_to(path, backup)
@@ -88,7 +94,10 @@ def test_cash_refuses_incompatible_or_unknown_purpose_atomically(tmp_path, amoun
         evidence = source(store, "Unsupported purpose", amount=amount)
         with pytest.raises(ProfileFormatError, match="cash_category_purpose_invalid"):
             store.post_reviewed_cash_category(
-                evidence.payload.rows[0].row_id, category, purpose=purpose, reason="Review"
+                source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+                category,
+                purpose=purpose,
+                reason="Review",
             )
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
 
@@ -111,10 +120,14 @@ def test_card_purpose_keeps_assumed_date_gate_and_corrected_history(tmp_path, in
         row = account.rows[index]
         with pytest.raises(ProfileFormatError, match="card_purchase_assumed_date_disabled"):
             store.post_reviewed_card_purchase(
-                row.row_id, category, purpose=purpose, reason="Review", preferences=V2Preferences()
+                source_observation_reference(evidence, row.row_id),
+                category,
+                purpose=purpose,
+                reason="Review",
+                preferences=V2Preferences(),
             )
         original = store.post_reviewed_card_purchase(
-            row.row_id,
+            source_observation_reference(evidence, row.row_id),
             category,
             purpose=purpose,
             reason="Reviewed date",
@@ -130,7 +143,7 @@ def test_card_purpose_keeps_assumed_date_gate_and_corrected_history(tmp_path, in
         wrong_class = "income:other" if category.startswith("expense:") else "expense:food"
         with pytest.raises(ProfileFormatError, match="card_correction_requires_changed_category_or_date"):
             store.correct_reviewed_card_purchase(corrected, wrong_class, reason="Purpose changes require withdrawal")
-        assert store._active_consumed() == {row.row_id: row.amount.minor}
+        assert store._active_consumed() == {source_observation_reference(evidence, row.row_id): row.amount.minor}
     V2ProfileStore.snapshot_to(path, tmp_path / "backup.db")
 
 
@@ -140,7 +153,10 @@ def test_refund_category_correction_withdrawal_and_fresh_income_preserves_every_
         evidence = source(store, "Credit without inferred purpose", amount="$4.00")
         row = evidence.payload.rows[0]
         original = store.post_reviewed_cash_category(
-            row.row_id, "expense:food", purpose="expense_refund", reason="Reviewed refund"
+            source_observation_reference(evidence, row.row_id),
+            "expense:food",
+            purpose="expense_refund",
+            reason="Reviewed refund",
         )
         corrected = store.correct_reviewed_cash_category(original, "expense:other", reason="Correct expense category")
         with pytest.raises(ProfileFormatError, match="cash_correction_requires_new_same_kind_category"):
@@ -151,7 +167,7 @@ def test_refund_category_correction_withdrawal_and_fresh_income_preserves_every_
         )
         fresh = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
         income = store.post_reviewed_cash_category(
-            row.row_id,
+            source_observation_reference(evidence, row.row_id),
             "income:pay",
             purpose="income",
             reason="Fresh income review",
@@ -160,10 +176,13 @@ def test_refund_category_correction_withdrawal_and_fresh_income_preserves_every_
         assert income not in {original, corrected, action.reversal_key}
         assert store.reviewed_category_summary(kind="expense", start=START, end=END).total_minor == 0
         assert store.reviewed_category_summary(kind="income", start=START, end=END).total_minor == 400
-        assert store._active_consumed() == {row.row_id: 400}
+        assert store._active_consumed() == {source_observation_reference(evidence, row.row_id): 400}
         with pytest.raises(ProfileFormatError, match="cash_review_already_corrected"):
             store.post_reviewed_cash_category(
-                row.row_id, "expense:food", purpose="expense_refund", reason="Reviewed refund"
+                source_observation_reference(evidence, row.row_id),
+                "expense:food",
+                purpose="expense_refund",
+                reason="Reviewed refund",
             )
 
 
@@ -172,7 +191,10 @@ def test_refund_posted_repeat_repair_retires_one_credit_without_double_count(tmp
         categories(store)
         first = source(store, "Credit original", amount="$4.00")
         second = source(store, "Credit supporting export", amount="$4.00")
-        left, right = first.payload.rows[0].row_id, second.payload.rows[0].row_id
+        left, right = (
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+        )
         review(store, left, right, decision="distinct")
         store.post_reviewed_cash_category(left, "expense:food", purpose="expense_refund", reason="First credit")
         store.post_reviewed_cash_category(right, "expense:other", purpose="expense_refund", reason="Second credit")
@@ -198,14 +220,18 @@ def test_builtin_post_checks_original_basis_and_rolls_back_on_any_failure(tmp_pa
         assert any(c.id == "builtin:loan-interest" for c in categories_before)
         with pytest.raises(ProfileFormatError, match="source_interpretation_changed_since_selection"):
             store.post_reviewed_cash_category(
-                row.row_id, "builtin:loan-interest", reason="Review", purpose="expense", expected_basis_sha256="0" * 64
+                source_observation_reference(evidence, row.row_id),
+                "builtin:loan-interest",
+                reason="Review",
+                purpose="expense",
+                expected_basis_sha256="0" * 64,
             )
         store.connection.execute(
             "CREATE TEMP TRIGGER fail_entry BEFORE INSERT ON JournalEntries BEGIN SELECT RAISE(ABORT,'test failure'); END"
         )
         with pytest.raises(sqlite3.IntegrityError, match="test failure"):
             store.post_reviewed_cash_category(
-                row.row_id,
+                source_observation_reference(evidence, row.row_id),
                 "builtin:loan-interest",
                 reason="Review",
                 purpose="expense",
@@ -216,7 +242,7 @@ def test_builtin_post_checks_original_basis_and_rolls_back_on_any_failure(tmp_pa
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         store.connection.execute("DROP TRIGGER fail_entry")
         key = store.post_reviewed_cash_category(
-            row.row_id,
+            source_observation_reference(evidence, row.row_id),
             "builtin:loan-interest",
             reason="Review",
             purpose="expense",
@@ -258,7 +284,10 @@ def test_card_correction_can_atomically_materialize_explicit_builtin_category(tm
         account = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
         original = store.post_reviewed_card_purchase(
-            account.rows[0].row_id, "expense:food", reason="Reviewed purchase", preferences=V2Preferences(False, True)
+            source_observation_reference(evidence, account.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed purchase",
+            preferences=V2Preferences(False, True),
         )
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="card", preferences=V2Preferences())
         replacement = store.correct_reviewed_card_purchase(
@@ -267,7 +296,8 @@ def test_card_correction_can_atomically_materialize_explicit_builtin_category(tm
             reason="Explicit ordinary classification",
             expected_basis_sha256=frame.basis_sha256,
         )
-        assert store._ordinary_category_entry(replacement)[0].postings[1].account_id == "builtin:loan-interest"
+        with transaction_scope(store, write=False):
+            assert store._ordinary_category_entry(replacement)[0].postings[1].account_id == "builtin:loan-interest"
         assert store.ensure_builtin_category("builtin:loan-interest").kind == "expense"
 
 
@@ -276,9 +306,9 @@ def test_card_correction_can_atomically_materialize_explicit_builtin_category(tm
     [
         ("name", "Renamed"),
         ("kind", "income"),
-        ("id", "builtin:unknown"),
-        ("id", b"builtin:loan-interest"),
-        ("id", None),
+        ("key", "builtin:unknown"),
+        ("key", b"builtin:loan-interest"),
+        ("key", None),
     ],
 )
 def test_malformed_builtin_account_refuses_common_reads_and_backup(tmp_path, field, value):
@@ -286,8 +316,20 @@ def test_malformed_builtin_account_refuses_common_reads_and_backup(tmp_path, fie
     with V2ProfileStore.create(path) as store:
         store.ensure_builtin_category("builtin:loan-interest")
     with sqlite3.connect(path) as connection:
-        connection.execute(f"UPDATE Accounts SET {field}=? WHERE id='builtin:loan-interest'", (value,))
+        if value is None:
+            with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+                connection.execute("UPDATE Accounts SET key=NULL WHERE key='builtin:loan-interest'")
+            assert connection.execute("SELECT key FROM Accounts WHERE key='builtin:loan-interest'").fetchone() == (
+                "builtin:loan-interest",
+            )
+        else:
+            connection.execute(f"UPDATE Accounts SET {field}=? WHERE key='builtin:loan-interest'", (value,))
     before = path.read_bytes()
+    if value is None:
+        with V2ProfileStore.open(path, read_only=True) as store:
+            assert store.category_accounts()[0].id == "builtin:loan-interest"
+        assert path.read_bytes() == before
+        return
     with pytest.raises(ProfileFormatError, match="(builtin_category_integrity|account_identity_integrity)"):
         V2ProfileStore.open(path, read_only=True)
     destination = tmp_path / "refused.db"
@@ -303,7 +345,10 @@ def test_historical_correction_cannot_change_category_class_even_with_balanced_p
         evidence = source(store, "Reviewed refund", amount="$4.00")
         row = evidence.payload.rows[0]
         original = store.post_reviewed_cash_category(
-            row.row_id, "expense:food", purpose="expense_refund", reason="Refund"
+            source_observation_reference(evidence, row.row_id),
+            "expense:food",
+            purpose="expense_refund",
+            reason="Refund",
         )
         corrected = store.correct_reviewed_cash_category(original, "expense:other", reason="Expense classification")
     with sqlite3.connect(path) as connection:

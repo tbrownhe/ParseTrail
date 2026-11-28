@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from parsetrail.core.v2_card_lines import parse_card_lines
 from parsetrail.core.v2_card_source_output import from_card
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -44,6 +45,8 @@ def test_assumed_card_date_requires_global_choice_or_explicit_different_date(tmp
     path = tmp_path / "card.db"
     evidence = _chase_profile(path)
     purchase, payment = evidence.payload.accounts[0].rows
+    purchase_ref = source_observation_reference(evidence, purchase.row_id)
+    payment_ref = source_observation_reference(evidence, payment.row_id)
     with V2ProfileStore.open(path) as store:
         assert store.card_purchase_review_rows(evidence.source_sha256, preferences=V2Preferences())[0].status == (
             "Assign a financial account first"
@@ -61,11 +64,11 @@ def test_assumed_card_date_requires_global_choice_or_explicit_different_date(tmp
         assert rows[1].purpose is None and rows[1].allowed_purposes == ("expense_refund", "income")
         with pytest.raises(ProfileFormatError, match="card_purchase_assumed_date_disabled"):
             store.post_reviewed_card_purchase(
-                purchase.row_id, "expense:food", reason="Reviewed charge", preferences=V2Preferences()
+                purchase_ref, "expense:food", reason="Reviewed charge", preferences=V2Preferences()
             )
         with pytest.raises(ProfileFormatError, match="card_purchase_assumed_date_disabled"):
             store.post_reviewed_card_purchase(
-                purchase.row_id,
+                purchase_ref,
                 "expense:food",
                 reason="Reviewed charge",
                 preferences=V2Preferences(),
@@ -73,17 +76,17 @@ def test_assumed_card_date_requires_global_choice_or_explicit_different_date(tmp
             )
         with pytest.raises(ProfileFormatError, match="card_category_purpose_invalid"):
             store.post_reviewed_card_purchase(
-                payment.row_id, "expense:food", reason="Wrong sign", preferences=V2Preferences(True, True)
+                payment_ref, "expense:food", reason="Wrong sign", preferences=V2Preferences(True, True)
             )
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
         key = store.post_reviewed_card_purchase(
-            purchase.row_id,
+            purchase_ref,
             "expense:food",
             reason="Reviewed date from statement",
             preferences=V2Preferences(),
             accounting_date=date(2026, 3, 17),
         )
-        assert key == f"review:card:expense:{purchase.row_id}"
+        assert key == f"review:card:expense:{purchase_ref}"
         assert store.card_purchase_review_rows(evidence.source_sha256, preferences=V2Preferences())[
             0
         ].effective_date == ("2026-03-17")
@@ -96,7 +99,7 @@ def test_assumed_card_date_requires_global_choice_or_explicit_different_date(tmp
             ("card", -1000),
             ("expense:food", 1000),
         ]
-        assert store._active_consumed() == {purchase.row_id: -1000}
+        assert store._active_consumed() == {purchase_ref: -1000}
         assert store.load_import(evidence.source_sha256).evidence == evidence
 
 
@@ -104,17 +107,18 @@ def test_card_date_and_category_correction_preserves_source_and_allocation(tmp_p
     path = tmp_path / "card.db"
     evidence = _chase_profile(path)
     purchase = evidence.payload.accounts[0].rows[0]
+    purchase_ref = source_observation_reference(evidence, purchase.row_id)
     with V2ProfileStore.open(path) as store:
         source_account = evidence.payload.accounts[0]
         store.bind_source_account(
             evidence.source_sha256, source_account.source_identity, source_account.source_identity_form, "card"
         )
         original = store.post_reviewed_card_purchase(
-            purchase.row_id, "expense:food", reason="Reviewed guess", preferences=V2Preferences(False, True)
+            purchase_ref, "expense:food", reason="Reviewed guess", preferences=V2Preferences(False, True)
         )
         assert (
             store.post_reviewed_card_purchase(
-                purchase.row_id, "expense:food", reason="Reviewed guess", preferences=V2Preferences(False, True)
+                purchase_ref, "expense:food", reason="Reviewed guess", preferences=V2Preferences(False, True)
             )
             == original
         )
@@ -135,11 +139,11 @@ def test_card_date_and_category_correction_preserves_source_and_allocation(tmp_p
             )
         with pytest.raises(ProfileFormatError, match="card_purchase_already_corrected"):
             store.post_reviewed_card_purchase(
-                purchase.row_id, "expense:food", reason="Reviewed guess", preferences=V2Preferences(False, True)
+                purchase_ref, "expense:food", reason="Reviewed guess", preferences=V2Preferences(False, True)
             )
         recategorized = store.correct_reviewed_card_purchase(corrected, "expense:travel", reason="Corrected category")
         assert recategorized != corrected
-        assert store._active_consumed() == {purchase.row_id: -1000}
+        assert store._active_consumed() == {purchase_ref: -1000}
         rows = store.card_purchase_review_rows(evidence.source_sha256, preferences=V2Preferences())
         assert rows[0].status == "Posted: Travel" and rows[0].effective_date == "2026-04-01"
         assert (
@@ -184,7 +188,8 @@ def test_printed_post_date_card_purchase_needs_no_assumption_toggle(tmp_path: Pa
         assert store._active_consumed() == {rows[1].row_id: -1000}
 
 
-def test_card_review_dialog_toggles_assumed_date_and_corrects_it(tmp_path: Path, monkeypatch, qapp) -> None:
+def test_card_review_dialog_preserves_saved_date_when_staging_category(tmp_path: Path, monkeypatch, qapp) -> None:
+    """Store date restatement stays distinct from the UI's date-preserving category change."""
     from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
     from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
     from PySide6.QtWidgets import QMessageBox
@@ -235,19 +240,30 @@ def test_card_review_dialog_toggles_assumed_date_and_corrects_it(tmp_path: Path,
         wait_for_review(dialog)
         assert dialog.model.rows[0].status == "Posted: Food"
         assert dialog.model.rows[1].status == "Ready for purpose review" and dialog.model.rows[1].purpose is None
-        dialog.accounting_date.setText("2026-03-17")
-        review_reason(dialog).setText("Corrected date")
-        assert review_action(dialog).isEnabled()
-        dialog.action_button.click()
+        with V2ProfileStore.open(path) as store:
+            store.correct_reviewed_card_purchase(
+                dialog.model.rows[0].entry_key,
+                "expense:food",
+                reason="Corrected posting date through its supported service",
+                accounting_date=date(2026, 3, 17),
+            )
+        dialog.refresh(
+            selected_row_id=source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id)
+        )
         wait_for_review(dialog)
         assert dialog.model.rows[0].effective_date == "2026-03-17"
-        assert "Replacement entry effects only:" in confirmations[1]
-        assert "Category: Food (unchanged)" in confirmations[1]
-        assert "original accounting date (2026-03-16)" in confirmations[1]
-        assert "replacement is dated 2026-03-17" in confirmations[1]
-        assert "Individual dates and periods are restated" in confirmations[1]
-        assert "$0.00 net account movement" in confirmations[1]
-        assert "category-only correction" not in confirmations[1]
+        assert dialog.accounting_date.isReadOnly()
+        dialog.category.setCurrentIndex(dialog.category.findData("expense:travel"))
+        review_reason(dialog).setText("Corrected category; retain reviewed date")
+        assert review_action(dialog).isEnabled()
+        stage_and_confirm(dialog)
+        wait_for_review(dialog)
+        assert dialog.model.rows[0].effective_date == "2026-03-17" and dialog.model.rows[0].status == "Posted: Travel"
+        assert "1 reversals" in confirmations[1] and "1 new entries" in confirmations[1]
+        assert "Expense / Food" in confirmations[1] and "Expense / Travel" in confirmations[1]
+        assert "Accounting date: 2026-03-17" in confirmations[1]
+        assert "Card $0.00" in confirmations[1]
+        assert "Food -$10.00" in confirmations[1] and "Travel $10.00" in confirmations[1]
         dialog.table.selectRow(1)
         assert not review_action(dialog).isEnabled()
     finally:
@@ -255,5 +271,5 @@ def test_card_review_dialog_toggles_assumed_date_and_corrects_it(tmp_path: Path,
         window.close()
         app.processEvents()
     with V2ProfileStore.open(path, read_only=True) as store:
-        assert store.connection.execute("SELECT COUNT(*) FROM JournalCorrections").fetchone() == (1,)
+        assert store.connection.execute("SELECT COUNT(*) FROM JournalCorrections").fetchone() == (2,)
         assert store.load_import(evidence.source_sha256).evidence == evidence

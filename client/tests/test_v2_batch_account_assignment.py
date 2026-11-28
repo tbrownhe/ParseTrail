@@ -232,11 +232,22 @@ def test_locked_section_does_not_block_other_documents_with_same_identity(archiv
         store.bind_source_account(
             original.source_sha256, identity.source_identity, identity.source_identity_form, "known"
         )
-        left, right = sorted((identity.rows[0].row_id, additional[0].payload.accounts[0].rows[0].row_id))
-        store.connection.execute(
-            "INSERT INTO SourceOverlapReviews(left_row_id,right_row_id,decision,basis_sha256,reason) VALUES (?,?,'pending',?,?)",
-            (left, right, "0" * 64, "Synthetic retained source-review history"),
-        )
+        from parsetrail.core.v2_extraction_canonical import source_observation_reference
+        from parsetrail.core.v2_transactions import transaction_scope
+
+        with transaction_scope(store, write=True):
+            left, right = sorted(
+                store._storage_row_ids(
+                    (
+                        source_observation_reference(original, identity.rows[0].row_id),
+                        source_observation_reference(additional[0], additional[0].payload.accounts[0].rows[0].row_id),
+                    )
+                )
+            )
+            store.connection.execute(
+                "INSERT INTO SourceOverlapReviews(left_row_id,right_row_id,decision,basis_sha256,reason) VALUES (?,?,'pending',?,?)",
+                (left, right, b"\0" * 32, "Synthetic retained source-review history"),
+            )
         plan = _plan(store, workspace)
         manual = next(group for group in plan.groups if group.status == "manual")
         eligible = next(group for group in plan.groups if group.status == "suggested")
@@ -377,11 +388,11 @@ def test_admission_verifies_once_and_plan_apply_use_admitted_facts(archive, monk
     verified = []
     original_verify = V2ProfileStore._verified_saved_import
 
-    def record(source, row, observations):
+    def record(current, source, row, **kwargs):
         verified.append(source)
-        return original_verify(source, row, observations)
+        return original_verify(current, source, row, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", record)
     with V2ProfileStore.open(workspace.profile_path) as store:
         assert len(verified) == len(set(verified)) == 4
         verified.clear()
@@ -426,12 +437,13 @@ def test_unrelated_corrupt_snapshot_refuses_plan_and_apply_without_writes(archiv
     _tamper(
         workspace.profile_path,
         additional[1].source_sha256,
-        "EvidenceSnapshots",
-        "UPDATE EvidenceSnapshots SET content=? WHERE source_sha256=?",
-        lambda source: (b"{}", source),
+        "SourceObservations",
+        "UPDATE SourceObservations SET description_text=? WHERE extraction_id IN "
+        "(SELECT x.id FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?)",
+        lambda source: ("corrupt", bytes.fromhex(source)),
     )
     before = workspace.profile_path.read_bytes()
-    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+    with pytest.raises(ProfileFormatError, match="source_fact_canonical_mismatch"):
         V2ProfileStore.open(workspace.profile_path)
     with sqlite3.connect(workspace.profile_path) as connection:
         assert connection.execute("SELECT count(*) FROM Accounts WHERE role='financial'").fetchone() == (0,)

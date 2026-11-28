@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 
@@ -26,7 +27,7 @@ IDENTIFIED_SOURCE = b"Date,Account,Description,Amount,ReportedBalance\n10/01/202
 def test_file_assertion_and_mixed_row_review_survive_reopen(tmp_path: Path) -> None:
     path = tmp_path / "profile.db"
     evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
-    first, second = (row.row_id for row in evidence.payload.rows)
+    first, second = (source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows)
     with V2ProfileStore.create(path) as store:
         store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         assert all(binding.ledger_account_id is None for binding in store.account_bindings(evidence.source_sha256))
@@ -38,7 +39,7 @@ def test_file_assertion_and_mixed_row_review_survive_reopen(tmp_path: Path) -> N
         store.assert_file_account(evidence.source_sha256, "loan-a")
         assert not store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         with pytest.raises(ProfileFormatError, match="row_account_assignment_conflicts_with_file_assertion"):
-            store.assign_row_account(second, "loan-b")
+            store.assign_rows_account(evidence.source_sha256, (second,), "loan-b")
         assert [
             (binding.row_id, binding.ledger_account_id, binding.basis)
             for binding in store.account_bindings(evidence.source_sha256)
@@ -56,8 +57,8 @@ def test_file_assertion_and_mixed_row_review_survive_reopen(tmp_path: Path) -> N
             store.assert_file_account(evidence.source_sha256, "loan-b")
     with V2ProfileStore.open(path) as store:
         store.clear_file_account_assertion(evidence.source_sha256)
-        store.assign_row_account(first, "loan-a")
-        store.assign_row_account(second, "loan-b")
+        store.assign_rows_account(evidence.source_sha256, (first,), "loan-a")
+        store.assign_rows_account(evidence.source_sha256, (second,), "loan-b")
         with pytest.raises(ProfileFormatError, match="file_account_assertion_conflicts_with_row_assignments"):
             store.assert_file_account(evidence.source_sha256, "loan-a")
         assert [
@@ -80,12 +81,16 @@ def test_file_assertion_refuses_identified_export_and_missing_account(tmp_path: 
         with pytest.raises(ProfileFormatError, match="financial_account_missing"):
             store.assert_file_account(evidence.source_sha256, "unknown")
         store.add_financial_account(FinancialAccount("loan-a", "Loan A", "liability", "mohela"))
-        with pytest.raises(ProfileFormatError, match="observation_missing"):
-            store.assign_row_account("0" * 64, "loan-a")
+        with pytest.raises(ProfileFormatError, match="row_account_assignment_requires_accountless_export"):
+            store.assign_rows_account(evidence.source_sha256, ("0" * 64,), "loan-a")
         identified = build_source_evidence(IDENTIFIED_SOURCE, IDENTIFIED_DEFINITION, suffix=".csv")
         store.import_source(IDENTIFIED_SOURCE, IDENTIFIED_DEFINITION, identified, suffix=".csv")
         with pytest.raises(ProfileFormatError, match="file_account_assertion_requires_accountless_export"):
             store.assert_file_account(identified.source_sha256, "loan-a")
         with pytest.raises(ProfileFormatError, match="row_account_assignment_requires_accountless_export"):
-            store.assign_row_account(identified.payload.rows[0].row_id, "loan-a")
+            store.assign_rows_account(
+                identified.source_sha256,
+                (source_observation_reference(identified, identified.payload.rows[0].row_id),),
+                "loan-a",
+            )
         assert store.account_bindings(identified.source_sha256)[0].ledger_account_id is None

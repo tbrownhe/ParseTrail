@@ -8,11 +8,13 @@ from time import perf_counter
 import pytest
 from parsetrail.core.v2_card_lines import parse_card_lines
 from parsetrail.core.v2_card_source_output import from_card
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_report_drilldown import read_reviewed_entry_drilldown
 from parsetrail.core.v2_source_import import ImportCancelled
+from parsetrail.core.v2_transactions import transaction_scope
 
 from devtools.parser_engine_pilot.test_card_lines import pages
 from devtools.parser_engine_pilot.test_card_source_output import DEFINITION
@@ -42,7 +44,10 @@ def _source(store, identity, index=0, *, post=True, amount=1000):
     store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, identity)
     if post:
         store.post_reviewed_card_purchase(
-            section.rows[0].row_id, "expense:food", reason="Reviewed card spend", preferences=V2Preferences(False, True)
+            source_observation_reference(evidence, section.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed card spend",
+            preferences=V2Preferences(False, True),
         )
     return evidence
 
@@ -79,7 +84,8 @@ def test_posted_card_history_groups_without_rewriting_and_backup_recovers(tmp_pa
             for table in (
                 "Accounts",
                 "Sources",
-                "EvidenceSnapshots",
+                "SourceExtractions",
+                "SourceOriginals",
                 "SourceAccountBindings",
                 "JournalEntries",
                 "JournalAllocations",
@@ -112,7 +118,8 @@ def test_posted_card_history_groups_without_rewriting_and_backup_recovers(tmp_pa
             store.reviewed_category_summary(kind="expense", start=date(2026, 3, 1), end=date(2026, 5, 1)).total_minor
             == 3000
         )
-        store._validate_common_journal_read()
+        with transaction_scope(store, write=False):
+            store._validate_common_journal_read()
     drilldown = read_reviewed_entry_drilldown(path, "kept", start=date(2026, 3, 1), end=date(2026, 5, 1))
     assert drilldown.total_minor == 3000 and len(drilldown.entries) == 2
     assert sorted(drilldown.effect_minor(entry) for entry in drilldown.entries) == [1000, 2000]
@@ -207,7 +214,10 @@ def test_pending_old_source_stays_postable_but_new_retired_targets_refuse(tmp_pa
         _confirm(store)
         row = evidence.payload.accounts[0].rows[0]
         key = store.post_reviewed_card_purchase(
-            row.row_id, "expense:food", reason="Reviewed after consolidation", preferences=V2Preferences(False, True)
+            source_observation_reference(evidence, row.row_id),
+            "expense:food",
+            reason="Reviewed after consolidation",
+            preferences=V2Preferences(False, True),
         )
         assert (
             json.loads(
@@ -232,7 +242,10 @@ def test_pending_repeats_become_guarded_and_two_posted_repeats_block(tmp_path):
         row = second.payload.accounts[0].rows[0]
         with pytest.raises(ProfileFormatError):
             store.post_reviewed_card_purchase(
-                row.row_id, "expense:food", reason="Potential repeat", preferences=V2Preferences(False, True)
+                source_observation_reference(second, row.row_id),
+                "expense:food",
+                reason="Potential repeat",
+                preferences=V2Preferences(False, True),
             )
     path2 = tmp_path / "posted-repeat.db"
     _profile(path2, sources=False)

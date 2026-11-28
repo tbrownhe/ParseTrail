@@ -9,6 +9,8 @@ from datetime import date
 import pytest
 from parsetrail.core.ledger import Allocation, JournalEntry, Posting
 from parsetrail.core.source_evidence import ComponentEvidence
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import (
     BindingCorrectionTarget,
@@ -19,6 +21,8 @@ from parsetrail.core.v2_profile_store import (
 )
 from parsetrail.core.v2_settlements import SettlementFee
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_storage_ids import observation_ids
+from parsetrail.core.v2_storage_journals import configure_journal_connection, journal_payload
 
 from .test_v2_transfers import BANK_DEFINITION, _profile
 from .v2_institution_helpers import add_test_financial_account
@@ -53,7 +57,11 @@ def profile(path, *, receipts=(("10/03/2026", "6000"),), outgoing_date="10/01/20
         store.add_category_account("income:pay", "Pay", "income")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "checking")
         store.bind_source_account(evidence.source_sha256, "Savings B", "opaque", "savings")
-    return evidence, evidence.payload.rows[0].row_id, tuple(row.row_id for row in evidence.payload.rows[1:])
+    return (
+        evidence,
+        source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+        tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows[1:]),
+    )
 
 
 def fee(row, amount, category="expense:fees"):
@@ -125,7 +133,9 @@ def test_same_day_multiple_receipts_keep_one_exact_entry_per_raw_source_leg(tmp_
         event = store.transfer_history()[0]
         assert event_id == event.event_id and len(event.entry_keys) == 3 and event.settlement.residual_minor == 0
         assert store.account_positions(as_of=START).transfer_clearing_debit_minor == 0
-        assert store._active_consumed() == {row.row_id: row.amount.minor for row in evidence.payload.rows}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, row.row_id): row.amount.minor for row in evidence.payload.rows
+        }
         assert store.reviewed_category_summary(kind="expense", start=START, end=END).total_minor == 1000
 
 
@@ -243,10 +253,10 @@ def test_stale_selection_and_post_failure_roll_back_builtin_clearing_and_every_s
             )
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert store.connection.execute(
-            "SELECT count(*) FROM Accounts WHERE id='internal:transfer-clearing:USD'"
+            "SELECT count(*) FROM Accounts WHERE key='internal:transfer-clearing:USD'"
         ).fetchone() == (0,)
         assert store.connection.execute(
-            "SELECT count(*) FROM Accounts WHERE id='builtin:loan-interest'"
+            "SELECT count(*) FROM Accounts WHERE key='builtin:loan-interest'"
         ).fetchone() == (1,)
         store.connection.execute("DROP TRIGGER fail_manifest")
         event_id = store.post_reviewed_settlement(
@@ -309,6 +319,7 @@ def test_active_transfer_refuses_an_extra_pending_allocation_of_any_member(tmp_p
             store.post_reviewed_transfer(outgoing, incoming_row, preferences=PREFS, reason="Reviewed pair")
         financial, amount, posted_date = "checking", -2000, date(2026, 1, 3)
     with sqlite3.connect(path) as connection:
+        configure_journal_connection(connection)
         extra = JournalEntry(
             "pending:duplicate",
             "pending:duplicate",
@@ -321,10 +332,12 @@ def test_active_transfer_refuses_an_extra_pending_allocation_of_any_member(tmp_p
             origin="manual",
             reviewed=False,
         )
-        connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (extra.key, json.dumps(extra.payload()))
-        )
-        connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (extra.key, outgoing, amount))
+        identifier = connection.execute(
+            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (extra.key, journal_payload(extra))
+        ).lastrowid
+        reference = decode_source_allocation(outgoing)
+        row_id = observation_ids(connection, (reference,))[reference]
+        connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (identifier, row_id, amount))
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.open(path, read_only=True)
@@ -345,7 +358,7 @@ def test_clearing_account_cannot_be_reclassified_as_expense_in_history_or_backup
         with V2ProfileStore.open(path) as store:
             store.post_reviewed_transfer(outgoing, incoming, preferences=PREFS, reason="Reviewed pair")
     with sqlite3.connect(path) as connection:
-        connection.execute("UPDATE Accounts SET kind='expense' WHERE id='internal:transfer-clearing:USD'")
+        connection.execute("UPDATE Accounts SET kind='expense' WHERE key='internal:transfer-clearing:USD'")
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="transfer_clearing_integrity"):
         V2ProfileStore.open(path, read_only=True)
@@ -365,10 +378,10 @@ def test_tampered_manifest_refuses_reports_and_backup_without_publishing(tmp_pat
         ).fetchone()[0]
         connection.execute("DROP TRIGGER immutable_TransferEvents_update")
         payload = json.loads(
-            connection.execute("SELECT pair_payload FROM TransferEvents WHERE event_id=?", (event_id,)).fetchone()[0]
+            connection.execute("SELECT pair_payload FROM TransferEvents WHERE key=?", (event_id,)).fetchone()[0]
         )
         payload["fees"][0]["amount_minor"] = 2000
-        connection.execute("UPDATE TransferEvents SET pair_payload=? WHERE event_id=?", (json.dumps(payload), event_id))
+        connection.execute("UPDATE TransferEvents SET pair_payload=? WHERE key=?", (json.dumps(payload), event_id))
         connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
@@ -486,19 +499,19 @@ def test_deeply_nested_manifest_json_is_a_controlled_history_refusal_even_with_m
     _, outgoing, incoming = profile(path)
     with V2ProfileStore.open(path) as store:
         event_id = post(store, outgoing, incoming)
+        semantic_fields = next(row[:8] for row in store._transfer_event_rows() if row[0] == event_id)
     nested = "[" * 11000 + "0" + "]" * 11000
     with sqlite3.connect(path) as connection:
         trigger = connection.execute(
             "SELECT sql FROM sqlite_master WHERE name='immutable_TransferEvents_update'"
         ).fetchone()[0]
         connection.execute("DROP TRIGGER immutable_TransferEvents_update")
-        connection.execute(f"UPDATE TransferEvents SET {field}=? WHERE event_id=?", (nested, event_id))
-        fields = connection.execute(
-            "SELECT event_id,sequence,outgoing_row_id,incoming_row_id,pair_payload,entry_versions,reason,request_basis FROM TransferEvents WHERE event_id=?",
-            (event_id,),
-        ).fetchone()
+        connection.execute(f"UPDATE TransferEvents SET {field}=? WHERE key=?", (nested, event_id))
+        fields = list(semantic_fields)
+        fields[4 if field == "pair_payload" else 5] = nested
         connection.execute(
-            "UPDATE TransferEvents SET record_sha256=? WHERE event_id=?", (_transfer_record_digest(*fields), event_id)
+            "UPDATE TransferEvents SET record_sha256=? WHERE key=?",
+            (bytes.fromhex(_transfer_record_digest(*fields)), event_id),
         )
         connection.execute(trigger)
     before = path.read_bytes()

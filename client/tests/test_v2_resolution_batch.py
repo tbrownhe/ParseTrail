@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_ordinary_batch import OrdinaryBatchCancelled
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -23,11 +24,14 @@ def prepared(path, *, designated=True, competing=False):
     rows = evidence.payload.rows
     with V2ProfileStore.open(path) as store:
         if designated:
-            designate(store, rows[3].row_id)
+            designate(store, source_observation_reference(evidence, rows[3].row_id))
         for row in rows[:3]:
             frame = store.resolution_snapshot(preferences=PREFS)
             store.post_unresolved_transfer(
-                row.row_id, preferences=PREFS, expected_basis_sha256=frame.basis_sha256, reason="Initial Review"
+                source_observation_reference(evidence, row.row_id),
+                preferences=PREFS,
+                expected_basis_sha256=frame.basis_sha256,
+                reason="Initial Review",
             )
     return evidence
 
@@ -171,9 +175,9 @@ def test_cancel_and_corruption_do_not_leave_operation_trust(tmp_path):
     _tamper(
         path,
         evidence.source_sha256,
-        "Sources",
-        "UPDATE Sources SET content=? WHERE sha256=?",
-        lambda source: (b"changed", source),
+        "SourceOriginals",
+        "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+        lambda source: (b"changed", bytes.fromhex(source)),
     )
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
@@ -184,7 +188,7 @@ def test_cancel_and_corruption_do_not_leave_operation_trust(tmp_path):
 def test_withdrawn_intent_stays_manual_and_reclassification_stays_consumed(tmp_path):
     path = tmp_path / "resolution.db"
     evidence = prepared(path)
-    row_id = evidence.payload.rows[3].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[3].row_id)
     with V2ProfileStore.open(path) as store:
         frame = store.pending_transfer_snapshot()
         prior = next(item for item in frame.rows if item.row_id == row_id)
@@ -207,7 +211,7 @@ def test_withdrawn_intent_stays_manual_and_reclassification_stays_consumed(tmp_p
 def test_stale_designation_context_requires_new_explicit_review(tmp_path):
     path = tmp_path / "resolution.db"
     evidence = prepared(path)
-    row_id = evidence.payload.rows[3].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[3].row_id)
     with V2ProfileStore.open(path) as store:
         store.update_financial_account(FinancialAccount("b", "Renamed savings", "asset", "synthetic"))
         state = next(item for item in store.pending_transfer_snapshot().rows if item.row_id == row_id)
@@ -274,7 +278,7 @@ def test_isolated_source_is_omitted_but_still_invalidates_the_complete_plan(tmp_
         assert counts(store) == before
         result = store.post_transfer_resolutions(proposal(store))
         assert len(result.links) == 2
-        row = evidence.payload.rows[0].row_id
+        row = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
         frame = store.resolution_snapshot(preferences=PREFS)
         posted = store.post_unresolved_transfer(
             row, preferences=PREFS, expected_basis_sha256=frame.basis_sha256, reason="Reviewed isolated owned outflow"

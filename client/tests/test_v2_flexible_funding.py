@@ -6,10 +6,12 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_ordinary_batch import OrdinaryTransferSelection
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_table_card_source_output import from_anchored_card
+from parsetrail.core.v2_transactions import transaction_scope
 
 from devtools.parser_engine_pilot.test_table_card_source_output import DEFINITION as CARD_DEFINITION
 from devtools.parser_engine_pilot.test_table_card_source_output import SOURCE as CARD_SOURCE
@@ -38,7 +40,7 @@ def deposit(store, *, account="bank", amount=1000000, day="01/16/2026"):
     evidence = build_source_evidence(raw, BANK_DEFINITION, suffix=".csv")
     store.import_source(raw, BANK_DEFINITION, evidence, suffix=".csv")
     store.bind_source_account(evidence.source_sha256, "Receipt", "opaque", account)
-    return evidence.payload.rows[0].row_id
+    return source_observation_reference(evidence, evidence.payload.rows[0].row_id)
 
 
 @pytest.mark.parametrize("expected_destination", [None, "bank"])
@@ -192,8 +194,8 @@ def signed_card_profile(path):
 def test_negative_card_transfer_mixed_batch_and_debt_to_debt_link_no_expense(tmp_path):
     path = tmp_path / "cards.db"
     incoming_evidence, evidence = signed_card_profile(path)
-    incoming = incoming_evidence.payload.accounts[0].rows[0].row_id
-    outgoing = evidence.payload.accounts[0].rows[1].row_id
+    incoming = source_observation_reference(incoming_evidence, incoming_evidence.payload.accounts[0].rows[0].row_id)
+    outgoing = source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id)
     with V2ProfileStore.open(path) as store:
         state = store.source_interpretation_snapshot(evidence.source_sha256, kind="card", preferences=PREFERENCES)
         assert outgoing in state.transfer_eligible_row_ids
@@ -297,7 +299,7 @@ def test_borrowing_can_refinance_another_loan_using_its_separate_evidenced_payme
         borrowing = store.post_loan_origination(funding(store, row, destination_account_id="old-loan"))
         payment = store.post_reviewed_loan_payment(
             None,
-            tuple(r.row_id for r in section.rows),
+            tuple(source_observation_reference(old, r.row_id) for r in section.rows),
             preferences=PREFERENCES,
             expected_basis_sha256=store.loan_review_snapshot(PREFERENCES).basis_sha256,
             reason="Printed repayment",
@@ -330,7 +332,7 @@ def test_borrowing_can_refinance_another_loan_using_its_separate_evidenced_payme
 def test_negative_card_can_fund_cash_without_old_settlement_policy_expansion(tmp_path):
     path = tmp_path / "cash-advance.db"
     _incoming, card = signed_card_profile(path)
-    outgoing = card.payload.accounts[0].rows[1].row_id
+    outgoing = source_observation_reference(card, card.payload.accounts[0].rows[1].row_id)
     with V2ProfileStore.open(path) as store:
         store.add_financial_account(FinancialAccount("cash", "Cash", "asset", None, product_type="cash"))
         receipt = deposit(store, account="cash", amount=1000, day="01/10/2026")
@@ -340,7 +342,8 @@ def test_negative_card_can_fund_cash_without_old_settlement_policy_expansion(tmp
             expected_basis_sha256=store.resolution_snapshot(preferences=PREFERENCES).basis_sha256,
             reason="Owned cash advance",
         )
-        assert all(m.row_id != outgoing for m in store._transfer_movements(PREFERENCES))
+        with transaction_scope(store):
+            assert all(m.row_id != outgoing for m in store._transfer_movements(PREFERENCES))
         state = store.resolution_snapshot(preferences=PREFERENCES)
         store.resolve_transfer(
             event.id,

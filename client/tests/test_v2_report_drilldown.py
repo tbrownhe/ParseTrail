@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_report_drilldown import read_reviewed_entry_drilldown
@@ -31,10 +32,16 @@ def _profile(path: Path):
         store.add_category_account("expense:travel", "Travel", "expense")
         store.add_category_account("income:pay", "Pay", "income")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        original = store.post_reviewed_cash_category(coffee.row_id, "expense:food", reason="Reviewed coffee")
+        original = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, coffee.row_id), "expense:food", reason="Reviewed coffee"
+        )
         corrected = store.correct_reviewed_cash_category(original, "expense:travel", reason="Correct coffee category")
-        tea_key = store.post_reviewed_cash_category(tea.row_id, "expense:food", reason="Reviewed tea")
-        store.post_reviewed_cash_category(deposit.row_id, "income:pay", reason="Reviewed income")
+        tea_key = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, tea.row_id), "expense:food", reason="Reviewed tea"
+        )
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, deposit.row_id), "income:pay", reason="Reviewed income"
+        )
     return evidence, corrected, tea_key
 
 

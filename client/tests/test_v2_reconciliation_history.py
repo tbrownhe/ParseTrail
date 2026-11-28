@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint, source_observation_reference
 from parsetrail.core.v2_profile_store import (
     FinancialAccount,
     ProfileFormatError,
@@ -61,7 +62,13 @@ def test_saved_check_is_exact_idempotent_and_does_not_invalidate_itself(tmp_path
 
 
 @pytest.mark.parametrize(
-    "rule", ["v2-statement-reconciliation-3", "v2-statement-reconciliation-4", "v2-statement-reconciliation-5"]
+    "rule",
+    [
+        "v2-statement-reconciliation-3",
+        "v2-statement-reconciliation-4",
+        "v2-statement-reconciliation-5",
+        "v2-statement-reconciliation-6",
+    ],
 )
 @pytest.mark.parametrize("missing_scope", [False, True])
 def test_current_format_refuses_earlier_reconciliation_payload_rules(tmp_path, rule, missing_scope):
@@ -70,7 +77,7 @@ def test_current_format_refuses_earlier_reconciliation_payload_rules(tmp_path, r
     with V2ProfileStore.open(path) as store:
         _review_and_post(store, evidence)
         check = store.statement_reconciliation_checks()[0]
-        assert check.rule == "v2-statement-reconciliation-6"
+        assert check.rule == "v2-statement-reconciliation-7"
         assert _decode_reconciliation_check(_reconciliation_payload(check)) == check
         data = json.loads(_reconciliation_payload(check))
         data["rule"] = rule
@@ -89,7 +96,9 @@ def test_correction_retains_stale_history_and_can_save_a_new_input_version(tmp_p
         first = _save(store, evidence.source_sha256)
         withdrawal = evidence.payload.accounts[0].rows[1]
         store.correct_reviewed_cash_category(
-            f"review:cash:expense:{withdrawal.row_id}", "expense:travel", reason="Correct synthetic classification"
+            f"review:cash:expense:{source_observation_reference(evidence, withdrawal.row_id)}",
+            "expense:travel",
+            reason="Correct synthetic classification",
         )
         old = store.reconciliation_history()[0]
         assert old.stale and old.check == first.check and old.journal_versions == first.journal_versions
@@ -167,7 +176,7 @@ def test_save_holds_immediate_transaction_and_failed_insert_is_atomic(tmp_path: 
         store.connection.set_authorizer(None)
         assert not store.connection.in_transaction
         assert store.connection.execute("SELECT COUNT(*) FROM ReconciliationDecisions").fetchone() == (0,)
-        assert original()[0] == before
+        assert store.statement_reconciliation_checks()[0] == before
         saved = _save(store, evidence.source_sha256)
         assert not saved.stale and observed and all(observed)
         assert "BEGIN IMMEDIATE" in statements
@@ -227,7 +236,7 @@ def test_append_only_reopen_and_verified_backup_restore_preserve_history(tmp_pat
     for checked in (path, backup, restored):
         with V2ProfileStore.open(checked, read_only=True) as store:
             assert store.connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
-            assert saved.rule == "v2-statement-reconciliation-6"
+            assert saved.rule == "v2-statement-reconciliation-7"
             assert store.reconciliation_history() == (saved,)
             with pytest.raises(ProfileFormatError, match="profile_read_only"):
                 _save(store, evidence.source_sha256)
@@ -279,17 +288,20 @@ def test_corrupt_saved_snapshot_refuses_read_and_backup_publication(tmp_path: Pa
         check = store.statement_reconciliation_checks()[0]
         store.connection.execute(
             "INSERT INTO ReconciliationDecisions "
-            "(account_id,source_sha256,cutoff_date,rule,input_version,check_payload,journal_versions,snapshot_sha256,reason) "
+            "(account_id,extraction_id,cutoff_date,rule,input_version,check_payload,journal_versions,snapshot_sha256,reason) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (
-                "cash",
-                evidence.source_sha256,
+                store.connection.execute("SELECT id FROM Accounts WHERE key='cash'").fetchone()[0],
+                store.connection.execute(
+                    "SELECT h.extraction_id FROM CurrentExtractions h JOIN Sources s ON s.id=h.source_id WHERE s.sha256=?",
+                    (bytes.fromhex(evidence.source_sha256),),
+                ).fetchone()[0],
                 "2026-01-31",
                 check.rule,
                 check.input_version,
                 "{}",
                 "[]",
-                "0" * 64,
+                b"\0" * 32,
                 "Corrupt fixture",
             ),
         )
@@ -358,7 +370,9 @@ def test_successful_arithmetic_with_unreviewed_interpretations_cannot_be_saved(t
                                     "allocations": [],
                                 },
                             ],
-                        }
+                        },
+                        sort_keys=True,
+                        separators=(",", ":"),
                     ),
                 ),
             )
@@ -385,7 +399,10 @@ def test_saved_entry_versions_detect_modified_historical_payload(tmp_path: Path)
         # Keep the financial/source shape valid so this case specifically proves
         # the saved manifest also binds nonfinancial historical review metadata.
         payload["reason"] = "Tampered synthetic historical review reason"
-        connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), key))
+        connection.execute(
+            "UPDATE JournalEntries SET payload=? WHERE key=?",
+            (json.dumps(payload, sort_keys=True, separators=(",", ":")), key),
+        )
         connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity|journal_projection_integrity"):
@@ -573,14 +590,14 @@ def test_recomputed_digest_does_not_bypass_success_semantics_or_current_exact_co
         else:
             data["account_name"] = "Wrong saved name with valid financial values"
         payload = json.dumps(data)
-        digest = _reconciliation_snapshot_digest(payload, versions)
+        digest = _reconciliation_snapshot_digest(payload, versions, extraction_fingerprint(evidence).hex())
         trigger = connection.execute(
             "SELECT sql FROM sqlite_master WHERE name='immutable_ReconciliationDecisions_update'"
         ).fetchone()[0]
         connection.execute("DROP TRIGGER immutable_ReconciliationDecisions_update")
         connection.execute(
             "UPDATE ReconciliationDecisions SET check_payload=?,journal_versions=?,snapshot_sha256=?",
-            (payload, versions, digest),
+            (payload, versions, bytes.fromhex(digest)),
         )
         connection.execute(trigger)
     before = path.read_bytes()

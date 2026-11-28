@@ -1,6 +1,7 @@
 """Document association describes confirmed rows without inventing source facts."""
 
 from parsetrail.core.v2_batch_account_assignment import plan_account_assignments
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -32,7 +33,11 @@ def test_all_rows_on_one_account_make_document_findable_without_a_file_assertion
         before = store.document_summaries()[0]
         assert before.associated_account_ids == () and before.association_kind == "unassigned"
         assert not before.association_complete and before.assigned_row_count == 0
-        store.assign_rows_account(evidence.source_sha256, tuple(row.row_id for row in evidence.payload.rows), "a")
+        store.assign_rows_account(
+            evidence.source_sha256,
+            tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows),
+            "a",
+        )
         summary = store.document_summaries()[0]
         assert summary.associated_account_ids == ("a",)
         assert summary.bound_account_names == ("Education loan A",)
@@ -56,13 +61,13 @@ def test_partial_and_multiple_account_row_associations_remain_qualified(tmp_path
     evidence = _profile(path)
     first, second = evidence.payload.rows
     with V2ProfileStore.open(path) as store:
-        store.assign_row_account(first.row_id, "a")
+        store.assign_rows_account(evidence.source_sha256, (source_observation_reference(evidence, first.row_id),), "a")
         partial = store.document_summaries()[0]
         assert partial.associated_account_ids == ("a",) and partial.bound_account_names == ("Education loan A",)
         assert partial.association_kind == "rows" and not partial.association_complete
         assert partial.assigned_row_count == 1 and partial.unassigned_activity_rows == 1
         assert len(plan_account_assignments(store, catalog=None, preferences=V2Preferences()).groups) == 1
-        store.assign_row_account(second.row_id, "b")
+        store.assign_rows_account(evidence.source_sha256, (source_observation_reference(evidence, second.row_id),), "b")
         multiple = store.document_summaries()[0]
         assert multiple.associated_account_ids == ("a", "b")
         assert multiple.bound_account_names == ("Education loan A", "Education loan B")
@@ -92,9 +97,9 @@ def test_all_row_coverage_is_distinct_from_activity_only_pending_counts(tmp_path
     evidence = _profile(path, summary_row=True)
     first, second = evidence.payload.rows
     with V2ProfileStore.open(path) as store:
-        store.assign_row_account(first.row_id, "a")
+        store.assign_rows_account(evidence.source_sha256, (source_observation_reference(evidence, first.row_id),), "a")
         partial = store.document_summaries()[0]
         assert partial.row_count == 2 and partial.assigned_row_count == 1
         assert partial.unassigned_activity_rows == 0 and not partial.association_complete
-        store.assign_row_account(second.row_id, "a")
+        store.assign_rows_account(evidence.source_sha256, (source_observation_reference(evidence, second.row_id),), "a")
         assert store.document_summaries()[0].association_complete

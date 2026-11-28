@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import (
     BindingCorrectionTarget,
@@ -141,7 +142,7 @@ def test_source_opening_withdrawal_unavailable_basis_preserves_unknown_zero_and_
         )
         if original.entry_key:
             inverse = store.connection.execute(
-                "SELECT e.payload FROM JournalRetirements r JOIN JournalEntries e ON e.key=r.reversal_key WHERE r.original_key=?",
+                "SELECT e.payload FROM JournalRetirements r JOIN JournalEntries e ON e.entry_id=r.reversal_id JOIN JournalEntries original ON original.entry_id=r.original_id WHERE original.key=?",
                 (original.entry_key,),
             ).fetchone()[0]
             assert json.loads(inverse)["posting_date"] == "2025-12-31"
@@ -561,6 +562,7 @@ def test_malformed_retained_anchor_history_refuses_reports_and_backup(tmp_path, 
             "SELECT sql FROM sqlite_master WHERE name=?", (f"immutable_{table}_update",)
         ).fetchone()[0]
         store.connection.execute(f"DROP TRIGGER immutable_{table}_update")
+        store.connection.execute("PRAGMA ignore_check_constraints=ON")
         store.connection.execute(f"UPDATE {table} SET {column}=?", (bad,))
         store.connection.execute(sql)
     # Retained-history integrity is admitted once, before normal reports can
@@ -629,7 +631,9 @@ def test_scope_is_explicit_before_history_and_does_not_admit_component_source_po
         evidence = source(store, "Gross source movement")
         with pytest.raises(ProfileFormatError):
             store.post_reviewed_cash_category(
-                evidence.payload.rows[0].row_id, "expense:food", reason="Component source not admitted"
+                source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+                "expense:food",
+                reason="Component source not admitted",
             )
         opening = manual(store, amount=2500)
         with pytest.raises(ProfileFormatError, match="scope_locked"):

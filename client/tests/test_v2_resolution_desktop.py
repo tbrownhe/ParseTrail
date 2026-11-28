@@ -107,7 +107,8 @@ def test_loan_posts_with_counterpart_unresolved_and_reference_explained(
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     qtbot.mouseClick(view.confirm, Qt.LeftButton)
     wait_for_jobs(view)
-    assert view.selected_event is not None and view.selected_event.manifest.bank is None
+    assert view.selected_event is not None, view.status.text()
+    assert view.selected_event.manifest.bank is None
     assert "unresolved" in view.status.text().lower() and view.resolve_button.isVisible()
     artifacts.capture("03-lender-only-posted", view)
     with V2ProfileStore.open(path, read_only=True) as store:
@@ -175,7 +176,8 @@ def test_pdf_import_identity_is_readonly_but_name_remains_editable(qtbot, tmp_pa
         account = replace(account, product_type="loan")
         store.update_financial_account(account)
         source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceAccountBindings WHERE ledger_account_id='loan'"
+            "SELECT lower(hex(s.sha256)) FROM SourceAccountBindings b JOIN SourceExtractions x ON x.id=b.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id JOIN Accounts a ON a.id=b.ledger_account_id WHERE a.key='loan'"
         ).fetchone()[0]
         store.lock_pdf_import_account(account.id, source)
     host = profile_host(path)

@@ -17,6 +17,7 @@ from parsetrail.core.v2_pending_transfers import _context, _digest
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_settlements import TransferMovement
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import transaction_scope
 
 from .test_v2_ordinary_batch import DEFINITION
 from .v2_institution_helpers import add_test_financial_account
@@ -36,15 +37,23 @@ def setup(store, count, kind):
 
 
 def preview(store, evidence, kind, *, frame=None):
+    from parsetrail.core.v2_evidence_reference import ExtractionNodeRef, encode_source_allocation
+    from parsetrail.core.v2_extraction_canonical import extraction_fingerprint
+
     frame = frame or store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
+    fingerprint = extraction_fingerprint(evidence).hex()
+    references = tuple(
+        encode_source_allocation(ExtractionNodeRef(evidence.source_sha256, fingerprint, row.row_id))
+        for row in evidence.payload.rows
+    )
     return store.preview_reviewed_ordinary_batch(
         evidence.source_sha256,
         kind="cash",
         selections=tuple(
-            OrdinaryTransferSelection(row.row_id)
+            OrdinaryTransferSelection(reference)
             if kind == "transfer"
-            else OrdinaryCategorySelection(row.row_id, "food", "expense")
-            for row in evidence.payload.rows
+            else OrdinaryCategorySelection(reference, "food", "expense")
+            for reference in references
         ),
         reason="Explicit complete synthetic selection",
         expected_basis_sha256=frame.basis_sha256,
@@ -66,14 +75,14 @@ def test_single_source_inventory_reads_are_per_phase_not_per_selected_row(tmp_pa
         store.connection.set_trace_callback(None)
         for statements in (preview_sql, post_sql):
             # A second ledger catalog is the independent post-write leg check.
-            assert sum(query == "SELECT id,name,kind,currency,role,purpose FROM Accounts" for query in statements) <= 2
-            assert sum(query == "SELECT row_id,amount_minor FROM CurrentSourceConsumption" for query in statements) <= 5
-            assert sum(query == "SELECT * FROM ZeroAmountReviews ORDER BY revision_id" for query in statements) <= 1
+            assert sum(query == "SELECT key,name,kind,currency,role,purpose FROM Accounts" for query in statements) <= 2
+            assert sum("FROM CurrentSourceConsumption c JOIN SourceObservations" in query for query in statements) <= 5
+            assert sum("FROM ZeroAmountReviews v LEFT JOIN SourceFactNodes" in query for query in statements) <= 1
             assert not any(
                 query.startswith("SELECT kind,currency,tracking_scope FROM Accounts WHERE") for query in statements
             )
-            assert sum("FROM PendingTransferReviews WHERE revision_id IN" in query for query in statements) <= 1
-            assert sum("FROM ZeroAmountReviews WHERE revision_id IN" in query for query in statements) <= 1
+            assert sum("WHERE p.revision_id IN" in query for query in statements) <= 1
+            assert sum("WHERE z.revision_id IN" in query for query in statements) <= 1
         assert not saved.already_posted
         retry = store.post_reviewed_ordinary_batch(proposed)
         assert retry.already_posted and retry.entry_keys == saved.entry_keys
@@ -81,7 +90,10 @@ def test_single_source_inventory_reads_are_per_phase_not_per_selected_row(tmp_pa
             assert store._active_consumed() == {} and saved.entry_keys == ()
             assert len(saved.zero_review_revision_ids) == count
         else:
-            assert store._active_consumed() == {row.row_id: row.amount.minor for row in evidence.payload.rows}
+            assert store._active_consumed() == {
+                selection.row_id: row.amount.minor
+                for selection, row in zip(proposed.selections, evidence.payload.rows, strict=True)
+            }
             assert len(saved.entry_keys) == count
             assert all(
                 sum(posting.amount_minor for posting in entry.postings) == 0
@@ -147,45 +159,54 @@ def test_single_source_discards_preflight_context_before_first_write(tmp_path, m
         store.post_reviewed_ordinary_batch(proposed)
 
 
-def test_batched_pending_context_matches_independent_original_query_digest():
+def test_batched_pending_context_matches_independent_logical_facts_digest():
+    from parsetrail.core.v2_evidence_reference import ExtractionNodeRef, encode_source_allocation
+
+    source, unrelated, fingerprint = "a" * 64, "b" * 64, "c" * 64
+    row = encode_source_allocation(ExtractionNodeRef(source, fingerprint, "1" * 64))
     with sqlite3.connect(":memory:") as connection:
         connection.executescript(
-            "CREATE TABLE Accounts(id TEXT,kind TEXT,currency TEXT,tracking_scope TEXT);"
-            "CREATE TABLE JournalAllocations(row_id TEXT,entry_key TEXT,amount_minor INTEGER);"
-            "CREATE TABLE SourceOverlapReviews(left_row_id TEXT,right_row_id TEXT,revision_id INTEGER,decision TEXT,retained_row_id TEXT);"
-            "CREATE TABLE BindingCorrections(source_sha256 TEXT,correction_id INTEGER);"
-            "INSERT INTO Accounts VALUES ('cash','asset','USD','account_total');"
-            "INSERT INTO JournalAllocations VALUES ('row','z',-100),('other','unrelated',-7),('row','a',-100);"
-            "INSERT INTO SourceOverlapReviews VALUES ('other','row',4,'repeat','row'),('row','other2',2,'distinct',NULL);"
-            "INSERT INTO BindingCorrections VALUES ('source',7),('unrelated',3),('source',2);"
+            "CREATE TABLE Accounts(id INTEGER,key TEXT,kind TEXT,currency TEXT,tracking_scope TEXT);"
+            "CREATE TABLE Sources(id INTEGER,sha256 BLOB);"
+            "CREATE TABLE SourceExtractions(id INTEGER,source_id INTEGER,canonical_sha256 BLOB);"
+            "CREATE TABLE SourceFactNodes(node_id INTEGER,extraction_id INTEGER,logical_id BLOB);"
+            "CREATE TABLE SourceObservations(row_id INTEGER,extraction_id INTEGER);"
+            "CREATE TABLE JournalEntries(entry_id INTEGER,key TEXT);"
+            "CREATE TABLE JournalAllocations(row_id INTEGER,entry_id INTEGER,amount_minor INTEGER);"
+            "CREATE TABLE SourceOverlapReviews(left_row_id INTEGER,right_row_id INTEGER,revision_id INTEGER,decision TEXT,retained_row_id INTEGER);"
+            "CREATE TABLE BindingCorrections(extraction_id INTEGER,correction_id INTEGER);"
+            "INSERT INTO Accounts VALUES (1,'cash','asset','USD','account_total');"
+            "INSERT INTO SourceObservations VALUES (1,1),(2,2),(3,2);"
+            "INSERT INTO JournalEntries VALUES (1,'z'),(2,'unrelated'),(3,'a');"
+            "INSERT INTO JournalAllocations VALUES (1,1,-100),(2,2,-7),(1,3,-100);"
+            "INSERT INTO SourceOverlapReviews VALUES (2,1,4,'repeat',1),(1,3,2,'distinct',NULL);"
+            "INSERT INTO BindingCorrections VALUES (1,7),(2,3),(1,2);"
+        )
+        connection.executemany(
+            "INSERT INTO Sources VALUES (?,?)", ((1, bytes.fromhex(source)), (2, bytes.fromhex(unrelated)))
+        )
+        connection.executemany(
+            "INSERT INTO SourceExtractions VALUES (?,?,?)",
+            ((1, 1, bytes.fromhex(fingerprint)), (2, 2, bytes.fromhex("d" * 64))),
+        )
+        connection.executemany(
+            "INSERT INTO SourceFactNodes VALUES (?,?,?)",
+            ((1, 1, bytes.fromhex("1" * 64)), (2, 2, bytes.fromhex("2" * 64)), (3, 2, bytes.fromhex("3" * 64))),
         )
         store = SimpleNamespace(connection=connection, _read_snapshot_cached=lambda _name, build: build())
         movement = TransferMovement(
-            "row", "source", "cash", "Cash", "asset", "2026-10-01", "observed", True, -100, "Synthetic"
+            row, source, "cash", "Cash", "asset", "2026-10-01", "observed", True, -100, "Synthetic"
         )
         for releasing in ((), ("a",)):
+            # Explicit portable facts independently establish membership, order,
+            # released-entry exclusion and source-scoped correction history.
             expected = _digest(
                 [
                     asdict(movement),
-                    connection.execute(
-                        "SELECT kind,currency,tracking_scope FROM Accounts WHERE id=?", (movement.account_id,)
-                    ).fetchone(),
-                    [
-                        row
-                        for row in connection.execute(
-                            "SELECT entry_key,amount_minor FROM JournalAllocations WHERE row_id=? ORDER BY entry_key",
-                            (movement.row_id,),
-                        )
-                        if row[0] not in releasing
-                    ],
-                    connection.execute(
-                        "SELECT revision_id,decision,retained_row_id FROM SourceOverlapReviews WHERE left_row_id=? OR right_row_id=? ORDER BY revision_id",
-                        (movement.row_id, movement.row_id),
-                    ).fetchall(),
-                    connection.execute(
-                        "SELECT correction_id FROM BindingCorrections WHERE source_sha256=? ORDER BY correction_id",
-                        (movement.source_sha256,),
-                    ).fetchall(),
+                    ("asset", "USD", "account_total"),
+                    [(key, -100) for key in ("a", "z") if key not in releasing],
+                    [(2, "distinct", None), (4, "repeat", row)],
+                    [(2,), (7,)],
                 ]
             )
             assert _context(store, movement, releasing) == expected
@@ -262,7 +283,8 @@ def test_batched_receipt_lookup_preserves_confirmed_row_order(tmp_path, kind, fi
             "SELECT request_payload,result_payload FROM PostingRequestReceipts"
         ).fetchone()
         payload, result = json.loads(payload), json.loads(result)
-        _receipt_effects(store.connection, "ordinary_review", payload, result, _decode_journal)
-        result[field].reverse()
-        with pytest.raises(ProfileFormatError, match="posting_receipt_effects_integrity"):
+        with transaction_scope(store):
             _receipt_effects(store.connection, "ordinary_review", payload, result, _decode_journal)
+            result[field].reverse()
+            with pytest.raises(ProfileFormatError, match="posting_receipt_effects_integrity"):
+                _receipt_effects(store.connection, "ordinary_review", payload, result, _decode_journal)

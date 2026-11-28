@@ -7,6 +7,8 @@ import json
 import sqlite3
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import BindingCorrectionTarget, FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -43,7 +45,7 @@ def _profile(profile, mode="source", *, posted=False):
         definition = json.dumps(parsed).encode()
         source = b"Date,Description,Amount,ReportedBalance\n10/01/2026,Coffee,-$4.00,$996.00\n10/02/2026,Deposit,$10.00,$1006.00\n"
     evidence = build_source_evidence(source, definition, suffix=".csv")
-    row_ids = tuple(row.row_id for row in evidence.payload.rows)
+    row_ids = tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows)
     with V2ProfileStore.create(profile) as store:
         store.import_source(source, definition, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("a", "Checking A", "asset", "synthetic"))
@@ -86,7 +88,11 @@ def test_transfer_suggestion_history_alone_disables_ordinary_reassignment(tmp_pa
         store.import_source(incoming_source, DEFINITION, incoming, suffix=".csv")
         store.bind_source_account(incoming.source_sha256, "Savings C", "opaque", "c")
         snapshot = store.transfer_review_snapshot(preferences=V2Preferences())
-        pair = next(pair for pair in snapshot.candidates if pair.outgoing.row_id == evidence.payload.rows[0].row_id)
+        pair = next(
+            pair
+            for pair in snapshot.candidates
+            if pair.outgoing.row_id == source_observation_reference(evidence, evidence.payload.rows[0].row_id)
+        )
         store.record_transfer_pair_review(
             pair.outgoing.row_id,
             pair.incoming.row_id,
@@ -178,7 +184,10 @@ def test_active_interpretation_blocks_then_withdrawal_allows_explicit_correction
             )
             assert store._active_consumed() == {}
             bindings = {binding.row_id: binding for binding in store.account_bindings(evidence.source_sha256)}
-            assert bindings[evidence.payload.rows[0].row_id].ledger_account_id == "b"
+            assert (
+                bindings[source_observation_reference(evidence, evidence.payload.rows[0].row_id)].ledger_account_id
+                == "b"
+            )
     finally:
         dialog.close()
         app.processEvents()
@@ -269,7 +278,11 @@ def test_file_row_modes_require_explicit_clear_and_unassign_posts_no_money(tmp_p
 
     profile = tmp_path / "modes.db"
     evidence, file_target, _key = _profile(profile, "file")
-    row_target = BindingCorrectionTarget(evidence.source_sha256, "rows", row_ids=(evidence.payload.rows[0].row_id,))
+    row_target = BindingCorrectionTarget(
+        evidence.source_sha256,
+        "rows",
+        row_ids=(source_observation_reference(evidence, evidence.payload.rows[0].row_id),),
+    )
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     blocked = _dialog(profile, row_target)
     try:
@@ -358,9 +371,7 @@ def test_transfer_consumption_blocks_until_whole_event_is_withdrawn(tmp_path, ap
             outgoing, incoming, preferences=V2Preferences(), reason="Originally confirmed whole event"
         )
         add_test_financial_account(store, FinancialAccount("b", "Other account", "asset", "synthetic"))
-        source_id = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
+        source_id = decode_source_allocation(outgoing).source_sha256
     target = BindingCorrectionTarget(source_id, "source", "Checking A", "opaque")
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     dialog = _dialog(profile, target)
@@ -632,7 +643,9 @@ def test_connected_repeat_preview_lists_other_sources_with_readable_context(tmp_
 
     profile = tmp_path / "connected-relationships.db"
     sources = overlap_profile(profile, variants=("original", "exported", "third"))
-    root, supporting, third = (source.payload.rows[0].row_id for source in sources)
+    root, supporting, third = (
+        source_observation_reference(source, source.payload.rows[0].row_id) for source in sources
+    )
     with V2ProfileStore.open(profile) as store:
         add_test_financial_account(store, FinancialAccount("b", "Checking B", "asset", "synthetic"))
         for other in (supporting, third):
@@ -697,9 +710,7 @@ def test_transfer_suggestion_invalidation_is_visible_and_cannot_reactivate_after
             reason="Previously dismissed suggested pair",
         )
         add_test_financial_account(store, FinancialAccount("b", "Other checking", "asset", "synthetic"))
-        source_id = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
+        source_id = decode_source_allocation(outgoing).source_sha256
     target = BindingCorrectionTarget(source_id, "source", "Checking A", "opaque")
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     dialog = _dialog(profile, target)

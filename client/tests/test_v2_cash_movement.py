@@ -8,6 +8,7 @@ from datetime import date
 
 import pytest
 from parsetrail.core.v2_cash_movement import read_cash_movement
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -87,7 +88,10 @@ def test_card_purchase_is_spending_without_selected_asset_movement(tmp_path):
         account = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
         store.post_reviewed_card_purchase(
-            account.rows[0].row_id, "expense:food", reason="Reviewed charge", preferences=V2Preferences(False, True)
+            source_observation_reference(evidence, account.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed charge",
+            preferences=V2Preferences(False, True),
         )
     report = _read(profile, start=date(2026, 3, 1), end=date(2026, 4, 1))
     assert report.total_minor == 0 and report.rows == () and report.outside_scope_entries == 1
@@ -372,7 +376,9 @@ def test_duplicate_account_names_remain_distinguishable_in_scope_and_inspection(
         store.import_source(source, BANK_DEFINITION, evidence, suffix=".csv")
         store.bind_source_account(evidence.source_sha256, "Checking B", "opaque", "cash2")
         store.post_reviewed_cash_category(
-            evidence.payload.rows[0].row_id, "income:pay", reason="Reviewed second account income"
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "income:pay",
+            reason="Reviewed second account income",
         )
     dialog = V2CashMovementDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     wait_for_jobs(dialog)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
@@ -27,7 +28,10 @@ def _snapshot(store, evidence, *, kind="cash", preferences=None):
 def _posted_pair(store):
     setup(store)
     first, second = source(store, "First"), source(store, "Second")
-    left, right = first.payload.rows[0].row_id, second.payload.rows[0].row_id
+    left, right = (
+        source_observation_reference(first, first.payload.rows[0].row_id),
+        source_observation_reference(second, second.payload.rows[0].row_id),
+    )
     review(store, left, right, decision="distinct", reason="Initially reviewed as separate")
     first_key = store.post_reviewed_cash_category(left, "expense:food", reason="First reviewed expense")
     second_key = store.post_reviewed_cash_category(right, "expense:other", reason="Second reviewed expense")
@@ -48,7 +52,7 @@ def test_withdraw_corrected_cash_chain_and_repost_never_revives_old_entries(tmp_
     with V2ProfileStore.create(path) as store:
         setup(store)
         evidence = source(store, "Expense")
-        row_id = evidence.payload.rows[0].row_id
+        row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
         initial = store.post_reviewed_cash_category(row_id, "expense:food", reason="Reviewed expense")
         corrected = store.correct_reviewed_cash_category(initial, "expense:other", reason="Correct category")
         latest = store.correct_reviewed_cash_category(corrected, "expense:food", reason="Correct again")
@@ -96,7 +100,7 @@ def test_card_date_correction_withdrawal_keeps_date_and_new_post_requires_fresh_
     with V2ProfileStore.open(path) as store:
         account = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
-        purchase = account.rows[0].row_id
+        purchase = source_observation_reference(evidence, account.rows[0].row_id)
         initial = store.post_reviewed_card_purchase(
             purchase, "expense:food", reason="Assumed source date enabled", preferences=V2Preferences(False, True)
         )
@@ -147,7 +151,10 @@ def test_repair_posted_repeat_retires_only_redundant_entry_and_preserves_support
     path = tmp_path / "repeat.db"
     with V2ProfileStore.create(path) as store:
         first, second, first_key, second_key = _posted_pair(store)
-        retained, redundant = first.payload.rows[0].row_id, second.payload.rows[0].row_id
+        retained, redundant = (
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+        )
         selected = store.source_overlap_inventory().candidates[0]
         with pytest.raises(ProfileFormatError, match="source_overlap_excluded_has_journal_history"):
             review(store, retained, redundant, retained=retained)
@@ -219,7 +226,10 @@ def test_repair_posted_repeat_retires_only_redundant_entry_and_preserves_support
 def test_repeat_repair_failures_roll_back_money_and_review_together(tmp_path: Path, failure: str) -> None:
     with V2ProfileStore.create(tmp_path / "atomic.db") as store:
         first, second, _first_key, _second_key = _posted_pair(store)
-        retained, redundant = first.payload.rows[0].row_id, second.payload.rows[0].row_id
+        retained, redundant = (
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+        )
         table = {
             "retirement": "JournalRetirements",
             "action": "SourceInterpretationActions",
@@ -244,7 +254,7 @@ def test_stale_source_frames_cannot_post_correct_withdraw_or_repair(tmp_path: Pa
     with V2ProfileStore.create(tmp_path / "stale.db") as store:
         setup(store)
         evidence = source(store, "Expense")
-        row_id = evidence.payload.rows[0].row_id
+        row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
         frame = _snapshot(store, evidence)
         store.rename_category_account("expense:food", "Food renamed")
         with pytest.raises(ProfileFormatError, match="source_interpretation_changed_since_selection"):
@@ -320,11 +330,11 @@ def test_transfer_legs_are_refused_and_nested_transaction_is_preserved(tmp_path:
     "table,column,value",
     [
         ("SourceInterpretationActions", "request_basis", sqlite3.Binary(b"invalid")),
-        ("SourceInterpretationActions", "original_sha256", "0" * 64),
+        ("SourceInterpretationActions", "original_sha256", bytes(32)),
         ("SourceInterpretationActions", "reason", "Altered action reason"),
         ("PostedRepeatRepairs", "request_basis", sqlite3.Binary(b"invalid")),
-        ("PostedRepeatRepairs", "retained_sha256", "0" * 64),
-        ("PostedRepeatRepairs", "review_sha256", "0" * 64),
+        ("PostedRepeatRepairs", "retained_sha256", bytes(32)),
+        ("PostedRepeatRepairs", "review_sha256", bytes(32)),
         ("PostedRepeatRepairs", "reason", "Altered repair reason"),
     ],
 )
@@ -334,7 +344,11 @@ def test_malformed_action_or_repair_refuses_reports_version_hashes_and_backup(
     path = tmp_path / "damaged.db"
     with V2ProfileStore.create(path) as store:
         first, second, _first_key, _second_key = _posted_pair(store)
-        _repair(store, first.payload.rows[0].row_id, second.payload.rows[0].row_id)
+        _repair(
+            store,
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+        )
     with sqlite3.connect(path) as connection:
         trigger = connection.execute(
             "SELECT sql FROM sqlite_master WHERE name=?", (f"immutable_{table}_update",)
@@ -355,7 +369,11 @@ def test_repair_history_and_actions_are_append_only_and_restore_independent(tmp_
     path, backup = tmp_path / "profile.db", tmp_path / "backup.db"
     with V2ProfileStore.create(path) as store:
         first, second, _first_key, _second_key = _posted_pair(store)
-        repaired = _repair(store, first.payload.rows[0].row_id, second.payload.rows[0].row_id)
+        repaired = _repair(
+            store,
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+        )
         for table in ("SourceInterpretationActions", "PostedRepeatRepairs"):
             for sql in (f"UPDATE {table} SET reason='rewrite'", f"DELETE FROM {table}"):
                 with pytest.raises(sqlite3.IntegrityError, match="immutable evidence"):
@@ -399,7 +417,7 @@ def test_composite_source_frame_is_coherent_during_concurrent_category_change(tm
         assert current.categories[0].name == "Concurrent new label" and current.basis_sha256 != old.basis_sha256
         with pytest.raises(ProfileFormatError, match="source_interpretation_changed_since_selection"):
             store.post_reviewed_cash_category(
-                evidence.payload.rows[0].row_id,
+                source_observation_reference(evidence, evidence.payload.rows[0].row_id),
                 "expense:food",
                 reason="Old displayed form",
                 expected_basis_sha256=old.basis_sha256,
@@ -411,21 +429,28 @@ def test_repair_requires_both_fully_posted_and_preserves_same_source_multiplicit
         setup(store)
         evidence = source(store, "Two genuine equal occurrences", count=2)
         first, second = evidence.payload.rows
-        store.post_reviewed_cash_category(first.row_id, "expense:food", reason="First occurrence")
-        store.post_reviewed_cash_category(second.row_id, "expense:food", reason="Second occurrence")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, first.row_id), "expense:food", reason="First occurrence"
+        )
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, second.row_id), "expense:food", reason="Second occurrence"
+        )
         with pytest.raises(ProfileFormatError, match="posted_repeat_requires_two_posted_occurrences"):
             store.repair_posted_repeat(
-                first.row_id,
-                second.row_id,
+                source_observation_reference(evidence, first.row_id),
+                source_observation_reference(evidence, second.row_id),
                 expected_basis_sha256=store._source_overlap_basis(),
                 reason="Same-source occurrences cannot collapse",
             )
-        assert store._active_consumed() == {first.row_id: -400, second.row_id: -400}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, first.row_id): -400,
+            source_observation_reference(evidence, second.row_id): -400,
+        }
         third = source(store, "Unposted repeat")
         with pytest.raises(ProfileFormatError, match="posted_repeat_requires_two_posted_occurrences"):
             store.repair_posted_repeat(
-                first.row_id,
-                third.payload.rows[0].row_id,
+                source_observation_reference(evidence, first.row_id),
+                source_observation_reference(third, third.payload.rows[0].row_id),
                 expected_basis_sha256=store._source_overlap_basis(),
                 reason="One is unposted",
             )

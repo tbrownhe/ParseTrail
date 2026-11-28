@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
@@ -99,7 +100,11 @@ def test_existing_document_and_batch_views_refresh_changed_profile_on_activation
         assert len(batch.plan.groups) == 1
         before = profile_revision(workspace.profile_path)
         with V2ProfileStore.open(workspace.profile_path) as store:
-            store.assign_rows_account(evidence.source_sha256, tuple(row.row_id for row in evidence.payload.rows), "0")
+            store.assign_rows_account(
+                evidence.source_sha256,
+                tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows),
+                "0",
+            )
         assert profile_revision(workspace.profile_path) != before
         monkeypatch.setattr(window, "isActiveWindow", lambda: True)
         monkeypatch.setattr(batch, "isActiveWindow", lambda: True)
@@ -127,15 +132,21 @@ def test_partial_and_multiaccount_rows_remain_qualified_and_search_every_account
     workspace, evidence = accountless
     rows = evidence.payload.rows
     with V2ProfileStore.open(workspace.profile_path) as store:
-        store.assign_row_account(rows[0].row_id, "0")
-        store.assign_row_account(rows[1].row_id, "1")
+        store.assign_rows_account(
+            evidence.source_sha256, (source_observation_reference(evidence, rows[0].row_id),), "0"
+        )
+        store.assign_rows_account(
+            evidence.source_sha256, (source_observation_reference(evidence, rows[1].row_id),), "1"
+        )
     window = V2WorkspaceWindow(workspace)
     try:
         wait_for_inventory(window)
         summary = window._document_summaries[evidence.source_sha256]
         assert document_account_association(summary).startswith("2/3 rows assigned · 1 still need an account")
         with V2ProfileStore.open(workspace.profile_path) as store:
-            store.assign_row_account(rows[2].row_id, "2")
+            store.assign_rows_account(
+                evidence.source_sha256, (source_observation_reference(evidence, rows[2].row_id),), "2"
+            )
         window._refresh_changed_profile()
         wait_for_inventory(window)
         summary = window._document_summaries[evidence.source_sha256]

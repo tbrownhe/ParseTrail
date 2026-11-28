@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -68,7 +69,8 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         assert dialog.model.rows[0].status == "Assign a financial account first"
         dialog.table.selectRow(0)
         wait_for_review(dialog)
-        assert not review_action(dialog).isEnabled()
+        assert not dialog.batch.stage_button.isEnabled()
+        assert dialog.action_button.isEnabled()
         with V2ProfileStore.open(profile) as store:
             store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
         dialog.refresh()
@@ -82,7 +84,9 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         assert dialog.purpose.currentData() is None and dialog.category.currentData() is None
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("income"))
         assert not review_action(dialog).isEnabled()
-        assert "add an income category first" in dialog.status.text()
+        assert dialog.category.count() == 1 and dialog.manage_categories_button.isEnabled()
+        assert "Create an income category first" in dialog.status.text()
+        assert "Manage categories" in dialog.status.text()
         dialog.table.selectRow(0)
         wait_for_review(dialog)
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("expense"))
@@ -93,11 +97,11 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         wait_for_review(dialog)
         assert dialog.model.rows[0].status == "Posted: Food"
         assert dialog.model.rows[1].status == "Ready for purpose review"
-        assert review_action(dialog).text() == "Correct expense category"
+        assert review_action(dialog).text().startswith("Stage selected")
         renamed = "A Very Long Renamed Checking Account For Testing"
         with V2ProfileStore.open(profile) as store:
             store.update_financial_account(FinancialAccount("cash", renamed, "asset", "synthetic"))
-        dialog.refresh(selected_row_id=evidence.payload.rows[0].row_id)
+        dialog.refresh(selected_row_id=source_observation_reference(evidence, evidence.payload.rows[0].row_id))
         wait_for_review(dialog)
         dialog.show()
         app.processEvents()
@@ -105,7 +109,7 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         assert dialog.table.columnWidth(3) > dialog.table.fontMetrics().horizontalAdvance(renamed)
         dialog.category.setCurrentIndex(dialog.category.findData("expense:travel"))
         review_reason(dialog).setText("Correct category")
-        dialog.action_button.click()
+        stage_and_confirm(dialog)
         wait_for_review(dialog)
         assert dialog.model.rows[0].status == "Posted: Travel"
         assert dialog.model.rows[1].status == "Ready for purpose review"
@@ -115,7 +119,9 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
     with V2ProfileStore.open(profile, read_only=True) as store:
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (3,)
         assert store.connection.execute("SELECT count(*) FROM JournalCorrections").fetchone() == (1,)
-        assert store._active_consumed() == {evidence.payload.rows[0].row_id: -400}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id): -400
+        }
         assert store.load_import(evidence.source_sha256).evidence == evidence
 
 
@@ -157,20 +163,25 @@ def test_cash_activity_dialog_explicitly_posts_and_corrects_income(tmp_path: Pat
         stage_and_confirm(dialog)
         wait_for_review(dialog)
         assert dialog.model.rows[1].status == "Posted: Pay"
-        assert any("Income /" in message and "reviewed income change:" in message for message in confirmations)
-        assert review_action(dialog).text() == "Correct income category"
+        assert any(
+            "Income /" in message and "$10.00" in message and "debit signed" in message for message in confirmations
+        )
+        assert review_action(dialog).text().startswith("Stage selected")
         dialog.category.setCurrentIndex(dialog.category.findData("income:gift"))
         review_reason(dialog).setText("Correct classification")
-        dialog.action_button.click()
+        stage_and_confirm(dialog)
         wait_for_review(dialog)
         assert dialog.model.rows[1].status == "Posted: Gift"
-        assert "Pay → Gift" in confirmations[-1]
+        assert "Income / Pay" in confirmations[-1] and "Income / Gift" in confirmations[-1]
+        assert "1 reversals" in confirmations[-1]
         assert dialog.model.rows[0].status == "Ready for purpose review"
     finally:
         dialog.close()
         app.processEvents()
     with V2ProfileStore.open(profile, read_only=True) as store:
-        assert store._active_consumed() == {evidence.payload.rows[1].row_id: 1_000}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, evidence.payload.rows[1].row_id): 1_000
+        }
 
 
 def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, monkeypatch) -> None:
@@ -209,7 +220,9 @@ def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, mon
         stage_and_confirm(dialog)
         wait_for_review(dialog)
         assert dialog.model.rows[0].status == "Posted: Interest"
-        assert any("Income /" in message and "reviewed income change:" in message for message in confirmations)
+        assert any(
+            "Income /" in message and "$10.00" in message and "debit signed" in message for message in confirmations
+        )
         dialog.table.selectRow(1)
         wait_for_review(dialog)
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("expense"))
@@ -222,4 +235,7 @@ def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, mon
         dialog.close()
         app.processEvents()
     with V2ProfileStore.open(profile, read_only=True) as store:
-        assert store._active_consumed() == {account.rows[0].row_id: 1_000, account.rows[1].row_id: -2_000}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, account.rows[0].row_id): 1_000,
+            source_observation_reference(evidence, account.rows[1].row_id): -2_000,
+        }

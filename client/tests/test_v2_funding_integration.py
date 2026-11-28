@@ -6,9 +6,9 @@ from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
 
-from .qt_journey_helpers import JourneyArtifacts
+from .qt_journey_helpers import JourneyArtifacts, ModalSteps
 from .test_v2_core_journey import cleanup
 from .test_v2_document_browser import wait_for_inventory
 from .test_v2_flexible_funding import deposit, funding, signed_card_profile
@@ -24,7 +24,9 @@ def workspace_for(path, tmp_path):
     return V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs)
 
 
-def test_negative_card_transfer_is_selectable_and_posts_without_expense(qtbot, qapp, tmp_path, journey_artifacts):
+def test_negative_card_transfer_is_selectable_and_saves_intent_without_posting(
+    qtbot, qapp, tmp_path, journey_artifacts
+):
     path = tmp_path / "cards.db"
     _incoming, evidence = signed_card_profile(path)
     workspace = workspace_for(path, tmp_path)
@@ -34,6 +36,7 @@ def test_negative_card_transfer_is_selectable_and_posts_without_expense(qtbot, q
     view.show()
     wait_for_jobs(view)
     negative = next(i for i, row in enumerate(view.model.rows) if row.amount_minor < 0)
+    row_id = view.model.rows[negative].row_id
     view.table.selectRow(negative)
     assert view.purpose.findData("transfer") >= 0
     view.purpose.setCurrentIndex(view.purpose.findData("transfer"))
@@ -42,9 +45,13 @@ def test_negative_card_transfer_is_selectable_and_posts_without_expense(qtbot, q
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("negative-card-transfer-staged", view)
     save_staged(qtbot, view)
     with V2ProfileStore.open(path, read_only=True) as store:
-        entries = store._active_journal_entries()
-        assert len(entries) == 1
-        assert {posting.account_id for posting in entries[0].postings} == {"new", "internal:transfer-clearing:USD"}
+        assert store._active_journal_entries() == () and store._active_consumed() == {}
+        assert store.connection.execute("SELECT count(*) FROM UnresolvedTransferLegs").fetchone() == (0,)
+        state = store.pending_transfer_snapshot(evidence.source_sha256)
+        assert len(state.rows) == 1 and len(state.history) == 1
+        intent = state.rows[0]
+        assert intent.row_id == row_id and intent.active and intent.review.account_id == "new"
+        assert intent.review.movement.amount_minor == -1000
     assert view.request_cancel()
     view.close()
 
@@ -84,7 +91,26 @@ def test_funding_expectation_matches_actual_receipt_and_returns_to_source(
         monkeypatch.setattr(QMessageBox, "question", confirm)
         qtbot.mouseClick(view.match_button, Qt.LeftButton)
         wait_for_jobs(view)
-        assert "assumed" in confirmations[0] and "Already posted" in confirmations[0]
+        assert "unreviewed source" in confirmations[0] and "nothing is saved yet" in confirmations[0]
+        with V2ProfileStore.open(path, read_only=True) as store:
+            assert len(store._active_journal_entries()) == 1
+            assert store.resolution_snapshot(preferences=PREFERENCES).links == ()
+        modals = ModalSteps(qtbot)
+
+        def confirm_set(dialog):
+            text = dialog.findChild(QPlainTextEdit).toPlainText()
+            assert "assumed" in text and "Already posted" in text
+            assert "Post this missing source side" in text
+            assert "2026-01-15" in text and "2026-01-16" in text
+            button = next(
+                button for button in dialog.findChild(QDialogButtonBox).buttons() if button.text() == "Confirm matches"
+            )
+            qtbot.mouseClick(button, Qt.LeftButton)
+
+        modals.arm((QDialog, confirm_set))
+        qtbot.mouseClick(view.batch_button, Qt.LeftButton)
+        modals.finish()
+        wait_for_jobs(view)
         view.filter.setCurrentIndex(view.filter.findData("matched"))
         view.focus_row(row)
         assert view._current().kind == "origination" and view.counterpart_source.isEnabled()

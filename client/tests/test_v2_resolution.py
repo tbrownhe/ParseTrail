@@ -6,6 +6,48 @@ from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from .test_v2_loan_payments import PREFERENCES, _profile
 
 
+def test_actor_lender_only_post_uses_admitted_scalar_facts(tmp_path):
+    import traceback
+
+    from parsetrail.core.v2_preferences import save_preferences
+    from parsetrail.core.v2_profile_commands import StoreCommand, command_operation, profile_operations
+    from parsetrail.core.v2_profile_service import ProfileService
+
+    path = tmp_path / "actor-loan.db"
+    _bank, rows = _profile(path)
+    preferences = tmp_path / "preferences.json"
+    save_preferences(preferences, PREFERENCES)
+    service = ProfileService(path, profile_operations(), preferences_path=preferences)
+    try:
+        service.ready.result(10)
+        read = StoreCommand("loan_review_snapshot", (PREFERENCES,))
+        frame = service.submit(command_operation(read), read).result(10)
+        write = StoreCommand(
+            "post_reviewed_loan_payment",
+            (None, rows),
+            {
+                "preferences": PREFERENCES,
+                "expected_basis_sha256": frame.value.basis_sha256,
+                "reference": "Printed synthetic lender payment",
+                "reason": "Initial Review",
+            },
+        )
+        try:
+            saved = service.submit(command_operation(write, write=True), write, expected=frame.token).result(10)
+        except Exception as exc:
+            # File/function/line only: preserve a useful private diagnostic
+            # without source values, arguments or financial object reprs.
+            frames = tuple(
+                (item.filename.replace("\\", "/").rsplit("/", 1)[-1], item.name, item.lineno)
+                for item in traceback.extract_tb(exc.__traceback__)
+            )
+            pytest.fail(f"actor lender write: {type(exc).__name__}; frames={frames}", pytrace=False)
+        assert saved.committed and saved.current
+        assert saved.value.manifest.bank is None
+    finally:
+        assert service.close(10)
+
+
 def test_lender_only_post_then_bank_attachment_and_link_withdrawal(tmp_path):
     path = tmp_path / "loan.db"
     bank, rows = _profile(path)

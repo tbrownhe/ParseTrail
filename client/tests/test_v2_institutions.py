@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_source_account
 from parsetrail.core.v2_catalog_admission import admit_pilot_definition
 from parsetrail.core.v2_data_catalog import CatalogError, key_id_for_public_key, verify_catalog
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_institutions import (
     BUILTIN_INSTITUTIONS,
     Institution,
@@ -54,7 +55,7 @@ def test_registry_is_independent_of_format_catalog_and_has_no_unknown_sentinel(t
         assert store.connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         assert store.connection.execute("PRAGMA foreign_key_list(Accounts)").fetchone()[2:5] == (
             "Institutions",
-            "institution_key",
+            "institution_id",
             "id",
         )
         with pytest.raises(ProfileFormatError, match="institution_not_registered"):
@@ -69,7 +70,7 @@ def test_registry_is_independent_of_format_catalog_and_has_no_unknown_sentinel(t
         with pytest.raises(ProfileFormatError, match="institution_identity_conflict"):
             store.register_institution(Institution("citi", "Counterfeit label"))
         with pytest.raises(sqlite3.IntegrityError):
-            store.connection.execute("UPDATE Institutions SET name='Renamed' WHERE id='local_bank'")
+            store.connection.execute("UPDATE Institutions SET name='Renamed' WHERE key='local_bank'")
     before = path.read_bytes()
     with V2ProfileStore.open(path, read_only=True) as store:
         assert institution in store.institutions()
@@ -88,7 +89,9 @@ def test_unknown_institution_manual_review_survives_backup_and_correction(tmp_pa
         store.add_category_account("expense:dining", "Dining", "expense")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
         row = evidence.payload.rows[0]
-        original = store.post_reviewed_cash_category(row.row_id, "expense:food", reason="Reviewed synthetic coffee")
+        original = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, row.row_id), "expense:food", reason="Reviewed synthetic coffee"
+        )
         replacement = store.correct_reviewed_cash_category(original, "expense:dining", reason="Corrected category")
         assert replacement != original
         assert store.financial_accounts()[0].institution_key is None
@@ -226,7 +229,7 @@ def test_appended_ambiguous_display_name_is_refused_on_reopen_without_write(tmp_
     with V2ProfileStore.create(profile) as store:
         store.register_institution(Institution("future_bank", "Future Bank"))
     with sqlite3.connect(profile) as connection:
-        connection.execute("INSERT INTO Institutions(id,name) VALUES ('other_future','Future  Bank')")
+        connection.execute("INSERT INTO Institutions(key,name) VALUES ('other_future','Future  Bank')")
     before = profile.read_bytes()
     with pytest.raises(ProfileFormatError, match="institution_registry_integrity"):
         V2ProfileStore.open(profile)

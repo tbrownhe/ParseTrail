@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview, review_accountless_export
@@ -155,7 +156,7 @@ def test_accountless_review_explains_posted_assignment_lock(tmp_path: Path, assi
     definition = json.dumps(cash_definition).encode()
     source = b"Date,Description,Amount,ReportedBalance\n10/01/2026,Coffee,-$4.00,$996.00\n"
     evidence = build_source_evidence(source, definition, suffix=".csv")
-    row_id = evidence.payload.rows[0].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     profile = tmp_path / "review.db"
     with V2ProfileStore.create(profile) as store:
         store.import_source(source, definition, evidence, suffix=".csv")
@@ -164,7 +165,7 @@ def test_accountless_review_explains_posted_assignment_lock(tmp_path: Path, assi
         if assignment == "file":
             store.assert_file_account(evidence.source_sha256, "cash")
         else:
-            store.assign_row_account(row_id, "cash")
+            store.assign_rows_account(evidence.source_sha256, (row_id,), "cash")
         store.post_reviewed_cash_category(row_id, "expense:food", reason="Reviewed coffee")
     dialog = _ready_gui(
         review_accountless_export(
@@ -239,7 +240,7 @@ def test_one_reload_snapshot_and_100_row_selections_or_combo_repaints_do_no_data
             dialog.account_combo.repaint()
             app.processEvents()
             assert dialog.assign_rows_button.isEnabled()
-        assert dialog._selected_row_ids() == (evidence.payload.rows[-1].row_id,)
+        assert dialog._selected_row_ids() == (source_observation_reference(evidence, evidence.payload.rows[-1].row_id),)
         assert reads == [evidence.source_sha256]
     finally:
         dialog.close()
@@ -305,7 +306,7 @@ def test_cached_selection_never_bypasses_a_new_posted_history_lock_at_save(tmp_p
     definition = json.dumps(definition).encode()
     source = b"Date,Description,Amount,ReportedBalance\n10/01/2026,Coffee,-$4.00,$996.00\n"
     evidence = build_source_evidence(source, definition, suffix=".csv")
-    row_id = evidence.payload.rows[0].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     profile = tmp_path / "posted-after-reload.db"
     with V2ProfileStore.create(profile) as store:
         store.import_source(source, definition, evidence, suffix=".csv")
@@ -314,7 +315,7 @@ def test_cached_selection_never_bypasses_a_new_posted_history_lock_at_save(tmp_p
                 store, FinancialAccount(f"cash-{suffix}", f"Checking {suffix}", "asset", "synthetic")
             )
         store.add_category_account("expense:food", "Food", "expense")
-        store.assign_row_account(row_id, "cash-a")
+        store.assign_rows_account(evidence.source_sha256, (row_id,), "cash-a")
     dialog = _ready_gui(
         V2AccountBindingReview(
             profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")

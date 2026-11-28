@@ -172,7 +172,8 @@ def test_staged_new_account_saves_with_all_selected_sections_on_apply(app, archi
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
             assert store.financial_accounts() == (account,)
             assert store.connection.execute(
-                "SELECT count(*) FROM SourceAccountBindings WHERE ledger_account_id=?", (account.id,)
+                "SELECT count(*) FROM SourceAccountBindings WHERE ledger_account_id=(SELECT id FROM Accounts WHERE key=?)",
+                (account.id,),
             ).fetchone() == (3,)
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
     finally:

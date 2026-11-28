@@ -4,6 +4,8 @@ import json
 from itertools import combinations
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import (
     BindingCorrectionTarget,
@@ -12,7 +14,7 @@ from parsetrail.core.v2_profile_store import (
     V2ProfileStore,
 )
 from parsetrail.core.v2_source_pipeline import build_source_evidence
-from parsetrail.core.v2_transactions import TransactionOwnershipError
+from parsetrail.core.v2_transactions import TransactionOwnershipError, transaction_scope
 
 from .test_v2_account_bindings import DEFINITION, SOURCE
 from .test_v2_accountless_document_summary import _profile
@@ -53,7 +55,8 @@ def _ordinary(store, source_id, row_ids=None):
         source_id, "file" if row_ids is None else "rows", row_ids=() if row_ids is None else tuple(sorted(row_ids))
     )
     try:
-        store._require_ordinary_binding_change(target)
+        with transaction_scope(store, write=False):
+            store._require_ordinary_binding_change(target)
     except ProfileFormatError as exc:
         return (str(exc),)
     return ()
@@ -72,14 +75,15 @@ def test_snapshot_evidence_accounts_bindings_and_pure_selection_are_consistent(t
     path = tmp_path / "cached.db"
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
-        store.assign_row_account(evidence.payload.rows[0].row_id, "a")
+        store.assign_rows_account(
+            evidence.source_sha256, (source_observation_reference(evidence, evidence.payload.rows[0].row_id),), "a"
+        )
         snapshot = store.accountless_binding_review_snapshot(evidence.source_sha256)
         assert snapshot.facts.source_sha256 == evidence.source_sha256
         assert snapshot.facts.parser_id == evidence.parser_id
         assert not hasattr(snapshot, "evidence")
         for row, original in zip(snapshot.rows, evidence.payload.rows, strict=True):
             for name in (
-                "row_id",
                 "date",
                 "amount",
                 "description",
@@ -89,6 +93,7 @@ def test_snapshot_evidence_accounts_bindings_and_pure_selection_are_consistent(t
                 "date_role",
             ):
                 assert getattr(row, name) == getattr(original, name)
+            assert row.row_id == source_observation_reference(evidence, original.row_id)
         assert [binding.ledger_account_id for binding in snapshot.bindings] == ["a", None]
         assert [binding.basis for binding in snapshot.bindings] == ["row", None]
         assert snapshot.file_eligible and not snapshot.posted_row_ids and not snapshot.overlap_row_ids
@@ -112,11 +117,11 @@ def test_admission_verifies_evidence_once_and_reload_uses_sql_without_per_row_pr
     calls = []
     original = V2ProfileStore._verified_saved_import
 
-    def record(source, row, observations):
+    def record(self, source, row, *, evidence=None):
         calls.append(source)
-        return original(source, row, observations)
+        return original(self, source, row, evidence=evidence)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", record)
     monkeypatch.setattr(
         V2ProfileStore,
         "binding_correction_snapshot",
@@ -140,7 +145,11 @@ def test_source_opening_guards_preserve_file_vs_row_scope_including_zero(tmp_pat
         if mode == "file":
             store.assert_file_account(accountless.source_sha256, "cash")
         else:
-            store.assign_row_account(accountless.payload.rows[0].row_id, "cash")
+            store.assign_rows_account(
+                accountless.source_sha256,
+                (source_observation_reference(accountless, accountless.payload.rows[0].row_id),),
+                "cash",
+            )
         store.record_opening_source_review(
             "cash",
             statement.source_sha256,
@@ -153,12 +162,22 @@ def test_source_opening_guards_preserve_file_vs_row_scope_including_zero(tmp_pat
         _assert_parity(store, snapshot)
         if mode == "file":
             assert snapshot.file_ordinary_blockers == ("account_binding_source_backed_opening_anchor",)
-            assert snapshot.ordinary_blockers_for_rows((accountless.payload.rows[0].row_id,)) == ()
-        else:
-            assert snapshot.ordinary_blockers_for_rows((accountless.payload.rows[0].row_id,)) == (
-                "account_binding_source_backed_opening_anchor",
+            assert (
+                snapshot.ordinary_blockers_for_rows(
+                    (source_observation_reference(accountless, accountless.payload.rows[0].row_id),)
+                )
+                == ()
             )
-            assert snapshot.ordinary_blockers_for_rows((accountless.payload.rows[1].row_id,)) == ()
+        else:
+            assert snapshot.ordinary_blockers_for_rows(
+                (source_observation_reference(accountless, accountless.payload.rows[0].row_id),)
+            ) == ("account_binding_source_backed_opening_anchor",)
+            assert (
+                snapshot.ordinary_blockers_for_rows(
+                    (source_observation_reference(accountless, accountless.payload.rows[1].row_id),)
+                )
+                == ()
+            )
 
 
 def test_correction_history_is_cached_and_stale_mutations_still_recheck(tmp_path):
@@ -176,21 +195,23 @@ def test_correction_history_is_cached_and_stale_mutations_still_recheck(tmp_path
         with pytest.raises(ProfileFormatError, match="account_binding_has_correction_history"):
             store.assert_file_account(evidence.source_sha256, "b")
         with pytest.raises(ProfileFormatError, match="account_binding_has_correction_history"):
-            store.assign_row_account(evidence.payload.rows[0].row_id, "b")
+            store.assign_rows_account(
+                evidence.source_sha256, (source_observation_reference(evidence, evidence.payload.rows[0].row_id),), "b"
+            )
 
 
 def test_posting_after_cached_read_still_blocks_stale_account_change(tmp_path):
     path = tmp_path / "posted.db"
     _source, _definition, evidence = _cash_profile(path)
-    first, second = evidence.payload.rows
+    first, second = (source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows)
     with V2ProfileStore.open(path) as store:
         stale = store.accountless_binding_review_snapshot(evidence.source_sha256)
         assert stale.file_ordinary_blockers == ()
-        store.post_reviewed_cash_category(first.row_id, "expense:food", reason="Reviewed synthetic coffee")
+        store.post_reviewed_cash_category(first, "expense:food", reason="Reviewed synthetic coffee")
         current = store.accountless_binding_review_snapshot(evidence.source_sha256)
-        assert current.posted_row_ids == frozenset({first.row_id})
+        assert current.posted_row_ids == frozenset({first})
         assert current.file_ordinary_blockers == ("account_binding_has_journal_history",)
-        assert current.ordinary_blockers_for_rows((second.row_id,)) == ()
+        assert current.ordinary_blockers_for_rows((second,)) == ()
         _assert_parity(store, current)
         assert stale.file_ordinary_blockers == ()
         with pytest.raises(ProfileFormatError, match="account_binding_has_journal_history"):
@@ -225,15 +246,13 @@ def test_transfer_pair_review_guard_matches_authoritative(tmp_path):
     source = b"Date,Account,Description,Amount,ReportedBalance\n01/05/2026,,Accountless payment,-$20.00,$980.00\n"
     evidence = build_source_evidence(source, definition, suffix=".csv")
     with V2ProfileStore.open(path) as store:
-        prior_source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
+        prior_source = decode_source_allocation(outgoing).source_sha256
         store.clear_source_account_binding(prior_source, "Checking A", "opaque")
         store.import_source(source, definition, evidence, suffix=".csv")
         store.assert_file_account(evidence.source_sha256, "checking")
         frame = store.transfer_review_snapshot(preferences=V2Preferences())
         store.record_transfer_pair_review(
-            evidence.payload.rows[0].row_id,
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
             incoming,
             decision="dismiss",
             expected_basis_sha256=frame.basis_sha256,
@@ -258,7 +277,11 @@ def test_snapshot_pins_binding_context_then_next_read_sees_concurrent_assignment
         if not written:
             written = True
             with V2ProfileStore.open(path) as writer:
-                writer.assign_row_account(evidence.payload.rows[0].row_id, "a")
+                writer.assign_rows_account(
+                    evidence.source_sha256,
+                    (source_observation_reference(evidence, evidence.payload.rows[0].row_id),),
+                    "a",
+                )
         return original(store, source_id)
 
     with V2ProfileStore.open(path, read_only=True) as store:
@@ -284,11 +307,11 @@ def test_bad_source_and_existing_transaction_refuse_without_writes(tmp_path):
     _tamper(
         path,
         evidence.source_sha256,
-        "EvidenceSnapshots",
-        "UPDATE EvidenceSnapshots SET content=? WHERE source_sha256=?",
-        lambda source: (b"{}", source),
+        "SourceObservations",
+        "UPDATE SourceObservations SET description_text=? WHERE extraction_id IN (SELECT x.id FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?)",
+        lambda source: ("Corrupted projected evidence", bytes.fromhex(source)),
     )
     before = path.read_bytes()
-    with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
+    with pytest.raises(ProfileFormatError, match="source_fact"):
         V2ProfileStore.open(path, read_only=True)
     assert path.read_bytes() == before

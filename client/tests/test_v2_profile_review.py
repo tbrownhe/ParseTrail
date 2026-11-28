@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_ordinary_batch import (
     OrdinaryBatchCancelled,
     OrdinaryCategorySelection,
@@ -49,21 +50,36 @@ def preview(store, card, evidence):
         ProfileReviewGroup(
             evidence[0].source_sha256,
             "cash",
-            (OrdinaryCategorySelection(evidence[0].payload.rows[0].row_id, "expense:food", "expense"),),
+            (
+                OrdinaryCategorySelection(
+                    source_observation_reference(evidence[0], evidence[0].payload.rows[0].row_id),
+                    "expense:food",
+                    "expense",
+                ),
+            ),
         ),
         ProfileReviewGroup(
             card.source_sha256,
             "card",
             (
                 OrdinaryCategorySelection(
-                    card.payload.accounts[0].rows[0].row_id, "expense:food", "expense", date(2026, 3, 17)
+                    source_observation_reference(card, card.payload.accounts[0].rows[0].row_id),
+                    "expense:food",
+                    "expense",
+                    date(2026, 3, 17),
                 ),
             ),
         ),
         ProfileReviewGroup(
             evidence[1].source_sha256,
             "cash",
-            (OrdinaryCategorySelection(evidence[1].payload.rows[0].row_id, "expense:food", "expense"),),
+            (
+                OrdinaryCategorySelection(
+                    source_observation_reference(evidence[1], evidence[1].payload.rows[0].row_id),
+                    "expense:food",
+                    "expense",
+                ),
+            ),
         ),
     )
     return store.preview_profile_review_batch(
@@ -109,7 +125,11 @@ def test_snapshot_cross_kind_dates_readonly_and_atomic_save_retry(tmp_path):
         assert store.post_profile_review_batch(result).already_posted
         frame = store.profile_review_snapshot(preferences=V2Preferences())
         assert sum(item.pending for item in frame.rows) == 1
-        own = next(item for item in frame.rows if item.row_id == cash[0].payload.rows[0].row_id)
+        own = next(
+            item
+            for item in frame.rows
+            if item.row_id == source_observation_reference(cash[0], cash[0].payload.rows[0].row_id)
+        )
         assert own.status == "Posted: Food" and own.owner is None and not own.pending
         assert counts(store) == (2, 2, 1, 0, 0)
         assert not getattr(store, "_source_read_evidence", None) and not hasattr(store, "_transfer_verified_sources")
@@ -167,12 +187,18 @@ def test_cross_source_transfer_and_zero_effects_are_atomic_and_owned(tmp_path):
         frame = store.profile_review_snapshot(preferences=V2Preferences())
         groups = (
             ProfileReviewGroup(
-                cash[0].source_sha256, "cash", (OrdinaryTransferSelection(cash[0].payload.rows[0].row_id),)
+                cash[0].source_sha256,
+                "cash",
+                (OrdinaryTransferSelection(source_observation_reference(cash[0], cash[0].payload.rows[0].row_id)),),
             ),
             ProfileReviewGroup(
                 cash[1].source_sha256,
                 "cash",
-                (OrdinaryCategorySelection(cash[1].payload.rows[0].row_id, "expense:food", "expense"),),
+                (
+                    OrdinaryCategorySelection(
+                        source_observation_reference(cash[1], cash[1].payload.rows[0].row_id), "expense:food", "expense"
+                    ),
+                ),
             ),
         )
         proposed = store.preview_profile_review_batch(
@@ -186,7 +212,11 @@ def test_cross_source_transfer_and_zero_effects_are_atomic_and_owned(tmp_path):
         assert len(saved.resolution_event_ids) == 1 and counts(store) == (1, 1, 1, 1, 1)
         assert store.post_profile_review_batch(proposed).already_posted
         frame = store.profile_review_snapshot(preferences=V2Preferences())
-        row = next(item for item in frame.rows if item.row_id == cash[0].payload.rows[0].row_id)
+        row = next(
+            item
+            for item in frame.rows
+            if item.row_id == source_observation_reference(cash[0], cash[0].payload.rows[0].row_id)
+        )
         assert not row.pending and row.owner is not None
 
 
@@ -196,11 +226,11 @@ def test_admission_verifies_sources_once_and_normal_reads_do_not_replay_evidence
     calls = []
     original = V2ProfileStore._verified_saved_import
 
-    def record(source, row, observations):
+    def record(current, source, row, *args, **kwargs):
         calls.append(source)
-        return original(source, row, observations)
+        return original(current, source, row, *args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", record)
     with V2ProfileStore.open(path, read_only=True) as store:
         assert len(calls) == 3
         store.profile_review_snapshot(preferences=V2Preferences())
@@ -209,9 +239,9 @@ def test_admission_verifies_sources_once_and_normal_reads_do_not_replay_evidence
     _tamper(
         path,
         cash[1].source_sha256,
-        "Sources",
-        "UPDATE Sources SET content=? WHERE sha256=?",
-        lambda source: (b"changed", source),
+        "SourceOriginals",
+        "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+        lambda source: (b"changed", bytes.fromhex(source)),
     )
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
         V2ProfileStore.open(path, read_only=True)
@@ -261,7 +291,11 @@ def test_register_and_cash_share_atomic_set_with_their_independent_printed_dates
             ProfileReviewGroup(
                 cash[0].source_sha256,
                 "cash",
-                (OrdinaryCategorySelection(cash[0].payload.rows[0].row_id, "expense:food", "expense"),),
+                (
+                    OrdinaryCategorySelection(
+                        source_observation_reference(cash[0], cash[0].payload.rows[0].row_id), "expense:food", "expense"
+                    ),
+                ),
             ),
         )
         result = store.preview_profile_review_batch(
@@ -283,14 +317,14 @@ def test_preview_and_writer_use_only_admitted_sql_facts_without_archive_access(t
         calls = []
         verify = V2ProfileStore._verified_saved_import
 
-        def record(source, row, observations):
+        def record(current, source, row, *args, **kwargs):
             calls.append(source)
-            return verify(source, row, observations)
+            return verify(current, source, row, *args, **kwargs)
 
         def bounded(_self, *_args, **_kwargs):
             raise AssertionError("Normal preflight must not read a full import")
 
-        monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
+        monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", record)
         monkeypatch.setattr(V2ProfileStore, "load_import", bounded)
 
         def no_matching_graph(*_args, **_kwargs):
@@ -301,7 +335,11 @@ def test_preview_and_writer_use_only_admitted_sql_facts_without_archive_access(t
             ProfileReviewGroup(
                 cash[0].source_sha256,
                 "cash",
-                (OrdinaryCategorySelection(cash[0].payload.rows[0].row_id, "expense:food", "expense"),),
+                (
+                    OrdinaryCategorySelection(
+                        source_observation_reference(cash[0], cash[0].payload.rows[0].row_id), "expense:food", "expense"
+                    ),
+                ),
             ),
         )
         result = store.preview_profile_review_batch(
@@ -327,7 +365,11 @@ def test_admission_refuses_corrupt_unselected_source_after_category_preview(tmp_
             ProfileReviewGroup(
                 cash[0].source_sha256,
                 "cash",
-                (OrdinaryCategorySelection(cash[0].payload.rows[0].row_id, "expense:food", "expense"),),
+                (
+                    OrdinaryCategorySelection(
+                        source_observation_reference(cash[0], cash[0].payload.rows[0].row_id), "expense:food", "expense"
+                    ),
+                ),
             ),
         )
         assert store.preview_profile_review_batch(
@@ -340,9 +382,9 @@ def test_admission_refuses_corrupt_unselected_source_after_category_preview(tmp_
     _tamper(
         path,
         card.source_sha256,
-        "Sources",
-        "UPDATE Sources SET content=? WHERE sha256=?",
-        lambda source: (b"changed", source),
+        "SourceOriginals",
+        "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+        lambda source: (b"changed", bytes.fromhex(source)),
     )
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="saved_snapshot_integrity"):
@@ -358,11 +400,22 @@ def test_mixed_category_and_transfer_set_posts_exact_effects_and_retries(tmp_pat
         cash_row = cash[0].payload.rows[0]
         card_row = card.payload.accounts[0].rows[0]
         groups = (
-            ProfileReviewGroup(cash[0].source_sha256, "cash", (OrdinaryTransferSelection(cash_row.row_id),)),
+            ProfileReviewGroup(
+                cash[0].source_sha256,
+                "cash",
+                (OrdinaryTransferSelection(source_observation_reference(cash[0], cash_row.row_id)),),
+            ),
             ProfileReviewGroup(
                 card.source_sha256,
                 "card",
-                (OrdinaryCategorySelection(card_row.row_id, "expense:food", "expense", date(2026, 3, 17)),),
+                (
+                    OrdinaryCategorySelection(
+                        source_observation_reference(card, card_row.row_id),
+                        "expense:food",
+                        "expense",
+                        date(2026, 3, 17),
+                    ),
+                ),
             ),
         )
         proposed = store.preview_profile_review_batch(
@@ -378,11 +431,13 @@ def test_mixed_category_and_transfer_set_posts_exact_effects_and_retries(tmp_pat
         assert store.post_profile_review_batch(proposed).already_posted
         assert counts(store) == (2, 2, 0, 1, 1)
         current = store.profile_review_snapshot(preferences=V2Preferences())
-        owner = next(item.owner for item in current.rows if item.row_id == cash_row.row_id)
+        owner = next(
+            item.owner for item in current.rows if item.row_id == source_observation_reference(cash[0], cash_row.row_id)
+        )
         assert owner.owner_kind == "resolution" and owner.event_id == saved.resolution_event_ids[0]
         assert store._active_consumed() == {
-            cash_row.row_id: cash_row.amount.minor,
-            card_row.row_id: card_row.amount.minor,
+            source_observation_reference(cash[0], cash_row.row_id): cash_row.amount.minor,
+            source_observation_reference(card, card_row.row_id): card_row.amount.minor,
         }
         store.audit_profile()
 

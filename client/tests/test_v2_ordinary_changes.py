@@ -6,14 +6,17 @@ from datetime import date
 from time import perf_counter
 
 import pytest
-from parsetrail.core import v2_journal_reads as journal_reads
 from parsetrail.core import v2_ordinary_changes as changes
+from parsetrail.core import v2_storage_journals as journal_reads
 from parsetrail.core.v2_command_serialization import command_payload
+from parsetrail.core.v2_evidence_reference import ExtractionNodeRef, encode_source_allocation
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint, source_observation_reference
 from parsetrail.core.v2_ordinary_batch import OrdinaryBatchCancelled
 from parsetrail.core.v2_ordinary_change_receipts import validate_receipt_effects
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore, _decode_journal
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_transactions import transaction_scope
 
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
@@ -22,6 +25,7 @@ from .test_v2_ordinary_batch import DEFINITION, _counts, _profile
 from .test_v2_profile_review import prepared as mixed_profile
 from .test_v2_single_source_preflight import preview as original_preview
 from .test_v2_single_source_preflight import setup as scale_profile
+from .test_v2_transaction_store import _stored_row
 from .test_v2_transfers import _profile as transfer_profile
 
 
@@ -30,7 +34,7 @@ def _deny_routine_blobs(store):
 
     def authorize(action, table, column, _database, trigger):
         if action == sqlite3.SQLITE_READ and (
-            table in {"Sources", "Definitions", "EvidenceSnapshots"}
+            table in {"SourceOriginals", "Definitions"}
             and column == "content"
             or table == "JournalEntries"
             and column == "payload"
@@ -61,6 +65,14 @@ def _selection(row_id, *, purpose="expense", category="expense:food", key=None, 
     return changes.OrdinaryChangeSelection(row_id, action, purpose, category, key, day)
 
 
+def _scale_references(evidence):
+    fingerprint = extraction_fingerprint(evidence).hex()
+    return {
+        row.row_id: encode_source_allocation(ExtractionNodeRef(evidence.source_sha256, fingerprint, row.row_id))
+        for row in evidence.payload.rows
+    }
+
+
 def test_pending_snapshot_and_preview_are_read_only_and_source_scoped(tmp_path, monkeypatch):
     path = tmp_path / "ordinary.db"
     card, cash = mixed_profile(path)
@@ -88,17 +100,21 @@ def test_all_pending_initial_review_default_is_accepted_and_exactly_retriable(tm
     path = tmp_path / "initial.db"
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
-        proposed = _preview(store, [_selection(evidence.payload.rows[0].row_id)], reason="Initial Review")
+        proposed = _preview(
+            store,
+            [_selection(source_observation_reference(evidence, evidence.payload.rows[0].row_id))],
+            reason="Initial Review",
+        )
         assert proposed.reason == "Initial Review"
         result = changes.post(store, proposed)
-        assert result.row_ids == (evidence.payload.rows[0].row_id,)
+        assert result.row_ids == (source_observation_reference(evidence, evidence.payload.rows[0].row_id),)
         assert changes.post(store, proposed).already_saved
         with pytest.raises(ProfileFormatError, match="new_reason_required"):
             _preview(
                 store,
                 [
                     _selection(
-                        evidence.payload.rows[0].row_id,
+                        source_observation_reference(evidence, evidence.payload.rows[0].row_id),
                         purpose="income_adjustment",
                         category="income:pay",
                         key=result.entry_keys[0],
@@ -113,13 +129,22 @@ def test_pending_and_reviewed_mixed_set_corrects_and_retypes_atomically(tmp_path
     evidence = _profile(path)
     first, refund, income = evidence.payload.rows
     with V2ProfileStore.open(path) as store:
-        old = store.post_reviewed_cash_category(first.row_id, "expense:food", reason="Original authored note")
+        old = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, first.row_id), "expense:food", reason="Original authored note"
+        )
         proposed = _preview(
             store,
             (
-                _selection(first.row_id, purpose="income_adjustment", category="income:pay", key=old),
-                _selection(refund.row_id, purpose="expense_refund"),
-                _selection(income.row_id, purpose="income", category="income:pay"),
+                _selection(
+                    source_observation_reference(evidence, first.row_id),
+                    purpose="income_adjustment",
+                    category="income:pay",
+                    key=old,
+                ),
+                _selection(source_observation_reference(evidence, refund.row_id), purpose="expense_refund"),
+                _selection(
+                    source_observation_reference(evidence, income.row_id), purpose="income", category="income:pay"
+                ),
             ),
         )
         assert proposed.new_entry_count == 3 and proposed.reversal_count == 1
@@ -127,14 +152,20 @@ def test_pending_and_reviewed_mixed_set_corrects_and_retypes_atomically(tmp_path
         assert [p.amount_minor for p in proposed.effects[0].entries[0].postings] == [401, -401]
         assert [p.amount_minor for p in proposed.effects[0].entries[1].postings] == [-401, 401]
         result = changes.post(store, proposed)
-        assert result.row_ids == (first.row_id, refund.row_id, income.row_id)
+        assert result.row_ids == (
+            source_observation_reference(evidence, first.row_id),
+            source_observation_reference(evidence, refund.row_id),
+            source_observation_reference(evidence, income.row_id),
+        )
         assert result.entry_keys == tuple(entry.key for entry in proposed.entries)
         assert len(result.source_interpretation_action_ids) == 1
         assert _counts(store) == (5, 4, 0, 1)
         retried = changes.post(store, proposed)
         assert retried.already_saved and retried.entry_keys == result.entry_keys
         assert _counts(store) == (5, 4, 0, 1)
-        assert store._active_consumed() == {row.row_id: row.amount.minor for row in evidence.payload.rows}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, row.row_id): row.amount.minor for row in evidence.payload.rows
+        }
         position = next(
             row for row in store.account_positions(as_of=date(2026, 10, 31)).accounts if row.account_id == "cash"
         )
@@ -150,7 +181,7 @@ def test_saved_card_date_is_never_recomputed_and_keep_saved_type_is_supported(tm
     row = card.payload.accounts[0].rows[0]
     with V2ProfileStore.open(path) as store:
         original = store.post_reviewed_card_purchase(
-            row.row_id,
+            source_observation_reference(card, row.row_id),
             "expense:food",
             reason="First reviewed date",
             preferences=V2Preferences(),
@@ -160,19 +191,31 @@ def test_saved_card_date_is_never_recomputed_and_keep_saved_type_is_supported(tm
             original, "expense:travel", reason="Prior correction", accounting_date=date(2026, 3, 18)
         )
         proposed = _preview(
-            store, [_selection(row.row_id, purpose=None, key=first_correction)], reason="Prior correction"
+            store,
+            [_selection(source_observation_reference(card, row.row_id), purpose=None, key=first_correction)],
+            reason="Prior correction",
         )  # Same text is allowed; the user authored it again.
         assert proposed.effects[0].accounting_date == date(2026, 3, 18)
         assert all(entry.posting_date == date(2026, 3, 18) for entry in proposed.entries)
         result = changes.post(store, proposed)
         assert len(result.entry_keys) == 2 and not result.source_interpretation_action_ids
         cap = next(
-            cap for cap in changes.snapshot(store, preferences=V2Preferences()).capabilities if cap.row_id == row.row_id
+            cap
+            for cap in changes.snapshot(store, preferences=V2Preferences()).capabilities
+            if cap.row_id == source_observation_reference(card, row.row_id)
         )
         assert cap.allowed_purposes == ("expense", "income_adjustment", "transfer")
         with pytest.raises(ProfileFormatError, match="saved_date_required"):
             _preview(
-                store, [_selection(row.row_id, category="expense:travel", key=cap.entry_key, day=date(2026, 3, 16))]
+                store,
+                [
+                    _selection(
+                        source_observation_reference(card, row.row_id),
+                        category="expense:travel",
+                        key=cap.entry_key,
+                        day=date(2026, 3, 16),
+                    )
+                ],
             )
         assert not any(effect.source_sha256 == cash[0].source_sha256 for effect in proposed.effects)
     with V2ProfileStore.open(path, read_only=True):
@@ -182,7 +225,7 @@ def test_saved_card_date_is_never_recomputed_and_keep_saved_type_is_supported(tm
 def test_transfer_is_nonposting_intent_then_withdrawal_and_classification(tmp_path):
     path = tmp_path / "intent.db"
     evidence = _profile(path)
-    row_id = evidence.payload.rows[0].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     with V2ProfileStore.open(path) as store:
         original = store.post_reviewed_cash_category(row_id, "expense:food", reason="Earlier choice")
         preview = _preview(store, [_selection(row_id, purpose="transfer", category=None, key=original)])
@@ -216,7 +259,7 @@ def test_transfer_is_nonposting_intent_then_withdrawal_and_classification(tmp_pa
 def test_zero_review_reclassify_keep_type_and_return_to_review_without_journals(tmp_path):
     path = tmp_path / "zero.db"
     _card, cash = mixed_profile(path)
-    row_id = cash[1].payload.rows[0].row_id
+    row_id = source_observation_reference(cash[1], cash[1].payload.rows[0].row_id)
     with V2ProfileStore.open(path) as store:
         first = changes.post(store, _preview(store, [_selection(row_id)]))
         assert len(first.zero_review_revision_ids) == 1 and not first.entry_keys
@@ -251,14 +294,21 @@ def test_specialized_linked_transfer_blocks_entire_selection_and_names_workflow(
         frame = changes.snapshot(store, preferences=V2Preferences())
         before = _counts(store)
         with pytest.raises(ProfileFormatError, match="ordinary_change_blocked.*(transfer|resolution)"):
-            _preview(store, [_selection(evidence.payload.rows[0].row_id), _selection(outgoing)], frame=frame)
+            _preview(
+                store,
+                [
+                    _selection(source_observation_reference(evidence, evidence.payload.rows[0].row_id)),
+                    _selection(outgoing),
+                ],
+                frame=frame,
+            )
         assert _counts(store) == before
 
 
 def test_pending_intent_return_to_needs_review_has_no_journal_and_retry_is_exact(tmp_path):
     path = tmp_path / "withdraw-intent.db"
     evidence = _profile(path)
-    row_id = evidence.payload.rows[0].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     with V2ProfileStore.open(path) as store:
         intent = changes.post(store, _preview(store, [_selection(row_id, purpose="transfer", category=None)]))
         assert not intent.entry_keys
@@ -318,12 +368,19 @@ def test_failed_whole_set_preserves_original_and_all_pending_rows(tmp_path, fail
     evidence = _profile(path)
     first, second, _third = evidence.payload.rows
     with V2ProfileStore.open(path) as store:
-        original = store.post_reviewed_cash_category(first.row_id, "expense:food", reason="Saved")
+        original = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, first.row_id), "expense:food", reason="Saved"
+        )
         proposed = _preview(
             store,
             [
-                _selection(first.row_id, purpose="income_adjustment", category="income:pay", key=original),
-                _selection(second.row_id, purpose="expense_refund"),
+                _selection(
+                    source_observation_reference(evidence, first.row_id),
+                    purpose="income_adjustment",
+                    category="income:pay",
+                    key=original,
+                ),
+                _selection(source_observation_reference(evidence, second.row_id), purpose="expense_refund"),
             ],
         )
         before = _counts(store)
@@ -331,14 +388,15 @@ def test_failed_whole_set_preserves_original_and_all_pending_rows(tmp_path, fail
         if failure == "stale":
             store.rename_category_account("expense:food", "Changed name")
         elif failure == "insert":
+            observation_id = _stored_row(store.connection, evidence, second.row_id)
             store.connection.execute(
                 "CREATE TEMP TRIGGER injected BEFORE INSERT ON JournalAllocations "
-                "WHEN NEW.row_id='" + second.row_id + "' BEGIN SELECT RAISE(ABORT,'injected'); END"
+                f"WHEN NEW.row_id={observation_id} BEGIN SELECT RAISE(ABORT,'injected'); END"
             )
         elif failure == "trigger_write":
             store.connection.execute(
                 "CREATE TEMP TRIGGER injected AFTER INSERT ON JournalAllocations "
-                "BEGIN UPDATE Accounts SET name='unexpected' WHERE id='expense:food'; END"
+                "BEGIN UPDATE Accounts SET name='unexpected' WHERE key='expense:food'; END"
             )
         expected = (
             sqlite3.IntegrityError
@@ -352,7 +410,7 @@ def test_failed_whole_set_preserves_original_and_all_pending_rows(tmp_path, fail
                 store, proposed, cancelled=(lambda: _counts(store)[0] > before[0]) if failure == "cancel" else None
             )
         assert _counts(store) == before
-        assert store._active_consumed() == {first.row_id: -401}
+        assert store._active_consumed() == {source_observation_reference(evidence, first.row_id): -401}
         assert not store.connection.in_transaction
         if failure != "stale":
             assert store.profile_revision() == revision
@@ -367,15 +425,22 @@ def test_whole_selection_preflight_rejects_invalid_members_without_dml(tmp_path,
     evidence = _profile(path)
     first, second, _third = evidence.payload.rows
     with V2ProfileStore.open(path) as store:
-        original = store.post_reviewed_cash_category(first.row_id, "expense:food", reason="Saved")
-        selection = _selection(first.row_id, purpose="income_adjustment", category="income:pay", key=original)
+        original = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, first.row_id), "expense:food", reason="Saved"
+        )
+        selection = _selection(
+            source_observation_reference(evidence, first.row_id),
+            purpose="income_adjustment",
+            category="income:pay",
+            key=original,
+        )
         reason = "Reviewed new selection"
         if bad in {"missing_key", "wrong_key"}:
             selection = replace(selection, expected_entry_key=None if bad == "missing_key" else "unrelated")
         elif bad == "missing_purpose":
-            selection = _selection(second.row_id, purpose=None)
+            selection = _selection(source_observation_reference(evidence, second.row_id), purpose=None)
         elif bad == "wrong_purpose":
-            selection = _selection(second.row_id, purpose="expense")
+            selection = _selection(source_observation_reference(evidence, second.row_id), purpose="expense")
         elif bad == "initial_reason":
             reason = "Initial Review"
         elif bad == "blank_reason":
@@ -390,7 +455,7 @@ def test_whole_selection_preflight_rejects_invalid_members_without_dml(tmp_path,
 def test_withdrawal_retry_refuses_a_later_complete_review_and_withdrawal_cycle(tmp_path):
     path = tmp_path / "withdrawal-cycle.db"
     evidence = _profile(path)
-    row_id = evidence.payload.rows[0].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     with V2ProfileStore.open(path) as store:
         original = store.post_reviewed_cash_category(row_id, "expense:food", reason="Saved initial review")
         first_preview = _preview(
@@ -416,7 +481,8 @@ def test_withdrawal_retry_refuses_a_later_complete_review_and_withdrawal_cycle(t
         # authorize a retry over the newer current interpretation head.
         result = command_payload(first)
         result.pop("already_saved")
-        validate_receipt_effects(store.connection, command_payload(first_preview), result, _decode_journal)
+        with transaction_scope(store):
+            validate_receipt_effects(store.connection, command_payload(first_preview), result, _decode_journal)
     with V2ProfileStore.open(path, read_only=True) as reopened:
         assert reopened._active_consumed() == {}
 
@@ -424,23 +490,26 @@ def test_withdrawal_retry_refuses_a_later_complete_review_and_withdrawal_cycle(t
 def test_exact_retry_refuses_later_correction_and_independent_receipt_reader_refuses_corruption(tmp_path):
     path = tmp_path / "retry.db"
     evidence = _profile(path)
-    row_id = evidence.payload.rows[0].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     with V2ProfileStore.open(path) as store:
         proposed = _preview(store, [_selection(row_id)])
         result = changes.post(store, proposed)
         stored_result = command_payload(result)
         stored_result.pop("already_saved")
-        validate_receipt_effects(store.connection, command_payload(proposed), stored_result, _decode_journal)
+        with transaction_scope(store):
+            validate_receipt_effects(store.connection, command_payload(proposed), stored_result, _decode_journal)
         broken = dict(stored_result, entry_keys=[])
         with pytest.raises(ProfileFormatError, match="receipt_effects_changed"):
-            validate_receipt_effects(store.connection, command_payload(proposed), broken, _decode_journal)
+            with transaction_scope(store):
+                validate_receipt_effects(store.connection, command_payload(proposed), broken, _decode_journal)
         store.add_category_account("expense:other", "Other", "expense")
         changes.post(
             store,
             _preview(store, [_selection(row_id, purpose=None, category="expense:other", key=result.entry_keys[0])]),
         )
         # Immutable receipt audit remains valid; a retry cannot clear a newer edit.
-        validate_receipt_effects(store.connection, command_payload(proposed), stored_result, _decode_journal)
+        with transaction_scope(store):
+            validate_receipt_effects(store.connection, command_payload(proposed), stored_result, _decode_journal)
         with pytest.raises(ProfileFormatError, match="retry_changed"):
             changes.post(store, proposed)
 
@@ -450,8 +519,9 @@ def test_one_source_preflight_scales_by_phase_not_rows(tmp_path, count):
     path = tmp_path / "scale.db"
     with V2ProfileStore.create(path) as store:
         evidence = scale_profile(store, count, "category")
+        references = _scale_references(evidence)
         store.add_category_account("other", "Other", "expense")
-        selections = tuple(_selection(row.row_id, category="food") for row in evidence.payload.rows)
+        selections = tuple(_selection(references[row.row_id], category="food") for row in evidence.payload.rows)
         queries = []
         store.connection.set_trace_callback(queries.append)
         started = perf_counter()
@@ -460,13 +530,13 @@ def test_one_source_preflight_scales_by_phase_not_rows(tmp_path, count):
         elapsed = perf_counter() - started
         store.connection.set_trace_callback(None)
         assert len(proposed.effects) == count
-        assert not any("EvidenceSnapshots" in query and "payload" in query for query in queries)
+        assert not any("SourceOriginals" in query or "Definitions" in query and "content" in query for query in queries)
         selects = [query for query in queries if query.startswith("SELECT")]
         assert len(selects) < 250, (count, len(selects))
         print(f"ordinary_changes pending {count}: snapshot+preview {elapsed:.4f}s, SELECTs={len(selects)}")
         saved = changes.post(store, proposed)
         selected = tuple(
-            _selection(row.row_id, purpose=None, category="other", key=key)
+            _selection(references[row.row_id], purpose=None, category="other", key=key)
             for row, key in zip(evidence.payload.rows, saved.entry_keys, strict=True)
         )
         queries = []
@@ -488,12 +558,13 @@ def test_selected_edit_does_not_construct_unselected_populated_background(tmp_pa
     path = tmp_path / "background.db"
     with V2ProfileStore.create(path) as store:
         evidence = scale_profile(store, 1200, "category")
+        references = _scale_references(evidence)
         store.add_category_account("other", "Other", "expense")
         saved = store.post_reviewed_ordinary_batch(original_preview(store, evidence, "category"))
         accesses = _deny_routine_blobs(store)
         frame = changes.snapshot(store, preferences=V2Preferences())
         selected = tuple(
-            _selection(row.row_id, purpose=None, category="other", key=key)
+            _selection(references[row.row_id], purpose=None, category="other", key=key)
             for row, key in zip(evidence.payload.rows[:count], saved.entry_keys[:count], strict=True)
         )
         selected_ids = {item.row_id for item in selected}
