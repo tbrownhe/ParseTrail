@@ -8,25 +8,29 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from parsetrail.core.v2_profile_commands import ExternalCommand
 from parsetrail.gui.v2_form_state import install_form_styles, install_initial_focus, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_managed_import import managed_import_policy
 from parsetrail.gui.v2_preferences_request import preference_snapshot, update_preferences
-from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending
+from parsetrail.gui.v2_profile_jobs import FileJobs, ProfileJobs, profile_write_pending
 from parsetrail.version import __developer__, __version__
 
 _REFERENCE_STEPS = (
     (
         "1. Import a statement",
-        "In Documents, choose Import statement. If formats are missing, first use Install statement formats. "
+        "In Documents, choose Import files or Import folder. Include subfolders is on by default and can be turned off. If formats are missing, first use Install statement formats. "
         "Choose an existing account or create a new one, then check the recognized dates and amounts. "
         "Import and assign saves the original, accounts and assignments together. Enabled automation may also post supported loan payments or record statement values. "
-        "Original files stay where you selected them. Changing an imported format is not supported yet, "
+        "Successful imports move to the Originals destination after a saved copy is verified; exact duplicate intake files can be removed only after verification. "
+        "Failed, unsupported and skipped files stay where selected. A saved source with original organization pending remains saved; retry its intake file to finish. Changing an imported format is not supported yet, "
         "so cancel if the preview is wrong.",
     ),
     (
@@ -82,7 +86,8 @@ _REFERENCE_STEPS = (
         "Profile > Back up current profile creates a verified copy. Restore backup as new profile "
         "preserves the existing profile. Save selected source original recovers an embedded document. "
         "Ordinary financial data stays local. Profiles, backups and recovered originals contain financial data and are not encrypted by "
-        "ParseTrail. The signed catalog cache and global preferences are separate from profile backups.",
+        "ParseTrail. Embedded originals are included in profile backups. Separate managed original files, the signed catalog cache, preferences and local import settings are outside those backups. "
+        "Settings > Originals folder changes only future imports. Restoring a profile never replays intake-file deletion.",
     ),
 )
 
@@ -101,6 +106,8 @@ class V2GettingStarted(QDialog):
             self.deleteLater()
             raise
         self.expected_preferences = self.expected_snapshot.preferences
+        self._managed_destination = None
+        self._preferences_current = True
         self.setWindowTitle("Getting started")
         self.resize(760, 650)
         install_form_styles(self)
@@ -118,6 +125,22 @@ class V2GettingStarted(QDialog):
             "Documents keeps originals and assigns accounts. Review turns ordinary transactions into income or spending. "
             "Transfers connects movements between your accounts; Budget and Reports show the reviewed results.",
         )
+        self._paragraph(guide, managed_import_policy())
+        self._paragraph(
+            guide, "Originals destination for successful imports; change future imports in Settings > Originals folder:"
+        )
+        destination = self.import_destination = QLineEdit("Loading import settings…", content)
+        destination.setReadOnly(True)
+        destination.setAccessibleName("Originals destination; select to copy")
+        destination.setCursorPosition(0)
+        guide.addWidget(destination)
+        self.retry_import_settings = QPushButton("Retry destination check", content)
+        self.retry_import_settings.clicked.connect(self._load_import_settings)
+        self.retry_import_settings.hide()
+        guide.addWidget(self.retry_import_settings)
+        self.import_settings_jobs = FileJobs(self, workspace.import_settings_path)
+        self.import_settings_jobs.completed.connect(self._import_settings_loaded)
+        self.import_settings_jobs.failed.connect(self._import_settings_failed)
         self._paragraph(guide, "Choose what happens during future imports", bold=True)
         self.loan_payments = QCheckBox("Automatically post supported loan payments", content)
         self.loan_payments.setChecked(self.expected_preferences.auto_post_loan_payments)
@@ -169,9 +192,11 @@ class V2GettingStarted(QDialog):
             QDialogButtonBox.AcceptRole,
         )
         self.save.clicked.connect(self._save)
+        self.save.setEnabled(not first_import)
         buttons.rejected.connect(self.reject)
-        set_field_state(self.save, "ready")
+        set_field_state(self.save, "neutral" if first_import else "ready")
         layout.addWidget(buttons)
+        self._load_import_settings()
 
     @staticmethod
     def _paragraph(layout, text, *, bold=False):
@@ -185,11 +210,47 @@ class V2GettingStarted(QDialog):
             label.setFont(font)
         layout.addWidget(label)
 
+    def _import_settings_loaded(self, _key, snapshot):
+        path = self.workspace.managed_originals_path(snapshot.settings)
+        self._managed_destination = path
+        self.import_destination.setText(str(path))
+        self.import_destination.setToolTip(str(path))
+        self.import_destination.setCursorPosition(0)
+        self.retry_import_settings.hide()
+        self.save.setEnabled(self._preferences_current)
+        set_field_state(self.save, "ready" if self.save.isEnabled() else "neutral")
+        if self.status.text().startswith("Originals destination"):
+            self.status.clear()
+
+    def _import_settings_failed(self, _key, error):
+        self._managed_destination = None
+        self.import_destination.setText("Unavailable · check Settings > Originals folder before importing")
+        self.import_destination.setToolTip(str(error))
+        self.retry_import_settings.show()
+        self.save.setEnabled(not self.first_import and self._preferences_current)
+        self.status.setText(
+            "Originals destination could not be checked. Retry the destination check before continuing to import."
+        )
+
+    def _load_import_settings(self):
+        self._managed_destination = None
+        self.save.setEnabled(not self.first_import and self._preferences_current)
+        self.retry_import_settings.hide()
+        self.import_destination.setText("Loading import settings…")
+        self.import_settings_jobs.submit(
+            "import_settings", ExternalCommand("read_import_settings", (self.workspace.import_settings_path,))
+        )
+
     def _more_help(self, expanded):
         self.reference.setVisible(expanded)
         self.more.setText("Hide more help" if expanded else "Show more help")
 
     def _save(self):
+        if self.first_import and self._managed_destination is None:
+            self.status.setText(
+                "Originals destination must be checked before continuing to import. Wait for loading, or retry the destination check."
+            )
+            return
         try:
             outcome = update_preferences(
                 self.workspace,
@@ -207,6 +268,7 @@ class V2GettingStarted(QDialog):
             )
             return
         if not outcome.current:
+            self._preferences_current = False
             self.save.setEnabled(False)
             self.status.setText(
                 "Choices saved. Current settings require reload; close and reopen this guide before another change."
@@ -217,6 +279,7 @@ class V2GettingStarted(QDialog):
     def done(self, result):
         if profile_write_pending(self.workspace.profile_path) or not self.jobs.close():
             return
+        self.import_settings_jobs.close()
         super().done(result)
 
     def closeEvent(self, event):

@@ -312,7 +312,7 @@ and bound to the exact source/catalog; a public summary cannot replace that proo
 Manual/headless source-only import and later guarded assignment remain separate
 supported boundaries; the combined UI does not change immutable evidence policy.
 
-Import folder is a primary Documents action beside Import statement. Account-first
+Import folder is a primary Documents action beside Import files. Account-first
 interactive review displays all extracted rows for the chosen candidate in a lazy,
 read-only table. A separate presentation DTO is expanded from retained canonical
 evidence only when automatic planning requires an interactive callback; speculative
@@ -336,6 +336,58 @@ commit freshness checks remain. Cancellation joins all producers/decoder childre
 disposes unused authorities and preserves completed writes. Source-only and
 explicit-format batch paths use the same queue/admission boundary; single-file
 import remains available without speculation. No schema or accounting change.
+
+### Managed filesystem originals
+
+The embedded original remains self-contained authority for viewing, audit,
+recovery and backup. Managed `Originals` is a secondary local collection; no
+external path or filename is stored as a source dependency in the database.
+Workspace-only `profile.import-settings.json` chooses the managed root (default
+`Originals` beside the profile) and recursive folder scope. These fields stay out
+of financial preferences so saved posting requests contain no archive paths.
+Settings writes compare versions while serialized across cooperating processes;
+changing a root affects future imports/retries and does not relocate existing files.
+
+The ordered coordinator files only after confirmed source commit or independently
+verified already-imported outcome. A lost commit acknowledgment re-admits and
+checks the saved source before retry or file mutation. A saved document whose
+organization fails remains saved, retains intake when cleanup cannot finish and
+reports pending filing separately. Retry uses the existing byte SHA-256 identity;
+it does not add financial data again. No persistent filesystem operation journal
+or automatic external cleanup replay exists. Backup restore never deletes intake.
+
+Windows filing captures intake identity, holds exclusion handles, verifies bytes,
+stages in the destination volume, flushes and publishes without replacement, then
+holds the verified destination through identity-bound intake deletion. Full hashes
+decide duplicates, not names, statement periods or repeated financial activity.
+Readable institution/year/period/account-or-combined names include a short hash
+suffix. Unknown stays unknown. Names do not follow later nickname changes.
+The destination filename inventory is loaded once per batch and is never trusted
+without selected-candidate byte verification; hashes are bounded by expected size.
+Batch-only saved-hash hints avoid repeated speculative preparation; current SQL
+still decides whether a source exists, including after rollback.
+
+Folder discovery snapshots supported descendants, defaults to recursive, and
+exposes shallow scope and incomplete/unreadable scans. It does not follow directory
+links/junctions. Captured directory identities and native guards cover the WHOLE
+selected batch before speculative reads begin until producer termination. Managed
+destination ancestry is guarded through publication and cleanup. Limits are 2,000
+selected files, 100,000 scanned entries and 8,192 guarded directories; exceeded
+scope is reported, never silently truncated into a successful import.
+
+Every `Originals` folder is an ordinary input. Old trees drain successful files
+into a different root; the exact canonical file in the current root is retained.
+Repeated selected pathnames represent one operation; distinct identical files are
+individually cleaned. Only empty selected subdirectories are pruned, retaining
+input/destination roots and directories containing unsuccessful/unsupported files.
+Root/profile changes before filing cause pending cleanup; a filing already in
+progress finishes under captured authority and the next file rechecks settings.
+
+The implemented strong filing protocol is Windows-specific. Non-Windows manual
+file imports can save embedded evidence but report filing pending before copying;
+guarded folder imports refuse before source work. Advisory locks are not deletion
+authority. No macOS/Linux safe filing or actual power-loss durability experiment
+is established. Folder watching remains deferred.
 
 One profile service owns its thread, SQLite connection and admitted generation.
 Desktop reads and writes submit named data commands; widgets and callbacks never

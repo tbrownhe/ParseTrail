@@ -199,9 +199,25 @@ run all three modes against the frozen executable before packaging/signing.
 
 ## Imports and recovery
 
-The archive/move behavior below describes published 1.x. V2 retains immutable
-embedded originals and recovers them to new paths under its
-[single-store contract](../docs/client-v2-unified-store.md).
+Current V2 development keeps immutable embedded originals authoritative and adds
+managed filesystem originals under its [single-store contract](../docs/client-v2-unified-store.md).
+**Import files…** selects several PDF/CSV files; **Import folder…** includes
+subfolders by default with an explicit shallow option. On Windows, successful
+imports commit first, publish and verify a readable institution/year file in
+`Originals`, then remove intake. Exact-byte duplicates are removed only after
+the retained copy is verified. Failed/skipped inputs stay untouched. A saved
+document with unfinished filing remains saved and reports the intake path and
+idempotent retry route. No `FAIL` or `DUPLICATE` directory is created.
+
+Any `Originals` folder can be imported. An old tree can drain into a different
+workspace; importing the current canonical file retains it in place. Embedded
+viewing, recovery and backups do not depend on this secondary folder. Filing
+settings live beside the profile in `.import-settings.json`, outside financial
+preferences/receipts; no archive links or cleanup journal are stored in SQLite.
+Watching folders is deferred. Safe managed filing is currently Windows-only;
+other platforms retain intake with an explicit unsupported/pending outcome.
+
+The following archive/move choices describe the separately retained published 1.x:
 
 One-off imports offer copy-to-archive, move-to-archive, and leave-in-place choices
 before changing the original. The default retains the selected original and

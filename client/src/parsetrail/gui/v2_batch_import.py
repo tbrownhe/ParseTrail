@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -27,6 +28,7 @@ from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_workspace import BatchImportResult, V2Workspace, WorkspaceError
 from parsetrail.gui.v2_csv_import_preview import _ExplicitDecisionButton
 from parsetrail.gui.v2_evidence_preview import _money
+from parsetrail.gui.v2_managed_import import organization_summary
 
 
 class V2ImportProgress(QDialog):
@@ -103,12 +105,17 @@ class V2ImportProgress(QDialog):
             status: sum(item.status == status for item in outcomes)
             for status in ("imported", "already_imported", "skipped", "failed")
         }
+        unconfirmed = sum(getattr(item, "error_code", None) == "import_outcome_unconfirmed" for item in outcomes)
+        counts["failed"] -= unconfirmed
         text = (
             f"{counts['imported']} imported · {counts['already_imported']} already saved · "
-            f"{counts['skipped']} skipped · {counts['failed']} failed."
+            f"{counts['skipped']} skipped · {counts['failed']} failed · {unconfirmed} saved outcome unconfirmed."
         )
         if outcomes:
             text += f" Last: {outcomes[-1].path.name} — {outcomes[-1].status.replace('_', ' ')}."
+            organization = organization_summary(getattr(outcomes[-1], "organization", None))
+            if organization:
+                text += " " + organization
         self.outcomes.setText(text)
 
     def present(self, avoid=()):
@@ -283,6 +290,9 @@ def import_failure_guidance(code: str) -> str:
         "catalog_selection_catalog_changed": "The installed statement formats changed after the preview. Select the document again to check a fresh preview.",
         "format_preview_unavailable": "The CSV preview could not be opened. No new source was saved. Reload the profile and try again; previously imported documents are retained.",
         "import_preview_unavailable": "The account and import preview could not be opened. No new source, account or assignment was saved. Retry the file; previously completed imports are retained.",
+        "originals_folder_changed_before_import": "The Originals destination changed after you chose this import. No input was moved. Check the current destination in Documents or Settings and start the import again.",
+        "source_batch_limit": "This selection exceeds the 2,000-file import limit. No files were imported or moved. Choose a smaller folder or selection; no files were silently omitted.",
+        "import_outcome_unconfirmed": "The saved outcome could not be confirmed. Intake files were kept. Reload the profile and retry the intake file to reconcile the saved source before any cleanup.",
     }
     message = explanations.get(
         code,
@@ -296,7 +306,16 @@ class V2BatchImportWorker(QThread):
     outcomes_changed = Signal(object)
     import_review_requested = Signal(object)
 
-    def __init__(self, workspace: V2Workspace, paths: tuple[Path, ...], parent=None, *, service=None):
+    def __init__(
+        self,
+        workspace: V2Workspace,
+        paths: tuple[Path, ...],
+        parent=None,
+        *,
+        service=None,
+        discovery=None,
+        expected_originals_root=None,
+    ):
         super().__init__(parent)
         self.workspace = workspace
         from parsetrail.gui.v2_profile_jobs import ProfileJobs
@@ -309,6 +328,8 @@ class V2BatchImportWorker(QThread):
         self.service = service if service is not None else self._profile_owner.service
         self.finished.connect(self._release_profile_owner)
         self.paths = paths
+        self.discovery = discovery
+        self.expected_originals_root = expected_originals_root
         self.cancel_event = Event()
         self.result: BatchImportResult | None = None
         self.error: Exception | None = None
@@ -330,6 +351,8 @@ class V2BatchImportWorker(QThread):
                 service=self.service,
                 cancelled=self.cancel_event.is_set,
                 progress=self._progress,
+                discovery=self.discovery,
+                expected_originals_root=self.expected_originals_root,
                 review_import=lambda path, review: review_import_accounts(
                     self, path, review, index=self.completed_files + 1, total=len(self.paths)
                 ),
@@ -363,14 +386,39 @@ class V2BatchImportReport(QDialog):
             status: sum(item.status == status for item in result.files)
             for status in ("imported", "already_imported", "skipped", "failed", "cancelled", "not_attempted")
         }
+        unconfirmed = sum(item.error_code == "import_outcome_unconfirmed" for item in result.files)
+        counts["failed"] -= unconfirmed
         summary = QLabel(
             f"{counts['imported']} imported · {counts['already_imported']} already saved · "
             f"{counts['skipped']} skipped · {counts['failed']} failed · {counts['cancelled']} cancelled · "
             f"{counts['not_attempted']} not attempted. "
+            f"{unconfirmed} saved outcome unconfirmed. "
             "Completed imports remain saved; automatic review results are shown per file."
         )
         summary.setWordWrap(True)
         layout.addWidget(summary)
+        pending = sum(
+            getattr(item, "organization", None) is not None and item.organization.status == "pending"
+            for item in result.files
+        )
+        self.organization_notice = QLabel(
+            f"{pending} saved file(s) need original organization. Retry their intake files to finish; exact duplicates are not imported twice."
+            if pending
+            else "Import saving and original-file organization are separate outcomes. Failed, skipped and unattempted files stay untouched."
+        )
+        self.organization_notice.setWordWrap(True)
+        layout.addWidget(self.organization_notice)
+        issues = getattr(result, "organization_issues", ())
+        if issues:
+            scan_notice = QLabel(
+                f"{len(issues)} folder scan or cleanup issue(s). Some scope may be unreadable; empty-folder cleanup may be incomplete."
+            )
+            scan_notice.setWordWrap(True)
+            layout.addWidget(scan_notice)
+            details = QPlainTextEdit("\n".join(f"{issue.path}: {issue.reason}" for issue in issues))
+            details.setReadOnly(True)
+            details.setMaximumHeight(100)
+            layout.addWidget(details)
         self.loan_setup_notice = QLabel()
         self.loan_setup_notice.setWordWrap(True)
         self.loan_setup_notice.hide()
@@ -381,8 +429,23 @@ class V2BatchImportReport(QDialog):
         layout.addWidget(self.loan_setup_action)
         self.files = QListWidget()
         for item in result.files:
-            label = f"{item.path.name} — {item.status.replace('_', ' ')}"
+            label = f"{item.path.name} — " + (
+                "saved outcome unconfirmed"
+                if item.error_code == "import_outcome_unconfirmed"
+                else item.status.replace("_", " ")
+            )
             automation = import_automation_summary(item)
+            organization = getattr(item, "organization", None)
+            if organization is not None:
+                label += (
+                    " — "
+                    + {
+                        "moved": "original moved",
+                        "duplicate_removed": "duplicate removed",
+                        "already_in_place": "original retained in place",
+                        "pending": "saved; original organization pending",
+                    }[organization.status]
+                )
             if item.loan_automation is not None:
                 label += (
                     " — payment posted automatically"
@@ -401,13 +464,19 @@ class V2BatchImportReport(QDialog):
             row.setData(Qt.UserRole, str(item.path))
             row.setData(Qt.UserRole + 1, item.error_code)
             row.setData(Qt.UserRole + 2, automation)
+            row.setData(Qt.UserRole + 3, organization)
             row.setToolTip(str(item.path))
             self.files.addItem(row)
         layout.addWidget(self.files)
-        layout.addWidget(QLabel("Selected file:"))
+        layout.addWidget(QLabel("Selected intake file (select path to copy):"))
         self.selected_path = QLineEdit()
         self.selected_path.setReadOnly(True)
         layout.addWidget(self.selected_path)
+        layout.addWidget(QLabel("Managed original destination:"))
+        self.destination_path = QLineEdit()
+        self.destination_path.setReadOnly(True)
+        self.destination_path.setAccessibleName("Selected file's managed Originals destination; select to copy")
+        layout.addWidget(self.destination_path)
         self.recovery_guidance = QLabel()
         self.recovery_guidance.setWordWrap(True)
         self.recovery_guidance.setTextFormat(Qt.PlainText)
@@ -465,6 +534,27 @@ class V2BatchImportReport(QDialog):
         self.selected_path.setText(current.data(Qt.UserRole) if current is not None else "")
         self.selected_path.setCursorPosition(0)
         code = current.data(Qt.UserRole + 1) if current is not None else None
-        self.recovery_guidance.setText(
-            import_failure_guidance(code) if code else current.data(Qt.UserRole + 2) if current is not None else ""
+        organization = current.data(Qt.UserRole + 3) if current is not None else None
+        self.destination_path.setText(
+            str(organization.destination) if organization is not None and organization.destination is not None else ""
         )
+        self.destination_path.setCursorPosition(0)
+        self.recovery_guidance.setText(
+            "\n".join(
+                text
+                for text in (
+                    organization_summary(organization, details=True),
+                    import_failure_guidance(code)
+                    if code
+                    else current.data(Qt.UserRole + 2)
+                    if current is not None
+                    else "",
+                )
+                if text
+            )
+        )
+        if organization is not None and organization.status == "pending":
+            self.recovery_guidance.setText(
+                self.recovery_guidance.text()
+                + "\nThis selected intake path identifies the file to choose in Import files…; no automatic retry or deletion occurs."
+            )

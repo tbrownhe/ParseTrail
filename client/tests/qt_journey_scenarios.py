@@ -121,7 +121,8 @@ def assert_books(profile, *, entries, corrections=0, pending=3):
 
 def accept_first_import(qtbot, dialog, artifacts):
     """Use the real first-import preference confirmation before any decoding."""
-    assert dialog.first_import and dialog.save.isEnabled()
+    assert dialog.first_import
+    qtbot.waitUntil(lambda: dialog.save.isEnabled() and dialog._managed_destination is not None, timeout=15000)
     profile = dialog.workspace.profile_path
     before = profile.read_bytes()
     artifacts.capture("00-first-import-choices", dialog)
@@ -287,6 +288,8 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     assert "2026-10-03" in document_text(window)
     assert "review" in window.review_document_button.text().lower()
     assert_books(workspace.profile_path, entries=0)
+    assert not source.exists()
+    assert [path.read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [SOURCE]
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         source_id = store.source_ids()[0]
         original_evidence = store.load_import(source_id).evidence
@@ -599,6 +602,10 @@ def test_refused_import_can_retry_without_losing_source_or_creating_entries(
     artifacts.capture("02-refused-import-ready-to-retry", window)
 
     for attempt in range(2):
+        if attempt:
+            # A separately downloaded intake copy of the exact saved original.
+            assert not valid_source.exists()
+            valid_source.write_bytes(SOURCE)
         steps = [(QFileDialog, lambda dialog: select_file(qtbot, dialog, valid_source))]
         if attempt == 0:
             steps.append((V2ImportAccountReview, lambda dialog: confirm_new_import(qtbot, dialog)))
@@ -612,8 +619,9 @@ def test_refused_import_can_retry_without_losing_source_or_creating_entries(
         ready(qtbot, window)
         assert window.sources.model().rowCount() == 1
         assert_books(workspace.profile_path, entries=0)
-    assert "already imported" in window.status.text()
-    assert valid_source.read_bytes() == SOURCE
+    assert "already saved" in window.status.text()
+    assert not valid_source.exists()
+    assert [path.read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [SOURCE]
     artifacts.capture("04-exact-retry-keeps-one-source-pending", window)
     close_journey(qtbot, window, artifacts)
 
@@ -628,13 +636,19 @@ def test_cancel_in_flight_import_restores_recovery_actions(
     original_import = workspace.import_file
     started, release = Event(), Event()
 
-    def pause_before_decoding(path, *, service, cancelled, review_import=None):
+    def pause_before_decoding(path, *, service, cancelled, review_import=None, expected_originals_root=None):
         # Hold only the pre-decoder test boundary; the real importer receives
         # the actual worker cancellation flag and performs its normal refusal.
         started.set()
         while not cancelled() and not release.wait(0.01):
             pass
-        return original_import(path, service=service, cancelled=cancelled, review_import=review_import)
+        return original_import(
+            path,
+            service=service,
+            cancelled=cancelled,
+            review_import=review_import,
+            expected_originals_root=expected_originals_root,
+        )
 
     monkeypatch.setattr(workspace, "import_file", pause_before_decoding)
     modals = ModalSteps(qtbot)
@@ -677,13 +691,16 @@ def test_cancel_in_flight_import_restores_recovery_actions(
         ready(qtbot, window)
         assert window.sources.model().rowCount() == 1
         assert_books(workspace.profile_path, entries=0)
+        assert not source.exists()
+        source.write_bytes(SOURCE)
         modals.arm((QFileDialog, lambda dialog: select_file(qtbot, dialog, source)))
         qtbot.mouseClick(window.import_button, Qt.LeftButton)
         modals.finish()
         qtbot.waitUntil(lambda: window.import_worker is None, timeout=20000)
         ready(qtbot, window)
-        assert "already imported" in window.status.text()
-        assert window.sources.model().rowCount() == 1 and source.read_bytes() == SOURCE
+        assert "already saved" in window.status.text()
+        assert window.sources.model().rowCount() == 1 and not source.exists()
+        assert [path.read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [SOURCE]
         assert_books(workspace.profile_path, entries=0)
         artifacts.capture("03-restarted-import-and-exact-duplicate", window)
         close_journey(qtbot, window, artifacts)

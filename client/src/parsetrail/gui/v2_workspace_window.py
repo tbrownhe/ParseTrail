@@ -44,7 +44,7 @@ from parsetrail.core.v2_profile_store import (
 )
 from parsetrail.core.v2_source_import import ImportCancelled, SourceImportResult
 from parsetrail.core.v2_statement_summary_review import SUMMARY_VALUE_PARSERS
-from parsetrail.core.v2_workspace import ImportSkipped, V2Workspace
+from parsetrail.core.v2_workspace import ImportSkipped, V2Workspace, WorkspaceError, normalize_import_paths
 from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
 from parsetrail.gui.v2_account_consolidation import V2AccountConsolidation
 from parsetrail.gui.v2_account_documents import V2AccountDocuments
@@ -74,11 +74,17 @@ from parsetrail.gui.v2_financial_account import V2FinancialAccountDialog, accoun
 from parsetrail.gui.v2_form_state import install_form_styles, install_review_tabs, set_field_state
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks, exec_disposable
 from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
+from parsetrail.gui.v2_managed_import import (
+    FolderImportDialog,
+    OriginalsFolderDialog,
+    managed_import_policy,
+    organization_summary,
+)
 from parsetrail.gui.v2_opening_review import V2OpeningReview
 from parsetrail.gui.v2_original_document import open_original_document
 from parsetrail.gui.v2_path_notice import show_data_locations, show_path_notice
 from parsetrail.gui.v2_preferences_request import preference_snapshot, update_preference
-from parsetrail.gui.v2_profile_jobs import ProfileJobs, profile_write_pending, window_write_pending
+from parsetrail.gui.v2_profile_jobs import FileJobs, ProfileJobs, profile_write_pending, window_write_pending
 from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_profile_startup import choose_new_workspace
 from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
@@ -96,7 +102,9 @@ class V2ImportWorker(QThread):
 
     import_review_requested = Signal(object)
 
-    def __init__(self, workspace: V2Workspace, source_path: Path, parent=None, *, service=None):
+    def __init__(
+        self, workspace: V2Workspace, source_path: Path, parent=None, *, service=None, expected_originals_root=None
+    ):
         super().__init__(parent)
         self.workspace = workspace
         self._profile_owner = (
@@ -107,6 +115,7 @@ class V2ImportWorker(QThread):
         self.service = service if service is not None else self._profile_owner.service
         self.finished.connect(self._release_profile_owner)
         self.source_path = source_path
+        self.expected_originals_root = expected_originals_root
         self.cancel_event = Event()
         self.result: SourceImportResult | None = None
         self.error: Exception | None = None
@@ -124,6 +133,7 @@ class V2ImportWorker(QThread):
             self.result = self.workspace.import_file(
                 self.source_path,
                 service=self.service,
+                expected_originals_root=self.expected_originals_root,
                 cancelled=self.cancel_event.is_set,
                 review_import=lambda path, review: review_import_accounts(self, path, review),
             )
@@ -236,6 +246,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.full_startup_audit_action.toggled.connect(self._set_full_startup_audit)
         settings_menu.addSeparator()
         self.formats_action = settings_menu.addAction("Manage statement formats…", self._choose_catalog_release)
+        self.originals_folder_action = settings_menu.addAction("Originals folder…", self._edit_originals_folder)
         preview_menu = settings_menu.addMenu("Import previews")
         self.preview_mode_group = QActionGroup(self)
         self.preview_mode_actions = {}
@@ -390,7 +401,7 @@ class V2WorkspaceWindow(QMainWindow):
         document_layout.addWidget(document_heading)
         self.pages.addWidget(documents)
         imports = QHBoxLayout()
-        self.import_button = QPushButton("Import statement…")
+        self.import_button = QPushButton("Import files…")
         self.import_button.setObjectName("firstImport")
         self.import_button.clicked.connect(self._choose_import)
         imports.addWidget(self.import_button)
@@ -418,6 +429,45 @@ class V2WorkspaceWindow(QMainWindow):
             "Assign document accounts…", self.batch_accounts_button.click
         )
         document_layout.addLayout(imports)
+        self.managed_import_note = QLabel(managed_import_policy())
+        self.managed_import_note.setWordWrap(True)
+        document_layout.addWidget(self.managed_import_note)
+        original_destination = QHBoxLayout()
+        original_destination.addWidget(QLabel("Originals folder"))
+        self._managed_originals_root = None
+        self._import_settings_snapshot = None
+        self._import_settings_scope = None
+        self.import_settings_jobs = FileJobs(self, workspace.import_settings_path)
+        self.import_settings_jobs.completed.connect(self._import_settings_loaded)
+        self.import_settings_jobs.failed.connect(self._import_settings_failed)
+        self.managed_originals_destination = QLineEdit("Loading import settings...")
+        self.managed_originals_destination.setReadOnly(True)
+        self.managed_originals_destination.setAccessibleName(
+            "Originals destination for successful imports; select to copy"
+        )
+        self.managed_originals_destination.setCursorPosition(0)
+        original_destination.addWidget(self.managed_originals_destination, 1)
+        document_layout.addLayout(original_destination)
+        self._pending_originals = {}
+        self.pending_originals_panel = QWidget()
+        pending_layout = QVBoxLayout(self.pending_originals_panel)
+        pending_layout.setContentsMargins(0, 0, 0, 0)
+        pending_layout.setSpacing(2)
+        self.pending_originals_choice = QComboBox()
+        self.pending_originals_choice.setAccessibleName("Saved files awaiting original organization")
+        self.pending_originals_choice.currentIndexChanged.connect(self._pending_original_selected)
+        pending_layout.addWidget(self.pending_originals_choice)
+        self.pending_original_path = QLineEdit()
+        self.pending_original_path.setReadOnly(True)
+        self.pending_original_path.setAccessibleName("Pending intake file path; select to copy and import again")
+        pending_layout.addWidget(self.pending_original_path)
+        pending_note = QLabel(
+            "Original organization pending. Use Import files… to select this file again; it is already saved."
+        )
+        pending_note.setWordWrap(True)
+        pending_layout.addWidget(pending_note)
+        self.pending_originals_panel.hide()
+        document_layout.addWidget(self.pending_originals_panel)
         self.document_filters = DocumentsFilterBar(self)
         self.document_search = self.document_filters.search
         self._document_filter_state = DocumentFilters()
@@ -1535,6 +1585,7 @@ class V2WorkspaceWindow(QMainWindow):
         return True
 
     def refresh(self, select_source: str | None = None, *, force=True) -> None:
+        self._refresh_import_settings(force=force)
         self._sync_preference_controls()
         revision_changed = profile_revision(self.workspace.profile_path) != self._inventory_revision
         profile_changed = self._inventory_profile != self.workspace.profile_path
@@ -1581,8 +1632,12 @@ class V2WorkspaceWindow(QMainWindow):
             self._global_review.invalidate(
                 read=self.navigation.currentRow() == self.REVIEW and self.review_tabs.currentIndex() == 0
             )
-        self.import_button.setEnabled(catalog is not None and self.import_worker is None)
-        self.import_folder_button.setEnabled(catalog is not None and self.import_worker is None)
+        self.import_button.setEnabled(
+            catalog is not None and self.import_worker is None and self._managed_originals_root is not None
+        )
+        self.import_folder_button.setEnabled(
+            catalog is not None and self.import_worker is None and self._managed_originals_root is not None
+        )
         for action in (
             self.new_profile_action,
             self.open_profile_action,
@@ -1821,7 +1876,9 @@ class V2WorkspaceWindow(QMainWindow):
         self.open_original_button.setEnabled(available)
         self.document_original_action.setEnabled(available)
         batch_available = not self._write_in_progress() and not self._closing
-        self.import_button.setEnabled(self._catalog_available and batch_available)
+        self.import_button.setEnabled(
+            self._catalog_available and batch_available and self._managed_originals_root is not None
+        )
         self.import_folder_button.setEnabled(self.import_button.isEnabled())
         for action in (
             self.new_profile_action,
@@ -2136,18 +2193,83 @@ class V2WorkspaceWindow(QMainWindow):
             self.start_batch_import(tuple(Path(source) for source in sources))
 
     def _choose_import_folder(self) -> None:
-        directory = QFileDialog.getExistingDirectory(self, "Select a folder of statements or exports")
-        if not directory:
+        dialog = FolderImportDialog(self.workspace, self)
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+            discovery = dialog.discovery
+            expected_originals_root = Path(dialog.destination.text())
+        finally:
+            dialog.deleteLater()
+        self._sync_preference_controls()
+        self.start_batch_import(discovery.paths, discovery=discovery, expected_originals_root=expected_originals_root)
+
+    def _refresh_import_settings(self, *, force=False):
+        path = self.workspace.import_settings_path
+        if not force and self._import_settings_scope == path and self._import_settings_snapshot is not None:
             return
-        folder = Path(directory)
-        self._run_profile_job(
-            "scan_folder",
-            ExternalCommand("scan_folder", (folder,)),
-            self.start_batch_import,
-            "Folder was not imported",
-            "Finding supported documents in the selected folder…",
-            connection=False,
-        )
+        if self._import_settings_scope != path:
+            self._managed_originals_root = None
+            self._import_settings_snapshot = None
+            self._pending_originals.clear()
+            self._update_pending_originals()
+        self._import_settings_scope = path
+        self.import_settings_jobs.submit(("import_settings", path), ExternalCommand("read_import_settings", (path,)))
+
+    def _import_settings_loaded(self, key, snapshot):
+        if key[1] != self.workspace.import_settings_path:
+            return
+        self._import_settings_snapshot = snapshot
+        self._managed_originals_root = self.workspace.managed_originals_path(snapshot.settings)
+        self.managed_originals_destination.setText(str(self._managed_originals_root))
+        self.managed_originals_destination.setToolTip(str(self._managed_originals_root))
+        self.managed_originals_destination.setCursorPosition(0)
+        self.managed_import_note.setText(managed_import_policy())
+        self._update_controls()
+
+    def _import_settings_failed(self, key, error):
+        if key[1] != self.workspace.import_settings_path:
+            return
+        self._import_settings_snapshot = self._managed_originals_root = None
+        self.managed_originals_destination.setText("Unavailable - open Settings > Originals folder or reload Documents")
+        self.managed_originals_destination.setToolTip(str(error))
+        self._update_controls()
+
+    def _record_original_outcomes(self, outcomes):
+        # Runtime presentation only. Paths grant no import/deletion authority
+        # and are never written to financial records or replayed on startup.
+        for path, organization in outcomes:
+            if organization is None:
+                continue
+            if organization.status == "pending":
+                self._pending_originals[path] = organization
+            else:
+                self._pending_originals.pop(path, None)
+        self._update_pending_originals()
+
+    def _update_pending_originals(self):
+        previous = self.pending_originals_choice.currentData()
+        self.pending_originals_choice.blockSignals(True)
+        self.pending_originals_choice.clear()
+        for path in self._pending_originals:
+            self.pending_originals_choice.addItem(path.name, path)
+        self.pending_originals_choice.setCurrentIndex(max(0, self.pending_originals_choice.findData(previous)))
+        self.pending_originals_choice.blockSignals(False)
+        self.pending_originals_choice.setVisible(len(self._pending_originals) > 1)
+        self.pending_originals_panel.setVisible(bool(self._pending_originals))
+        self._pending_original_selected()
+
+    def _pending_original_selected(self, *_args):
+        path = self.pending_originals_choice.currentData()
+        self.pending_original_path.setText(str(path) if path is not None else "")
+        self.pending_original_path.setToolTip(str(path) if path is not None else "")
+        self.pending_original_path.setCursorPosition(0)
+
+    def _edit_originals_folder(self) -> None:
+        if self.import_worker is not None:
+            return
+        exec_disposable(OriginalsFolderDialog(self.workspace, self))
+        self._refresh_import_settings(force=True)
 
     def _choose_catalog_release(self) -> None:
         directory = QFileDialog.getExistingDirectory(
@@ -2308,6 +2430,8 @@ class V2WorkspaceWindow(QMainWindow):
             self.workspace.profile_path,
             self.workspace.catalog_cache.root,
             self.workspace.preferences_path,
+            originals=self._managed_originals_root,
+            import_settings=self.workspace.import_settings_path,
         )
 
     def _recover_source_original(self) -> None:
@@ -2478,11 +2602,17 @@ class V2WorkspaceWindow(QMainWindow):
             return False
 
     def start_import(self, source_path: Path) -> None:
-        if self.import_worker is not None:
+        if self.import_worker is not None or self._managed_originals_root is None:
             return
         if not self._confirm_import_options():
             return
-        self.import_worker = V2ImportWorker(self.workspace, source_path, self, service=self.profile_jobs.service)
+        self.import_worker = V2ImportWorker(
+            self.workspace,
+            source_path,
+            self,
+            service=self.profile_jobs.service,
+            expected_originals_root=self._managed_originals_root,
+        )
         self.import_worker.finished.connect(self._import_finished, Qt.QueuedConnection)
         self.import_worker.import_review_requested.connect(self._review_import_accounts)
         self._begin_import_progress((source_path,))
@@ -2499,12 +2629,24 @@ class V2WorkspaceWindow(QMainWindow):
         self._update_controls()
         self.import_worker.start()
 
-    def start_batch_import(self, paths: tuple[Path, ...]) -> None:
-        if self.import_worker is not None or not paths:
+    def start_batch_import(self, paths: tuple[Path, ...], *, discovery=None, expected_originals_root=None) -> None:
+        if self.import_worker is not None or not paths or self._managed_originals_root is None:
+            return
+        try:
+            paths = normalize_import_paths(paths)
+        except WorkspaceError as error:
+            QMessageBox.warning(self, "Batch import was not started", import_failure_guidance(str(error)))
             return
         if not self._confirm_import_options():
             return
-        self.import_worker = V2BatchImportWorker(self.workspace, paths, self, service=self.profile_jobs.service)
+        self.import_worker = V2BatchImportWorker(
+            self.workspace,
+            paths,
+            self,
+            service=self.profile_jobs.service,
+            discovery=discovery,
+            expected_originals_root=expected_originals_root or self._managed_originals_root,
+        )
         self.import_worker.progressed.connect(self._batch_progress)
         self.import_worker.outcomes_changed.connect(self._batch_outcomes)
         self.import_worker.finished.connect(self._import_finished, Qt.QueuedConnection)
@@ -2709,6 +2851,7 @@ class V2WorkspaceWindow(QMainWindow):
                 )
                 return
             imported = [item for item in result.files if item.status == "imported"]
+            self._record_original_outcomes((item.path, item.organization) for item in result.files)
             self.refresh(select_source=imported[-1].source_sha256 if imported else None)
             failures = sum(item.status == "failed" for item in result.files)
             automatic = []
@@ -2739,22 +2882,29 @@ class V2WorkspaceWindow(QMainWindow):
                 QTimer.singleShot(0, self, self._review_batch_loan_setups)
             return
         if result is not None:
+            self._record_original_outcomes(((worker.source_path, result.organization),))
             self.refresh(select_source=result.source_sha256)
-            self.status.setText(
-                import_automation_summary(result) or "Source imported; evidence is pending review."
+            saved = (
+                (import_automation_summary(result) or "Source imported; evidence is pending review.")
                 if result.status == "imported"
-                else "This exact source was already imported."
+                else "This exact source was already saved."
             )
+            self.status.setText(saved + " " + organization_summary(result.organization))
+            self.status.setToolTip(result.organization.reason if result.organization is not None else "")
         elif isinstance(error, ImportSkipped):
             self.status.setText("File skipped; no new source saved. Choose another document to continue.")
             self._update_controls()
         elif isinstance(error, ImportCancelled):
             self.status.setText("Import cancelled; no new source saved.")
-            self.import_button.setEnabled(self.workspace.catalog_cache.load_current() is not None)
+            self.import_button.setEnabled(self._catalog_available and self._managed_originals_root is not None)
             self.import_folder_button.setEnabled(self.import_button.isEnabled())
         else:
-            self.status.setText("Import failed; no new source saved.")
-            self.import_button.setEnabled(self.workspace.catalog_cache.load_current() is not None)
+            self.status.setText(
+                "Import outcome unconfirmed; intake kept. Reload and retry to reconcile saved state."
+                if str(error) == "import_outcome_unconfirmed"
+                else "Import failed; no new source saved."
+            )
+            self.import_button.setEnabled(self._catalog_available and self._managed_originals_root is not None)
             self.import_folder_button.setEnabled(self.import_button.isEnabled())
             QMessageBox.warning(self, "Import failed", import_failure_guidance(str(error or "Unknown import error")))
 
@@ -2942,6 +3092,10 @@ class V2WorkspaceWindow(QMainWindow):
         except (OSError, ValueError):
             self.status.setText("Preferences unavailable. Imports require valid settings; reopen after checking them.")
             return
+        if hasattr(self, "import_settings_jobs"):
+            self._refresh_import_settings()
+        if hasattr(self, "originals_folder_action"):
+            self.originals_folder_action.setEnabled(self.import_worker is None)
         self.full_startup_audit_action.blockSignals(True)
         self.full_startup_audit_action.setChecked(preferences.full_startup_audit)
         self.full_startup_audit_action.blockSignals(False)
@@ -3250,6 +3404,7 @@ class V2WorkspaceWindow(QMainWindow):
             self._close_after_job = True
             self.status.setText("Finishing the confirmed operation before closing…")
             return False
+        self.import_settings_jobs.close()
         self._profile_job_handlers.clear()
         if not self.isVisible() and self.import_worker is None:
             # Qt may skip closeEvent for an unseen window. Do not let its
@@ -3282,6 +3437,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.status.setText("Finishing the confirmed operation before closing…")
             event.ignore()
             return
+        self.import_settings_jobs.close()
         self._profile_job_handlers.clear()
         self._closing = True
         self._inventory_requested = False

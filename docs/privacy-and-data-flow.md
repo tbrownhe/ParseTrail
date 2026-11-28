@@ -11,7 +11,8 @@ transactions, categories, budgets, and import fingerprints are stored in the
 configured SQLite database. The source file is either retained, copied to the
 managed `SUCCESS` archive, or moved there according to the choice shown before
 import. Failed and duplicate managed imports use the sibling `FAIL` and
-`DUPLICATE` folders.
+`DUPLICATE` folders. These file-action choices describe the published 1.x client;
+the V2 development policy is described below.
 
 The following data is local and is not encrypted by ParseTrail:
 
@@ -31,6 +32,18 @@ system login controls, filesystem permissions, swap/crash-dump policy, and the
 user's backup encryption protect the local boundary.
 
 ### V2 retained-original preview
+
+V2 development also maintains an independent managed `Originals` collection. On
+Windows, confirmed successful imports publish and verify a managed copy before
+removing the selected intake file; exact duplicates are removed only after
+verification. Failed/skipped inputs remain unchanged. Managed files have readable
+institution/year names and a hash suffix and are ordinary unencrypted local
+financial files. Managed location/scope settings are in a profile-adjacent
+`.import-settings.json` file, outside the database and financial posting receipts.
+No cleanup journal or automatic folder watcher is added. Safe filing is currently
+Windows-only; unsupported platforms retain inputs with explicit pending outcomes.
+Profile backups retain embedded originals; the separate filesystem collection
+must be backed up separately if the user also wants that collection preserved.
 
 The V2 workspace retains admitted PDF/CSV originals inside its local SQLite
 profile. **Open original** verifies those retained bytes and opens a built-in

@@ -1,6 +1,7 @@
 # Managed originals and recursive importing
 
 Date: 2026-11-27. Components: V2 local import, filesystem handling and desktop.
+Final verification continues November 28 on Windows.
 Authorization: owner approved the discussed managed-import design after the
 review-stability handoff. Implementation: active. Automated verification: core
 and initial native groups pass; integrated UI recheck pending.
@@ -174,3 +175,29 @@ about 0.86 seconds for 100 duplicate copies; no speedup is claimed from this tin
 fixture. A 100-unique-source batch completes in 4.5–4.7 seconds (21–22 files/s),
 with exact counts, all successful intake removed and one archive inventory. This
 does not measure owner PDF throughput. Artifacts: `scratch/managed-import-m5/`.
+
+M4 resolves fresh-review findings with runtime-only copyable pending intake paths
+and the named Import files retry route, plus actual failed-row details. Paths are
+cleared by exact successful retries/profile switches and never persisted as DB
+links. First-use Continue waits for a known destination, with disabled loading/
+error states and explicit retry. Settings punctuation/spacing is corrected. The
+current native UI group passes **17 checks** in 10.26 seconds, raw exit 0; five
+isolated actual first-use/correction/recovery/backup journeys pass again AFTER
+the loading guard in 20.62 seconds, every parent/child raw exit 0. Normal GC,
+GUI-thread destruction and zero jobs/services are checked.
+
+The real synthetic OCCU PDF case also passes: live native PDF preview, explicit
+Import and assign, GUI-thread consumer/document/buffer release BEFORE filing,
+then successful intake removal and exact managed bytes. The retained-original
+viewer renders after intake disappears; exactly one source/two accounts/zero
+journals remain. Raw exit 0, normal GC and all native resources invalidated.
+Artifacts: `scratch/managed-originals-m4/{native-recovery-review-01,native-pdf-01,native-first-use-final-01}`.
+
+Fresh independent inspection of 22 initial and 18 corrected actual PNGs finds all
+selected recovery/loading/readability issues resolved with no material visual
+blocker. The reviewer can identify file/folder scope, recursion option, destination,
+saved versus filesystem outcome, cancellation effect and the exact pending input/
+retry route. This is uncoached screenshot discovery plus an informed recheck;
+it does not establish live task execution, actual copying, screen-reader behavior
+or owner acceptance. Earlier stale legacy progress-spy instrumentation is qualified
+separately; actual current-boundary cancellation/retry checks replace that evidence.
