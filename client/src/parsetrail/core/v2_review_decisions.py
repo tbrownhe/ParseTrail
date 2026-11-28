@@ -6,8 +6,9 @@ from dataclasses import dataclass
 
 from parsetrail.core.v2_loan_payments import digest
 from parsetrail.core.v2_read_indexes import snapshot_read
-from parsetrail.core.v2_resolution import error, now, reason_text
+from parsetrail.core.v2_resolution import error, now, observation_write_ids, reason_text, source_reference_sql
 from parsetrail.core.v2_source_facts import read_source_facts
+from parsetrail.core.v2_storage_ids import digest_bytes, digest_hex
 from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
 
 
@@ -17,6 +18,7 @@ class AccountIdentityLock:
     source_sha256: str
     institution_key: str | None
     product_type: str | None
+    extraction_sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -48,33 +50,53 @@ class ZeroReviewDraft:
 
 def identity_locks(store):
     result = []
-    for saved in store.connection.execute("SELECT * FROM AccountImportOrigins ORDER BY account_id"):
-        account, source, institution, product, checksum = saved
-        if checksum != digest(list(saved[:-1])):
-            raise error("account_identity_origin_integrity")
-        imported = read_source_facts(store.connection, source)
-        if imported.suffix != ".pdf" or store.connection.execute(
-            "SELECT institution_key,product_type FROM Accounts WHERE id=? AND role='financial'", (account,)
-        ).fetchone() != (institution, product):
-            raise error("account_identity_origin_integrity")
-        # The record means 'chosen during PDF import', not 'every field printed'.
-        if not store.connection.execute(
-            "SELECT 1 FROM SourceAccountBindings WHERE source_sha256=? AND ledger_account_id=?", (source, account)
-        ).fetchone():
-            # A reviewed re-assignment retains the old creation provenance.
-            if not store.connection.execute(
-                "SELECT 1 FROM BindingCorrections WHERE source_sha256=?", (source,)
-            ).fetchone():
-                raise error("account_identity_origin_integrity")
-        result.append(AccountIdentityLock(account, source, institution, product))
+    query = (
+        "SELECT a.key,lower(hex(s.sha256)),oi.key,o.product_type,o.record_sha256,lower(hex(x.canonical_sha256)),"
+        "s.suffix,a.role,ai.key,a.product_type,"
+        "EXISTS(SELECT 1 FROM SourceAccountBindings b WHERE b.extraction_id=o.extraction_id AND b.ledger_account_id=a.id),"
+        "EXISTS(SELECT 1 FROM BindingCorrections c WHERE c.extraction_id=o.extraction_id) "
+        "FROM AccountImportOrigins o LEFT JOIN Accounts a ON a.id=o.account_id "
+        "LEFT JOIN SourceExtractions x ON x.id=o.extraction_id LEFT JOIN Sources s ON s.id=x.source_id "
+        "LEFT JOIN Institutions oi ON oi.id=o.institution_id LEFT JOIN Institutions ai ON ai.id=a.institution_id ORDER BY a.key"
+    )
+    try:
+        for (
+            account,
+            source,
+            institution,
+            product,
+            checksum,
+            extraction,
+            suffix,
+            role,
+            current_institution,
+            current_product,
+            bound,
+            corrected,
+        ) in store.connection.execute(query):
+            if (
+                digest_hex(checksum)
+                != digest(["account-import-origin-v2", account, source, extraction, institution, product])
+                or suffix != ".pdf"
+                or role != "financial"
+                or (current_institution, current_product) != (institution, product)
+                or not (bound or corrected)
+            ):
+                raise ValueError
+            result.append(AccountIdentityLock(account, source, institution, product, extraction))
+    except (ValueError, TypeError):
+        raise error("account_identity_origin_integrity") from None
     return tuple(result)
 
 
 def lock_pdf_account(store, account_id, source_sha256):
     store._require_writable()
+    if not store.connection.in_transaction:
+        raise error("account_identity_origin_transaction_required")
     imported = read_source_facts(store.connection, source_sha256)
     values = store.connection.execute(
-        "SELECT institution_key,product_type FROM Accounts WHERE id=? AND role='financial'", (account_id,)
+        "SELECT i.key,a.product_type,a.id,a.institution_id FROM Accounts a LEFT JOIN Institutions i ON i.id=a.institution_id WHERE a.key=? AND a.role='financial'",
+        (account_id,),
     ).fetchone()
     if (
         imported.suffix != ".pdf"
@@ -88,13 +110,22 @@ def lock_pdf_account(store, account_id, source_sha256):
         )
     ):
         raise error("account_identity_origin_requires_bound_pdf")
-    record = (account_id, source_sha256, *values)
-    prior = store.connection.execute("SELECT * FROM AccountImportOrigins WHERE account_id=?", (account_id,)).fetchone()
+    record = (account_id, source_sha256, values[0], values[1], imported.evidence_sha256)
+    checksum = digest(
+        ["account-import-origin-v2", account_id, source_sha256, imported.evidence_sha256, values[0], values[1]]
+    )
+    prior = store.connection.execute(
+        "SELECT extraction_id,institution_id,product_type,record_sha256 FROM AccountImportOrigins WHERE account_id=?",
+        (values[2],),
+    ).fetchone()
     if prior is not None:
-        if prior != (*record, digest(list(record))):
+        if prior != (imported.extraction_id, values[3], values[1], digest_bytes(checksum)):
             raise error("account_identity_origin_conflict")
         return AccountIdentityLock(*record)
-    store.connection.execute("INSERT INTO AccountImportOrigins VALUES (?,?,?,?,?)", (*record, digest(list(record))))
+    store.connection.execute(
+        "INSERT INTO AccountImportOrigins VALUES (?,?,?,?,?)",
+        (values[2], imported.extraction_id, values[3], values[1], digest_bytes(checksum)),
+    )
     return AccountIdentityLock(*record)
 
 
@@ -162,10 +193,22 @@ def _all_zero_history(store):
         "zero_review_account_kind_role",
         lambda: {
             account: (kind, role)
-            for account, kind, role in store.connection.execute("SELECT id,kind,role FROM Accounts")
+            for account, kind, role in store.connection.execute("SELECT key,kind,role FROM Accounts")
         },
     )
-    for saved in store.connection.execute("SELECT * FROM ZeroAmountReviews ORDER BY revision_id"):
+    query = (
+        "SELECT v.revision_id,"
+        + source_reference_sql()
+        + ",lower(hex(s.sha256)),a.key,c.key,v.purpose,v.prior_revision_id,v.action,v.reason,v.request_basis,v.record_sha256,v.created_at "
+        "FROM ZeroAmountReviews v LEFT JOIN SourceFactNodes n ON n.node_id=v.row_id AND n.extraction_id=v.extraction_id "
+        "LEFT JOIN SourceExtractions x ON x.id=v.extraction_id LEFT JOIN Sources s ON s.id=x.source_id "
+        "LEFT JOIN Accounts a ON a.id=v.account_id LEFT JOIN Accounts c ON c.id=v.category_id ORDER BY v.revision_id"
+    )
+    for physical in store.connection.execute(query):
+        try:
+            saved = (*physical[:10], digest_hex(physical[10]), physical[11])
+        except ValueError:
+            raise error("zero_review_history_integrity") from None
         number, row, source, account, category, purpose, prior, action, reason, basis, version, created = saved
         if (
             type(number) is not int
@@ -220,7 +263,7 @@ def zero_draft(
     from parsetrail.core.v2_builtin_categories import builtin_category
 
     metadata = (
-        store.connection.execute("SELECT kind,role FROM Accounts WHERE id=?", (category_id,)).fetchone()
+        store.connection.execute("SELECT kind,role FROM Accounts WHERE key=?", (category_id,)).fetchone()
         if _source_context is None
         else _source_context.financial_account(store, category_id)
     )
@@ -234,8 +277,13 @@ def zero_draft(
 
 
 def insert_zero(store, draft, *, reason, basis):
+    if not store.connection.in_transaction:
+        raise error("zero_review_transaction_required")
     reason = reason_text(reason)
     store._category_for_posting(draft.category_id)
+    row_storage, extraction_storage, accounts = observation_write_ids(
+        store, draft.row_id, draft.source_sha256, (draft.account_id, draft.category_id)
+    )
     number = store.connection.execute("SELECT COALESCE(MAX(revision_id),0)+1 FROM ZeroAmountReviews").fetchone()[0]
     created = now(store)
     values = (
@@ -251,7 +299,21 @@ def insert_zero(store, draft, *, reason, basis):
         basis,
     )
     store.connection.execute(
-        "INSERT INTO ZeroAmountReviews VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (*values, digest([*values, created]), created)
+        "INSERT INTO ZeroAmountReviews VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            number,
+            row_storage,
+            extraction_storage,
+            accounts[draft.account_id],
+            accounts[draft.category_id],
+            draft.purpose,
+            draft.prior_revision_id,
+            draft.action,
+            reason,
+            basis,
+            digest_bytes(digest([*values, created])),
+            created,
+        ),
     )
     return number
 

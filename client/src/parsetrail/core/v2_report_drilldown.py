@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from parsetrail.core.ledger import JournalEntry
+from parsetrail.core.v2_financial_bindings import REFERENCE_SQL
 from parsetrail.core.v2_journal_reads import selected_journal_entries
 from parsetrail.core.v2_profile_store import (
     JournalExportAccount,
@@ -74,7 +75,13 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         # Related history can predate the selected report range. It provides
         # provenance only; the money above still comes from the common query.
         by_source_row: dict[str, set[str]] = {}
-        for key, row_id in store.connection.execute("SELECT entry_key,row_id FROM JournalAllocations"):
+        for key, row_id in store.connection.execute(
+            "SELECT j.key,"
+            + REFERENCE_SQL
+            + " FROM JournalAllocations a JOIN JournalEntries j ON j.entry_id=a.entry_id "
+            "JOIN SourceObservations o ON o.row_id=a.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id AND n.extraction_id=o.extraction_id "
+            "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+        ):
             by_source_row.setdefault(row_id, set()).add(key)
         for link in report.loan_source_links:
             by_source_row.setdefault(link.row_id, set()).add(link.entry_key)
@@ -83,15 +90,17 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         all_corrections = tuple(
             JournalExportCorrection(*row)
             for row in store.connection.execute(
-                "SELECT original_key,reversal_key,replacement_key,reason,created_at "
-                "FROM JournalCorrections ORDER BY created_at,original_key"
+                "SELECT original.key,reversal.key,replacement.key,c.reason,c.created_at FROM JournalCorrections c "
+                "JOIN JournalEntries original ON original.entry_id=c.original_id JOIN JournalEntries reversal ON reversal.entry_id=c.reversal_id "
+                "JOIN JournalEntries replacement ON replacement.entry_id=c.replacement_id ORDER BY c.created_at,original.key"
             )
         )
         all_retirements = tuple(
             JournalExportRetirement(*row)
             for row in store.connection.execute(
-                "SELECT original_key,reversal_key,reason,created_at FROM JournalRetirements "
-                "ORDER BY created_at,original_key"
+                "SELECT original.key,reversal.key,r.reason,r.created_at FROM JournalRetirements r "
+                "JOIN JournalEntries original ON original.entry_id=r.original_id JOIN JournalEntries reversal ON reversal.entry_id=r.reversal_id "
+                "ORDER BY r.created_at,original.key"
             )
         )
         adjacency: dict[str, set[str]] = {}
@@ -119,8 +128,11 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         # A posted-repeat repair can connect different source rows. Its
         # historical linkage does not turn a supporting source into money.
         for retained, redundant, reversal in store.connection.execute(
-            "SELECT p.retained_entry_key,p.redundant_entry_key,r.reversal_key FROM PostedRepeatRepairs p "
-            "JOIN JournalRetirements r ON r.original_key=p.redundant_entry_key"
+            "SELECT retained.key,redundant.key,reversal.key FROM PostedRepeatRepairs p "
+            "JOIN JournalRetirements r ON r.original_id=p.redundant_entry_id "
+            "JOIN JournalEntries retained ON retained.entry_id=p.retained_entry_id "
+            "JOIN JournalEntries redundant ON redundant.entry_id=p.redundant_entry_id "
+            "JOIN JournalEntries reversal ON reversal.entry_id=r.reversal_id"
         ):
             keys = {retained, redundant, reversal}
             for key in keys:

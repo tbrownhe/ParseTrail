@@ -14,10 +14,13 @@ from typing import Literal
 
 from parsetrail.core.ledger import Allocation, JournalEntry, LedgerError, Observation, Posting, validate_entry
 from parsetrail.core.v2_command_serialization import command_fields, command_json_default, command_payload
+from parsetrail.core.v2_financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
 from parsetrail.core.v2_ordinary_batch import OrdinarySourceContext, check_cancelled
+from parsetrail.core.v2_ordinary_change_receipts import selected_observation_ids
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_review import ProfileReviewItem
 from parsetrail.core.v2_profile_store import CategoryPurpose, ProfileFormatError
+from parsetrail.core.v2_storage_ids import digest_bytes, entity_ids
 from parsetrail.core.v2_transactions import invalidate_snapshot, transaction_scope
 from parsetrail.core.v2_transfer_batch import profile_identity
 
@@ -179,8 +182,12 @@ def _ordinary_cache(store, context, rows):
     selected_journal_entries(store, keys)
     allocations = {}
     for key, row, amount in store.connection.execute(
-        "SELECT entry_key,row_id,amount_minor FROM JournalAllocations "
-        "WHERE entry_key IN (SELECT value FROM json_each(?))",
+        "SELECT j.key,"
+        + REFERENCE_SQL
+        + ",a.amount_minor FROM JournalAllocations a JOIN JournalEntries j ON j.entry_id=a.entry_id "
+        "JOIN SourceObservations o ON o.row_id=a.row_id"
+        + OBSERVATION_JOINS
+        + "WHERE j.key IN (SELECT value FROM json_each(?))",
         (json.dumps(keys),),
     ):
         allocations.setdefault(key, []).append((row, amount))
@@ -191,8 +198,8 @@ def _ordinary_cache(store, context, rows):
             source: context.source(store, source) for source in dict.fromkeys(item.source_sha256 for item in rows)
         },
         "accounts": context.ledger_accounts(store),
-        "roles": dict(store.connection.execute("SELECT id,role FROM Accounts")),
-        "tracking_scopes": dict(store.connection.execute("SELECT id,tracking_scope FROM Accounts")),
+        "roles": dict(store.connection.execute("SELECT key,role FROM Accounts")),
+        "tracking_scopes": dict(store.connection.execute("SELECT key,tracking_scope FROM Accounts")),
         "consumed": context.active_consumed(store),
         "inactive": context.inactive_keys(store),
     }
@@ -302,7 +309,8 @@ def snapshot(store, *, preferences, source_sha256=None, cancelled=None):
             if source_sha256 is not None:
                 if (
                     store.connection.execute(
-                        "SELECT 1 FROM SourceFacts WHERE source_sha256=?", (source_sha256,)
+                        "SELECT 1 FROM Sources s JOIN CurrentExtractions h ON h.source_id=s.id JOIN SourceFacts f ON f.extraction_id=h.extraction_id WHERE s.sha256=?",
+                        (digest_bytes(source_sha256),),
                     ).fetchone()
                     is None
                 ):
@@ -310,7 +318,12 @@ def snapshot(store, *, preferences, source_sha256=None, cancelled=None):
                 selected_ids = frozenset(
                     row[0]
                     for row in store.connection.execute(
-                        "SELECT row_id FROM SourceObservations WHERE source_sha256=?", (source_sha256,)
+                        "SELECT "
+                        + REFERENCE_SQL
+                        + " FROM SourceObservations o"
+                        + OBSERVATION_JOINS
+                        + "WHERE s.sha256=?",
+                        (digest_bytes(source_sha256),),
                     )
                 )
             source_context = (
@@ -433,7 +446,13 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
             "SELECT COALESCE(MAX(action_id),0) FROM SourceInterpretationActions"
         ).fetchone()[0]
         action_heads = dict(
-            store.connection.execute("SELECT row_id,MAX(action_id) FROM SourceInterpretationActions GROUP BY row_id")
+            store.connection.execute(
+                "SELECT "
+                + REFERENCE_SQL
+                + ",MAX(a.action_id) FROM SourceInterpretationActions a JOIN SourceObservations o ON o.row_id=a.row_id"
+                + OBSERVATION_JOINS
+                + "GROUP BY a.row_id"
+            )
         )
         request = request_digest(selections, basis, profile, preferences, reason)
         prepared = []
@@ -622,18 +641,33 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
     from parsetrail.core.v2_review_decisions import insert_zero
     from parsetrail.core.v2_transaction_posting import expected_journal_insert_changes
 
+    if not store.connection.in_transaction:
+        raise ProfileFormatError("ordinary_change_transaction_required")
+
     # Every mandatory authored/projection mutation has a revision trigger. Count
     # the exact code-owned work so unexpected trigger writes cannot escape with
     # an otherwise valid selected receipt. Compute relational inputs once.
     row_ids = tuple(item.effect.selection.row_id for item in prepared)
-    draft_blockers = dict(
+    identifiers = selected_observation_ids(store.connection, row_ids, current=True)
+    from parsetrail.core.v2_evidence_reference import decode_source_allocation
+
+    storage_rows = {row: identifiers[decode_source_allocation(row)] for row in row_ids}
+    draft_rows = {
+        row
+        for (row,) in store.connection.execute(
+            "SELECT row_id FROM DraftTransactions WHERE row_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(tuple(storage_rows.values())),),
+        )
+    }
+    originals = tuple(item.original.key for item in prepared if item.original)
+    original_ids = entity_ids(store.connection, "journal", originals)
+    linked_drafts = dict(
         store.connection.execute(
-            "SELECT d.row_id,count(b.code) FROM DraftTransactions d LEFT JOIN DraftVersionBlockers b "
-            "ON b.version_id=d.initial_version_id WHERE d.row_id IN (SELECT value FROM json_each(?)) GROUP BY d.row_id",
-            (json.dumps(row_ids),),
+            "SELECT entry_id,count(*) FROM DraftJournalLinks WHERE entry_id IN (SELECT value FROM json_each(?)) GROUP BY entry_id",
+            (json.dumps(tuple(original_ids.values())),),
         )
     )
-    existing_accounts = {row[0] for row in store.connection.execute("SELECT id FROM Accounts")}
+    existing_accounts = {row[0] for row in store.connection.execute("SELECT key FROM Accounts")}
     missing_categories = {
         item.effect.after_category_id
         for item in prepared
@@ -645,21 +679,22 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
         for entry in item.effect.entries:
             expected_changes += expected_journal_insert_changes(entry)
             if entry.origin != "reversal":
-                expected_changes += 10 + 2 * len(entry.postings) if row_id in draft_blockers else 2
+                expected_changes += 10 + 2 * len(entry.postings) if storage_rows[row_id] in draft_rows else 2
         if item.original:
-            expected_changes += 6 + (4 + 2 * draft_blockers[row_id] if row_id in draft_blockers else 0)
+            expected_changes += 6 + 4 * linked_drafts.get(original_ids[item.original.key], 0)
             if not item.correction:
                 expected_changes += 2
         if item.pending:
             expected_changes += 2
         if item.zero:
-            expected_changes += 2 + (6 + 2 * (item.zero.action == "withdrawn") if row_id in draft_blockers else 0)
+            expected_changes += 8 if storage_rows[row_id] in draft_rows else 2
     epoch = store.connection.total_changes
     for category_id in dict.fromkeys(
         item.effect.after_category_id for item in prepared if item.effect.after_category_id
     ):
         store._category_for_posting(category_id)
     pending_ids, zero_ids, action_ids = [], [], []
+    journal_ids = dict(original_ids)
     for item in prepared:
         check_cancelled(cancelled)
         effect, original = item.effect, item.original
@@ -667,18 +702,19 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
         # insert the replacement first, as required by the existing history shape.
         inverse = effect.entries[0] if original else None
         for entry in effect.entries:
-            store.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-            )
+            journal_ids[entry.key] = store.connection.execute(
+                "INSERT INTO JournalEntries(key,payload) VALUES (?,?) RETURNING entry_id",
+                (entry.key, _journal_payload(entry)),
+            ).fetchone()[0]
             if entry.origin != "reversal":
                 store.connection.execute(
                     "INSERT INTO JournalAllocations VALUES (?,?,?)",
-                    (entry.key, effect.selection.row_id, entry.postings[0].amount_minor),
+                    (journal_ids[entry.key], storage_rows[effect.selection.row_id], entry.postings[0].amount_minor),
                 )
             if original and not item.correction and entry is inverse:
                 store.connection.execute(
-                    "INSERT INTO JournalRetirements(original_key,reversal_key,reason) VALUES (?,?,?)",
-                    (original.key, inverse.key, reason),
+                    "INSERT INTO JournalRetirements(original_id,reversal_id,reason) VALUES (?,?,?)",
+                    (journal_ids[original.key], journal_ids[inverse.key], reason),
                 )
                 fields = (
                     item.action_id,
@@ -692,15 +728,26 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
                     reason,
                 )
                 store.connection.execute(
-                    "INSERT INTO SourceInterpretationActions(action_id,row_id,entry_key,reversal_key,kind,request_basis,"
+                    "INSERT INTO SourceInterpretationActions(action_id,row_id,entry_id,reversal_id,kind,request_basis,"
                     "original_sha256,inverse_sha256,reason,record_sha256) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (*fields, _transfer_record_digest(*fields)),
+                    (
+                        fields[0],
+                        storage_rows[fields[1]],
+                        journal_ids[fields[2]],
+                        journal_ids[fields[3]],
+                        fields[4],
+                        fields[5],
+                        digest_bytes(fields[6]),
+                        digest_bytes(fields[7]),
+                        fields[8],
+                        digest_bytes(_transfer_record_digest(*fields)),
+                    ),
                 )
                 action_ids.append(item.action_id)
         if item.correction:
             store.connection.execute(
-                "INSERT INTO JournalCorrections(original_key,reversal_key,replacement_key,reason) VALUES (?,?,?,?)",
-                (original.key, inverse.key, effect.entries[1].key, reason),
+                "INSERT INTO JournalCorrections(original_id,reversal_id,replacement_id,reason) VALUES (?,?,?,?)",
+                (journal_ids[original.key], journal_ids[inverse.key], journal_ids[effect.entries[1].key], reason),
             )
         if item.pending:
             pending_ids.append(insert_draft(store, item.pending, basis=basis, reason=reason))
@@ -795,16 +842,23 @@ def post(store, preview, *, cancelled=None):
 def _require_current_result(store, preview, result):
     """An exact retry never claims success over a later correction/withdrawal."""
     row_ids = tuple(effect.selection.row_id for effect in preview.effects)
-    args = (json.dumps(row_ids),)
+    from parsetrail.core.v2_evidence_reference import decode_source_allocation
+
+    try:
+        identifiers = selected_observation_ids(store.connection, row_ids, current=True)
+    except ValueError:
+        raise ProfileFormatError("ordinary_change_retry_changed") from None
+    logical_rows = {identifier: row for row in row_ids for identifier in (identifiers[decode_source_allocation(row)],)}
+    args = (json.dumps(tuple(logical_rows)),)
     active = {}
     for row, key in store.connection.execute(
-        "SELECT a.row_id,a.entry_key FROM JournalAllocations a JOIN CurrentJournalEntries c ON c.entry_key=a.entry_key "
+        "SELECT a.row_id,j.key FROM JournalAllocations a JOIN CurrentJournalEntries c ON c.entry_id=a.entry_id JOIN JournalEntries j ON j.entry_id=a.entry_id "
         "WHERE c.active=1 AND a.row_id IN (SELECT value FROM json_each(?))",
         args,
     ):
-        active.setdefault(row, []).append(key)
+        active.setdefault(logical_rows[row], []).append(key)
     latest_pending = {
-        row[0]: row[1:]
+        logical_rows[row[0]]: row[1:]
         for row in store.connection.execute(
             "SELECT p.row_id,p.revision_id,p.action FROM PendingTransferReviews p JOIN "
             "(SELECT row_id,MAX(revision_id) n FROM PendingTransferReviews GROUP BY row_id) h ON h.n=p.revision_id "
@@ -812,44 +866,50 @@ def _require_current_result(store, preview, result):
             args,
         )
     }
-    latest_zero = dict(
-        store.connection.execute(
+    latest_zero = {
+        logical_rows[row]: revision
+        for row, revision in store.connection.execute(
             "SELECT row_id,MAX(revision_id) FROM ZeroAmountReviews WHERE row_id IN (SELECT value FROM json_each(?)) GROUP BY row_id",
             args,
         )
-    )
-    saved_pending = dict(
-        store.connection.execute(
+    }
+    saved_pending = {
+        logical_rows.get(row): revision
+        for row, revision in store.connection.execute(
             "SELECT row_id,revision_id FROM PendingTransferReviews WHERE revision_id IN (SELECT value FROM json_each(?))",
             (json.dumps(result["pending_transfer_revision_ids"]),),
         )
-    )
-    saved_zero = dict(
-        store.connection.execute(
+    }
+    saved_zero = {
+        logical_rows.get(row): revision
+        for row, revision in store.connection.execute(
             "SELECT row_id,revision_id FROM ZeroAmountReviews WHERE revision_id IN (SELECT value FROM json_each(?))",
             (json.dumps(result["zero_review_revision_ids"]),),
         )
-    )
-    saved_actions = dict(
-        store.connection.execute(
+    }
+    saved_actions = {
+        logical_rows.get(row): action
+        for row, action in store.connection.execute(
             "SELECT row_id,action_id FROM SourceInterpretationActions "
             "WHERE action_id IN (SELECT value FROM json_each(?))",
             (json.dumps(result["source_interpretation_action_ids"]),),
         )
-    )
-    latest_actions = dict(
-        store.connection.execute(
+    }
+    latest_actions = {
+        logical_rows[row]: action
+        for row, action in store.connection.execute(
             "SELECT row_id,MAX(action_id) FROM SourceInterpretationActions "
             "WHERE row_id IN (SELECT value FROM json_each(?)) GROUP BY row_id",
             args,
         )
-    )
-    usage = dict(
-        store.connection.execute(
+    }
+    usage = {
+        logical_rows[row]: amount
+        for row, amount in store.connection.execute(
             "SELECT row_id,amount_minor FROM CurrentSourceConsumption WHERE row_id IN (SELECT value FROM json_each(?))",
             args,
         )
-    )
+    }
     for effect in preview.effects:
         row = effect.selection.row_id
         expected = [entry.key for entry in effect.entries if entry.origin != "reversal"]

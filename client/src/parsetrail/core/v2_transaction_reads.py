@@ -5,22 +5,33 @@ from datetime import date
 
 from parsetrail.core.ledger import Allocation
 from parsetrail.core.v2_cash_source_policy import HSA_CASH_PARSER, cash_accounting_description, cash_tracking_scope
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
 from parsetrail.core.v2_journal_reads import journal_index, selected_journal_entries
 from parsetrail.core.v2_liability_register import REGISTER_PARSER, RegisterActivityReviewRow
+from parsetrail.core.v2_storage_ids import digest_bytes, observation_ids
 
 
-def selected_current_bindings(connection, row_ids):
+def selected_current_bindings(connection, row_ids, *, _storage_ids=None):
     """Exact row/source/file binding precedence, projected for selected IDs."""
+    identifiers = (
+        observation_ids(connection, tuple(map(decode_source_allocation, row_ids)))
+        if _storage_ids is None
+        else _storage_ids
+    )
     return dict(
         connection.execute(
-            "SELECT o.row_id,COALESCE(r.ledger_account_id,s.ledger_account_id,"
-            "CASE WHEN o.source_account IS NULL THEN f.ledger_account_id END) "
-            "FROM SourceObservations o LEFT JOIN RowAccountAssignments r ON r.row_id=o.row_id "
-            "LEFT JOIN SourceAccountBindings s ON s.source_sha256=o.source_sha256 "
-            "AND s.source_identity=o.source_account AND s.source_identity_form=o.source_account_form "
-            "LEFT JOIN FileAccountAssertions f ON f.source_sha256=o.source_sha256 "
+            "SELECT "
+            + REFERENCE_SQL
+            + ",a.key FROM SourceObservations o"
+            + OBSERVATION_JOINS
+            + "LEFT JOIN RowAccountAssignments r ON r.row_id=o.row_id "
+            "LEFT JOIN SourceAccountBindings b ON b.extraction_id=x.id "
+            "AND b.source_identity=o.source_account AND b.source_identity_form=o.source_account_form "
+            "LEFT JOIN FileAccountAssertions f ON f.extraction_id=x.id "
+            "LEFT JOIN Accounts a ON a.id=COALESCE(r.ledger_account_id,b.ledger_account_id,CASE WHEN o.source_account IS NULL THEN f.ledger_account_id END) "
             "WHERE o.row_id IN (SELECT value FROM json_each(?))",
-            (json.dumps(sorted(row_ids), separators=(",", ":")),),
+            (json.dumps(sorted(identifiers.values()), separators=(",", ":")),),
         )
     )
 
@@ -46,27 +57,37 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         return (), 0
     clauses, arguments = [], []
     if source_sha256 is not None:
-        clauses.append("o.source_sha256=?")
-        arguments.append(source_sha256)
+        clauses.append("s.sha256=?")
+        try:
+            arguments.append(digest_bytes(source_sha256))
+        except ValueError:
+            raise ProfileFormatError("ordinary_review_scope_invalid") from None
+    selected_ids = None
     if row_ids is not None:
+        try:
+            selected_ids = observation_ids(connection, tuple(map(decode_source_allocation, row_ids)))
+        except ValueError:
+            raise ProfileFormatError("ordinary_review_scope_invalid") from None
         clauses.append("o.row_id IN (SELECT value FROM json_each(?))")
-        arguments.append(json.dumps(sorted(row_ids), separators=(",", ":")))
+        arguments.append(json.dumps(sorted(selected_ids.values()), separators=(",", ":")))
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     args = tuple(arguments)
-    accounts = {row[0]: row[1:] for row in connection.execute("SELECT id,name,kind,role,tracking_scope FROM Accounts")}
+    accounts = {row[0]: row[1:] for row in connection.execute("SELECT key,name,kind,role,tracking_scope FROM Accounts")}
     if row_ids is None:
         bindings = {
             binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings(source_sha256)
         }
         entries_by_row = journal_index(store).by_row
     else:
-        bindings = selected_current_bindings(connection, row_ids)
+        bindings = selected_current_bindings(connection, row_ids, _storage_ids=selected_ids)
         uses = connection.execute(
-            "SELECT a.row_id,a.entry_key FROM (SELECT row_id,entry_key FROM JournalAllocations UNION "
-            "SELECT row_id,entry_key FROM LoanSourceUses UNION SELECT row_id,entry_key FROM LoanOriginationSourceUses) a "
-            "JOIN CurrentJournalEntries c ON c.entry_key=a.entry_key AND c.active=1 "
-            "WHERE a.row_id IN (SELECT value FROM json_each(?))",
-            (json.dumps(sorted(row_ids), separators=(",", ":")),),
+            "SELECT " + REFERENCE_SQL + ",j.key FROM (SELECT row_id,entry_id FROM JournalAllocations UNION "
+            "SELECT row_id,entry_id FROM LoanSourceUses UNION SELECT row_id,entry_id FROM LoanOriginationSourceUses) a "
+            "JOIN CurrentJournalEntries c ON c.entry_id=a.entry_id AND c.active=1 JOIN JournalEntries j ON j.entry_id=a.entry_id "
+            "JOIN SourceObservations o ON o.row_id=a.row_id"
+            + OBSERVATION_JOINS
+            + "WHERE a.row_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(selected_ids.values()), separators=(",", ":")),),
         ).fetchall()
         entries = selected_journal_entries(store, tuple(key for _row, key in uses))
         entries_by_row = {}
@@ -74,15 +95,13 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             entries_by_row.setdefault(row, []).append(entries[key])
     canonical = {account.id: store.canonical_account_id(account.id) for account in store.financial_accounts()}
     rows = connection.execute(
-        "SELECT o.row_id,o.source_sha256,s.kind,s.parser_id,z.balance_scope,o.row_role,"
+        "SELECT " + REFERENCE_SQL + ",lower(hex(s.sha256)),f.kind,x.parser_id,z.balance_scope,o.row_role,"
         "o.date_role,o.observed_date,o.date_provenance,o.amount_minor,o.amount_provenance,"
         "o.description_text,o.transaction_date_present,o.transaction_date_iso,o.transaction_date_provenance,"
         "o.posting_date_guess_present,o.posting_date_guess_iso,o.posting_date_guess_provenance,"
         "(SELECT count(*) FROM SourceObservationComponents c WHERE c.row_id=o.row_id) "
-        "FROM SourceObservations o JOIN SourceFacts s ON s.source_sha256=o.source_sha256 "
-        "JOIN SourceSections z ON z.section_id=o.section_id"
-        + where
-        + " ORDER BY o.source_sha256,o.section_id,o.ordinal",
+        "FROM SourceObservations o" + OBSERVATION_JOINS + "JOIN SourceFacts f ON f.extraction_id=x.id "
+        "JOIN SourceSections z ON z.section_id=o.section_id" + where + " ORDER BY s.sha256,z.ordinal,o.ordinal",
         args,
     ).fetchall()
     row_ids = {row[0] for row in rows}
@@ -92,34 +111,38 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
     zeros = {
         row[0]: row[1:]
         for row in connection.execute(
-            "SELECT z.row_id,z.action,z.category_id,z.purpose FROM ZeroAmountReviews z "
-            "JOIN (SELECT row_id,max(revision_id) revision_id FROM ZeroAmountReviews GROUP BY row_id) h "
-            "ON h.revision_id=z.revision_id"
+            "SELECT " + REFERENCE_SQL + ",z.action,a.key,z.purpose FROM ZeroAmountReviews z "
+            "JOIN (SELECT row_id,max(revision_id) revision_id FROM ZeroAmountReviews GROUP BY row_id) latest "
+            "ON latest.revision_id=z.revision_id JOIN SourceObservations o ON o.row_id=z.row_id"
+            + OBSERVATION_JOINS
+            + "JOIN Accounts a ON a.id=z.category_id"
         )
     }
     pending = dict(
         connection.execute(
-            "SELECT p.row_id,p.revision_id FROM PendingTransferReviews p "
-            "JOIN (SELECT row_id,max(revision_id) revision_id FROM PendingTransferReviews GROUP BY row_id) h "
-            "ON h.revision_id=p.revision_id WHERE p.action='pending'"
+            "SELECT " + REFERENCE_SQL + ",p.revision_id FROM PendingTransferReviews p "
+            "JOIN (SELECT row_id,max(revision_id) revision_id FROM PendingTransferReviews GROUP BY row_id) latest "
+            "ON latest.revision_id=p.revision_id JOIN SourceObservations o ON o.row_id=p.row_id"
+            + OBSERVATION_JOINS
+            + "WHERE p.action='pending'"
         )
     )
     origination_events = {
         event
         for (event,) in connection.execute(
-            "SELECT e.event_id FROM LoanOriginationEvents e WHERE NOT EXISTS "
+            "SELECT e.key FROM LoanOriginationEvents e WHERE NOT EXISTS "
             "(SELECT 1 FROM LoanOriginationActions a WHERE a.event_id=e.event_id)"
         )
     }
     loan_events = dict(
         connection.execute(
-            "SELECT e.event_id,json_type(e.manifest,'$.bank')='null' FROM LoanEvents e WHERE NOT EXISTS "
+            "SELECT e.key,json_type(e.manifest,'$.bank')='null' FROM LoanEvents e WHERE NOT EXISTS "
             "(SELECT 1 FROM LoanEventActions a WHERE a.event_id=e.event_id)"
         )
     )
     transfer_events = dict(
         connection.execute(
-            "SELECT e.event_id,CASE WHEN json_extract(e.pair_payload,'$.format')='settlement-2' "
+            "SELECT e.key,CASE WHEN json_extract(e.pair_payload,'$.format')='settlement-2' "
             "THEN 'settlement' ELSE 'transfer' END FROM TransferEvents e WHERE NOT EXISTS "
             "(SELECT 1 FROM TransferEventActions a WHERE a.event_id=e.event_id)"
         )
@@ -127,14 +150,18 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
     leg_events = {
         event
         for (event,) in connection.execute(
-            "SELECT e.event_id FROM UnresolvedTransferLegs e WHERE NOT EXISTS "
+            "SELECT e.key FROM UnresolvedTransferLegs e WHERE NOT EXISTS "
             "(SELECT 1 FROM UnresolvedTransferActions a WHERE a.event_id=e.event_id)"
         )
     }
     matched = {
         identity
         for pair in connection.execute(
-            "SELECT outgoing_id,incoming_id FROM TransferResolutionLinks l "
+            "SELECT COALESCE(ou.key,ol.key,oo.key),COALESCE(iu.key,il.key,io.key) FROM TransferResolutionLinks l "
+            "JOIN ResolutionEndpoints oe ON oe.id=l.outgoing_id LEFT JOIN UnresolvedTransferLegs ou ON ou.event_id=oe.unresolved_event_id "
+            "LEFT JOIN LoanEvents ol ON ol.event_id=oe.loan_event_id LEFT JOIN LoanOriginationEvents oo ON oo.event_id=oe.origination_event_id "
+            "JOIN ResolutionEndpoints ie ON ie.id=l.incoming_id LEFT JOIN UnresolvedTransferLegs iu ON iu.event_id=ie.unresolved_event_id "
+            "LEFT JOIN LoanEvents il ON il.event_id=ie.loan_event_id LEFT JOIN LoanOriginationEvents io ON io.event_id=ie.origination_event_id "
             "WHERE NOT EXISTS(SELECT 1 FROM TransferResolutionActions a WHERE a.link_id=l.link_id)"
         )
         for identity in pair

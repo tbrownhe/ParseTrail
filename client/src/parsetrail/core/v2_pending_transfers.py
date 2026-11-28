@@ -13,7 +13,10 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Literal
 
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_resolution import observation_write_ids, source_reference_sql
 from parsetrail.core.v2_settlements import TransferMovement, validate_movement
+from parsetrail.core.v2_storage_ids import digest_bytes, digest_hex, observation_ids
 
 
 @dataclass(frozen=True)
@@ -91,19 +94,33 @@ def read_history(store, *, row_ids=None):
     """
     from parsetrail.core.v2_profile_store import ProfileFormatError
 
-    query, arguments = "SELECT * FROM PendingTransferReviews", ()
+    query = (
+        "SELECT p.revision_id," + source_reference_sql() + ",lower(hex(s.sha256)),a.key,"
+        "p.movement_payload,p.context_sha256,p.prior_revision_id,p.action,p.request_basis,p.reason,p.record_sha256,p.created_at "
+        "FROM PendingTransferReviews p LEFT JOIN SourceFactNodes n ON n.node_id=p.row_id AND n.extraction_id=p.extraction_id "
+        "LEFT JOIN SourceExtractions x ON x.id=p.extraction_id LEFT JOIN Sources s ON s.id=x.source_id "
+        "LEFT JOIN Accounts a ON a.id=p.account_id"
+    )
+    arguments = ()
     if row_ids is not None:
         if type(row_ids) is not frozenset or any(type(row_id) is not str or not row_id for row_id in row_ids):
             raise _error("pending_transfer_history_scope_invalid")
         if not row_ids:
             return ()
-        query += " WHERE row_id IN (SELECT value FROM json_each(?))"
-        arguments = (json.dumps(sorted(row_ids), separators=(",", ":")),)
-    query += " ORDER BY revision_id"
+        try:
+            identifiers = observation_ids(
+                store.connection, tuple(map(decode_source_allocation, row_ids)), current=False
+            )
+        except ValueError:
+            raise _error("pending_transfer_history_scope_invalid") from None
+        query += " WHERE p.row_id IN (SELECT value FROM json_each(?))"
+        arguments = (json.dumps(sorted(identifiers.values()), separators=(",", ":")),)
+    query += " ORDER BY p.revision_id"
     history, latest = [], {}
     source_context = None
     try:
-        for saved in store.connection.execute(query, arguments):
+        for physical in store.connection.execute(query, arguments):
+            saved = (*physical[:5], digest_hex(physical[5]), *physical[6:10], digest_hex(physical[10]), physical[11])
             number, row_id, source, account, payload, context, prior, action, basis, reason, version, created = saved
             movement = TransferMovement(**json.loads(payload))
             validate_movement(movement)
@@ -161,24 +178,40 @@ def _pending_context_inputs(store):
         accounts = {
             account: (kind, currency, scope)
             for account, kind, currency, scope in store.connection.execute(
-                "SELECT id,kind,currency,tracking_scope FROM Accounts"
+                "SELECT key,kind,currency,tracking_scope FROM Accounts"
             )
         }
         allocations, overlaps, corrections = {}, {}, {}
         for row, key, amount in store.connection.execute(
-            "SELECT row_id,entry_key,amount_minor FROM JournalAllocations ORDER BY entry_key"
+            "SELECT " + source_reference_sql() + ",j.key,a.amount_minor FROM JournalAllocations a "
+            "JOIN JournalEntries j ON j.entry_id=a.entry_id JOIN SourceObservations o ON o.row_id=a.row_id "
+            "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id ORDER BY j.key"
         ):
             allocations.setdefault(row, []).append((key, amount))
         for left, right, revision, decision, retained in store.connection.execute(
-            "SELECT left_row_id,right_row_id,revision_id,decision,retained_row_id "
-            "FROM SourceOverlapReviews ORDER BY revision_id"
+            "SELECT "
+            + source_reference_sql("ln", "lx", "ls")
+            + ","
+            + source_reference_sql("rn", "rx", "rs")
+            + ",v.revision_id,v.decision,"
+            "CASE WHEN v.retained_row_id IS NULL THEN NULL WHEN v.retained_row_id=v.left_row_id THEN "
+            + source_reference_sql("ln", "lx", "ls")
+            + " ELSE "
+            + source_reference_sql("rn", "rx", "rs")
+            + " END "
+            "FROM SourceOverlapReviews v JOIN SourceFactNodes ln ON ln.node_id=v.left_row_id "
+            "JOIN SourceExtractions lx ON lx.id=ln.extraction_id JOIN Sources ls ON ls.id=lx.source_id "
+            "JOIN SourceFactNodes rn ON rn.node_id=v.right_row_id JOIN SourceExtractions rx ON rx.id=rn.extraction_id "
+            "JOIN Sources rs ON rs.id=rx.source_id ORDER BY v.revision_id"
         ):
             value = revision, decision, retained
             overlaps.setdefault(left, []).append(value)
             if right != left:
                 overlaps.setdefault(right, []).append(value)
         for source, correction in store.connection.execute(
-            "SELECT source_sha256,correction_id FROM BindingCorrections ORDER BY correction_id"
+            "SELECT lower(hex(s.sha256)),c.correction_id FROM BindingCorrections c JOIN SourceExtractions x ON x.id=c.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id ORDER BY c.correction_id"
         ):
             corrections.setdefault(source, []).append((correction,))
         return accounts, allocations, overlaps, corrections
@@ -228,7 +261,11 @@ def states(store, *, source_sha256=None, include_matches=True, releasing_entry_k
     consumed = store._active_consumed()
     for key in releasing_entry_keys:
         for row_id, amount in store.connection.execute(
-            "SELECT row_id,amount_minor FROM JournalAllocations WHERE entry_key=?", (key,)
+            "SELECT " + source_reference_sql() + ",a.amount_minor FROM JournalAllocations a "
+            "JOIN JournalEntries j ON j.entry_id=a.entry_id JOIN SourceObservations o ON o.row_id=a.row_id "
+            "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id WHERE j.key=?",
+            (key,),
         ):
             consumed[row_id] = consumed.get(row_id, 0) - amount
     result = []
@@ -297,6 +334,11 @@ def draft(store, row_id, *, expected_revision_id, reason, action="pending", _sou
 
 
 def insert_draft(store, item, *, basis, reason):
+    if not store.connection.in_transaction:
+        raise _error("pending_transfer_transaction_required")
+    row_storage, extraction_storage, accounts = observation_write_ids(
+        store, item.row_id, item.movement.source_sha256, (item.movement.account_id,)
+    )
     number = store.connection.execute("SELECT coalesce(max(revision_id),0)+1 FROM PendingTransferReviews").fetchone()[0]
     created = store.connection.execute("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')").fetchone()[0]
     values = (
@@ -313,6 +355,20 @@ def insert_draft(store, item, *, basis, reason):
     )
     version = _digest(["pending-transfer-1", *values, created])
     store.connection.execute(
-        "INSERT INTO PendingTransferReviews VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (*values, version, created)
+        "INSERT INTO PendingTransferReviews VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            number,
+            row_storage,
+            extraction_storage,
+            accounts[item.movement.account_id],
+            values[4],
+            digest_bytes(item.context_sha256),
+            item.prior_revision_id,
+            item.action,
+            basis,
+            reason.strip(),
+            digest_bytes(version),
+            created,
+        ),
     )
     return number

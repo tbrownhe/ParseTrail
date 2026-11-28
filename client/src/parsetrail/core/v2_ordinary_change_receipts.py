@@ -11,6 +11,9 @@ import hashlib
 import json
 
 from parsetrail.core.v2_command_serialization import command_payload
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_financial_bindings import REFERENCE_SQL
+from parsetrail.core.v2_storage_ids import digest_hex, observation_ids
 
 
 def validate_receipt_effects(connection, payload, result, decode_journal, *, entries=None):
@@ -31,11 +34,89 @@ def _require(condition):
         raise ValueError
 
 
-def _selected(connection, table, id_column, ids, columns="*"):
-    return connection.execute(
-        f"SELECT {columns} FROM {table} WHERE {id_column} IN (SELECT value FROM json_each(?))",
-        (json.dumps(tuple(ids)),),
-    ).fetchall()
+_SOURCE_JOINS = (
+    " JOIN SourceFactNodes n ON n.node_id=o.row_id AND n.extraction_id=o.extraction_id "
+    "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+)
+
+
+def selected_observation_ids(connection, row_ids, *, current=False):
+    return observation_ids(connection, tuple(map(decode_source_allocation, row_ids)), current=current)
+
+
+def read_review_records(connection, kind, *, row_ids=None, revision_ids=None):
+    """Read exact historical review proofs as portable canonical fields."""
+    if kind not in {"pending", "zero"} or (row_ids is None) == (revision_ids is None):
+        raise ValueError("invalid_review_record_scope")
+    if row_ids is not None:
+        ids = tuple(selected_observation_ids(connection, row_ids).values())
+        where = " WHERE r.row_id IN (SELECT value FROM json_each(?))"
+    else:
+        ids = tuple(revision_ids)
+        where = " WHERE r.revision_id IN (SELECT value FROM json_each(?))"
+    common = "SELECT r.revision_id," + REFERENCE_SQL + ",lower(hex(s.sha256)),a.key,"
+    if kind == "pending":
+        columns = "r.movement_payload,r.context_sha256,r.prior_revision_id,r.action,r.request_basis,r.reason,r.record_sha256,r.created_at"
+        table, category = "PendingTransferReviews", ""
+    else:
+        columns = "c.key,r.purpose,r.prior_revision_id,r.action,r.reason,r.request_basis,r.record_sha256,r.created_at"
+        table, category = "ZeroAmountReviews", " LEFT JOIN Accounts c ON c.id=r.category_id"
+    query = (
+        common
+        + columns
+        + ",r.extraction_id,o.extraction_id FROM "
+        + table
+        + " r JOIN SourceObservations o ON o.row_id=r.row_id"
+        + _SOURCE_JOINS
+        + "LEFT JOIN Accounts a ON a.id=r.account_id"
+        + category
+        + where
+        + " ORDER BY r.revision_id"
+    )
+    result = []
+    for physical in connection.execute(query, (json.dumps(ids),)):
+        if physical[-2] != physical[-1]:
+            raise ValueError("review_extraction_owner_mismatch")
+        record = list(physical[:-2])
+        record[10] = digest_hex(record[10])
+        if kind == "pending":
+            record[5] = digest_hex(record[5])
+        result.append(tuple(record))
+    return tuple(result)
+
+
+def _source_facts(connection, row_ids):
+    ids = selected_observation_ids(connection, row_ids)
+    return {
+        row[0]: row[1:]
+        for row in connection.execute(
+            "SELECT "
+            + REFERENCE_SQL
+            + ",lower(hex(s.sha256)),o.amount_minor,o.row_role,o.amount_provenance FROM SourceObservations o"
+            + _SOURCE_JOINS
+            + "WHERE o.row_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(tuple(ids.values())),),
+        )
+    }
+
+
+def _source_actions(connection, action_ids):
+    result = {}
+    for record in connection.execute(
+        "SELECT r.action_id,"
+        + REFERENCE_SQL
+        + ",j.key,v.key,r.kind,r.request_basis,r.original_sha256,r.inverse_sha256,r.reason,r.record_sha256,r.created_at "
+        "FROM SourceInterpretationActions r JOIN SourceObservations o ON o.row_id=r.row_id"
+        + _SOURCE_JOINS
+        + "JOIN JournalEntries j ON j.entry_id=r.entry_id JOIN JournalEntries v ON v.entry_id=r.reversal_id "
+        "WHERE r.action_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(tuple(action_ids)),),
+    ):
+        fields = list(record)
+        for index in (6, 7, 9):
+            fields[index] = digest_hex(fields[index])
+        result[fields[0]] = tuple(fields)
+    return result
 
 
 def _validate(connection, payload, result, *, oracle=None):
@@ -78,56 +159,45 @@ def _validate(connection, payload, result, *, oracle=None):
     originals = {key: _journal_payload(entry) for key, entry in entries.items()}
     for expected in expected_entries:
         _require(command_payload(entries[expected["key"]]) == expected)
-    sources = {
-        row[0]: row[1:]
-        for row in _selected(
-            connection,
-            "SourceObservations",
-            "row_id",
-            row_ids,
-            "row_id,source_sha256,amount_minor,row_role,amount_provenance",
-        )
-    }
+    sources = _source_facts(connection, row_ids)
     _require(set(sources) == set(row_ids))
-    accounts = dict(connection.execute("SELECT id,kind FROM Accounts WHERE role='category'"))
+    accounts = dict(connection.execute("SELECT key,kind FROM Accounts WHERE role='category'"))
     _validate_selected_reviews(connection, row_ids, sources, accounts)
     allocations = {}
-    for key, row, amount in _selected(
-        connection, "JournalAllocations", "entry_key", keys, "entry_key,row_id,amount_minor"
+    for key, row, amount in connection.execute(
+        "SELECT j.key,"
+        + REFERENCE_SQL
+        + ",a.amount_minor FROM JournalAllocations a JOIN JournalEntries j ON j.entry_id=a.entry_id "
+        "JOIN SourceObservations o ON o.row_id=a.row_id"
+        + _SOURCE_JOINS
+        + "WHERE j.key IN (SELECT value FROM json_each(?))",
+        (json.dumps(keys),),
     ):
         allocations.setdefault(key, []).append((row, amount))
     corrections = {
         row[0]: row[1:]
-        for row in _selected(
-            connection,
-            "JournalCorrections",
-            "original_key",
-            original_keys,
-            "original_key,reversal_key,replacement_key,reason",
+        for row in connection.execute(
+            "SELECT j.key,v.key,p.key,c.reason FROM JournalCorrections c JOIN JournalEntries j ON j.entry_id=c.original_id "
+            "JOIN JournalEntries v ON v.entry_id=c.reversal_id JOIN JournalEntries p ON p.entry_id=c.replacement_id WHERE j.key IN (SELECT value FROM json_each(?))",
+            (json.dumps(original_keys),),
         )
     }
     retirements = {
         row[0]: row[1:]
-        for row in _selected(
-            connection, "JournalRetirements", "original_key", original_keys, "original_key,reversal_key,reason"
+        for row in connection.execute(
+            "SELECT j.key,v.key,r.reason FROM JournalRetirements r JOIN JournalEntries j ON j.entry_id=r.original_id "
+            "JOIN JournalEntries v ON v.entry_id=r.reversal_id WHERE j.key IN (SELECT value FROM json_each(?))",
+            (json.dumps(original_keys),),
         )
     }
     pending = {
         row[0]: row
-        for row in _selected(
-            connection, "PendingTransferReviews", "revision_id", result["pending_transfer_revision_ids"]
-        )
+        for row in read_review_records(connection, "pending", revision_ids=result["pending_transfer_revision_ids"])
     }
     zeros = {
-        row[0]: row
-        for row in _selected(connection, "ZeroAmountReviews", "revision_id", result["zero_review_revision_ids"])
+        row[0]: row for row in read_review_records(connection, "zero", revision_ids=result["zero_review_revision_ids"])
     }
-    actions = {
-        row[0]: row
-        for row in _selected(
-            connection, "SourceInterpretationActions", "action_id", result["source_interpretation_action_ids"]
-        )
-    }
+    actions = _source_actions(connection, result["source_interpretation_action_ids"])
     _require(set(pending) == set(result["pending_transfer_revision_ids"]))
     _require(set(zeros) == set(result["zero_review_revision_ids"]))
     _require(set(actions) == set(result["source_interpretation_action_ids"]))
@@ -264,7 +334,7 @@ def _validate_selected_reviews(connection, row_ids, sources, accounts):
     from parsetrail.core.v2_pending_transfers import _digest as pending_digest
     from parsetrail.core.v2_profile_store import CATEGORY_PURPOSE_KINDS
 
-    zeros = sorted(_selected(connection, "ZeroAmountReviews", "row_id", row_ids))
+    zeros = read_review_records(connection, "zero", row_ids=row_ids)
     previous = {}
     for record in zeros:
         number, row, source, account, category, purpose, prior, action, reason, basis, checksum, created = record
@@ -277,7 +347,7 @@ def _validate_selected_reviews(connection, row_ids, sources, accounts):
             _require(before is not None and before[7] == "reviewed" and record[1:6] == before[1:6])
         _require(checksum == digest(list(record[:-2]) + [created]))
         previous[row] = record
-    pending = sorted(_selected(connection, "PendingTransferReviews", "row_id", row_ids))
+    pending = read_review_records(connection, "pending", row_ids=row_ids)
     previous = {}
     for record in pending:
         number, row, source, account, movement_json, context, prior, action, basis, reason, checksum, created = record

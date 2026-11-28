@@ -20,9 +20,11 @@ from parsetrail.core.v2_resolution import (
     ResolutionCandidate,
     ResolutionLink,
     ResolutionSnapshot,
+    endpoint_ids,
     insert_leg,
+    insert_link,
     links,
-    now,
+    matching_legs,
     reason_text,
     snapshot,
     validate_history,
@@ -200,13 +202,22 @@ def _retry(store, preview, reason, items, history):
     by_id = {item.id: item for item in items}
     saved = []
     resolved_ids = {}
+    matches = matching_legs(
+        store,
+        tuple(movement.row_id for movement in preview.added_movements),
+        basis=preview.plan.snapshot.basis_sha256,
+        reason=reason,
+    )
     for movement in preview.added_movements:
-        matches = store.connection.execute(
-            "SELECT event_id FROM UnresolvedTransferLegs WHERE row_id=? AND request_basis=? AND reason=?",
-            (movement.row_id, preview.plan.snapshot.basis_sha256, reason),
-        ).fetchall()
-        if len(matches) == 1:
-            resolved_ids["row:" + movement.row_id] = matches[0][0]
+        found = matches.get(movement.row_id, ())
+        if len(found) == 1:
+            resolved_ids["row:" + movement.row_id] = found[0]
+    bases = dict(
+        store.connection.execute(
+            "SELECT key,request_basis FROM TransferResolutionLinks WHERE key IN (SELECT value FROM json_each(?))",
+            (json.dumps(tuple(link.link_id for link in history)),),
+        )
+    )
     for pair in preview.pairs:
         outgoing, incoming = (resolved_ids.get(identity, identity) for identity in pair_key(pair))
         candidates = [
@@ -223,9 +234,7 @@ def _retry(store, preview, reason, items, history):
         for requested, actual in zip(pair_key(pair), (outgoing, incoming), strict=True):
             if not requested.startswith("row:") and original[requested].version != by_id[actual].version:
                 raise ProfileFormatError("resolution_batch_changed")
-        basis = store.connection.execute(
-            "SELECT request_basis FROM TransferResolutionLinks WHERE link_id=?", (link.link_id,)
-        ).fetchone()[0]
+        basis = bases.get(link.link_id)
         if basis != preview.plan.snapshot.basis_sha256:
             raise ProfileFormatError("resolution_batch_changed")
         saved.append(link)
@@ -308,20 +317,26 @@ def post(store, preview, *, cancelled=None):
                     resolved_ids["row:" + movement.row_id] = event
                     added_keys.append(event + ":leg")
                 by_id = {item.id: item for item in validate_history(store)[0]}
+                endpoints = endpoint_ids(
+                    store,
+                    tuple(resolved_ids.get(identity, identity) for pair in selected for identity in pair_key(pair)),
+                    create=True,
+                )
                 new_ids = []
                 for pair in selected:
                     check_cancelled(cancelled)
                     out_id, in_id = (resolved_ids.get(identity, identity) for identity in pair_key(pair))
                     outgoing, incoming = by_id[out_id], by_id[in_id]
                     basis = preview.plan.snapshot.basis_sha256
-                    link_id = "resolution:" + record_digest(
-                        [out_id, in_id, outgoing.version, incoming.version, basis, reason]
-                    )
-                    values = (link_id, out_id, in_id, outgoing.version, incoming.version, reason, basis)
-                    created = now(store)
-                    store.connection.execute(
-                        "INSERT INTO TransferResolutionLinks VALUES (?,?,?,?,?,?,?,?,?)",
-                        (*values, record_digest([*values, created]), created),
+                    link_id = insert_link(
+                        store,
+                        out_id,
+                        in_id,
+                        outgoing.version,
+                        incoming.version,
+                        basis=basis,
+                        reason=reason,
+                        _endpoints=endpoints,
                     )
                     new_ids.append(link_id)
                 saved_links = {link.link_id: link for link in links(store, tuple(by_id.values()))}

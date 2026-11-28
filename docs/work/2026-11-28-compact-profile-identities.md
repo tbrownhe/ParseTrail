@@ -442,6 +442,13 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   recovery, cancellation and actor shutdown. Windows Qt checks so far use
   offscreen rendering; native screenshot discovery remains pending. Recovery
   does not turn schema refusal into an admission bypass.
+- Review/transfer/report helper integration: 42 focused checks pass for typed
+  pending intents, resolution endpoints/actions/receipts, ordinary corrections
+  and withdrawals, selected transaction reads and drill-down. Independent review
+  verifies exact retry, selected ownership and cancellation/rollback controls.
+  Source-count-independent controls retain one coherent read/write snapshot and
+  deny archive/proof reads on ordinary paths. Existing whole-store journeys and
+  native verification remain separate integration gates.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

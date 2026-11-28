@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 
+from parsetrail.core.v2_financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
 from parsetrail.core.v2_ordinary_batch import OrdinarySourceContext
+from parsetrail.core.v2_ordinary_change_receipts import read_review_records, selected_observation_ids
 
 
 class SelectedOrdinarySourceContext(OrdinarySourceContext):
@@ -34,34 +36,46 @@ class SelectedOrdinarySourceContext(OrdinarySourceContext):
         self.check(store)
         if self.claims is not None:
             return
-        args = (json.dumps(sorted(self.row_ids), separators=(",", ":")),)
+        try:
+            identifiers = selected_observation_ids(store.connection, self.row_ids, current=True)
+        except ValueError:
+            from parsetrail.core.v2_profile_store import ProfileFormatError
+
+            raise ProfileFormatError("source_observation_missing") from None
+        args = (json.dumps(sorted(identifiers.values()), separators=(",", ":")),)
         headers = {
             source: TransactionSource(source, kind, parser)
             for source, kind, parser in store.connection.execute(
-                "SELECT DISTINCT s.source_sha256,s.kind,s.parser_id FROM SourceFacts s JOIN SourceObservations o "
-                "ON o.source_sha256=s.source_sha256 WHERE o.row_id IN (SELECT value FROM json_each(?))",
+                "SELECT DISTINCT lower(hex(s.sha256)),f.kind,x.parser_id FROM SourceObservations o"
+                + OBSERVATION_JOINS
+                + "JOIN SourceFacts f ON f.extraction_id=x.id WHERE o.row_id IN (SELECT value FROM json_each(?))",
                 args,
             )
         }
         components = {}
         for row, role, amount in store.connection.execute(
-            "SELECT row_id,role,amount_minor FROM SourceObservationComponents "
-            "WHERE row_id IN (SELECT value FROM json_each(?)) ORDER BY row_id,ordinal",
+            "SELECT "
+            + REFERENCE_SQL
+            + ",c.role,c.amount_minor FROM SourceObservationComponents c JOIN SourceObservations o ON o.row_id=c.row_id"
+            + OBSERVATION_JOINS
+            + "WHERE c.row_id IN (SELECT value FROM json_each(?)) ORDER BY c.row_id,c.ordinal",
             args,
         ):
             components.setdefault(row, []).append((role, amount))
-        bindings = selected_current_bindings(store.connection, self.row_ids)
+        bindings = selected_current_bindings(store.connection, self.row_ids, _storage_ids=identifiers)
         self.claims = {}
         self.sources = {source: (header, {}, {}, {}, {}, {}) for source, header in headers.items()}
         for values in store.connection.execute(
-            "SELECT o.row_id,o.source_sha256,o.section_id,o.row_role,o.date_role,"
+            "SELECT " + REFERENCE_SQL + ",lower(hex(s.sha256)),"
+            "'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(section.logical_id)),o.row_role,o.date_role,"
             "o.date_raw,o.observed_date,o.date_provenance,"
             "o.transaction_date_present,o.transaction_date_raw,o.transaction_date_iso,o.transaction_date_provenance,"
             "o.posting_date_guess_present,o.posting_date_guess_raw,o.posting_date_guess_iso,"
             "o.posting_date_guess_provenance,o.amount_raw,o.amount_minor,o.amount_provenance,"
             "o.description_raw,o.description_text,o.description_provenance,z.balance_scope "
-            "FROM SourceObservations o JOIN SourceSections z ON z.section_id=o.section_id "
-            "WHERE o.row_id IN (SELECT value FROM json_each(?)) ORDER BY o.source_sha256,z.ordinal,o.ordinal",
+            "FROM SourceObservations o" + OBSERVATION_JOINS + "JOIN SourceSections z ON z.section_id=o.section_id "
+            "JOIN SourceFactNodes section ON section.node_id=z.section_id AND section.extraction_id=o.extraction_id "
+            "WHERE o.row_id IN (SELECT value FROM json_each(?)) ORDER BY s.sha256,z.ordinal,o.ordinal",
             args,
         ):
             row, source, scope = values[0], values[1], values[-1]
@@ -79,6 +93,10 @@ class SelectedOrdinarySourceContext(OrdinarySourceContext):
                     card[row] = scope == "account_total"
                 if header.parser_id == REGISTER_PARSER:
                     register[row] = scope == "account_total"
+        if set(self.claims) != set(self.row_ids):
+            from parsetrail.core.v2_profile_store import ProfileFormatError
+
+            raise ProfileFormatError("source_observation_missing")
 
     def source(self, store, source_id):
         from parsetrail.core.v2_profile_store import ProfileFormatError
@@ -102,7 +120,7 @@ class SelectedOrdinarySourceContext(OrdinarySourceContext):
         self._load(store)
         if self.reviews_checked:
             return
-        categories = dict(store.connection.execute("SELECT id,kind FROM Accounts WHERE role='category'"))
+        categories = dict(store.connection.execute("SELECT key,kind FROM Accounts WHERE role='category'"))
         sources = {
             row: (claim.source_sha256, claim.amount.minor, claim.row_role, claim.amount.provenance)
             for row, claim in self.claims.items()
@@ -135,7 +153,7 @@ class SelectedOrdinarySourceContext(OrdinarySourceContext):
                 },
                 "accounts": {
                     row[0]: row[1:]
-                    for row in store.connection.execute("SELECT id,kind,role,tracking_scope FROM Accounts")
+                    for row in store.connection.execute("SELECT key,kind,role,tracking_scope FROM Accounts")
                 },
                 "observations": {
                     row: (claim.source_sha256, claim.row_role, claim.date_role, claim.date.iso, claim.amount.minor)
@@ -144,10 +162,7 @@ class SelectedOrdinarySourceContext(OrdinarySourceContext):
             }
             self.latest_pending = {}
             movements = []
-            for record in store.connection.execute(
-                "SELECT * FROM PendingTransferReviews WHERE row_id IN (SELECT value FROM json_each(?)) ORDER BY revision_id",
-                (json.dumps(sorted(self.row_ids)),),
-            ):
+            for record in read_review_records(store.connection, "pending", row_ids=self.row_ids):
                 movement = TransferMovement(**json.loads(record[4]))
                 validate_movement(movement)
                 review = PendingTransferReview(*record[:4], movement, *record[5:])
@@ -165,10 +180,7 @@ class SelectedOrdinarySourceContext(OrdinarySourceContext):
             self._review_histories(store)
             self.latest_zeros = {}
             financial = store._financial_account_index()
-            for record in store.connection.execute(
-                "SELECT * FROM ZeroAmountReviews WHERE row_id IN (SELECT value FROM json_each(?)) ORDER BY revision_id",
-                (json.dumps(sorted(self.row_ids)),),
-            ):
+            for record in read_review_records(store.connection, "zero", row_ids=self.row_ids):
                 review = ZeroReview(*record)
                 source, _claim, _account = zero_source(store, review.row_id, active=False, _source_context=self)
                 if source != review.source_sha256 or review.account_id not in financial:

@@ -12,6 +12,7 @@ from parsetrail.core.ledger import Allocation, JournalEntry, Observation, Postin
 from parsetrail.core.v2_loan_payments import CLEARING, digest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_settlements import TransferMovement, validate_movement
+from parsetrail.core.v2_storage_ids import digest_bytes, digest_hex, entity_ids
 from parsetrail.core.v2_transactions import owns_transaction, transaction_scope
 from parsetrail.core.v2_transfer_date_index import TransferCandidateBudget, TransferDateIndex, TransferDateLimit
 
@@ -77,6 +78,121 @@ def error(code):
     return ProfileFormatError(code)
 
 
+def source_reference_sql(node="n", extraction="x", source="s"):
+    """Project a portable extraction-qualified key in the caller's set query."""
+    return (
+        f"'source:v1:'||lower(hex({source}.sha256))||':'||lower(hex({extraction}.canonical_sha256))"
+        f"||':'||lower(hex({node}.logical_id))"
+    )
+
+
+def stored_digest(value, code):
+    try:
+        return digest_hex(value)
+    except ValueError:
+        raise error(code) from None
+
+
+def observation_write_ids(store, row_id, source_sha256, account_keys, *, current=True):
+    """Resolve one explicit mutation boundary; callers retain complete logical proofs."""
+    from parsetrail.core.v2_evidence_reference import decode_source_allocation
+    from parsetrail.core.v2_storage_ids import StorageIdentityError, entity_ids, observation_ids
+
+    try:
+        reference = decode_source_allocation(row_id)
+        if reference.source_sha256 != source_sha256:
+            raise ValueError
+        row = observation_ids(store.connection, (reference,), current=current)[reference]
+        extraction = store.connection.execute(
+            "SELECT extraction_id FROM SourceObservations WHERE row_id=?", (row,)
+        ).fetchone()[0]
+        return row, extraction, entity_ids(store.connection, "account", account_keys)
+    except (ValueError, KeyError, TypeError, StorageIdentityError):
+        raise error("source_observation_identity_invalid") from None
+
+
+_ENDPOINT_JOIN = (
+    " FROM ResolutionEndpoints ep LEFT JOIN UnresolvedTransferLegs u ON u.event_id=ep.unresolved_event_id "
+    "LEFT JOIN LoanEvents l ON l.event_id=ep.loan_event_id LEFT JOIN LoanOriginationEvents o ON o.event_id=ep.origination_event_id"
+)
+
+
+def endpoint_ids(store, keys, *, create=False):
+    """Resolve typed resolution owners in one set, preserving their public keys."""
+    if not store.connection.in_transaction:
+        raise error("resolution_requires_transaction")
+    keys = tuple(dict.fromkeys(keys))
+    if any(type(key) is not str or not key for key in keys):
+        raise error("resolution_endpoint_invalid")
+    rows = store.connection.execute(
+        "SELECT ep.id,COALESCE(u.key,l.key,o.key)"
+        + _ENDPOINT_JOIN
+        + " WHERE COALESCE(u.key,l.key,o.key) IN (SELECT value FROM json_each(?))",
+        (json.dumps(keys),),
+    ).fetchall()
+    result = {key: identifier for identifier, key in rows}
+    if len(result) != len(rows):
+        raise error("resolution_endpoint_ambiguous")
+    missing = set(keys) - result.keys()
+    if missing and create:
+        owners = store.connection.execute(
+            "SELECT 'unresolved_event_id',event_id,key FROM UnresolvedTransferLegs WHERE key IN (SELECT value FROM json_each(?)) "
+            "UNION ALL SELECT 'loan_event_id',event_id,key FROM LoanEvents WHERE key IN (SELECT value FROM json_each(?)) "
+            "UNION ALL SELECT 'origination_event_id',event_id,key FROM LoanOriginationEvents WHERE key IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(missing)),) * 3,
+        ).fetchall()
+        if len(owners) != len(missing) or {row[2] for row in owners} != missing:
+            raise error("resolution_endpoint_invalid")
+        for field, owner, key in owners:
+            result[key] = store.connection.execute(
+                f"INSERT INTO ResolutionEndpoints({field}) VALUES (?) RETURNING id", (owner,)
+            ).fetchone()[0]
+    if result.keys() != set(keys):
+        raise error("resolution_endpoint_missing")
+    return result
+
+
+def insert_link(store, outgoing_id, incoming_id, outgoing_version, incoming_version, *, basis, reason, _endpoints=None):
+    if not store.connection.in_transaction:
+        raise error("resolution_requires_transaction")
+    endpoints = endpoint_ids(store, (outgoing_id, incoming_id), create=True) if _endpoints is None else _endpoints
+    link_id = "resolution:" + digest([outgoing_id, incoming_id, outgoing_version, incoming_version, basis, reason])
+    values = (link_id, outgoing_id, incoming_id, outgoing_version, incoming_version, reason, basis)
+    created = now(store)
+    store.connection.execute(
+        "INSERT INTO TransferResolutionLinks(key,outgoing_id,incoming_id,outgoing_version,incoming_version,reason,request_basis,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (
+            link_id,
+            endpoints[outgoing_id],
+            endpoints[incoming_id],
+            outgoing_version,
+            incoming_version,
+            reason,
+            basis,
+            digest_bytes(digest([*values, created])),
+            created,
+        ),
+    )
+    return link_id
+
+
+def matching_legs(store, row_ids, *, basis, reason):
+    """Read exact retry owners for an explicit row set in one indexed query."""
+    from parsetrail.core.v2_evidence_reference import decode_source_allocation, encode_source_allocation
+    from parsetrail.core.v2_storage_ids import observation_ids
+
+    references = tuple(map(decode_source_allocation, row_ids))
+    ids = observation_ids(store.connection, references, current=False)
+    reverse = {identifier: reference for reference, identifier in ids.items()}
+    result = {}
+    for row, key in store.connection.execute(
+        "SELECT row_id,key FROM UnresolvedTransferLegs WHERE row_id IN (SELECT value FROM json_each(?)) AND request_basis=? AND reason=?",
+        (json.dumps(tuple(reverse)), basis, reason),
+    ):
+        result.setdefault(encode_source_allocation(reverse[row]), []).append(key)
+    return result
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
@@ -110,18 +226,24 @@ def leg_entry(movement, event_id, reason):
 
 
 def _inactive(store):
-    from parsetrail.core.v2_profile_store import _INACTIVE_JOURNAL_SQL
-
-    return {row[0] for row in store.connection.execute(_INACTIVE_JOURNAL_SQL)}
+    return {
+        row[0]
+        for row in store.connection.execute(
+            "SELECT j.key FROM CurrentJournalEntries c JOIN JournalEntries j ON j.entry_id=c.entry_id WHERE c.active=0"
+        )
+    }
 
 
 def transfer_legs(store):
     """Validate immutable records, journals, source reconstruction and withdrawal inverses."""
-    from parsetrail.core.v2_journal_reads import selected_journal_entries
+    from parsetrail.core.v2_storage_journals import read_journals
 
     records, actions = [], {}
     inactive = _inactive(store)
-    for saved in store.connection.execute("SELECT * FROM UnresolvedTransferActions ORDER BY action_id"):
+    for physical in store.connection.execute(
+        "SELECT a.action_id,l.key,a.expected_version,a.reason,a.request_basis,a.record_sha256,a.created_at FROM UnresolvedTransferActions a LEFT JOIN UnresolvedTransferLegs l ON l.event_id=a.event_id ORDER BY a.action_id"
+    ):
+        saved = (*physical[:5], stored_digest(physical[5], "resolution_history_integrity"), physical[6])
         number, event, version, reason, basis, checksum, created = saved
         if (
             type(number) is not int
@@ -135,20 +257,35 @@ def transfer_legs(store):
     seen, expected_keys = set(), set()
     context = None
     saved_legs = store.connection.execute(
-        "SELECT * FROM UnresolvedTransferLegs ORDER BY created_at,event_id"
+        "SELECT l.key,"
+        + source_reference_sql()
+        + ",lower(hex(s.sha256)),a.key,l.movement_payload,j.key,l.reason,l.request_basis,l.record_sha256,l.created_at "
+        "FROM UnresolvedTransferLegs l LEFT JOIN SourceFactNodes n ON n.node_id=l.row_id AND n.extraction_id=l.extraction_id "
+        "LEFT JOIN SourceExtractions x ON x.id=l.extraction_id LEFT JOIN Sources s ON s.id=x.source_id "
+        "LEFT JOIN Accounts a ON a.id=l.account_id LEFT JOIN JournalEntries j ON j.entry_id=l.entry_id ORDER BY l.created_at,l.event_id"
     ).fetchall()
+    saved_legs = [(*row[:8], stored_digest(row[8], "resolution_history_integrity"), row[9]) for row in saved_legs]
     # Validate the complete unresolved history, including off-period effects,
     # without constructing unrelated account/category journal objects.
     keys = tuple(saved[5] for saved in saved_legs)
-    entries = selected_journal_entries(store, keys)
+    entries = store._read_snapshot_cached(
+        ("resolution_selected_journals", keys),
+        lambda: {entry.key: entry for entry in read_journals(store.connection, entry_keys=keys)},
+    )
     allocations = {}
     if saved_legs:
         accounts = store._ledger_accounts()
         bindings = {binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings()}
-        retirements = dict(store.connection.execute("SELECT original_key,reason FROM JournalRetirements"))
+        retirements = dict(
+            store.connection.execute(
+                "SELECT j.key,r.reason FROM JournalRetirements r JOIN JournalEntries j ON j.entry_id=r.original_id"
+            )
+        )
         for entry_key, row_id, amount in store.connection.execute(
-            "SELECT entry_key,row_id,amount_minor FROM JournalAllocations "
-            "WHERE entry_key IN (SELECT value FROM json_each(?)) ORDER BY entry_key,row_id",
+            "SELECT j.key," + source_reference_sql() + ",a.amount_minor FROM JournalAllocations a "
+            "JOIN JournalEntries j ON j.entry_id=a.entry_id JOIN SourceObservations o ON o.row_id=a.row_id "
+            "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+            "WHERE j.key IN (SELECT value FROM json_each(?)) ORDER BY j.key,a.row_id",
             (json.dumps(keys),),
         ):
             allocations.setdefault(entry_key, []).append((row_id, amount))
@@ -218,7 +355,7 @@ def transfer_legs(store):
     } - expected_keys:
         # Reversal keys are checked by the common retirement validator.
         for key, origin in store.connection.execute(
-            "SELECT entry_key,origin FROM JournalEntryFacts WHERE entry_key LIKE 'review:unresolved:%'"
+            "SELECT j.key,f.origin FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id WHERE j.key LIKE 'review:unresolved:%'"
         ):
             if key not in expected_keys and origin != "reversal":
                 raise error("resolution_history_integrity")
@@ -260,7 +397,10 @@ def loan_items(store):
 
 def links(store, items):
     by_id, result, used, actions = {item.id: item for item in items}, [], set(), {}
-    for saved in store.connection.execute("SELECT * FROM TransferResolutionActions ORDER BY action_id"):
+    for physical in store.connection.execute(
+        "SELECT a.action_id,l.key,a.expected_version,a.reason,a.record_sha256,a.created_at FROM TransferResolutionActions a LEFT JOIN TransferResolutionLinks l ON l.link_id=a.link_id ORDER BY a.action_id"
+    ):
+        saved = (*physical[:4], stored_digest(physical[4], "resolution_link_integrity"), physical[5])
         number, link_id, version, reason, checksum, created = saved
         if (
             number <= 0
@@ -270,7 +410,15 @@ def links(store, items):
         ):
             raise error("resolution_link_integrity")
         actions[link_id] = saved
-    for saved in store.connection.execute("SELECT * FROM TransferResolutionLinks ORDER BY created_at,link_id"):
+    for physical in store.connection.execute(
+        "SELECT v.key,COALESCE(ou.key,ol.key,oo.key),COALESCE(iu.key,il.key,io.key),v.outgoing_version,v.incoming_version,v.reason,v.request_basis,v.record_sha256,v.created_at "
+        "FROM TransferResolutionLinks v LEFT JOIN ResolutionEndpoints oe ON oe.id=v.outgoing_id "
+        "LEFT JOIN UnresolvedTransferLegs ou ON ou.event_id=oe.unresolved_event_id LEFT JOIN LoanEvents ol ON ol.event_id=oe.loan_event_id "
+        "LEFT JOIN LoanOriginationEvents oo ON oo.event_id=oe.origination_event_id LEFT JOIN ResolutionEndpoints ie ON ie.id=v.incoming_id "
+        "LEFT JOIN UnresolvedTransferLegs iu ON iu.event_id=ie.unresolved_event_id LEFT JOIN LoanEvents il ON il.event_id=ie.loan_event_id "
+        "LEFT JOIN LoanOriginationEvents io ON io.event_id=ie.origination_event_id ORDER BY v.created_at,v.link_id"
+    ):
+        saved = (*physical[:7], stored_digest(physical[7], "resolution_link_integrity"), physical[8])
         link_id, out_id, in_id, out_version, in_version, reason, basis, version, created = saved
         outgoing, incoming = by_id.get(out_id), by_id.get(in_id)
         active = link_id not in actions
@@ -313,10 +461,13 @@ def origination_items(store):
     from parsetrail.core.v2_origination import history
 
     result = []
+    names = store._read_snapshot_cached(
+        "resolution_account_names", lambda: dict(store.connection.execute("SELECT key,name FROM Accounts"))
+    )
     for event in history(store):
         if event.mode not in {"funding", "bank_funding"} or event.tangible_allocation_date is not None:
             continue
-        name = store.connection.execute("SELECT name FROM Accounts WHERE id=?", (event.account_id,)).fetchone()[0]
+        name = names[event.account_id]
         result.append(
             ResolutionItem(
                 event.event_id,
@@ -541,6 +692,8 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
 
 
 def insert_leg(store, movement, *, reason, basis):
+    if not store.connection.in_transaction:
+        raise error("resolution_requires_transaction")
     reason = reason_text(reason)
     payload = canonical(asdict(movement))
     event_id = "review:unresolved:" + digest([payload, basis, reason])
@@ -570,20 +723,34 @@ def _append_prepared_leg(store, movement, entry, *, reason, basis):
 
 
 def _append_leg_records(store, movement, entry, *, payload, reason, basis):
-    from parsetrail.core.v2_profile_store import _journal_payload
+    from parsetrail.core.v2_storage_journals import insert_journal
 
+    if not store.connection.in_transaction:
+        raise error("resolution_requires_transaction")
     event_id = entry.event_id
-    store.connection.execute(
-        "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
+    row_storage, extraction_storage, accounts = observation_write_ids(
+        store, movement.row_id, movement.source_sha256, (movement.account_id,)
     )
+    entry_storage, _inserted = insert_journal(store.connection, entry)
     store.connection.execute(
-        "INSERT INTO JournalAllocations VALUES (?,?,?)", (entry.key, movement.row_id, movement.amount_minor)
+        "INSERT INTO JournalAllocations VALUES (?,?,?)", (entry_storage, row_storage, movement.amount_minor)
     )
     created = now(store)
     values = (event_id, movement.row_id, movement.source_sha256, movement.account_id, payload, entry.key, reason, basis)
     store.connection.execute(
-        "INSERT INTO UnresolvedTransferLegs VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (*values, digest([*values, created]), created),
+        "INSERT INTO UnresolvedTransferLegs(key,row_id,extraction_id,account_id,movement_payload,entry_id,reason,request_basis,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (
+            event_id,
+            row_storage,
+            extraction_storage,
+            accounts[movement.account_id],
+            payload,
+            entry_storage,
+            reason,
+            basis,
+            digest_bytes(digest([*values, created])),
+            created,
+        ),
     )
     return event_id
 
@@ -597,7 +764,7 @@ def post_leg(store, row_id, *, preferences, expected_basis_sha256, reason):
         try:
             for item in transfer_legs(store):
                 prior = store.connection.execute(
-                    "SELECT request_basis FROM UnresolvedTransferLegs WHERE event_id=?", (item.id,)
+                    "SELECT request_basis FROM UnresolvedTransferLegs WHERE key=?", (item.id,)
                 ).fetchone()[0]
                 if item.row_ids == (row_id,) and prior == expected_basis_sha256 and item.reason == reason:
                     if item.status == "withdrawn":
@@ -625,18 +792,21 @@ def resolve(store, outgoing_id, incoming_id, *, preferences, expected_basis_sha2
         try:
             current = snapshot(store, preferences=preferences, max_day_gap=max_day_gap)
             retry_ids = [outgoing_id, incoming_id]
+            matches = matching_legs(
+                store,
+                tuple(identity[4:] for identity in retry_ids if identity.startswith("row:")),
+                basis=expected_basis_sha256,
+                reason=reason,
+            )
             for index, identity in enumerate(retry_ids):
                 if identity.startswith("row:"):
-                    saved = store.connection.execute(
-                        "SELECT event_id FROM UnresolvedTransferLegs WHERE row_id=? AND request_basis=? AND reason=?",
-                        (identity[4:], expected_basis_sha256, reason),
-                    ).fetchall()
+                    saved = matches.get(identity[4:], ())
                     if len(saved) == 1:
-                        retry_ids[index] = saved[0][0]
+                        retry_ids[index] = saved[0]
             for link in current.links:
                 if (link.outgoing_id, link.incoming_id, link.reason) == (*retry_ids, reason):
                     prior = store.connection.execute(
-                        "SELECT request_basis FROM TransferResolutionLinks WHERE link_id=?", (link.link_id,)
+                        "SELECT request_basis FROM TransferResolutionLinks WHERE key=?", (link.link_id,)
                     ).fetchone()[0]
                     if prior == expected_basis_sha256:
                         if link.status != "active":
@@ -663,12 +833,8 @@ def resolve(store, outgoing_id, incoming_id, *, preferences, expected_basis_sha2
                     ids[index] = insert_leg(store, movement, reason=reason, basis=expected_basis_sha256)
             by_id = {item.id: item for item in transfer_legs(store) + loan_items(store) + origination_items(store)}
             outgoing, incoming = (by_id[identity] for identity in ids)
-            created = now(store)
-            link_id = "resolution:" + digest([*ids, outgoing.version, incoming.version, expected_basis_sha256, reason])
-            values = (link_id, *ids, outgoing.version, incoming.version, reason, expected_basis_sha256)
-            store.connection.execute(
-                "INSERT INTO TransferResolutionLinks VALUES (?,?,?,?,?,?,?,?,?)",
-                (*values, digest([*values, created]), created),
+            link_id = insert_link(
+                store, *ids, outgoing.version, incoming.version, basis=expected_basis_sha256, reason=reason
             )
             result = next(link for link in links(store, tuple(by_id.values())) if link.link_id == link_id)
             return result
@@ -688,7 +854,8 @@ def withdraw_link(store, link_id, *, expected_version, reason):
             if link is None or link.version != expected_version:
                 raise error("resolution_link_changed")
             prior = store.connection.execute(
-                "SELECT reason FROM TransferResolutionActions WHERE link_id=?", (link_id,)
+                "SELECT a.reason FROM TransferResolutionActions a JOIN TransferResolutionLinks l ON l.link_id=a.link_id WHERE l.key=?",
+                (link_id,),
             ).fetchone()
             if prior:
                 if prior != (reason,):
@@ -699,16 +866,17 @@ def withdraw_link(store, link_id, *, expected_version, reason):
                 ).fetchone()[0]
                 created = now(store)
                 values = (number, link_id, expected_version, reason)
+                storage = entity_ids(store.connection, "transfer_resolution", (link_id,))[link_id]
                 store.connection.execute(
                     "INSERT INTO TransferResolutionActions VALUES (?,?,?,?,?,?)",
-                    (*values, digest([*values, created]), created),
+                    (number, storage, expected_version, reason, digest_bytes(digest([*values, created])), created),
                 )
         except BaseException:
             raise
 
 
 def withdraw_leg(store, event_id, *, expected_version, reason):
-    from parsetrail.core.v2_journal_reads import journal_index
+    from parsetrail.core.v2_storage_journals import read_journals
 
     reason = reason_text(reason)
     store._require_writable()
@@ -727,23 +895,36 @@ def withdraw_leg(store, event_id, *, expected_version, reason):
             ):
                 raise error("loan_setup_withdraw_borrowing_before_receipt")
             prior = store.connection.execute(
-                "SELECT reason FROM UnresolvedTransferActions WHERE event_id=?", (event_id,)
+                "SELECT a.reason FROM UnresolvedTransferActions a JOIN UnresolvedTransferLegs l ON l.event_id=a.event_id WHERE l.key=?",
+                (event_id,),
             ).fetchone()
             if prior:
                 if prior != (reason,):
                     raise error("resolution_leg_changed")
             else:
                 basis = store._source_overlap_basis()
-                entry = journal_index(store).entries[item.entry_keys[0]]
+                entries = read_journals(store.connection, entry_keys=item.entry_keys)
+                if len(entries) != 1:
+                    raise error("resolution_history_integrity")
+                entry = entries[0]
                 store._retire_journal_entry(entry, reason=reason)
                 number = store.connection.execute(
                     "SELECT COALESCE(MAX(action_id),0)+1 FROM UnresolvedTransferActions"
                 ).fetchone()[0]
                 created = now(store)
                 values = (number, event_id, expected_version, reason, basis)
+                storage = entity_ids(store.connection, "unresolved_transfer", (event_id,))[event_id]
                 store.connection.execute(
                     "INSERT INTO UnresolvedTransferActions VALUES (?,?,?,?,?,?,?)",
-                    (*values, digest([*values, created]), created),
+                    (
+                        number,
+                        storage,
+                        expected_version,
+                        reason,
+                        basis,
+                        digest_bytes(digest([*values, created])),
+                        created,
+                    ),
                 )
             validate_history(store)
         except BaseException:

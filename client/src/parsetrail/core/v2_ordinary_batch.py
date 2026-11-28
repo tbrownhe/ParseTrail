@@ -131,7 +131,7 @@ class OrdinarySourceContext:
         self.check(store)
         if self.financial is None:
             self.financial = {
-                row[0]: row[1:] for row in self.connection.execute("SELECT id,kind,role,tracking_scope FROM Accounts")
+                row[0]: row[1:] for row in self.connection.execute("SELECT key,kind,role,tracking_scope FROM Accounts")
             }
         return self.financial.get(account_id)
 
