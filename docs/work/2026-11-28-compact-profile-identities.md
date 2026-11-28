@@ -419,6 +419,13 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   rejects malformed manifests without floating arithmetic. Finite source-use and
   binding readers project portable references; their controls are also exercised
   by the focused financial-read tests. Runtime integration remains in progress.
+- Candidate foundation: extraction-bound recipe v2 preserves complete version-zero
+  candidates/effects/claims/membership without repeated initial blocker rows.
+  Seventeen focused tests and independent review pass. Two-query current summaries
+  report interpretation/zero/component/account requirements, while the existing
+  ordinary/specialist preflight retains date consent and posting authority. Initial
+  inventory audit uses seven queries for either one or twenty sources and verifies
+  actual claimed-row identities independently. Public store integration is pending.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and
