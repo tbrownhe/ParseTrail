@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from parsetrail.core.v2_managed_originals import Discovery, ManagedOriginalOutcome
 
 from parsetrail.core.v2_account_matching import LedgerAccountCandidate, match_verified_account_facts
 from parsetrail.core.v2_catalog_admission import admit_pilot_definition
@@ -68,6 +72,19 @@ class CatalogInstallResult:
 MAX_BATCH_FILES = 2_000
 
 
+def normalize_import_paths(paths) -> tuple[Path, ...]:
+    """One selected pathname is one operation, even when selected repeatedly."""
+    if not paths or any(not isinstance(path, Path) for path in paths):
+        raise WorkspaceError("source_batch_selection_invalid")
+    unique = {}
+    for path in paths:
+        key = os.path.normcase(os.path.abspath(path.expanduser()))
+        unique.setdefault(key, path)
+    if len(unique) > MAX_BATCH_FILES:
+        raise WorkspaceError("source_batch_limit")
+    return tuple(unique.values())
+
+
 @dataclass(frozen=True)
 class BatchFileResult:
     path: Path
@@ -76,28 +93,24 @@ class BatchFileResult:
     error_code: str | None = None
     loan_automation: LoanAutomationResult | None = None
     statement_value_automation: StatementValueAutomationResult | None = None
+    organization: ManagedOriginalOutcome | None = None
 
 
 @dataclass(frozen=True)
 class BatchImportResult:
     files: tuple[BatchFileResult, ...]
     cancelled: bool
+    organization_issues: tuple = ()
 
 
-def folder_source_files(folder: Path) -> tuple[Path, ...]:
-    """List only immediate CSV/PDF children of a deliberately selected folder."""
-    if folder.is_symlink() or not folder.is_dir():
-        raise WorkspaceError("source_folder_unavailable")
-    try:
-        paths = tuple(
-            sorted(
-                path
-                for path in folder.iterdir()
-                if path.suffix.lower() in {".csv", ".pdf"} and path.is_file() and not path.is_symlink()
-            )
-        )
-    except OSError:
-        raise WorkspaceError("source_folder_unavailable") from None
+def folder_source_files(folder: Path, *, include_subfolders=True) -> tuple[Path, ...]:
+    """Snapshot supported descendants; richer callers retain discovery issues."""
+    from parsetrail.core.v2_managed_originals import discover_imports
+
+    discovery = discover_imports(folder, include_subfolders=include_subfolders)
+    if discovery.issues:
+        raise WorkspaceError("source_folder_scan_incomplete")
+    paths = discovery.paths
     if not paths:
         raise WorkspaceError("source_folder_has_no_supported_files")
     if len(paths) > MAX_BATCH_FILES:
@@ -212,6 +225,22 @@ class V2Workspace:
 
     def preferences(self) -> V2Preferences:
         return load_preferences(self.preferences_path)
+
+    @property
+    def import_settings_path(self) -> Path:
+        return self.profile_path.with_suffix(".import-settings.json")
+
+    def import_settings(self):
+        from parsetrail.core.v2_import_settings import load_import_settings
+
+        return load_import_settings(self.import_settings_path).settings
+
+    def managed_originals_path(self, settings=None) -> Path:
+        settings = self.import_settings() if settings is None else settings
+        selected = settings.managed_originals_directory
+        return (
+            Path(selected).expanduser().absolute() if selected is not None else self.profile_path.parent / "Originals"
+        )
 
     def _introduction_identity(self) -> str:
         info = self.profile_path.stat()
@@ -407,6 +436,7 @@ class V2Workspace:
         review_format=None,
         review_import=None,
         service=None,
+        expected_originals_root: Path | None = None,
     ) -> SourceImportResult:
         from parsetrail.core.v2_profile_imports import import_paths
 
@@ -420,6 +450,7 @@ class V2Workspace:
             review_format=review_format,
             review_import=review_import,
             workers=1,
+            expected_originals_root=expected_originals_root,
         )
         try:
             _path, result = next(with_results)
@@ -439,14 +470,19 @@ class V2Workspace:
         review_import=None,
         preparation_workers=DEFAULT_PREPARATION_WORKERS,
         service=None,
+        discovery: Discovery | None = None,
+        expected_originals_root: Path | None = None,
     ) -> BatchImportResult:
         from parsetrail.core.v2_profile_imports import import_paths
 
         workers = validate_preparation_workers(
             self.preferences().preparation_workers if preparation_workers is None else preparation_workers
         )
-        if not paths or len(paths) > MAX_BATCH_FILES or any(not isinstance(path, Path) for path in paths):
-            raise WorkspaceError("source_batch_selection_invalid")
+        paths = normalize_import_paths(paths)
+        if discovery is not None and (
+            discovery.cancelled or any(issue.reason == "source_batch_limit" for issue in discovery.issues)
+        ):
+            raise WorkspaceError("source_folder_scan_cancelled" if discovery.cancelled else "source_batch_limit")
         files, was_cancelled = [], False
         outcomes = import_paths(
             self,
@@ -456,6 +492,8 @@ class V2Workspace:
             review_import=review_import,
             review_format=review_format,
             workers=workers,
+            expected_originals_root=expected_originals_root,
+            discovery=discovery,
         )
         try:
             for index, (path, outcome) in enumerate(outcomes):
@@ -479,6 +517,7 @@ class V2Workspace:
                         outcome.source_sha256,
                         loan_automation=outcome.loan_automation,
                         statement_value_automation=outcome.statement_value_automation,
+                        organization=outcome.organization,
                     )
                 files.append(result)
                 if progress is not None:
@@ -488,4 +527,11 @@ class V2Workspace:
         finally:
             outcomes.close()
         files.extend(BatchFileResult(path, "not_attempted") for path in paths[len(files) :])
-        return BatchImportResult(tuple(files), was_cancelled or bool(cancelled is not None and cancelled()))
+        organization_issues = ()
+        if discovery is not None:
+            from parsetrail.core.v2_managed_originals import prune_empty_inputs
+
+            organization_issues = discovery.issues + prune_empty_inputs(discovery, self.managed_originals_path())
+        return BatchImportResult(
+            tuple(files), was_cancelled or bool(cancelled is not None and cancelled()), organization_issues
+        )

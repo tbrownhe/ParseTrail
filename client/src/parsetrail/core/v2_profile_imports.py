@@ -1,5 +1,6 @@
 """Bounded parser preparations and ordered imports owned by one profile actor."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 from uuid import uuid4
@@ -384,14 +385,32 @@ def profile_import_operations():
     }
 
 
-def import_paths(workspace, paths, *, service, cancelled=None, review_import=None, review_format=None, workers=1):
+def import_paths(
+    workspace,
+    paths,
+    *,
+    service,
+    cancelled=None,
+    review_import=None,
+    review_format=None,
+    workers=1,
+    expected_originals_root=None,
+    discovery=None,
+):
     """Yield each ordered outcome; GUI review never runs on the database thread."""
     from concurrent.futures import TimeoutError
 
     from parsetrail.core.v2_import_accounts import automatic_import_plan
-    from parsetrail.core.v2_profile_service import ProfileService
-    from parsetrail.core.v2_workspace import ImportSkipped, WorkspaceError
+    from parsetrail.core.v2_managed_originals import ManagedOriginals, capture_intake, scoped_discovery
+    from parsetrail.core.v2_profile_service import ProfileCommitUncertain, ProfileService
+    from parsetrail.core.v2_workspace import ImportSkipped, WorkspaceError, normalize_import_paths
 
+    paths = normalize_import_paths(paths)
+    batch_originals_root = (
+        workspace.managed_originals_path() if expected_originals_root is None else expected_originals_root
+    )
+    if workspace.managed_originals_path() != batch_originals_root:
+        raise WorkspaceError("originals_folder_changed_before_import")
     if review_import is not None and review_format is not None:
         raise WorkspaceError("import_review_conflict")
     owns = service is None
@@ -400,6 +419,9 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
             workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
         )
     batch_id = None
+    organizers = {}
+    input_scope = nullcontext() if discovery is None else scoped_discovery(discovery, paths)
+    scope_entered = False
 
     def request(name, arguments=None, *, expected=None):
         options = {"expected": expected}
@@ -456,6 +478,11 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
         ).value
 
     try:
+        try:
+            input_scope.__enter__()
+            scope_entered = True
+        except OSError as error:
+            raise WorkspaceError("source_folder_scope_unavailable:" + str(error)) from None
         service.ready.result()
         batch_id = begin_at(0)
         for index, path in enumerate(paths):
@@ -465,10 +492,21 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
             notice = ""
             while True:
                 try:
+                    try:
+                        intake_identity = capture_intake(path)
+                    except OSError:
+                        intake_identity = None
                     preferences = workspace.preferences()
                     initial_preferences = preferences
+                    originals_root = workspace.managed_originals_path()
+                    if originals_root != batch_originals_root:
+                        raise WorkspaceError("originals_folder_changed_before_import")
+                    if originals_root not in organizers:
+                        organizers[originals_root] = ManagedOriginals(originals_root)
+                    organizer = organizers[originals_root]
                     catalog = workspace.catalog_cache.load_current()
                     step = request("import.next", (batch_id, catalog, preferences))
+                    source_outcome = step
                     if step.value.result is not None:
                         result = step.value.result
                     else:
@@ -500,11 +538,12 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
                         if not automatic and current_preferences != preferences:
                             confirmation_token = request("import.authorize", batch_id).token
                             preferences = current_preferences
-                        result = request(
+                        source_outcome = request(
                             "import.commit",
                             (batch_id, decision, current_catalog, preferences, automatic),
                             expected=confirmation_token,
-                        ).value
+                        )
+                        result = source_outcome.value
                         # Admission persists independently of optional standing policy.
                         if result.status == "imported" and (
                             initial_preferences.auto_post_loan_payments
@@ -520,10 +559,38 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
                                     initial_preferences,
                                     "cancelled" if cancelled is not None and cancelled() else "changed",
                                 )
+                    # The actor has returned a confirmed committed source (or a
+                    # verified already-imported result). Filesystem work cannot
+                    # run inside its handler, which precedes the actual COMMIT.
+                    result = _file_saved_original(
+                        workspace,
+                        service,
+                        source_outcome,
+                        organizer,
+                        path,
+                        result,
+                        intake_identity,
+                        originals_root,
+                        catalog,
+                    )
                     yield path, result
                     break
                 except Exception as error:
                     code = str(error)
+                    if isinstance(error, ProfileCommitUncertain) and retries < 3:
+                        # No filesystem action has run. Re-admit and let the
+                        # existing exact-source fast path distinguish a saved
+                        # commit from a rollback before any retry or cleanup.
+                        retries += 1
+                        notice = (
+                            "The save acknowledgment was interrupted. ParseTrail is checking the saved "
+                            "document before retrying; an existing source will not be imported twice."
+                        )
+                        batch_id = begin_at(index)
+                        continue
+                    if isinstance(error, ProfileCommitUncertain):
+                        error = WorkspaceError("import_outcome_unconfirmed")
+                        code = str(error)
                     if review_import is None and code == "import_source_changed_during_validation":
                         error = WorkspaceError("source_changed_since_preview")
                     elif review_import is None and code == "import_catalog_changed_during_validation":
@@ -556,16 +623,59 @@ def import_paths(workspace, paths, *, service, cancelled=None, review_import=Non
                         batch_id = begin_at(index)
                         continue
                     yield path, error
+                    if code == "originals_folder_changed_before_import":
+                        return
                     # A failed write invalidates the session and its bounded
                     # preparations. Start the remaining selection on new authority.
                     if index + 1 < len(paths):
                         batch_id = begin_at(index + 1)
                     break
     finally:
-        if batch_id is not None:
-            try:
-                request("import.discard", batch_id)
-            except ProfileServiceError:
-                pass  # Outside changes already disposed this preparation.
-        if owns:
-            service.close()
+        try:
+            if batch_id is not None:
+                try:
+                    request("import.discard", batch_id)
+                except ProfileServiceError:
+                    pass  # Outside changes already disposed this preparation.
+            if owns:
+                service.close()
+        finally:
+            if scope_entered:
+                input_scope.__exit__(None, None, None)
+
+
+def _file_saved_original(workspace, service, source_outcome, organizer, path, result, identity, expected_root, catalog):
+    """Filing failure must never turn a confirmed import into an import failure."""
+    from parsetrail.core.v2_institutions import institution_label
+    from parsetrail.core.v2_managed_originals import ManagedOriginalOutcome
+    from parsetrail.core.v2_profile_service import _file_instance
+
+    try:
+        if (
+            not source_outcome.current
+            or workspace.profile_path.resolve() != service.profile
+            or _file_instance(service.profile) != source_outcome.token.file_instance
+        ):
+            outcome = ManagedOriginalOutcome("pending", reason="profile_changed_after_import")
+        elif identity is None:
+            outcome = ManagedOriginalOutcome("pending", reason="intake_identity_unavailable")
+        elif workspace.managed_originals_path() != expected_root:
+            outcome = ManagedOriginalOutcome("pending", reason="originals_folder_changed")
+        else:
+            keys = set()
+            for definition in catalog.definitions:
+                if definition.identity.parser_id == result.evidence.parser_id:
+                    if definition.account_context is not None:
+                        keys.add(definition.account_context.institution_key)
+                    keys.update(
+                        profile.institution_key
+                        for profile in definition.account_profiles
+                        if profile.institution_key is not None
+                    )
+            institution = institution_label(next(iter(keys))) if len(keys) == 1 else None
+            outcome = organizer.organize(path, result.source_sha256, identity, result.evidence, institution=institution)
+    except Exception as error:
+        # Keep details bounded and free of source contents. The caller already
+        # owns the selected path and can display it beside this recoverable code.
+        outcome = ManagedOriginalOutcome("pending", reason="original_filing_failed:" + type(error).__name__)
+    return replace(result, organization=outcome)

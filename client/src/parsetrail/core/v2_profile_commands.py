@@ -513,7 +513,18 @@ def profile_operations():
     }
 
 
-EXTERNAL_METHODS = frozenset({"export_journal", "scan_folder", "snapshot", "recover_original", "create_profile"})
+EXTERNAL_METHODS = frozenset(
+    {
+        "export_journal",
+        "scan_folder",
+        "discover_imports",
+        "snapshot",
+        "recover_original",
+        "create_profile",
+        "read_import_settings",
+        "save_import_settings",
+    }
+)
 
 
 def execute_external(command, cancelled):
@@ -529,7 +540,19 @@ def execute_external(command, cancelled):
     if command.name == "scan_folder":
         from parsetrail.core.v2_workspace import folder_source_files
 
-        return folder_source_files(*command.args)
+        return folder_source_files(*command.args, **command.kwargs)
+    if command.name == "discover_imports":
+        from parsetrail.core.v2_managed_originals import discover_imports
+
+        return discover_imports(*command.args, **command.kwargs, cancelled=cancelled)
+    if command.name == "read_import_settings":
+        from parsetrail.core.v2_import_settings import load_import_settings
+
+        return load_import_settings(*command.args)
+    if command.name == "save_import_settings":
+        from parsetrail.core.v2_import_settings import save_import_settings
+
+        return save_import_settings(*command.args, **command.kwargs)
     if command.name == "snapshot":
         from parsetrail.core.v2_profile_store import V2ProfileStore
 

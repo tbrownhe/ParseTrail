@@ -5,7 +5,10 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from parsetrail.core.v2_managed_originals import ManagedOriginalOutcome
 
 from parsetrail.core.source_evidence import SourceEvidence
 from parsetrail.core.v2_bounded_pdf_text import pdf_decode_operation
@@ -35,6 +38,7 @@ class SourceImportResult:
     evidence: SourceEvidence
     loan_automation: LoanAutomationResult | None = None
     statement_value_automation: StatementValueAutomationResult | None = None
+    organization: ManagedOriginalOutcome | None = None
 
 
 @dataclass(frozen=True, slots=True)

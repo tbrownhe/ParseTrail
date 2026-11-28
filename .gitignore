@@ -10,6 +10,7 @@ resources/
 sync_resources.*
 certs/
 scratch/
+/.tmp/
 keys/
 client/release-config.json
 client/publish-config.json

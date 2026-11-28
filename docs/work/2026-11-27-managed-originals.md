@@ -2,9 +2,11 @@
 
 Date: 2026-11-27. Components: V2 local import, filesystem handling and desktop.
 Authorization: owner approved the discussed managed-import design after the
-review-stability handoff. Implementation: planned. Automated verification: pending.
-Design verification: preimplementation agent review in progress.
-Independent integrity review: required before completion. Owner acceptance: pending.
+review-stability handoff. Implementation: active. Automated verification: core
+and initial native groups pass; integrated UI recheck pending.
+Design verification: preimplementation review complete; fresh screenshot review
+identified pending-file recovery improvements being addressed.
+Independent integrity review: frozen M2/M3 actual diff passes. Owner acceptance: pending.
 Release authorization: none; no signing, publication or daily-profile replacement.
 
 ## Scope and controlling decisions
@@ -102,6 +104,60 @@ leaving originals in place; update these together with the new behavior.
 
 ## Result, verification and remaining work
 
-Pending implementation. Record final actual-diff reviews, exact commands/results,
-native captures/process exits, resolved findings, performance and tested-platform
-limits here. Keep agent verification, owner acceptance and release separate.
+Plan committed as `79d2141` before runtime edits. M2/M3 implement the agreed
+post-confirmed-commit filing without a database schema change. The duplicate
+shortcut also files. Uncertain source COMMIT acknowledgments re-admit and check
+the exact saved hash before retry/filing; true commit and rollback injections
+both retain one saved source and no premature filesystem action.
+
+Import-only settings live in `profile.import-settings.json`, independently of
+financial `V2Preferences`: adding paths to those preferences would serialize them
+into posting receipts. An actual receipt regression proves managed folder paths
+and import-only fields never enter the financial payload. GUI reads/saves use
+data-only FileJobs; paths compute without I/O from an explicit settings snapshot.
+Sidecar saves serialize cooperating writers through a per-path Windows named
+mutex (POSIX advisory lock for settings only), with version comparison held through
+flush/publication. Thread and independent-process races produce one save and one
+stale refusal. Reentrant writes refuse, and injected flush failure preserves the
+old file, cleans staging and releases the guard.
+
+Independent review reproduces and closes three material findings: directory
+substitution during/after discovery, unbounded hashing of an untrusted archive
+candidate, and settings lost updates. Discovery captures directory identities;
+the entire selected ancestry is pinned BEFORE speculative preparation begins
+through worker termination. Native no-delete directory handles require list/read
+access, not attribute-only access. Root, queued parents and the selected root's
+external parent cannot be renamed while guarded; release restores normal access.
+Managed destination ancestry is likewise pinned through staging, publication,
+verification and deletion, with component-wise safe directory creation. Wrong-size
+candidates refuse before hashing; reads are bounded to expected size plus one.
+
+Start-of-filing is the authority boundary. A changed profile/destination before
+filing yields saved/pending with intake retained. A change during an already
+confirmed filing does not abandon it halfway: the current file finishes safely
+under its captured destination, and the next file rechecks the batch destination.
+This matches settings applying to future operations, without relocating old files.
+
+Windows focused core group: **85 passed, 1 skipped** in 14.12 seconds across managed
+filesystem/integration/workspace/catalog/optional-control/ordinary-command tests.
+Skipped symbolic-link creation needs unavailable privileges; native junction and
+hardlink cases pass. Independent final scoped review: **56 passed, 1 skipped**,
+plus native cancellation/release and backup restore probes. Restore creates no
+archive and triggers no external cleanup; embedded recovery works without catalog.
+All changed core files pass Ruff. Mutating profiles/files are public synthetic
+inputs under ignored workspace `.tmp`; no owner/reference originals are touched.
+
+Native GUI initial groups pass **13 checks** and **5 isolated first-use journeys**,
+raw exits 0, with exact source/financial/recovery assertions retained. Fresh review
+of 22 actual images discovers the two import routes and scope choices correctly,
+but cannot identify the pending intake path/retry route from Documents; fix and
+fresh recheck are required. Minor punctuation/spacing and first-use loading-state
+findings are also selected. No live uncoached completion or owner acceptance is
+inferred from images.
+
+Platform boundary: strong managed publication/removal is implemented and tested
+on Windows. On macOS/Linux, individual sources can save to the DB but filing
+reports pending BEFORE copying; guarded folder batches refuse before import.
+Advisory POSIX locks cannot authorize race-free pathname deletion. No non-Windows
+filing support is claimed; native implementation/verification remains a release
+limit. Actual second-volume and power-loss experiments are also unperformed.

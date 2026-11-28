@@ -38,17 +38,21 @@ def _workspace(tmp_path: Path) -> V2Workspace:
     return workspace
 
 
-def test_verified_file_import_reopens_without_modifying_source(tmp_path: Path) -> None:
+def test_verified_file_import_reopens_with_exact_embedded_and_managed_original(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     source_path = tmp_path / "statement.csv"
     source_path.write_bytes(SOURCE)
     before = hashlib.sha256(source_path.read_bytes()).hexdigest()
     first = workspace.import_file(source_path)
-    second = workspace.import_file(source_path)
+    managed = first.organization.destination
+    second = workspace.import_file(source_path if source_path.exists() else managed)
     assert (first.status, second.status) == ("imported", "already_imported")
     assert workspace.source_ids() == (first.source_sha256,)
     assert workspace.saved_import(first.source_sha256).source == SOURCE
-    assert hashlib.sha256(source_path.read_bytes()).hexdigest() == before
+    if managed is not None:
+        assert hashlib.sha256(managed.read_bytes()).hexdigest() == before
+    else:
+        assert hashlib.sha256(source_path.read_bytes()).hexdigest() == before
     reopened = V2Workspace.open(
         workspace.profile_path,
         workspace.catalog_cache.root,
@@ -70,12 +74,12 @@ def test_batch_import_keeps_successes_and_reports_each_selected_file(tmp_path: P
     result = workspace.import_files(
         (first, missing, first, second), progress=lambda count, item: progress.append((count, item.status))
     )
-    assert [item.status for item in result.files] == ["imported", "failed", "already_imported", "imported"]
+    assert [item.status for item in result.files] == ["imported", "failed", "imported"]
     assert result.files[1].error_code == "source_unavailable"
-    assert progress == [(1, "imported"), (2, "failed"), (3, "already_imported"), (4, "imported")]
+    assert progress == [(1, "imported"), (2, "failed"), (3, "imported")]
     assert not result.cancelled
     assert len(workspace.source_ids()) == 2
-    assert first.read_bytes() == SOURCE
+    assert workspace.saved_import(result.files[0].source_sha256).source == SOURCE
 
 
 def test_batch_cancellation_keeps_completed_files_and_marks_rest_untouched(tmp_path: Path) -> None:
@@ -94,7 +98,7 @@ def test_batch_cancellation_keeps_completed_files_and_marks_rest_untouched(tmp_p
     assert len(workspace.source_ids()) == 1
 
 
-def test_folder_batch_selection_is_shallow_and_supports_only_source_files(tmp_path: Path) -> None:
+def test_folder_batch_selection_is_recursive_with_explicit_shallow_option(tmp_path: Path) -> None:
     folder = tmp_path / "selected"
     folder.mkdir()
     (folder / "b.PDF").write_bytes(b"pdf")
@@ -103,7 +107,8 @@ def test_folder_batch_selection_is_shallow_and_supports_only_source_files(tmp_pa
     nested = folder / "nested"
     nested.mkdir()
     (nested / "not-selected.csv").write_bytes(SOURCE)
-    assert [path.name for path in folder_source_files(folder)] == ["a.csv", "b.PDF"]
+    assert {path.name for path in folder_source_files(folder)} == {"a.csv", "b.PDF", "not-selected.csv"}
+    assert [path.name for path in folder_source_files(folder, include_subfolders=False)] == ["a.csv", "b.PDF"]
     empty = folder / "empty"
     empty.mkdir()
     with pytest.raises(WorkspaceError, match="source_folder_has_no_supported_files"):
