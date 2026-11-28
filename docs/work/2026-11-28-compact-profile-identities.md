@@ -374,6 +374,17 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   Fresh native usability review follows implemented journeys; implementation
   agents do not attest owner acceptance. Specialists do not recursively delegate.
 
+### Implementation evidence
+
+- Original-byte foundation: `v2_source_originals.read_source_original` reads
+  bounded, digest-verified original bytes from the new metadata/BLOB pair without
+  extraction/declaration dependencies or write/admission authority. Native runtime
+  callers are not rewired yet. Fourteen isolated SQLite tests pass for missing,
+  corrupted, incorrectly typed, oversized and cancelled reads and zero writes.
+  Independent integrity review found an unbounded TEXT-length evaluation before
+  refusal; short-circuit CASE guards and a regression test resolve that finding.
+  Focused Ruff checks/format pass on Windows with the locked client environment.
+
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and
 [WITHOUT ROWID tradeoffs](https://www.sqlite.org/withoutrowid.html).
