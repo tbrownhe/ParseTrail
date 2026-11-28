@@ -10,8 +10,8 @@ queue position does not authorize a candidate. Keep it short and link details.
 is implemented on Windows: verified post-commit filing/duplicate cleanup,
 recursive scope, ordinary Originals inputs, copyable pending-file recovery and
 long paths. Core, native PDF/first-use and independent reviews pass. The same
-empty workspace has the verified public runtime; its exact external launch check
-awaits explicit authorization after automatic approval rejection. Embedded originals
+empty workspace has the verified public runtime; its owner-authorized exact
+external launcher/settings/folder check passes without data changes. Embedded originals
 remain authoritative; no DB path links/journal or watcher. macOS/Linux safe filing
 and owner/platform/release acceptance remain separate limits.
 

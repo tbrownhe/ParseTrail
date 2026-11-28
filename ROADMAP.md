@@ -43,8 +43,8 @@ The [managed import packet](docs/work/2026-11-27-managed-originals.md) is implem
 and independently reviewed on Windows: post-commit verified filesystem filing,
 exact duplicate cleanup, recursive scope, clear recovery and long paths. Embedded
 originals remain self-contained; no DB archive links or persistent cleanup journal.
-Folder watching is deferred. Native synthetic checks pass; the external handoff
-launch awaits explicit owner authorization after automatic approval rejection.
+Folder watching is deferred. Native synthetic checks and the owner-authorized
+exact external handoff launcher/settings/folder check pass without data changes.
 Owner originals remain untouched. macOS/Linux safe filing is unimplemented and
 must be resolved before claiming that platform capability or release readiness.
 

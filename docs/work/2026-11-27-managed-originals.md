@@ -1,11 +1,11 @@
 # Managed originals and recursive importing
 
 Date: 2026-11-27. Components: V2 local import, filesystem handling and desktop.
-Final verification continues November 28 on Windows.
+Final verification completed November 28 on Windows.
 Authorization: owner approved the discussed managed-import design after the
 review-stability handoff. Implementation: complete on Windows. Automated
-verification: core and current synthetic native groups pass; exact external
-Documents launch awaits user authorization after automatic approval rejection.
+verification: core, current synthetic native groups and the authorized exact
+external Documents launcher check pass.
 Design verification: preimplementation and fresh screenshot reviews complete;
 selected recovery/loading/readability findings resolved and rechecked.
 Independent integrity review: frozen M2/M3 actual diff passes. Owner acceptance: pending.
@@ -269,11 +269,23 @@ sidecar is created before the owner imports/configures. Financial preferences
 retain exactly their nine original fields. Evidence:
 `scratch/managed-import-m5/pinned-smoke-01/read-only-final-verification.json`.
 
-The prepared exact-launch smoke is updated for the final pin and compile-checked,
-not executed. It would open/close the empty app and Settings/Folder dialogs without
-saving, scanning or importing, verify protected hashes and resource shutdown, and
-write its normal outside-repository launcher log. Automatic approval review still
-requires explicit owner authorization for that action. Required Windows source/
-synthetic verification is complete; that specific live-workspace check, actual
-owner acceptance, other-platform implementation/verification and release remain
-separate. The final user reply requests only this concrete remaining permission.
+The owner explicitly authorizes the remaining exact-launch check on November 28:
+"yes you may run the last check". The prepared smoke then runs successfully
+against the final pinned runtime, raw process exit **0**. It opens the actual
+exposed 1050×700 Windows app, Settings and Folder dialogs, without saving settings,
+scanning or importing. Both import controls are enabled, all 23 signed formats
+are installed, the default Originals destination is correct and Include subfolders
+is checked. Actual main/window/store modules resolve inside `runtime-e3951fdc`.
+
+All **368 manifest hashes** match before and after; DB, financial preferences,
+catalog pointer and launcher hashes remain unchanged. Source/financial-account/
+journal/review/receipt counts stay zero, and neither Originals nor the import
+settings sidecar is created. The normal launcher log is written as authorized.
+Normal GC, all three windows destroyed on the GUI thread, native invalidation,
+zero jobs/services and clean process completion pass. Root inspects actual empty
+workspace and folder-dialog screenshots. Results/captures:
+`scratch/managed-import-m5/pinned-smoke-01/{pinned-empty-smoke.json,pinned-empty-native.png,pinned-settings-native.png,pinned-folder-native.png}`.
+The former automatic approval block is resolved for this action by explicit
+user authorization. Windows implementation and handoff verification are complete;
+owner import/usability acceptance, other-platform implementation/verification and
+release authorization remain separate.
