@@ -236,3 +236,22 @@ This lifecycle control performs no SQL or financial handler and cannot be sent
 through the public operation registry. Current integration + profile-service
 group: **34 passed**; independent re-review repeats **34 passed** and the original
 native cancellation probe, plus wrong-ID isolation, with no remaining findings.
+
+Final same-depth native verification exposes a real Windows long-path defect:
+staging is 242 characters, managed destination 290, and raw `MoveFileExW` refuses
+with WinError 3. The DB save remains intact and intake is retained. Central lexical,
+idempotent extended drive/UNC paths now wrap native and Python filesystem I/O;
+public discovery/results keep ordinary readable paths. The input reader uses the
+same internal boundary. Exact 290-character publication and actual >260-character
+source/archive SQL imports pass. Final helper/integration/service group:
+**73 passed, 1 symlink-privilege skip**; independent review repeats that group and
+successfully imports a 301-character Unicode input into a 329-character archive.
+No network UNC or second-volume claim is inferred from pure path normalization.
+
+The native fixture's ordinary Python byte-reader also needs that approved I/O
+boundary for long-path verification; exact-byte assertions remain unchanged.
+The same deep five-journey group is then green: **5 passed** in 21.15 seconds,
+all five child raw exits 0, no timeouts, with destination still 290 characters.
+Earlier current-lifecycle **18 managed/PDF native cases** pass. No path shortening,
+source-retention fallback or financial/recovery assertion removal is used to pass.
+Artifacts: `scratch/managed-originals-m4/native-lifecycle-final-03/verification.json`.

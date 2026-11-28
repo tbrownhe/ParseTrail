@@ -595,3 +595,27 @@ def test_actor_closed_during_cancel_is_joined_before_directory_scope_release(tmp
         assert len(workspace.source_ids()) == 1
     finally:
         assert service.close(10)
+
+
+def test_actual_import_supports_deep_intake_and_managed_paths_beyond_windows_max_path(tmp_path):
+    from parsetrail.core.v2_managed_originals_io import filesystem_path
+
+    workspace = _workspace(tmp_path)
+    intake = tmp_path / ("deep intake " * 8).strip() / ("nested source " * 8).strip()
+    destination = tmp_path / ("deep originals " * 7).strip() / ("nested archive " * 7).strip()
+    filesystem_path(intake).mkdir(parents=True)
+    source = intake / "selected.csv"
+    assert len(str(source)) > 260
+    filesystem_path(source).write_bytes(SOURCE)
+    save_import_settings(workspace.import_settings_path, ManagedImportSettings(str(destination)))
+    discovery = managed.discover_imports(intake)
+    assert discovery.paths == (source,) and discovery.issues == ()
+    result = workspace.import_files(discovery.paths, discovery=discovery)
+    selected = result.files[0]
+    assert selected.status == "imported" and selected.organization.status == "moved"
+    canonical = selected.organization.destination
+    assert len(str(canonical)) > 260 and not str(canonical).startswith("\\\\?\\")
+    assert filesystem_path(canonical).read_bytes() == SOURCE
+    assert not filesystem_path(source).exists()
+    assert workspace.saved_import(selected.source_sha256).source == SOURCE
+    assert workspace.import_file(canonical).organization.status == "already_in_place"

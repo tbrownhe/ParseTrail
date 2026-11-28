@@ -8,10 +8,31 @@ a pathname that might have been replaced.
 from __future__ import annotations
 
 import ctypes
+import ntpath
 import os
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+
+def native_path(path: Path) -> str:
+    """Return a lexical absolute Win32 extended path; keep DTO paths ordinary.
+
+    Direct Win32 calls do not inherit Python's long-path handling. Normalize
+    before adding the extended prefix, whose API semantics do not normalize
+    relative components or forward slashes. UNC conversion performs no I/O.
+    """
+    value = ntpath.normpath(ntpath.abspath(os.fspath(path)))
+    if value.startswith("\\\\?\\"):
+        return value
+    if value.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + value[2:]
+    return "\\\\?\\" + value
+
+
+def filesystem_path(path: Path) -> Path:
+    """Use extended Windows paths for Python filesystem calls, internally only."""
+    return Path(native_path(path)) if os.name == "nt" else Path(path)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +93,7 @@ def locked_directories(paths: tuple[Path, ...], expected=None, *, deleting_leaf=
             # FILE_LIST_DIRECTORY participates in sharing checks. Attribute-only
             # handles do NOT exclude directory renames despite share-delete=0.
             access = 0x81 | (0x10000 if deleting_leaf and index == len(paths) - 1 else 0)
-            handle = create(str(path), access, 3, None, 3, 0x02200000, None)
+            handle = create(native_path(path), access, 3, None, 3, 0x02200000, None)
             if handle == ctypes.c_void_p(-1).value:
                 raise ctypes.WinError(ctypes.get_last_error(), f"directory_scope_open_failed: {path}")
             cleanup.callback(close, handle)
@@ -82,12 +103,12 @@ def locked_directories(paths: tuple[Path, ...], expected=None, *, deleting_leaf=
             if attributes[0] & 0x400 or not attributes[0] & 0x10:
                 raise OSError("input_directory_link_or_non_directory")
             # All ancestors and this object are now pinned against replacement.
-            value = path.lstat()
+            value = filesystem_path(path).lstat()
             current = (value.st_dev, value.st_ino)
             if path in expected and current != expected[path]:
                 raise OSError("input_directory_changed_since_discovery")
             identities.append((path, current))
-        yield DirectoryPin(paths[-1], handle, tuple(identities))
+        yield DirectoryPin(filesystem_path(paths[-1]), handle, tuple(identities))
 
 
 @contextmanager
@@ -112,7 +133,7 @@ def locked_file(path: Path, *, deleting: bool = False):
     ]
     create.restype = wintypes.HANDLE
     # FILE_SHARE_READ only: existing/new writers and renames are excluded.
-    handle = create(str(path), 0x80000000 | (0x10000 if deleting else 0), 1, None, 3, 0x00200000, None)
+    handle = create(native_path(path), 0x80000000 | (0x10000 if deleting else 0), 1, None, 3, 0x00200000, None)
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -151,7 +172,7 @@ def publish(stage: Path, destination: Path) -> None:
         move = kernel.MoveFileExW
         move.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
         move.restype = wintypes.BOOL
-        if not move(str(stage), str(destination), 8):  # WRITE_THROUGH, never REPLACE_EXISTING
+        if not move(native_path(stage), native_path(destination), 8):  # WRITE_THROUGH, never REPLACE_EXISTING
             error = ctypes.get_last_error()
             if error in {80, 183}:
                 raise FileExistsError(str(destination))

@@ -119,7 +119,9 @@ def folder_source_files(folder: Path, *, include_subfolders=True) -> tuple[Path,
 
 
 def _read_source(path: Path) -> tuple[bytes, str]:
-    path = path.expanduser()
+    from parsetrail.core.v2_managed_originals_io import filesystem_path
+
+    path = filesystem_path(path.expanduser())
     suffix = path.suffix.lower()
     if suffix not in {".csv", ".pdf"}:
         raise WorkspaceError("unsupported_source_type")

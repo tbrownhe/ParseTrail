@@ -17,6 +17,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.v2_data_catalog import key_id_for_public_key
+from parsetrail.core.v2_managed_originals_io import filesystem_path
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_categories import V2CategoryDialog
@@ -289,7 +290,9 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     assert "review" in window.review_document_button.text().lower()
     assert_books(workspace.profile_path, entries=0)
     assert not source.exists()
-    assert [path.read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [SOURCE]
+    assert [filesystem_path(path).read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [
+        SOURCE
+    ]
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         source_id = store.source_ids()[0]
         original_evidence = store.load_import(source_id).evidence
@@ -621,7 +624,9 @@ def test_refused_import_can_retry_without_losing_source_or_creating_entries(
         assert_books(workspace.profile_path, entries=0)
     assert "already saved" in window.status.text()
     assert not valid_source.exists()
-    assert [path.read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [SOURCE]
+    assert [filesystem_path(path).read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [
+        SOURCE
+    ]
     artifacts.capture("04-exact-retry-keeps-one-source-pending", window)
     close_journey(qtbot, window, artifacts)
 
@@ -700,7 +705,9 @@ def test_cancel_in_flight_import_restores_recovery_actions(
         ready(qtbot, window)
         assert "already saved" in window.status.text()
         assert window.sources.model().rowCount() == 1 and not source.exists()
-        assert [path.read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [SOURCE]
+        assert [filesystem_path(path).read_bytes() for path in workspace.managed_originals_path().rglob("*.csv")] == [
+            SOURCE
+        ]
         assert_books(workspace.profile_path, entries=0)
         artifacts.capture("03-restarted-import-and-exact-duplicate", window)
         close_journey(qtbot, window, artifacts)

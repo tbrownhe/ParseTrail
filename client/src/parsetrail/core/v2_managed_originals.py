@@ -20,6 +20,7 @@ from typing import Literal
 
 from parsetrail.core.source_evidence import SourceEvidence
 from parsetrail.core.v2_managed_originals_io import (
+    filesystem_path,
     locked_directories,
     locked_file,
     publish,
@@ -58,7 +59,7 @@ def _is_link(value: os.stat_result) -> bool:
 
 
 def capture_intake(path: Path) -> IntakeIdentity:
-    value = Path(path).lstat()
+    value = filesystem_path(path).lstat()
     if _is_link(value) or not stat.S_ISREG(value.st_mode):
         raise OSError("intake_must_be_regular_file_without_link")
     return _identity(value)
@@ -151,7 +152,7 @@ def _managed_directory_scope(root: Path, directory: Path, expected):
     missing = []
     while True:
         try:
-            existing.lstat()
+            filesystem_path(existing).lstat()
             break
         except FileNotFoundError:
             missing.append(existing)
@@ -159,7 +160,7 @@ def _managed_directory_scope(root: Path, directory: Path, expected):
     with ExitStack() as guards:
         guards.enter_context(locked_directories((existing,), expected))
         for child in (*reversed(missing), *_ancestry(directory, root)[1:]):
-            child.mkdir(exist_ok=True)
+            filesystem_path(child).mkdir(exist_ok=True)
             guards.enter_context(locked_directories((child,), expected))
         yield
 
@@ -222,7 +223,7 @@ def discover_imports(
                                 directories.append(path)
                                 # Windows DirEntry.stat may expose zero IDs;
                                 # path-stat under the pinned parent has real IDs.
-                                child = path.lstat() if os.name == "nt" else value
+                                child = filesystem_path(path).lstat() if os.name == "nt" else value
                                 if _is_link(child):
                                     issues.append(DiscoveryIssue(path, "link_skipped"))
                                     continue
@@ -246,11 +247,11 @@ def discover_imports(
 def prune_empty_inputs(discovery: Discovery, managed_root: Path) -> tuple[DiscoveryIssue, ...]:
     """Remove only discovered empty subdirectories; keep both selected roots."""
     issues = []
-    protected = {discovery.root.resolve(), Path(managed_root).resolve()}
+    protected = {filesystem_path(discovery.root).resolve(), filesystem_path(managed_root).resolve()}
     expected = _directory_ids(discovery)
     for directory in sorted(discovery.directories, key=lambda path: len(path.parts), reverse=True):
         try:
-            if directory.resolve() in protected or _is_link(directory.lstat()):
+            if filesystem_path(directory).resolve() in protected or _is_link(filesystem_path(directory).lstat()):
                 continue
             if not directory.is_relative_to(discovery.root):
                 continue
@@ -331,7 +332,7 @@ class ManagedOriginals:
     def _load_inventory(self) -> None:
         if self._inventory is not None:
             return
-        if _is_link(self.root.lstat()):
+        if _is_link(filesystem_path(self.root).lstat()):
             raise OSError("managed_root_is_link")
         discovery = discover_imports(self.root, max_files=None)
         if any(issue.reason != "link_skipped" for issue in discovery.issues):
@@ -347,8 +348,10 @@ class ManagedOriginals:
     def _stage(self, source, directory: Path, expected: str, expected_size: int) -> Path:
         # The owning operation holds _managed_directory_scope across this call
         # and all subsequent publication/verification/removal work.
-        descriptor, name = tempfile.mkstemp(prefix=".parsetrail-original-", suffix=".tmp", dir=directory)
-        stage = Path(name)
+        descriptor, name = tempfile.mkstemp(
+            prefix=".parsetrail-original-", suffix=".tmp", dir=filesystem_path(directory)
+        )
+        stage = directory / Path(name).name
         try:
             with os.fdopen(descriptor, "wb") as target:
                 source.seek(0)
@@ -368,7 +371,7 @@ class ManagedOriginals:
                     raise OSError("staged_hash_mismatch")
             return stage
         except BaseException:
-            stage.unlink(missing_ok=True)
+            filesystem_path(stage).unlink(missing_ok=True)
             raise
 
     def organize(
@@ -400,13 +403,15 @@ class ManagedOriginals:
                 for candidate in self._inventory.get(prefix, ()):
                     try:
                         with locked_directories(_ancestry(candidate.parent, self.root), self._archive_ids):
-                            candidate_stat = candidate.lstat()
+                            candidate_stat = filesystem_path(candidate).lstat()
                             if _is_link(candidate_stat):
                                 continue
                             # Opening another share-read handle conflicts with
                             # our own DELETE access for this same object.
                             if os.path.samestat(os.fstat(source.fileno()), candidate_stat):
-                                if os.path.normcase(str(path.resolve())) == os.path.normcase(str(candidate.resolve())):
+                                if os.path.normcase(str(filesystem_path(path).resolve())) == os.path.normcase(
+                                    str(filesystem_path(candidate).resolve())
+                                ):
                                     return ManagedOriginalOutcome("already_in_place", candidate)
                                 destination = candidate
                                 remove_locked(source)
@@ -426,7 +431,7 @@ class ManagedOriginals:
                 archive_scope.enter_context(_managed_directory_scope(self.root, directory, self._archive_ids))
                 # Include newly created directories in this batch's admitted IDs.
                 for admitted in _ancestry(directory, self.root):
-                    value = admitted.lstat()
+                    value = filesystem_path(admitted).lstat()
                     self._archive_ids[admitted] = (value.st_dev, value.st_ino)
                 stage = self._stage(source, directory, expected_sha256, identity.size)
 
@@ -435,7 +440,7 @@ class ManagedOriginals:
                     # admitted destination ancestry is still pinned.
                     if stage is not None:
                         try:
-                            stage.unlink(missing_ok=True)
+                            filesystem_path(stage).unlink(missing_ok=True)
                         except OSError:
                             pass
 
@@ -449,7 +454,7 @@ class ManagedOriginals:
                         # Another batch may have published after our inventory.
                         # Trust its bytes only under the same exclusion protocol.
                         try:
-                            if _is_link(candidate.lstat()):
+                            if _is_link(filesystem_path(candidate).lstat()):
                                 continue
                             with locked_file(candidate) as target:
                                 if os.fstat(target.fileno()).st_size != identity.size:

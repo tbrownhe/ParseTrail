@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
 import pytest
 from parsetrail.core import v2_managed_originals as managed
 from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.v2_managed_originals_io import filesystem_path
 
 
 @pytest.fixture
@@ -17,7 +19,12 @@ def work():
     base = Path(__file__).resolve().parents[2] / ".tmp"
     base.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="managed-originals-", dir=base) as directory:
-        yield Path(directory)
+        try:
+            yield Path(directory)
+        finally:
+            target = Path(directory)
+            assert target.parent == base and target.name.startswith("managed-originals-")
+            shutil.rmtree(filesystem_path(target))
 
 
 def evidence(content=b"public synthetic original", *, accounts=("12345678",), unknown=False):
@@ -75,13 +82,13 @@ def evidence(content=b"public synthetic original", *, accounts=("12345678",), un
 
 def intake(work, name="intake.csv", content=b"public synthetic original"):
     path = work / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
+    filesystem_path(path.parent).mkdir(parents=True, exist_ok=True)
+    filesystem_path(path).write_bytes(content)
     return path
 
 
 def organize(archive, path, source_evidence=None):
-    source_evidence = source_evidence or evidence(path.read_bytes())
+    source_evidence = source_evidence or evidence(filesystem_path(path).read_bytes())
     return archive.organize(
         path, source_evidence.source_sha256, managed.capture_intake(path), source_evidence, institution="Synthetic Bank"
     )
@@ -415,7 +422,7 @@ def test_scandir_directory_swap_to_junction_is_blocked_and_reported(work, monkey
     attempts = []
 
     def swap(path):
-        if Path(path) == nested:
+        if Path(path) == filesystem_path(nested):
             attempts.append(path)
             nested.rename(root / "moved")
             _winapi.CreateJunction(str(outside), str(nested))
@@ -638,3 +645,85 @@ def test_destination_directory_guards_retained_through_intake_deletion(work, mon
     monkeypatch.setattr(managed, "remove_locked", inspect)
     result = organize(archive, source)
     assert result.status == "moved", result
+
+
+@pytest.mark.parametrize(
+    ("ordinary", "expected"),
+    [
+        ("C:/Synthetic/intake/../Originals/source.csv", "\\\\?\\C:\\Synthetic\\Originals\\source.csv"),
+        ("\\\\server\\share\\intake\\..\\Originals\\source.csv", "\\\\?\\UNC\\server\\share\\Originals\\source.csv"),
+        ("\\\\?\\C:\\Synthetic\\Originals\\source.csv", "\\\\?\\C:\\Synthetic\\Originals\\source.csv"),
+        ("\\\\?\\UNC\\server\\share\\Originals\\source.csv", "\\\\?\\UNC\\server\\share\\Originals\\source.csv"),
+    ],
+)
+def test_native_extended_path_normalization_is_lexical_and_idempotent(ordinary, expected):
+    from pathlib import PureWindowsPath
+
+    from parsetrail.core.v2_managed_originals_io import native_path
+
+    actual = native_path(PureWindowsPath(ordinary))
+    assert actual == expected
+    assert native_path(PureWindowsPath(actual)) == actual
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Actual Win32 long-path calls")
+def test_native_long_source_and_archive_paths_move_duplicate_discover_and_prune(work):
+    intake_root = work / ("input-tree-" + "i" * 65) / ("selected-folder-" + "s" * 65)
+    source_directory = intake_root / ("nested-statements-" + "n" * 65)
+    source = intake(source_directory, "synthetic-original.csv")
+    archive_root = work / ("managed-files-" + "m" * 65) / ("archive-location-" + "a" * 65) / "Originals"
+    assert len(str(source)) > 260
+    assert len(str(source_directory)) > 260
+    snapshot = managed.discover_imports(intake_root)
+    assert snapshot.paths == (source,) and not snapshot.issues
+    archive = managed.ManagedOriginals(archive_root)
+    with managed.scoped_discovery(snapshot):
+        first = organize(archive, source)
+    assert first.status == "moved", first
+    assert not filesystem_path(source).exists()
+    assert len(str(first.destination)) > 260
+    assert filesystem_path(first.destination).read_bytes() == b"public synthetic original"
+    assert not str(first.destination).startswith("\\\\?\\")
+    assert managed.prune_empty_inputs(snapshot, archive_root) == ()
+    assert filesystem_path(intake_root).exists() and not filesystem_path(source_directory).exists()
+
+    duplicate = intake(source_directory, "same-exact-bytes.csv")
+    assert len(str(duplicate)) > 260
+    retry_snapshot = managed.discover_imports(intake_root)
+    with managed.scoped_discovery(retry_snapshot):
+        # Fresh inventory verifies the long archived candidate's full bytes.
+        retry = organize(managed.ManagedOriginals(archive_root), duplicate)
+    assert retry.status == "duplicate_removed", retry
+    assert retry.destination == first.destination and not filesystem_path(duplicate).exists()
+    assert managed.prune_empty_inputs(retry_snapshot, archive_root) == ()
+    assert not filesystem_path(source_directory).exists()
+    archive_snapshot = managed.discover_imports(archive_root)
+    assert archive_snapshot.paths == (first.destination,) and not archive_snapshot.issues
+    assert organize(managed.ManagedOriginals(archive_root), first.destination).status == "already_in_place"
+    assert len(tuple(filesystem_path(archive_root).rglob("*.csv"))) == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Actual Win32 long-path publication")
+def test_native_290_character_destination_publishes_from_stage_below_260(work, monkeypatch):
+    source_evidence = evidence()
+    institution, year, stem = managed._name(source_evidence, "Synthetic Bank")
+    filename = f"{stem}-{source_evidence.source_sha256[:16]}.csv"
+    archive_base = work / "Originals"
+    padding = 290 - len(str(archive_base / institution / year / filename)) - 1
+    assert 1 <= padding <= 255
+    archive_root = archive_base / ("r" * padding)
+    original_publish = managed.publish
+    lengths = []
+
+    def inspect(stage, destination):
+        lengths.append((len(str(stage)), len(str(destination))))
+        assert len(str(stage)) < 260
+        assert len(str(destination)) == 290
+        original_publish(stage, destination)
+
+    monkeypatch.setattr(managed, "publish", inspect)
+    source = intake(work)
+    result = organize(managed.ManagedOriginals(archive_root), source, source_evidence)
+    assert result.status == "moved", result
+    assert not source.exists() and filesystem_path(result.destination).read_bytes() == b"public synthetic original"
+    assert lengths and lengths[0][1] == 290
