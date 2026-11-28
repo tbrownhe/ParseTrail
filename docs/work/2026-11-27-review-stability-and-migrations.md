@@ -4,8 +4,8 @@ Date: 2026-11-27. Components: V2 desktop, local persistence and native integrati
 Authorization: owner adopts current schema 33 as the Alembic baseline, authorizes
 fresh-start/recovery verification and ordinary transaction editing at statement
 and profile scope, and requests an empty database with installed parsers.
-Implementation: active.
-Automated verification: focused core/service/native suites pass; empty handoff pending.
+Implementation: complete; empty parser-ready workspace handed off.
+Automated verification: focused core/service/native suites and pinned empty launch pass.
 Design verification: design review and independent actual screenshot inspection complete;
 live uncoached discovery is blocked by the supported automation inventory.
 Independent review: R1 and R2 actual implementations and final failure paths pass.
@@ -103,6 +103,8 @@ The initial policy/design plan is committed as `d2049b4` before implementation.
 The independently reviewed R1 migration baseline is committed as `2422aa0`;
 R4's verified actual first-use journey coverage is committed as `fe140ec`.
 The independently reviewed R2 kernel/adapters are committed as `3fc17e1`.
+R3's verified shared journey and lazy statement construction are committed as
+`324ca6c` (the source pinned in the final handoff).
 Independent migration review requires a frozen baseline fingerprint separate from
 future HEAD metadata, exact singleton version-table validation, no financial
 revision/digest changes from stamping, transactional SQLAlchemy/Alembic ownership,
@@ -239,8 +241,50 @@ screenshot knowledge would also qualify any subsequent attempt. The owned helper
 then closes gracefully, raw exit 0, native window invalid, normal GC, zero jobs/
 services and GUI-thread destruction. Owner acceptance remains separate.
 
-Continue recording tested commits, exact financial/migration checks, native process
-exits/screenshots, independent findings/resolution and actual handoff here. Fresh
-uncoached discovery remains distinct from scripted native behavior and owner
-acceptance. Existing CUA targeting limitations must be rechecked honestly rather
-than treated as a passing walkthrough.
+R5 creates `C:\Users\tbrow\Documents\ParseTrail\V2-Review` outside the Git checkout,
+with `Open-ParseTrail.cmd`, explicit `profile.db`/catalog/preferences paths and
+public source pinned to `324ca6c2f26821db40271527410acfe62b271ab8`. It depends on
+the existing locked checkout Python environment; the interpreter/dependencies
+are not themselves frozen by the source manifest. No existing launcher or
+profile is replaced, no originals are imported, and no DB/accounts/reviews/
+preferences are copied. The only runtime override is the declared public
+development catalog verification key; no private key is accessed or signature
+created. All 23 installed signed definitions match current repository bytes.
+
+Independent read-only handoff review verifies **364 manifest hashes**, **361
+exported Git blobs** except that declared public trust asset, the catalog
+signature and exact definition bytes, default preferences, schema 33 and the
+singleton `v2_0033` marker. Full read-only admission passes without changing DB
+bytes. Sources, financial accounts, journals and all review/history tables are
+empty. Only normal metadata/institutions and `builtin:loan-interest` exist.
+The handoff's initial zero-Accounts assertion is corrected to recognize that
+normal catalog-created seed; the same empty DB is retained and completed in place.
+
+The catalog's temporary-directory ACL initially prevents sandbox-principal read
+access while owner-principal verification succeeds. Only that new public release
+directory receives inherited parent read access; private DB/preferences ACLs are
+unchanged. Normal sandbox read now sees both public catalog files. Actual native
+launcher smoke uses the authorized owner execution context because the sandbox
+cannot write `last-launch.log` outside its workspace; no application failure is
+inferred from that sandbox-only write refusal. Native handoff result follows.
+
+The actual pinned `launch.py` opens its real exposed Windows window at 1050×700,
+with Segoe UI, 23 verified definitions, both Import buttons enabled and zero
+documents. Actual main/window/store module paths all resolve into the pinned
+runtime. **364 manifest hashes** match before and after. Sources, financial
+accounts, journals, reviews and receipts remain zero; no original is imported.
+Raw process exit **0**, normal GC, native window invalid, GUI-thread destruction
+and zero jobs/services are verified. Default sandbox catalog verification also
+passes after the public ACL adjustment. Artifacts:
+`scratch/review-stability-r5/{pinned-empty-smoke.json,pinned-empty-native.png}`.
+An initial smoke-wrapper static `QApplication.exec` call is corrected before the
+passing run; its raw-exit-1 diagnostic is preserved with the successful launch
+log in scratch. The handoff's test-only launch log is then cleared for owner use.
+
+Final handoff: `C:\Users\tbrow\Documents\ParseTrail\V2-Review\Open-ParseTrail.cmd`.
+The owner performs the full import, account setup and categorization. Ordinary
+Backup remains available; no checkpoint/autosave/disposable-workspace feature is
+added. Future small schema changes migrate from baseline 33; difficult resets
+still require explicit authorization. Native macOS, a frozen installer build,
+live uncoached completion, owner acceptance and release authorization are not
+established by these Windows development checks.

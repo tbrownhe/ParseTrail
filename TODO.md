@@ -7,11 +7,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Review stability and migration baseline](docs/work/2026-11-27-review-stability-and-migrations.md)
-is owner-approved and active: forward Alembic evolution from schema 33, ergonomic
-ordinary transaction changes at statement/profile scope, native fresh-start and
-recovery verification, and an empty workspace with verified parsers installed.
-The owner will perform the full import/account setup. Large resets require
-explicit authorization; no checkpoint/disposable-workspace feature is selected.
+is implemented and verified: forward Alembic evolution from schema 33, shared
+ordinary bulk changes/category management at both scopes, and native fresh-start,
+recovery and scale checks. An independently verified empty parser-ready workspace
+is handed off; the owner performs import/account setup and categorization. Live
+uncoached automation remains unavailable; screenshot inspection and scripted
+native behavior pass. Large resets require explicit authorization; no checkpoint/
+disposable-workspace feature is added. Owner/platform/release gates stay separate.
 
 [V2 optimization-rule audit](docs/work/2026-11-27-v2-optimization-audit.md)
 is complete: 187 V2 modules and shared dependencies received breadth review;

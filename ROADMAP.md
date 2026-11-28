@@ -46,7 +46,11 @@ Shared ordinary bulk changes and discoverable category management must work at
 statement and full-profile scope. Native new-profile/catalog/import/cancellation/
 save/reopen/backup/restore checks precede one empty import-ready handoff; the owner
 will import and configure accounts. No automatic checkpoint or disposable-workspace
-product feature is selected. Implementation and independent verification are active.
+product feature is added. Implementation, independent financial/persistence
+review, Windows functional/scale checks and screenshot inspection are complete.
+The empty signed-parser workspace is verified through its actual pinned launcher;
+owner import/categorization comes next. Live uncoached automation, other-platform,
+owner-acceptance and release gates remain separate.
 
 ## V2 optimization remediation
 
