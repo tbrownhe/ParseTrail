@@ -390,6 +390,13 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   ledger kernel or grant posting authority. Thirty-seven focused round-trip,
   malformed/version/namespace tests and independent static integrity review pass.
   Financial constructors/resolvers are being integrated separately.
+- Financial schema/identity foundation: integer archive/account/financial/history
+  tables and pinned-snapshot bulk identity resolution pass thirteen isolated
+  tests. Independent review found claim-owner and journal-version/entry ownership
+  gaps; required INSERT guards and cross-owner/candidate-link regression checks
+  resolve them. Predecessors enforce chronological append order independently of
+  a current financial head. Runtime wiring/mandatory projections remain separate
+  integration work; the owner's profile has not been opened or modified.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and
