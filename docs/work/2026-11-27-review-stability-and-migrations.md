@@ -5,8 +5,9 @@ Authorization: owner adopts current schema 33 as the Alembic baseline, authorize
 fresh-start/recovery verification and ordinary transaction editing at statement
 and profile scope, and requests an empty database with installed parsers.
 Implementation: active.
-Automated verification: pending implementation; baseline diagnosis recorded below.
-Design verification: focused agent design review and rendered baseline inspection complete.
+Automated verification: focused core/service/native suites pass; empty handoff pending.
+Design verification: design review and independent actual screenshot inspection complete;
+live uncoached discovery is blocked by the supported automation inventory.
 Independent review: R1 and R2 actual implementations and final failure paths pass.
 Owner acceptance: not performed; owner will import, configure accounts and categorize.
 Release authorization: not granted; no publication, signing or daily-profile replacement.
@@ -101,6 +102,7 @@ No new application cancellation defect is established by this diagnosis alone.
 The initial policy/design plan is committed as `d2049b4` before implementation.
 The independently reviewed R1 migration baseline is committed as `2422aa0`;
 R4's verified actual first-use journey coverage is committed as `fe140ec`.
+The independently reviewed R2 kernel/adapters are committed as `3fc17e1`.
 Independent migration review requires a frozen baseline fingerprint separate from
 future HEAD metadata, exact singleton version-table validation, no financial
 revision/digest changes from stamping, transactional SQLAlchemy/Alembic ownership,
@@ -183,6 +185,59 @@ Restricted blob reads are zero. A separate unchanged public 10,000-row read-only
 fixture measures new whole-profile snapshots at 267–295 ms warm (400 ms first
 sample), versus 134–156 ms warm for the former pending-only snapshot; its bytes
 remain unchanged. Native read-to-paint qualification follows below.
+
+R3's final combined native group passes **57 checks** in 16.84 seconds, raw exit
+0: exact ranges, Ctrl/group deselection, projection reuse, hidden staging, both
+scope mixed edits/returns, canceled preview, category rename and concurrent
+rename refusal/retry. Five real first-use/correction/reopen/backup journeys also
+pass in 20.71 seconds, all child exits 0. An old handoff fixture initially hangs
+on the legitimate new unapplied-choice Close prompt; the fixture explicitly
+clears that choice before asserting silent Close. The production guard remains.
+Root actual screenshot inspection finds the profile State misleading while a
+new choice is staged; it now says Change staged / not saved or Return to Needs
+review. The accepted underlying state/filter authority is unchanged. Refreshed
+900/1050 captures: `scratch/review-stability-r3/native-integrated-final-01`.
+
+The existing public native benchmark is adapted to the new shared APIs, retaining
+its exact financial assertions and real Qt paint/shutdown checks. A 1,562-row
+batch verifies exactly 231,891 minor units: preview through modal paint 526 ms,
+confirmation through current-queue paint 1,114 ms. The read/paint and batch
+processes exit 0 with normal GC, zero jobs/services and GUI-thread destruction.
+Two 10,000-row runs show subsequent single-request reads through paint at
+483–525 ms and native group selection at 85–94 ms. Each first forced refresh
+takes 2.33–2.37 seconds. A bounded raw-exit-0 diagnostic identifies eager hidden
+statement construction: inventory completion calls `_update_controls`, which
+opens statement review while the full-profile tab is active. Its compound source
+read occupies the shared actor before the requested global refresh. The second
+store call belongs to the hidden source frame, not a rejected/canceled global
+snapshot. The fix gates construction on the actual statement tab and verifies
+that explicit navigation still opens the correct source. **29 focused native
+checks** pass in 38.07 seconds, including all five first-use child journeys, raw
+exits 0. Final 10,000-row read-to-paint samples are **472/422/463 ms**, each exactly
+one snapshot request; filters **53–56 ms**, group selection **82–85 ms**. The
+1,562-row batch is rechecked with the exact same financial assertions: **221 ms**
+preview and **1,126 ms** confirmation through paint. Both final processes exit 0,
+normal GC, zero jobs/services and GUI-thread native destruction. This bounded
+three-read/one-batch series is not a new twenty-sample p95 qualification.
+The unstamped synthetic template also incurs one-time full baseline adoption
+during initial admission. No populated-owner startup measurement is claimed.
+
+A fresh UI reviewer independently inspects actual 900/1050/1280 captures without
+reading implementation or control instructions. Scope, selected/staged/hidden
+counts, saved versus proposed choices, preserved dates, cancellation, exact-set
+confirmation, return-to-review and shared category labels are understandable in
+the captures. No material visual blocker is found. Narrow table columns can
+truncate state/category text, and the exact-effects preview remains accounting
+dense; human comprehension is not established by that inspection.
+
+The public synthetic interactive helper is actually launched and ready at PID
+59084. Exactly two supported CUA inventories omit its verified title and report
+the installed ParseTrail app as not running; no target/input/live screenshot is
+available. The reviewer closes that activity without touching unrelated apps.
+Screenshot inspection is not claimed as live uncoached task completion; prior
+screenshot knowledge would also qualify any subsequent attempt. The owned helper
+then closes gracefully, raw exit 0, native window invalid, normal GC, zero jobs/
+services and GUI-thread destruction. Owner acceptance remains separate.
 
 Continue recording tested commits, exact financial/migration checks, native process
 exits/screenshots, independent findings/resolution and actual handoff here. Fresh

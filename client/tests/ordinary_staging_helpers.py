@@ -50,8 +50,11 @@ def choose_review_menu(qtbot, button, menu, action):
 
 
 def review_action(view):
-    """The applicable visible action: stage new rows, correct or inspect saved ones."""
+    """The visible staged action, or the named owning workflow for blocked rows."""
     row = view._current()
+    capability = getattr(view, "_change_capabilities", {}).get(row.row_id) if row is not None else None
+    if capability is not None:
+        return view.batch.stage_button if capability.can_classify else view.action_button
     if row is not None and (
         row.entry_key is not None
         or row.status == "Already posted to the ledger"

@@ -32,9 +32,8 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import category_labels
-from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection, OrdinaryTransferSelection
+from parsetrail.core.v2_ordinary_batch import OrdinaryTransferSelection
 from parsetrail.core.v2_profile_commands import StoreCommand
-from parsetrail.core.v2_profile_review import ProfileReviewGroup
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS, PURPOSE_LABELS
 from parsetrail.gui.v2_categories import V2CategoryDialog
@@ -49,6 +48,16 @@ from parsetrail.gui.v2_form_state import (
     set_field_state,
 )
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_ordinary_change_presentation import (
+    INITIAL_REASON,
+    KEEP_SAVED_TYPE,
+    confirm_changes,
+    draft_changed,
+    propose_changes,
+    reason_issue,
+    shared_targets,
+    staged_choice,
+)
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
 
@@ -124,6 +133,7 @@ class ProfileReviewModel(QAbstractItemModel):
         self.nodes = ()
         self.staged = {}
         self.category_labels = {}
+        self.capabilities = {}
         self._parents = {}
         self.selected_ids = frozenset()
         self._staged_values = {}
@@ -216,7 +226,7 @@ class ProfileReviewModel(QAbstractItemModel):
                 self.nodes[position].staged_count += int(identifier in current) - int(identifier in previous)
                 affected.add(position)
         for key in tuple(self._sort_orders):
-            if key[0] == 6:
+            if key[0] in {5, 6}:
                 self._sort_orders.pop(key)
         self._notify_groups(affected)
 
@@ -247,7 +257,7 @@ class ProfileReviewModel(QAbstractItemModel):
             elif column == 4:
                 value = item.kind
             elif column == 5:
-                value = item.status
+                value = self.state_label(item)
             else:
                 selection = self.staged.get(item.row_id)
                 value = (
@@ -274,7 +284,7 @@ class ProfileReviewModel(QAbstractItemModel):
             column,
             order,
             tuple(self.category_labels.items()),
-            tuple(self.staged.items()) if column == 6 else None,
+            tuple(self.staged.items()) if column in {5, 6} else None,
         )
         if self._projection_key == projection_key:
             return False
@@ -365,6 +375,28 @@ class ProfileReviewModel(QAbstractItemModel):
             return self.HEADERS[section]
         return None
 
+    def state_label(self, item):
+        selection = self.staged.get(item.row_id)
+        capability = self.capabilities.get(item.row_id)
+        if selection is not None and hasattr(selection, "action"):
+            allowed = capability is not None and (
+                capability.can_return_to_review if selection.action == "needs_review" else capability.can_classify
+            )
+            if selection.expected_entry_key != item.row.entry_key or capability is not None and not allowed:
+                return "Staged · needs recheck"
+            if selection.action == "needs_review":
+                return "Return to Needs review · staged"
+            if item.row.entry_key is not None or capability is not None and capability.state != "pending":
+                return "Change staged · not saved"
+            return "Staged · not saved"
+        if capability is not None and capability.state == "pending_transfer":
+            return "Transfer saved · not posted"
+        if item.row.entry_key is not None:
+            return "Posted"
+        if item.row.status == "Reviewed zero amount":
+            return "Reviewed zero · no financial entry"
+        return review_status_label(item.status)
+
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
@@ -396,9 +428,15 @@ class ProfileReviewModel(QAbstractItemModel):
             return str(node.values[column] or "") if column < 6 else choice
         else:
             selection = self.staged.get(first.row_id)
+            capability = self.capabilities.get(first.row_id)
+            transfer_saved = capability is not None and capability.state == "pending_transfer"
             saved = first.row.entry_key is not None or first.row.status == "Reviewed zero amount"
             choice = (
-                "Transfer staged · not posted"
+                staged_choice(selection, self.category_labels, PURPOSE_LABELS)
+                if selection is not None and hasattr(selection, "action")
+                else "Transfer designation saved · not posted"
+                if transfer_saved
+                else "Transfer staged · not posted"
                 if isinstance(selection, OrdinaryTransferSelection)
                 else f"{PURPOSE_LABELS.get(selection.purpose, selection.purpose)} staged · {self.category_labels.get(selection.category_id, selection.category_id)}"
                 if selection is not None
@@ -417,11 +455,7 @@ class ProfileReviewModel(QAbstractItemModel):
                 _money(first.amount_minor),
                 first.financial_account or "Not assigned",
                 first.kind.title(),
-                "Posted"
-                if first.row.entry_key is not None
-                else "Reviewed zero · no financial entry"
-                if saved
-                else review_status_label(first.status),
+                self.state_label(first),
                 choice,
             )
             if role == Qt.ToolTipRole:
@@ -443,6 +477,8 @@ class V2GlobalReview(QWidget):
         self.workspace = workspace
         self.snapshot = None
         self.staged = {}
+        self._staged_reason = ""
+        self._capabilities = {}
         self._items = {}
         self._sort_column, self._sort_order = 0, Qt.AscendingOrder
         self._selecting_group = False
@@ -627,6 +663,18 @@ class V2GlobalReview(QWidget):
         self.selection_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.selection_status.setAccessibleName("Selected transaction kind and review status")
         layout.addWidget(self.selection_status)
+        actions = QHBoxLayout()
+        actions.addWidget(QLabel("Action"))
+        self.action = QComboBox()
+        self.action.addItem("Set type / category", "classify")
+        self.action.addItem("Return to Needs review", "needs_review")
+        self.action.setAccessibleName("Action for selected transactions")
+        self.action.currentIndexChanged.connect(self._purposes_changed)
+        actions.addWidget(self.action)
+        dates_note = QLabel("Saved accounting dates are preserved.")
+        dates_note.setWordWrap(True)
+        actions.addWidget(dates_note, 1)
+        layout.addLayout(actions)
         editor = QHBoxLayout()
         choice_label = QLabel("New choice · Type")
         choice_label.setToolTip("New choice for selected transactions. Staged choices are shown in the table.")
@@ -643,7 +691,7 @@ class V2GlobalReview(QWidget):
         self.category.setAccessibleName("Selected transactions category")
         self.category.currentIndexChanged.connect(self._update_actions)
         editor.addWidget(self.category, 1)
-        self.categories_button = QPushButton("Add / edit…")
+        self.categories_button = QPushButton("Manage categories…")
         self.categories_button.clicked.connect(self._categories)
         editor.addWidget(self.categories_button)
         self.stage_button = QPushButton("Stage selected")
@@ -666,6 +714,7 @@ class V2GlobalReview(QWidget):
         reason_line = QHBoxLayout()
         reason_line.addWidget(QLabel("Review note"))
         self.reason = QLineEdit("Initial Review")
+        self.reason.setMaxLength(410)
         self.reason.setAccessibleName("Review set note")
         self.reason.textChanged.connect(self._update_actions)
         reason_line.addWidget(self.reason, 1)
@@ -676,7 +725,7 @@ class V2GlobalReview(QWidget):
         self.accounting_date.setPlaceholderText("Optional YYYY-MM-DD")
         self.accounting_date.setAccessibleName("Explicit card accounting date override")
         self.accounting_date.setToolTip(
-            "For selected card rows only. Blank keeps each permitted source date. Retyping an unaccepted guess does not authorize it."
+            "For pending card rows only. Saved accounting dates are always preserved. Blank keeps each permitted pending source date."
         )
         self.accounting_date.textChanged.connect(self._update_actions)
         reason_line.addWidget(self.accounting_date)
@@ -713,7 +762,7 @@ class V2GlobalReview(QWidget):
             self._loaded_revision = None
         self._active_read = key
 
-        self.jobs.submit(key, StoreCommand("profile_review_snapshot", kwargs={"preferences": preferences}))
+        self.jobs.submit(key, StoreCommand("ordinary_change_snapshot", kwargs={"preferences": preferences}))
 
     def set_active(self, active):
         self._active = bool(active)
@@ -764,6 +813,8 @@ class V2GlobalReview(QWidget):
             self._dirty = False
             result = snapshot
             self.snapshot = result
+            self._capabilities = {capability.row_id: capability for capability in result.capabilities}
+            self.model.capabilities = self._capabilities
             self.model.prepare(result.rows)
             self._saved_rows = frozenset()
             self.model.category_labels = category_labels(
@@ -782,7 +833,7 @@ class V2GlobalReview(QWidget):
             self.account.setCurrentIndex(max(0, self.account.findData(previous)))
             self.account.blockSignals(False)
             if self._initial_queue:
-                counts = Counter(_queue_key(item) for item in result.rows if _pending(item))
+                counts = Counter(self._queue_for(item) for item in result.rows if self._needs_review(item))
                 if not counts["outlays"]:
                     first = next(
                         (queue for queue in ("receipts", "attention", "zero", "other") if counts[queue]), "outlays"
@@ -803,10 +854,18 @@ class V2GlobalReview(QWidget):
             self._read_epoch += 1
             self._active_read = None
             self._loaded_revision = None
-            self._saved_rows = self._pending_save_rows
+            committed = frozenset(result.row_ids)
+            self._saved_rows = committed
             self._pending_save_rows = frozenset()
-            self._saved_notice = f"Saved {len(self._saved_rows)} reviewed transactions."
-            self.staged.clear()
+            self._saved_notice = (
+                f"Already saved {len(committed)} transaction changes; no duplicate entries."
+                if result.already_saved
+                else f"Saved {len(committed)} transaction changes."
+            )
+            for row_id in committed:
+                self.staged.pop(row_id, None)
+            if not self.staged:
+                self._staged_reason = ""
             self.reason.setText("Initial Review")
             self._filter()
             self.status.setText(self._saved_notice + " Updating the remaining queue…")
@@ -815,6 +874,18 @@ class V2GlobalReview(QWidget):
 
     def _visible_items(self):
         return tuple(item for node in self.model.nodes for item in (node.rows if isinstance(node, _Group) else (node,)))
+
+    def _needs_review(self, item):
+        capability = self._capabilities.get(item.row_id)
+        return (
+            capability.state == "pending" or capability.state == "blocked" and _pending(item)
+            if capability is not None
+            else _pending(item)
+        )
+
+    def _queue_for(self, item):
+        capability = self._capabilities.get(item.row_id)
+        return "other" if capability is not None and capability.state == "pending_transfer" else _queue_key(item)
 
     def _read_description_presentation(self):
         try:
@@ -911,10 +982,11 @@ class V2GlobalReview(QWidget):
 
             records = []
             for item in scope:
-                pending = _pending(item)
-                actions = set(item.row.allowed_purposes) if pending else set()
-                if pending and item.eligible_transfer:
-                    actions.add("transfer")
+                pending = self._needs_review(item)
+                capability = self._capabilities.get(item.row_id)
+                actions = (
+                    set(capability.allowed_purposes) if capability is not None and capability.can_classify else set()
+                )
                 date_choice = item.kind == "card" and (
                     not item.posting_date
                     or getattr(item.row, "date_provenance", None) == "assumed"
@@ -1147,12 +1219,12 @@ class V2GlobalReview(QWidget):
             for item in self.snapshot.rows
             if item.row_id not in self._saved_rows
             if (account is None or item.financial_account_id == account)
-            and (state == "all" or _pending(item) == (state == "pending"))
+            and (state == "all" or self._needs_review(item) == (state == "pending"))
             and (kind is None or item.kind == kind)
             and (not start or _date(item) != "Unknown" and _date(item) >= start)
             and (not end or _date(item) != "Unknown" and _date(item) <= end)
         )
-        classified_scope = tuple((_queue_key(item), item) for item in scoped)
+        classified_scope = tuple((self._queue_for(item), item) for item in scoped)
         fit_scope = tuple(item for queue, item in classified_scope if queue == self._queue)
         clusters = self._similar_groups(fit_scope)
         classified = tuple(
@@ -1188,7 +1260,7 @@ class V2GlobalReview(QWidget):
             self.accounting_date.setText(previous_date)
         self.table.verticalScrollBar().setValue(scroll)
         self.counts.setText(
-            f"{len(rows)} shown · {sum(_pending(item) for item in self.snapshot.rows)} unreviewed across all accounts"
+            f"{len(rows)} shown · {sum(self._needs_review(item) for item in self.snapshot.rows)} needing review across all accounts"
             + (
                 f" · {self.snapshot.excluded_row_count} other activity items require Statement review"
                 if self.snapshot.excluded_row_count
@@ -1308,19 +1380,26 @@ class V2GlobalReview(QWidget):
             self._date_selection = selection
             self.accounting_date.clear()
         previous = self.purpose.currentData()
-        choices = None
-        for item in rows:
-            allowed = set(item.row.allowed_purposes) if _pending(item) else set()
-            if item.eligible_transfer and _pending(item):
-                allowed.add("transfer")
-            choices = allowed if choices is None else choices & allowed
+        choices, keep = shared_targets(rows, self._capabilities)
+        if any(
+            self._capabilities.get(item.row_id) and self._capabilities[item.row_id].state != "pending" for item in rows
+        ):
+            if self.reason.text().strip().casefold() == INITIAL_REASON.casefold():
+                self.reason.clear()
+            self.reason.setPlaceholderText("Enter a new shared reason for changing saved reviews")
+        else:
+            self.reason.setPlaceholderText("Shared note for every staged transaction")
         self.purpose.blockSignals(True)
         self.purpose.clear()
         self.purpose.addItem("Choose type", None)
+        if keep:
+            self.purpose.addItem("Keep each saved type", KEEP_SAVED_TYPE)
         for value in PURPOSE_LABELS:
             if value in (choices or set()):
                 self.purpose.addItem(PURPOSE_LABELS[value], value)
-        self.purpose.setCurrentIndex(max(0, self.purpose.findData(previous)))
+        self.purpose.setCurrentIndex(
+            max(0, self.purpose.findData(previous if previous is not None else KEEP_SAVED_TYPE if keep else None))
+        )
         self.purpose.blockSignals(False)
         self._update_selection_label(rows, selection)
         states = Counter(
@@ -1370,18 +1449,34 @@ class V2GlobalReview(QWidget):
     def _purposes_changed(self, *_args):
         previous = self.category.currentData()
         purpose = self.purpose.currentData()
+        returning = self.action.currentData() == "needs_review"
         self.category.blockSignals(True)
         self.category.clear()
         self.category.addItem("No category for transfers" if purpose == "transfer" else "Choose category", None)
         categories = self.snapshot.categories if self.snapshot is not None else ()
         labels = category_labels((category.id, category.name, category.kind) for category in categories)
+        kinds = (
+            {
+                PURPOSE_KINDS.get(self._capabilities[item.row_id].purpose)
+                for item in self.selected_items()
+                if item.row_id in self._capabilities
+            }
+            if purpose == KEEP_SAVED_TYPE
+            else {PURPOSE_KINDS.get(purpose)}
+        )
         for category in categories:
-            if category.kind == PURPOSE_KINDS.get(purpose):
+            if len(kinds) == 1 and category.kind in kinds:
                 self.category.addItem(labels[category.id], category.id)
         self.category.setCurrentIndex(max(0, self.category.findData(previous)))
         self.category.blockSignals(False)
-        self.category.setEnabled(purpose not in {None, "transfer"} and not self.jobs.pending)
-        card_selection = bool(self.selected_items()) and all(item.kind == "card" for item in self.selected_items())
+        self.purpose.setEnabled(not returning and not self.jobs.pending)
+        self.category.setEnabled(not returning and purpose not in {None, "transfer"} and not self.jobs.pending)
+        card_selection = not returning and any(
+            item.kind == "card"
+            and self._capabilities.get(item.row_id)
+            and self._capabilities[item.row_id].state == "pending"
+            for item in self.selected_items()
+        )
         self.date_label.setVisible(card_selection)
         self.accounting_date.setVisible(card_selection)
         self.accounting_date.setEnabled(card_selection and purpose != "transfer" and not self.jobs.pending)
@@ -1396,6 +1491,9 @@ class V2GlobalReview(QWidget):
             except ValueError:
                 return "Enter a valid card accounting date as YYYY-MM-DD, or clear the override to retain source dates."
         for item in rows:
+            capability = self._capabilities.get(item.row_id)
+            if capability is not None and capability.state != "pending":
+                continue
             provenance = getattr(item.row, "date_provenance", None)
             blocked_date = item.kind == "card" and (
                 not item.posting_date
@@ -1410,28 +1508,30 @@ class V2GlobalReview(QWidget):
 
     def _proposed(self):
         purpose, category = self.purpose.currentData(), self.category.currentData()
-        if purpose is None or (purpose != "transfer" and category is None):
+        returning = self.action.currentData() == "needs_review"
+        if not returning and (purpose is None or (purpose != "transfer" and category is None)):
             return {}
-        if self._date_issue():
+        if not returning and self._date_issue():
             return {}
         override = (
             date.fromisoformat(self.accounting_date.text().strip())
             if self.accounting_date.isEnabled() and self.accounting_date.text().strip()
             else None
         )
-        return {
-            item.row_id: OrdinaryTransferSelection(item.row_id, item.pending_transfer_revision_id)
-            if purpose == "transfer"
-            else OrdinaryCategorySelection(
-                item.row_id,
-                category,
-                purpose,
-                accounting_date=override,
-                pending_transfer_revision_id=item.pending_transfer_revision_id,
-            )
-            for item in self.selected_items()
-            if _pending(item)
-        }
+        proposed, blockers = propose_changes(
+            self.selected_items(),
+            self._capabilities,
+            self.action.currentData(),
+            purpose,
+            category,
+            pending_dates={item.row_id: override for item in self.selected_items() if item.kind == "card"}
+            if override
+            else {},
+            staged=self.staged,
+        )
+        if blockers or reason_issue(self.reason.text(), proposed.values(), self._capabilities):
+            return {}
+        return proposed
 
     def _viewing_staged_choice(self, selected):
         return (
@@ -1448,7 +1548,16 @@ class V2GlobalReview(QWidget):
         busy = self.jobs.pending
         current = self._loaded_revision is not None
         selected = self.selected_items()
-        applicable = bool(selected) and all(_pending(item) for item in selected) and self.purpose.count() > 1
+        returning = self.action.currentData() == "needs_review"
+        applicable = bool(selected) and all(
+            self._capabilities.get(item.row_id) is not None
+            and (
+                self._capabilities[item.row_id].can_return_to_review
+                if returning
+                else self._capabilities[item.row_id].can_classify
+            )
+            for item in selected
+        )
         purpose = self.purpose.currentData()
         viewing_staged = self._viewing_staged_choice(selected)
         choice_guidance = _STAGED_CHOICE_GUIDANCE if viewing_staged else "New choice for selected transactions."
@@ -1463,7 +1572,7 @@ class V2GlobalReview(QWidget):
             else "neutral",
             choice_guidance,
         )
-        category_applicable = applicable and purpose != "transfer" and not viewing_staged
+        category_applicable = applicable and not returning and purpose != "transfer" and not viewing_staged
         set_field_state(
             self.category,
             "ready"
@@ -1483,7 +1592,7 @@ class V2GlobalReview(QWidget):
             )
         )
         set_field_state(self.stage_button, "ready" if self.stage_button.isEnabled() else "neutral")
-        self.preview_button.setEnabled(bool(self.staged and self.reason.text().strip() and not busy and current))
+        self.preview_button.setEnabled(bool(self.staged and self._staged_reason and not busy and current))
         set_field_state(self.preview_button, "ready" if self.preview_button.isEnabled() else "neutral")
         hidden = len(self.staged.keys() - {item.row_id for item in self._visible_items()}) if self.staged else 0
         self.summary.setText(f"Profile review set: {len(self.staged)} staged · {hidden} hidden by filters · not saved")
@@ -1500,6 +1609,29 @@ class V2GlobalReview(QWidget):
         self.reload_button.setEnabled(not busy)
         self.cancel_button.setVisible(busy and not self.jobs.writing)
         self.cancel_button.setEnabled(busy and not self.jobs.writing)
+        self.action.setEnabled(not busy and current)
+        blockers = [
+            f"{item.description or 'Transaction'}: {capability.reason or 'Action unavailable'}"
+            + (f" Open {capability.owning_workflow}." if capability.owning_workflow else "")
+            for item in selected
+            if (capability := self._capabilities.get(item.row_id)) is not None
+            and not (capability.can_return_to_review if returning else capability.can_classify)
+        ]
+        if blockers and not busy:
+            self.status.setText(
+                f"{len(blockers)} of {len(selected)} selected cannot use this action; none will be skipped. "
+                + " · ".join(blockers[:2])
+            )
+        elif (
+            selected
+            and not busy
+            and self.reason.text().strip().casefold() == INITIAL_REASON.casefold()
+            and any(
+                self._capabilities.get(item.row_id) and self._capabilities[item.row_id].state != "pending"
+                for item in selected
+            )
+        ):
+            self.status.setText("Enter a new shared reason before staging changes to saved reviews.")
         issue = (
             self._date_issue() if not busy and self.snapshot is not None and selected and not viewing_staged else None
         )
@@ -1532,6 +1664,7 @@ class V2GlobalReview(QWidget):
             )
             return
         self.staged.update(proposed)
+        self._staged_reason = self.reason.text().strip()
         self._update_staging()
         self.status.setText(_STAGE_GUIDANCE)
 
@@ -1548,6 +1681,7 @@ class V2GlobalReview(QWidget):
 
     def _clear(self):
         self.staged.clear()
+        self._staged_reason = ""
         self._update_staging()
         self._staging_feedback("Staged set cleared.")
 
@@ -1562,34 +1696,19 @@ class V2GlobalReview(QWidget):
     def _preview(self):
         if not self.preview_button.isEnabled():
             return
-        grouped = defaultdict(list)
-        for row_id, selection in self.staged.items():
-            item = self._items.get(row_id)
-            if item is None:
-                self.status.setText(
-                    "A staged transaction is no longer available. Clear the set and reload before reviewing."
-                )
-                return
-            grouped[(item.source_sha256, item.kind)].append(selection)
-        groups = tuple(
-            ProfileReviewGroup(source, kind, tuple(selections)) for (source, kind), selections in grouped.items()
-        )
-        reason, basis, preferences = (
-            self.reason.text().strip(),
-            self.snapshot.basis_sha256,
-            self.workspace.preferences(),
-        )
-        profile = self.snapshot.profile_sha256
+        if any(row_id not in self._items for row_id in self.staged):
+            self.status.setText("A staged transaction is unavailable. Reload and inspect the retained set.")
+            return
         self.jobs.submit(
             "preview",
             StoreCommand(
-                "preview_profile_review_batch",
-                (groups,),
+                "preview_ordinary_changes",
+                (tuple(self.staged.values()),),
                 {
-                    "reason": reason,
-                    "expected_basis_sha256": basis,
-                    "expected_profile_sha256": profile,
-                    "preferences": preferences,
+                    "reason": self._staged_reason,
+                    "expected_basis_sha256": self.snapshot.basis_sha256,
+                    "expected_profile_sha256": self.snapshot.profile_sha256,
+                    "preferences": self.snapshot.preferences,
                 },
             ),
         )
@@ -1598,69 +1717,34 @@ class V2GlobalReview(QWidget):
         if preview.preferences != self.workspace.preferences():
             self.status.setText("Preferences changed. Reload before reviewing this set.")
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Review transaction set")
-        dialog.resize(820, 560)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel(f"{len(self.staged)} transactions · One confirmation saves the complete exact set"))
-        details = QPlainTextEdit()
-        details.setReadOnly(True)
-        lines = [f"Review note: {preview.reason}", ""]
         labels = category_labels((category.id, category.name, category.kind) for category in self.snapshot.categories)
-        account_labels = {
-            item.financial_account_id: item.financial_account
-            for item in self.snapshot.rows
-            if item.financial_account_id
-        }
-        account_labels.update(labels)
-        account_labels["internal:transfer-clearing:USD"] = "Transfer clearing · counterpart unresolved"
-        for child in preview.children:
-            for selection in child.selections:
-                item = self._items[selection.row_id]
-                choice = (
-                    "Transfer / card repayment · counterpart can remain unresolved"
-                    if isinstance(selection, OrdinaryTransferSelection)
-                    else f"{PURPOSE_LABELS[selection.purpose]} · {labels.get(selection.category_id, selection.category_id)}"
-                )
-                lines.append(
-                    f"{item.financial_account} · {_date(item)} · {_money(item.amount_minor)} · {_description(item)}\n  {choice}"
-                )
-        lines.extend(("", "Exact financial effects:"))
-        for entry in (*preview.entries, *preview.transfer_entries):
-            lines.append(f"{entry.posting_date} · {entry.description}")
-            for posting in entry.postings:
-                lines.append(
-                    f"  {account_labels.get(posting.account_id, posting.account_id)}: {_money(posting.amount_minor)}"
-                )
-        if preview.zero_reviews:
-            lines.append(f"{len(preview.zero_reviews)} zero-amount classifications · no financial entries")
-        lines.append(
-            "\nSource evidence is unchanged. Canceling this confirmation saves nothing. The set is saved together."
+        labels.update(
+            {
+                item.financial_account_id: item.financial_account
+                for item in self.snapshot.rows
+                if item.financial_account_id
+            }
         )
-        details.setPlainText("\n".join(lines))
-        layout.addWidget(details, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
-        confirm = buttons.addButton("Confirm and save set", QDialogButtonBox.AcceptRole)
-        confirm.clicked.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if exec_disposable(dialog) != QDialog.Accepted:
-            count = len(self.staged)
+        labels["internal:transfer-clearing:USD"] = "Transfer clearing ? counterpart unresolved"
+        if not confirm_changes(self, preview, self._items, labels, PURPOSE_LABELS, title="Review transaction set"):
             self.status.setText(
-                f"Review canceled. Nothing saved. Your {count} staged "
-                + ("transaction is retained." if count == 1 else "transactions are retained.")
+                f"Review canceled. Nothing saved. Your {len(self.staged)} staged transactions are retained."
             )
             return
+        preview_selections = {selection.row_id: selection for selection in preview.selections}
+        if preview.preferences != self.workspace.preferences():
+            self.status.setText("Preferences changed. Reload before reviewing this set.")
+            return
         if (
-            preview.preferences != self.workspace.preferences()
+            preview_selections != self.staged
+            or preview.reason != self._staged_reason
             or self.workspace.profile_path.resolve() != self.jobs.profile
         ):
-            self.status.setText("Profile or preferences changed. Reload and review the set again.")
+            self.status.setText("Profile, preferences or staged choices changed. Review the exact set again.")
             return
-        self.jobs.submit("save", StoreCommand("post_profile_review_batch", (preview,)), write=True)
-        self._pending_save_rows = frozenset(
-            selection.row_id for child in preview.children for selection in child.selections
-        )
+        self._pending_save_rows = frozenset(preview_selections)
+        if not self.jobs.submit("save", StoreCommand("post_ordinary_changes", (preview,)), write=True):
+            self._pending_save_rows = frozenset()
 
     def _source(self):
         rows = self.selected_items()
@@ -1673,12 +1757,12 @@ class V2GlobalReview(QWidget):
             self.original_requested.emit(rows[0].source_sha256)
 
     def _categories(self):
+        before = profile_revision(self.jobs.profile)
         old_ids = {category.id for category in self.snapshot.categories} if self.snapshot is not None else set()
         dialog = V2CategoryDialog(self.workspace.profile_path, self)
         kind = PURPOSE_KINDS.get(self.purpose.currentData())
         if kind is not None:
             dialog.add_kind.setCurrentIndex(dialog.add_kind.findData(kind))
-        dialog.begin_add()
         try:
             dialog.exec()
             # Consume the dialog's already-read category data before GUI-thread
@@ -1698,7 +1782,8 @@ class V2GlobalReview(QWidget):
                         self.category.setCurrentIndex(index)
         finally:
             dialog.deleteLater()
-        self.refresh()
+        if profile_revision(self.jobs.profile) != before:
+            self.refresh()
 
     def _repeat(self):
         if not self.repeat_button.isEnabled():
@@ -1769,7 +1854,15 @@ class V2GlobalReview(QWidget):
         self._update_actions()
 
     def has_unsaved_draft(self):
-        return bool(self.staged)
+        return bool(self.staged) or draft_changed(
+            self.selected_items(),
+            self._capabilities,
+            self.action.currentData(),
+            self.purpose.currentData(),
+            self.category.currentData(),
+            self.reason.text(),
+            pending_date=self.accounting_date.text(),
+        )
 
     def shutdown(self):
         if not self.jobs.close():

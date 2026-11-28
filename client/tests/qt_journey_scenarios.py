@@ -348,23 +348,18 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     artifacts.capture("06-category-manager-cancel-keeps-staged-choices", window)
     click_button_menu(qtbot, review.batch.options_button, review.batch.clear_action)
 
-    def confirm(expected, *, accept=True, screenshot=None):
-        def interact(dialog):
-            assert all(text in dialog.text() for text in expected), dialog.text()
-            if screenshot:
-                artifacts.capture(screenshot, dialog)
-            qtbot.mouseClick(dialog.button(QMessageBox.Yes if accept else QMessageBox.No), Qt.LeftButton)
-
-        return interact
-
-    def confirm_staged(expected, *, screenshot=None):
+    def confirm_staged(expected, *, accept=True, screenshot=None):
         def interact(dialog):
             text = dialog.findChild(QPlainTextEdit).toPlainText()
             assert all(value in text for value in expected), text
             if screenshot:
                 artifacts.capture(screenshot, dialog)
             buttons = dialog.findChild(QDialogButtonBox)
-            button = next(button for button in buttons.buttons() if button.text().startswith("Confirm and post"))
+            button = (
+                next(button for button in buttons.buttons() if button.text() == "Confirm and save set")
+                if accept
+                else buttons.button(QDialogButtonBox.Cancel)
+            )
             qtbot.mouseClick(button, Qt.LeftButton)
 
         return interact
@@ -382,6 +377,8 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
         if purpose == "expense":
             click_table_text(qtbot, review.table, description)
             qtbot.keyClick(review.table, Qt.Key_Tab)
+            assert qapp.focusWidget() is review.batch.action
+            qtbot.keyClick(review.batch.action, Qt.Key_Tab)
             assert qapp.focusWidget() is review.purpose
             qtbot.keyClick(review.purpose, Qt.Key_Tab)
             assert qapp.focusWidget() is review.category
@@ -411,7 +408,7 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
         modals.finish()
         qtbot.waitUntil(lambda: not review.review_pending, timeout=15000)
         ready(qtbot, window)
-        assert "Posted 1" in review.operation_status.text()
+        assert "Saved 1 transaction changes" in review.operation_status.text()
     assert_books(workspace.profile_path, entries=2, pending=1)
     artifacts.capture("08-two-reviewed-one-pending", window)
 
@@ -466,19 +463,30 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
     assert review.navigation.status_filter.currentData() == "all"
     assert review.navigation.current().description == "Coffee"
     assert not (review.operation_status.isVisible() and "Income posted" in review.operation_status.text())
+    choose_combo(qtbot, review.purpose, "keep_saved_type")
     choose_combo(qtbot, review.category, category_ids["Travel"])
     enter_text(qtbot, review.reason, "Correct Food to Travel while retaining purpose")
-    modals.arm((QMessageBox, confirm(["Food", "Travel", "$0.00", "reversed"], accept=False)))
-    qtbot.mouseClick(review.action_button, Qt.LeftButton)
+    assert review.purpose.currentData() == "keep_saved_type"
+    qtbot.mouseClick(review.batch.stage_button, Qt.LeftButton)
+    correction = dict(review.batch.staged)
+    modals.arm((QDialog, confirm_staged(["Food", "Travel", "$0.00", "saved date preserved"], accept=False)))
+    qtbot.mouseClick(review.batch.preview_button, Qt.LeftButton)
     modals.finish()
+    wait_for_jobs(review)
+    assert review.batch.staged == correction
     assert review.reason.text() == "Correct Food to Travel while retaining purpose"
     assert review.category.currentData() == category_ids["Travel"]
     assert_books(workspace.profile_path, entries=2, pending=1)
     artifacts.capture("12-cancelled-correction-retains-draft", window)
     modals.arm(
-        (QMessageBox, confirm(["Food", "Travel", "$0.00", "reversed"], screenshot="12-confirm-category-correction"))
+        (
+            QDialog,
+            confirm_staged(
+                ["Food", "Travel", "$0.00", "saved date preserved"], screenshot="12-confirm-category-correction"
+            ),
+        )
     )
-    qtbot.mouseClick(review.action_button, Qt.LeftButton)
+    qtbot.mouseClick(review.batch.preview_button, Qt.LeftButton)
     modals.finish()
     qtbot.waitUntil(lambda: not review.review_pending, timeout=15000)
     ready(qtbot, window)

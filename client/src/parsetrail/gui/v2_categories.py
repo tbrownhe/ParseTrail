@@ -62,7 +62,7 @@ class V2CategoryDialog(QDialog):
         self._budget_unavailable = False
         self._retry_category_id = selected_category_id
         self._category_accounts = ()
-        self.setWindowTitle("Categories and budgets")
+        self.setWindowTitle("Manage categories and budgets")
         self.resize(600, 570)
         self._adding = False
         layout = QVBoxLayout(self)
@@ -73,6 +73,7 @@ class V2CategoryDialog(QDialog):
         self.task_hint.setWordWrap(True)
         layout.addWidget(self.task_hint)
         self.categories = QListWidget()
+        self.categories.setMaximumHeight(190)
         self.categories.currentItemChanged.connect(self._selected)
         layout.addWidget(self.categories)
         self.new_category_button = QPushButton("Add category…")
@@ -135,7 +136,10 @@ class V2CategoryDialog(QDialog):
         self.rename_button = QPushButton("Rename selected")
         self.rename_button.clicked.connect(self._rename)
         rename_row.addWidget(self.rename_button)
-        options_layout.addLayout(rename_row)
+        layout.addLayout(rename_row)
+        self.rename_explanation = QLabel()
+        self.rename_explanation.setWordWrap(True)
+        layout.addWidget(self.rename_explanation)
         budget_box = self.budget_box = QGroupBox("Monthly budget")
         budget_layout = QVBoxLayout(budget_box)
         budget_form = QFormLayout()
@@ -309,6 +313,13 @@ class V2CategoryDialog(QDialog):
         builtin = builtin_category(category_id) if category_id else None
         self.rename_button.setEnabled(current is not None and builtin is None)
         self.rename_name.setReadOnly(builtin is not None)
+        self.rename_explanation.setText(
+            "Built-in category: its name and type are fixed."
+            if builtin
+            else "Rename this custom category here. Its stable identity and saved transactions are retained; the shared label updates."
+            if current is not None
+            else "Select a custom category to rename it."
+        )
         self.rename_name.setText(current.data(Qt.UserRole + 1) if current is not None else "")
         account = next(
             (category for category in getattr(self, "_category_accounts", ()) if category.id == category_id), None

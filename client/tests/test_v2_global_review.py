@@ -55,7 +55,7 @@ def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     assert view is not None and window.review_tabs.currentIndex() == 0
     wait_for_jobs(view)
     actual_reads, snapshot_requests = [], []
-    original_read = V2ProfileStore.profile_review_snapshot
+    original_read = V2ProfileStore.ordinary_change_snapshot
     original_submit = view.jobs.submit
 
     def read(store, *args, **kwargs):
@@ -63,11 +63,11 @@ def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
         return original_read(store, *args, **kwargs)
 
     def submit(key, *args, **kwargs):
-        if key == "snapshot":
+        if isinstance(key, tuple) and key[0] == "snapshot":
             snapshot_requests.append(1)
         return original_submit(key, *args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", read)
+    monkeypatch.setattr(V2ProfileStore, "ordinary_change_snapshot", read)
     monkeypatch.setattr(view.jobs, "submit", submit)
     assert {item.source_sha256 for item in view.snapshot.rows} == {first.source_sha256, second.source_sha256}
     view.search.setText("Coffee")
@@ -210,6 +210,50 @@ def test_source_handoff_retains_global_staged_set_and_return_context(qtbot, tmp_
     window.review_tabs.setCurrentIndex(0)
     assert view.staged == staged and view.search.text() == "Coffee"
     view._clear()
+    view.purpose.setCurrentIndex(0)
+    view.category.setCurrentIndex(0)
+    assert window.close()
+
+
+def test_profile_review_defers_statement_frame_until_explicit_statement_handoff(qtbot, tmp_path, monkeypatch):
+    workspace, first, _second = historical_workspace(tmp_path)
+    calls = {"global": 0, "statement": 0}
+    ordinary, source = V2ProfileStore.ordinary_change_snapshot, V2ProfileStore.source_interpretation_snapshot
+
+    def ordinary_read(store, *args, **kwargs):
+        calls["global"] += 1
+        return ordinary(store, *args, **kwargs)
+
+    def source_read(store, *args, **kwargs):
+        calls["statement"] += 1
+        return source(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "ordinary_change_snapshot", ordinary_read)
+    monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", source_read)
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.show()
+    window.navigation.setCurrentRow(window.REVIEW)
+    wait_for_inventory(window)
+    view = window._global_review
+    wait_for_jobs(view)
+    assert window.review_tabs.currentIndex() == 0 and window._review_widget is None
+    assert calls == {"global": 1, "statement": 0}
+    window.refresh()
+    wait_for_inventory(window)
+    wait_for_jobs(view)
+    assert window._review_widget is None and calls == {"global": 1, "statement": 0}
+    view.refresh()
+    wait_for_jobs(view)
+    assert window._review_widget is None and calls == {"global": 2, "statement": 0}
+    target = first.payload.rows[0].row_id
+    window._review_global_source(first.source_sha256, target)
+    statement = window._review_widget
+    wait_for_jobs(statement)
+    assert window.review_tabs.currentIndex() == 1 and statement.source_sha256 == first.source_sha256
+    assert statement.navigation.current().row_id == target
+    assert {row.row_id for row in statement.model.rows} == {row.row_id for row in first.payload.rows}
+    assert calls == {"global": 3, "statement": 1}
     assert window.close()
 
 
@@ -360,7 +404,7 @@ def test_preferences_changed_during_confirmation_do_not_save_set(qtbot, tmp_path
         dialog.deleteLater()
         return QDialog.Accepted
 
-    monkeypatch.setattr("parsetrail.gui.v2_global_review.exec_disposable", changed)
+    monkeypatch.setattr("parsetrail.gui.v2_ordinary_change_presentation.exec_disposable", changed)
     view._preview()
     wait_for_jobs(view)
     assert view.staged and "preferences changed" in view.status.text().casefold()

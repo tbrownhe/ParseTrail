@@ -92,9 +92,23 @@ class StagedRowPresentation:
             font.setBold(True)
             return True, font
         if choice_column and role in {Qt.DisplayRole, Qt.AccessibleTextRole, Qt.UserRole}:
+            proposal = self.staged.get(row.row_id) if staged else None
+            current_change = proposal is not None and hasattr(proposal, "action")
+            stale_change = current_change and (
+                proposal.expected_entry_key != row.entry_key
+                or reviewed_elsewhere(row)
+                or row.row_id in self.staging_changed
+            )
             value = (
                 "Staged · needs recheck"
-                if staged and (row.entry_key is not None or reviewed_elsewhere(row))
+                if stale_change
+                or staged
+                and not current_change
+                and (row.entry_key is not None or reviewed_elsewhere(row))
+                else "Return to Needs review · staged"
+                if current_change and proposal.action == "needs_review"
+                else "Change staged · not saved"
+                if current_change
                 else "Staged · changes not staged"
                 if staged and row.row_id in self.staging_changed
                 else "Staged · not saved"
@@ -105,6 +119,8 @@ class StagedRowPresentation:
                 if row.entry_key is not None or row.status == "Reviewed zero amount"
                 else "Not staged"
             )
+            if current_change and not stale_change and self.staging_details.get(row.row_id):
+                value = self.staging_details[row.row_id].splitlines()[0]
             return True, value
         if staged and role == Qt.ToolTipRole:
             return True, self.staging_details.get(row.row_id, "Staged locally; not saved.")

@@ -300,9 +300,9 @@ def run(case, template, directory, samples, size):
 
     V2ProfileStore._verified_saved_import = staticmethod(verified)
     for name in (
-        "profile_review_snapshot",
-        "preview_profile_review_batch",
-        "post_profile_review_batch",
+        "ordinary_change_snapshot",
+        "preview_ordinary_changes",
+        "post_ordinary_changes",
         "document_summaries",
         "prepare_transfer_resolutions",
     ):
@@ -423,7 +423,7 @@ def run(case, template, directory, samples, size):
             wait(app, settled)
             ended, paint_ms = paint("warm-read-" + str(index))
             operations = trace.operations[operation_index:]
-            method = "store.prepare_transfer_resolutions" if case == "transfers" else "store.profile_review_snapshot"
+            method = "store.prepare_transfer_resolutions" if case == "transfers" else "store.ordinary_change_snapshot"
             reads = [item for item in operations if item["name"] == method]
             completion = next(
                 item
@@ -512,7 +512,7 @@ def run(case, template, directory, samples, size):
                     box = dialog.findChild(QDialogButtonBox)
                     button = next(button for button in box.buttons() if button.text() == "Confirm and save set")
                     text = dialog.findChild(QPlainTextEdit).toPlainText()
-                    assert "Exact financial effects:" in text and "Benchmark meals" in text
+                    assert "Exact financial effects" in text and "Benchmark meals" in text
                     image = dialog.grab()
                     assert not image.isNull()
                     self.preview_painted = time.perf_counter()

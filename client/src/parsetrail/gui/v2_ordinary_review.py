@@ -5,28 +5,24 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from weakref import ref
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QDialog,
     QDialogButtonBox,
-    QGroupBox,
-    QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QVBoxLayout,
 )
 
-from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
+from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel, draft_changed
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
 from parsetrail.gui.v2_review_notes import user_review_note
@@ -57,6 +53,11 @@ class OrdinaryReviewMixin:
         if embedded:
             self.setWindowFlags(Qt.Widget)
         self._snapshot = None
+        self._change_snapshot = None
+        self._change_items = {}
+        self._change_capabilities = {}
+        self._change_restore = None
+        self._change_pending_ids = frozenset()
         self.pending_transfers = {}
         self.zero_reviews = {}
         self.transfer_eligible_row_ids = frozenset()
@@ -102,15 +103,36 @@ class OrdinaryReviewMixin:
         self.cancel_read_button.clicked.connect(self._cancel_loading)
         self.layout().insertWidget(2, self.cancel_read_button, alignment=Qt.AlignLeft)
         self.batch = OrdinaryBatchPanel(self)
+        self._legacy_reason = self.reason
+        self.form.setRowVisible(self._legacy_reason, False)
+        self.reason = self.batch.reason
+        self.form.insertRow(0, "Action", self.batch.action)
+        for signal in (
+            self.purpose.currentIndexChanged,
+            self.category.currentIndexChanged,
+            self.manage_categories_button.clicked,
+            self.action_button.clicked,
+            self.withdraw_button.clicked,
+        ):
+            signal.disconnect()
+        self.purpose.currentIndexChanged.connect(self.batch.purpose_changed)
+        self.category.currentIndexChanged.connect(self.batch.update_summary)
+        if hasattr(self, "accounting_date"):
+            self.accounting_date.textChanged.disconnect()
+            self.accounting_date.textChanged.connect(self.batch.update_summary)
+        self.manage_categories_button.setText("Manage categories…")
+        self.manage_categories_button.clicked.connect(self._change_manage_categories)
+        self.action_button.clicked.connect(self._change_open_owner)
         self.transfer_source_date_button = QPushButton("Use statement date for transfer")
         self.transfer_source_date_button.clicked.connect(self._use_transfer_source_date)
         self.form.addRow(self.transfer_source_date_button)
         self.transfer_source_date_button.hide()
         self.table.horizontalHeader().moveSection(self.model.columnCount() - 1, 0)
-        self.setTabOrder(self.reason, self.batch.reason)
+        self.setTabOrder(self.table, self.batch.action)
+        self.setTabOrder(self.batch.action, self.purpose)
+        self.setTabOrder(self.manage_categories_button, self.batch.reason)
         self.setTabOrder(self.batch.reason, self.batch.stage_button)
-        self.setTabOrder(self.batch.stage_button, self.action_button)
-        self.setTabOrder(self.action_button, self.withdraw_button)
+        self.setTabOrder(self.batch.stage_button, self.batch.preview_button)
         self.repeat_review_button = QPushButton("Review possible repeated transactions…")
         self.repeat_review_button.setToolTip(
             "Compare occurrences in different documents before deciding whether they are the same transaction."
@@ -200,6 +222,9 @@ class OrdinaryReviewMixin:
     def _exact_row_requested(self, row_id):
         if self.jobs.pending and not self.jobs.writing:
             self._selected_after_read = row_id
+            if self._change_restore is not None:
+                _ids, _focus, *form = self._change_restore
+                self._change_restore = ((row_id,), row_id, *form)
             if self._restore_multi is not None:
                 _ids, proposal, drafts = self._restore_multi
                 # A report handoff replaces the restored selection, not the
@@ -603,6 +628,9 @@ class OrdinaryReviewMixin:
         return True
 
     def _handle_multi_selection(self):
+        if hasattr(self, "batch"):
+            self.batch.select_scope()
+            return True
         rows = self.navigation.selected()
         if len(rows) <= 1:
             if self._in_multi:
@@ -774,6 +802,9 @@ class OrdinaryReviewMixin:
     def _update_form_cues(self, base_status=None):
         """Describe local choices separately from saved state and posting eligibility."""
         if not hasattr(self, "jobs"):
+            return
+        if hasattr(self, "batch"):
+            self.batch.update_summary()
             return
         self.transfer_source_date_button.hide()
         self.batch.update_summary()
@@ -1031,6 +1062,17 @@ class OrdinaryReviewMixin:
 
     @property
     def has_unsaved_draft(self):
+        if hasattr(self, "batch"):
+            return bool(self.batch.staged) or draft_changed(
+                self.batch.selected_items(),
+                self._change_capabilities,
+                self.batch.action.currentData(),
+                self.purpose.currentData(),
+                self.category.currentData(),
+                self.reason.text(),
+                pending_date=self.accounting_date.text() if hasattr(self, "accounting_date") else "",
+                default_date=self.batch._pending_date_default,
+            )
         common = (
             (self.purpose.currentData(), self.category.currentData(), self.reason.text())
             if self._in_multi
@@ -1055,6 +1097,10 @@ class OrdinaryReviewMixin:
         """Refresh account/source inventory without losing the authored review scope."""
         if self.jobs.writing:
             return False
+        if hasattr(self, "batch"):
+            self._change_restore = self._capture_change_form()
+            self.refresh()
+            return True
         rows = self.navigation.selected()
         self._remember_row_form()
         if len(rows) != 1:
@@ -1149,6 +1195,37 @@ class OrdinaryReviewMixin:
             self.reason.text(),
         )
 
+    def _capture_change_form(self):
+        current = self.navigation.proxy.mapToSource(self.table.currentIndex())
+        focus = self.model.rows[current.row()].row_id if current.isValid() else None
+        return (
+            tuple(row.row_id for row in self.navigation.selected()),
+            focus,
+            self.batch.action.currentData(),
+            self.purpose.currentData(),
+            self.category.currentData(),
+            self.accounting_date.text() if hasattr(self, "accounting_date") else None,
+            self.reason.text(),
+        )
+
+    def _restore_change_form(self):
+        identifiers, focus, action, purpose, category, accounting_date, note = self._change_restore
+        self._change_restore = None
+        self.navigation.select_ids(identifiers)
+        for index, row in enumerate(self.model.rows):
+            if row.row_id == focus:
+                target = self.navigation.proxy.mapFromSource(self.model.index(index, 0))
+                if target.isValid():
+                    self.table.selectionModel().setCurrentIndex(target, QItemSelectionModel.NoUpdate)
+                break
+        self.batch.select_scope()
+        self.batch.action.setCurrentIndex(max(0, self.batch.action.findData(action)))
+        self.purpose.setCurrentIndex(max(0, self.purpose.findData(purpose)))
+        self.category.setCurrentIndex(max(0, self.category.findData(category)))
+        if accounting_date is not None and hasattr(self, "accounting_date"):
+            self.accounting_date.setText(accounting_date)
+        self.reason.setText(note)
+
     def _queue_snapshot(self, selected_row_id=None):
         if not self._profile_matches():
             self.basis = None
@@ -1157,6 +1234,8 @@ class OrdinaryReviewMixin:
             return
         if self.jobs.writing:
             return
+        if self._change_snapshot is not None and not self._reset_form_after_write and self._change_restore is None:
+            self._change_restore = self._capture_change_form()
         captured = (*self._capture_draft(), self._form_entry_key)
         if self._reset_form_after_write:
             self._restore_draft = None
@@ -1166,14 +1245,12 @@ class OrdinaryReviewMixin:
             self._restore_draft[0] if self._restore_draft is not None else captured[0]
         )
         source, kind = self.source_sha256, self.review_kind
-        workspace = getattr(self, "workspace", None)
-        preferences = workspace.preferences() if kind == "card" else None
         self.basis = None
         self.preview_source_button.setEnabled(False)
         self.operation_status.setText("Loading saved review… You can still search and inspect loaded rows.")
         self.operation_status.show()
 
-        read = StoreCommand("source_interpretation_snapshot", (source,), {"kind": kind, "preferences": preferences})
+        read = CompoundCommand("source_ordinary_changes", (source, kind))
 
         self.jobs.submit(("snapshot", source, kind), read)
 
@@ -1189,6 +1266,8 @@ class OrdinaryReviewMixin:
                 and self.purpose.currentData() not in {"repayment", "external_history"}
             )
         self._update_review_actions()
+        if hasattr(self, "batch"):
+            return
         if self.embedded:
             row = self._current()
             self.withdraw_button.setVisible(
@@ -1216,6 +1295,10 @@ class OrdinaryReviewMixin:
         if key[0] == "snapshot":
             if result is None:
                 return
+            self._change_snapshot = result.changes
+            self._change_items = {item.row_id: item for item in result.changes.rows}
+            self._change_capabilities = {capability.row_id: capability for capability in result.changes.capabilities}
+            result = result.source_review
             # Replacing the table temporarily clears selection and emits the
             # same signals as navigating away. Keep this operation's outcome
             # through that rebuild, until it has been displayed to the user.
@@ -1271,6 +1354,8 @@ class OrdinaryReviewMixin:
                 )
                 self.overlap_note.setVisible(bool(result.overlapping_source_ids))
             self._completion_message = ""
+            if self._change_restore is not None:
+                self._restore_change_form()
             self.batch.update_summary()
             self._update_form_cues()
             # A confirmed action may disappear or become disabled after its
@@ -1283,6 +1368,8 @@ class OrdinaryReviewMixin:
                 and QApplication.focusWidget() is None
             ):
                 self.table.setFocus(Qt.OtherFocusReason)
+        elif key[0] == "preview_changes":
+            self.batch.show_preview(result)
         elif key[0] == "preview_batch":
             self.batch.show_preview(result)
             if not self.jobs.pending:
@@ -1297,7 +1384,7 @@ class OrdinaryReviewMixin:
             self.operation_status.show()
             exec_disposable(V2EvidencePreview(result, self))
         elif key[0] == "write":
-            consumed = set(self.batch.staged) if key[1] == "batch" else {self._selected_after_read}
+            consumed = set(result.row_ids) if key[1] == "batch" else {self._selected_after_read}
             retain_current = any(row.row_id not in consumed for row in self.navigation.selected())
             self._row_drafts = {key: draft for key, draft in self._row_drafts.items() if key not in consumed}
             if not retain_current:
@@ -1312,10 +1399,16 @@ class OrdinaryReviewMixin:
             self._restore_draft = None
             if key[1] == "batch":
                 clear_shared = not retain_current and self.batch.reason.text().strip() == self.batch.note()
-                self.batch.clear(clear_proposal=clear_shared)
+                for row_id in consumed:
+                    self.batch.staged.pop(row_id, None)
+                if not self.batch.staged:
+                    self.batch._staged_reason = ""
+                    if clear_shared:
+                        self.batch.reason.setText(INITIAL_REVIEW_REASON)
+                self.batch.update_summary()
             self._completion_message = (
                 "These reviewed entries were already saved; no duplicate entries were posted."
-                if key[1] == "batch" and getattr(result, "already_posted", False)
+                if key[1] == "batch" and getattr(result, "already_saved", False)
                 else key[2]
             )
             self.changed.emit()
@@ -1329,6 +1422,9 @@ class OrdinaryReviewMixin:
     def _job_failed(self, key, exc):
         self.operation_status.show()
         if key[0] == "snapshot":
+            self._change_snapshot = None
+            self._change_capabilities = {}
+            self._change_items = {}
             self._snapshot = None
             self.basis, self.entries, self.history, self.categories = None, {}, (), ()
             self.navigation.replace(())
@@ -1377,6 +1473,9 @@ class OrdinaryReviewMixin:
         self.jobs.submit(("evidence", source), StoreCommand("load_import", (source,), {}))
 
     def _update_review_actions(self):
+        if hasattr(self, "batch"):
+            self.batch.update_summary()
+            return
         if hasattr(self, "_update_action"):
             self._update_action()
         else:
@@ -1456,612 +1555,43 @@ class OrdinaryReviewMixin:
             V2TransferReview(workspace, self, focus_row_id=row.row_id).exec()
         self.refresh(selected_row_id=row.row_id)
 
-
-class OrdinaryBatchPanel(QGroupBox):
-    """Stage authored choices, then ask the headless service for an exact preview."""
-
-    def __init__(self, review):
-        super().__init__(review)
-        self._review_ref = ref(review)
-        self.staged = {}
-        self._staged_reason = ""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 2, 10, 2)
-        layout.setSpacing(2)
-        self.reason_label = QLabel("Shared reason for all rows in this review *")
-        self.reason = QLineEdit(self)
-        self.reason.setMaxLength(410)
-        self.reason.setText(INITIAL_REVIEW_REASON)
-        self.reason.setAccessibleName(self.reason_label.text())
-        self.reason.setPlaceholderText("Why you are accepting these transactions")
-        self.reason_label.setBuddy(self.reason)
-        reason_row = QHBoxLayout()
-        reason_row.addWidget(self.reason_label)
-        reason_row.addWidget(self.reason, 1)
-        layout.addLayout(reason_row)
-        controls = QHBoxLayout()
-        self.stage_button = QPushButton("Stage selected rows")
-        self.stage_button.clicked.connect(self.stage_selected)
-        self.preview_button = QPushButton("Review staged…")
-        self.preview_button.clicked.connect(self.preview)
-        self.clear_button = QPushButton("Clear staged", self)
-        self.clear_button.clicked.connect(self.clear_from_ui)
-        self.remove_button = QPushButton("Remove selected", self)
-        self.remove_button.setToolTip(
-            "Remove selected rows from the staged set; other staged choices and saved entries are kept."
-        )
-        self.remove_button.clicked.connect(self.remove_selected)
-        controls.addWidget(self.stage_button)
-        controls.addWidget(self.preview_button)
-        self.options_button = QPushButton("Review set options…")
-        self.options_menu = QMenu(self.options_button)
-        self.options_button.setMenu(self.options_menu)
-        self.remove_action = self.options_menu.addAction("Remove selected from review set", self.remove_button.click)
-        self.clear_action = self.options_menu.addAction("Clear review set", self.clear_button.click)
-        self.remove_button.hide()
-        self.clear_button.hide()
-        controls.addWidget(self.options_button)
-        layout.addLayout(controls)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        self.reason_scope = self.summary
-        self.stage_button.setText("Stage selected")
-        self.stage_button.setToolTip(
-            "Capture the selected purpose, category and date. Staging replaces only selected proposals, and applies this note to ALL staged rows. Nothing posts until exact confirmation."
-        )
-        layout.addWidget(self.summary)
-        self.reason.textChanged.connect(self.update_summary)
-        review.navigation.proxy.rowsRemoved.connect(self.update_summary)
-        review.navigation.proxy.rowsInserted.connect(self.update_summary)
-        review.navigation.scope_changed.connect(self.update_summary)
-        self.update_summary()
-
-    @property
-    def review(self):
-        # The review owns this panel in Qt and Python; keep the back-reference
-        # weak while returning the actual QObject for Qt API arguments.
-        review = self._review_ref()
-        if review is None:
-            raise ReferenceError("The owning review has been released")
-        return review
-
-    @property
-    def reason_is_dirty(self):
-        return self.reason.text() != INITIAL_REVIEW_REASON
-
-    def clear(self, *, clear_proposal=True):
-        self.staged.clear()
-        self._staged_reason = ""
-        if clear_proposal:
-            self.reason.setText(INITIAL_REVIEW_REASON)
-        self.update_summary()
-
-    def clear_from_ui(self):
-        self.clear(clear_proposal=False)
-        self.review._update_review_actions()
-
-    def remove_selected(self):
-        if self.review.jobs.pending:
-            return
-        for row in self.review.navigation.selected():
-            self.staged.pop(row.row_id, None)
-        if not self.staged:
-            self._staged_reason = ""
-        self.update_summary()
-        self.review._update_review_actions()
-
-    def selection_changed(self, rows):
-        proposed, refused = self.propose(rows, self.review.purpose.currentData(), self.review.category.currentData())
-        return bool(
-            refused
-            or any(self.staged.get(row.row_id) != proposed.get(row.row_id) for row in rows)
-            or self.reason.text().strip() != self._staged_reason
-        )
-
-    def _present_staged_rows(self):
-        from parsetrail.gui.v2_cash_activity_review import PURPOSE_LABELS, _category_labels
-
-        review = self.review
-        labels = _category_labels(review.categories)
-        details, changed = {}, set()
-        selected = review.navigation.selected()
-        for row in review.model.rows:
-            proposal = self.staged.get(row.row_id)
-            if proposal is None:
-                continue
-            details[row.row_id] = (
-                "Staged locally; not saved.\n"
-                f"Purpose: {PURPOSE_LABELS.get(getattr(proposal, 'purpose', 'transfer'), 'Transfer / card repayment')}\n"
-                f"Category: {labels.get(getattr(proposal, 'category_id', None), 'Not applicable')}\n"
-                f"Accounting date: {getattr(proposal, 'accounting_date', None) or getattr(row, 'posting_candidate', None) or getattr(row, 'posting_date', None) or getattr(row, 'date', None) or 'Unknown'}\n"
-                f"Shared staged note: {self.note()}\nCurrent source status: {row.status}"
-            )
-            draft = review._row_drafts.get(row.row_id)
-            if draft is not None:
-                expected_date = (
-                    str(proposal.accounting_date)
-                    if getattr(proposal, "accounting_date", None)
-                    else getattr(row, "posting_candidate", None)
-                )
-                if (draft[1], draft[2]) != (
-                    getattr(proposal, "purpose", "transfer"),
-                    getattr(proposal, "category_id", None),
-                ) or (review.review_kind == "card" and draft[3] != expected_date):
-                    changed.add(row.row_id)
-        changed.difference_update(row.row_id for row in selected)
-        if selected and self.selection_changed(selected):
-            changed.update(row.row_id for row in selected if row.row_id in self.staged)
-        review.model.set_staged(self.staged, details, changed)
-
-    def note(self):
-        return self._staged_reason if self.staged else self.reason.text().strip()
-
-    def update_summary(self, *_args):
-        self._present_staged_rows()
-        visible = {
-            row.row_id
-            for i, row in enumerate(self.review.model.rows)
-            if self.review.navigation.proxy.mapFromSource(self.review.model.index(i, 0)).isValid()
-        }
-        hidden = sum(row_id not in visible for row_id in self.staged)
-        count = len(self.staged)
-        self.preview_button.setEnabled(bool(count and self.note()))
-        self.clear_button.setEnabled(bool(count))
-        self.remove_button.setEnabled(
-            bool(
-                not self.review.jobs.pending
-                and any(row.row_id in self.staged for row in self.review.navigation.selected())
-            )
-        )
-        set_field_state(self.preview_button, "ready" if self.preview_button.isEnabled() else "neutral")
-        set_field_state(
-            self.reason,
-            "loading"
-            if self.review.jobs.pending
-            else "blocked"
-            if self.review.basis is None
-            else "ready"
-            if self.reason.text().strip()
-            else "required"
-            if self.staged
-            or any(
-                row.entry_key is None
-                and row.status in {"Ready for purpose review", "Enable assumed dates or enter a corrected date"}
-                for row in self.review.navigation.selected()
-            )
-            else "optional",
-        )
-        self.setTitle(f"Statement review set — {count} row{'s' if count != 1 else ''} · not posted")
-        self.remove_action.setEnabled(self.remove_button.isEnabled())
-        self.clear_action.setEnabled(self.clear_button.isEnabled())
-        self.options_button.setVisible(bool(count))
-        self.update_stage_action()
-        if count:
-            text = f"ALL {count} staged rows included · {hidden} hidden by filters."
-            changed_reason = self.reason.text().strip() != self._staged_reason
-            self.summary.setText(text + (" Reason changed — stage to apply it to ALL rows." if changed_reason else ""))
-            self.summary.setToolTip(text + "\nShared staged note: " + self.note())
+    def _change_open_owner(self):
+        if self._current() is not None and self._repeat_blocked(self._current()):
+            self._review_possible_repeats()
         else:
-            self.summary.setText("Stage captures this reason for ALL staged rows, including hidden rows.")
+            self._open_reviewed_owner()
 
-    def update_stage_action(self):
-        review = self.review
-        rows = review.navigation.selected()
-        purpose, category = review.purpose.currentData(), review.category.currentData()
-        note = self.reason.text()
-        proposed, blockers = self.propose(rows, purpose, category)
-        all_staged = bool(rows) and all(row.row_id in self.staged for row in rows)
-        changed = any(self.staged.get(row.row_id) != proposed.get(row.row_id) for row in rows)
-        changed = changed or self.reason.text().strip() != self._staged_reason
-        eligible = bool(
-            rows
-            and not review.jobs.pending
-            and review.basis is not None
-            and review._profile_matches()
-            and purpose in {"expense", "expense_refund", "income", "income_adjustment", "transfer"}
-            and (category is not None or purpose == "transfer")
-            and note.strip()
-            and not blockers
-            and changed
-        )
-        self.stage_button.setText("Update staged" if all_staged else "Stage selected")
-        self.stage_button.setEnabled(eligible)
-        set_field_state(self.stage_button, "ready" if eligible else "neutral")
-        self.remove_button.setEnabled(bool(not review.jobs.pending and any(row.row_id in self.staged for row in rows)))
-        self._present_staged_rows()
-
-    def stage_selected(self):
-        review = self.review
-        if review.jobs.pending or review.basis is None or not review._profile_matches():
-            self.summary.setText(
-                "Reload saved review and wait for loading before staging. Existing staged choices are kept."
-            )
+    def _change_manage_categories(self):
+        if self.jobs.pending or self._change_snapshot is None:
             return
-        rows = review.navigation.selected()
-        if len(rows) > 1 and not review._in_multi:
-            review._handle_multi_selection()
-            self.summary.setText("Choose a common purpose, category and review note for all selected rows first.")
-            return
-        purpose, category = review.purpose.currentData(), review.category.currentData()
-        proposed, refused = self.propose(rows, purpose, category)
-        if refused:
-            self.summary.setText(
-                f"None of {len(rows)} selected rows staged; {len(self.staged)} prior staged rows kept."
-            )
-            QMessageBox.information(
-                review, "Selected rows were not staged", "No selected choices were changed.\n" + "\n".join(refused)
-            )
-            return
-        if (
-            not rows
-            or purpose not in {"expense", "expense_refund", "income", "income_adjustment", "transfer"}
-            or (category is None and purpose != "transfer")
-            or not self.reason.text().strip()
-        ):
-            self.summary.setText("Select rows and explicitly choose a purpose, category and shared review note first.")
-            return
-        staged_note = self.reason.text().strip()
-        self.staged.update(proposed)
-        self._staged_reason = staged_note
-        # A successfully captured proposal becomes the staged row's editing
-        # baseline. Pre-stage single-row drafts must not reappear as later edits
-        # after a common selection is filtered out and restored.
-        for row in review.model.rows:
-            selection = proposed.get(row.row_id)
-            if selection is not None:
-                accounting_date = (
-                    str(selection.accounting_date)
-                    if getattr(selection, "accounting_date", None) is not None
-                    else (row.effective_date or review._posting_candidate(row) or "")
-                    if hasattr(review, "accounting_date")
-                    else None
-                )
-                review._row_drafts[row.row_id] = (
-                    row.entry_key,
-                    getattr(selection, "purpose", "transfer"),
-                    getattr(selection, "category_id", None),
-                    accounting_date,
-                    "",
-                    True,
-                )
-        self.update_summary()
-        review._update_review_actions()
+        from parsetrail.gui.v2_categories import V2CategoryDialog
 
-    def propose(self, rows, purpose, category):
-        """Pure draft preflight shared by readiness and staging; no mutation."""
-        from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection, OrdinaryTransferSelection
-
-        review = self.review
-        refused, proposed = [], {}
-        if len(set(self.staged) | {row.row_id for row in rows}) > 2000:
-            return {}, ["A staged set supports at most 2,000 rows. Reduce the selection or clear prior staged rows."]
-        for row in rows:
-            if review._pending_transfer(row) is not None:
-                refused.append(
-                    f"{row.description or 'Source row'}: change this saved transfer designation individually with a new reason."
-                )
-                continue
-            if purpose == "transfer":
-                date_issue = review._transfer_date_issue(row, multiple=len(rows) > 1)
-                if date_issue:
-                    refused.append(f"{row.description or 'Source row'}: {date_issue}")
-                    continue
-                if (
-                    row.row_id not in review.transfer_eligible_row_ids
-                    or row.entry_key is not None
-                    or reviewed_elsewhere(row)
-                ):
-                    refused.append(
-                        f"{row.description or 'Source row'}: transfer designation prerequisites are not satisfied."
-                    )
-                    continue
-                prior = review.pending_transfers.get(row.row_id)
-                proposed[row.row_id] = OrdinaryTransferSelection(
-                    row.row_id, prior.revision_id if prior is not None else None
-                )
-                continue
-            ready = row.status == "Ready for purpose review"
-            accounting_date = None
-            if review.review_kind == "card" and row.amount_minor != 0:
-                candidate = row.posting_candidate
-                edited = review.accounting_date.text().strip()
-                if len(rows) == 1:
-                    try:
-                        parsed = date.fromisoformat(edited)
-                        if parsed.isoformat() != edited:
-                            raise ValueError
-                    except ValueError:
-                        refused.append("Enter a nonblank accounting date as YYYY-MM-DD before staging.")
-                        continue
-                    if edited != candidate:
-                        accounting_date = parsed
-                        ready = ready or row.status == "Enable assumed dates or enter a corrected date"
-                elif len(rows) > 1:
-                    previous = self.staged.get(row.row_id)
-                    draft = review._row_drafts.get(row.row_id)
-                    if (
-                        previous is not None
-                        and draft is not None
-                        and draft[3]
-                        and draft[3] not in {candidate, str(previous.accounting_date)}
-                    ):
-                        refused.append("A date override has changed since staging. Stage that row individually first.")
-                        continue
-                    if previous is not None and previous.accounting_date is not None:
-                        accounting_date = previous.accounting_date
-                        ready = ready or row.status == "Enable assumed dates or enter a corrected date"
-                    elif draft is not None and draft[3] and draft[3] != candidate:
-                        refused.append("Stage date overrides individually first. No selected rows were newly staged.")
-                        continue
-            if not ready or row.entry_key is not None or reviewed_elsewhere(row):
-                refused.append(f"{row.description or 'Source row'}: review individually; {row.status}")
-                continue
-            if purpose is not None and purpose not in row.allowed_purposes:
-                refused.append(f"{row.description or 'Source row'}: selected purpose does not apply")
-                continue
-            proposed[row.row_id] = OrdinaryCategorySelection(row.row_id, category, purpose, accounting_date)
-        return proposed, refused
-
-    def preview(self):
-        review = self.review
-        if (
-            review.jobs.pending
-            or review.basis is None
-            or not review._profile_matches()
-            or not self.staged
-            or not self.note()
-        ):
-            return
-        source, kind, selections, reason, basis = (
-            review.source_sha256,
-            review.review_kind,
-            tuple(self.staged.values()),
-            self.note(),
-            review.basis,
+        identifiers = tuple(row.row_id for row in self.navigation.selected())
+        action, purpose, category, note = (
+            self.batch.action.currentData(),
+            self.purpose.currentData(),
+            self.category.currentData(),
+            self.reason.text(),
         )
-        preferences = review.review_preferences if kind == "card" else None
-
-        prepare = StoreCommand(
-            "preview_reviewed_ordinary_batch",
-            (source,),
-            {
-                "kind": kind,
-                "selections": selections,
-                "reason": reason,
-                "expected_basis_sha256": basis,
-                "preferences": preferences,
-            },
-        )
-
-        review.operation_status.setText("Preparing exact staged review…")
-        review.operation_status.show()
-        review.jobs.submit(("preview_batch", source, kind), prepare)
-
-    def show_preview(self, preview, *, correction_row_id=None):
-        from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection, OrdinaryTransferSelection
-        from parsetrail.gui.v2_cash_activity_review import PURPOSE_LABELS, _category_labels, _money, _purpose_effects
-
-        review = self.review
-        if not review._profile_matches():
-            return
-        rows = {row.row_id: row for row in review.model.rows}
-        categories = _category_labels(review.categories)
-        dialog = QDialog(review)
-        dialog.setWindowTitle("Confirm staged review")
-        dialog.resize(850, 600)
-        layout = QVBoxLayout(dialog)
-        count = len(preview.selections)
-        transfer_count = len(preview.transfer_entries)
-        zero_count = len(preview.zero_reviews)
-        entry_count = len(preview.entries) + transfer_count
-        title = QLabel(
-            f"Post {entry_count} financial transaction{'s' if entry_count != 1 else ''} and review {zero_count} zero-value row{'s' if zero_count != 1 else ''}?"
-            if entry_count and zero_count
-            else f"Review {zero_count} zero-value row{'s' if zero_count != 1 else ''} without posting money?"
-            if zero_count
-            else f"Post {entry_count} reviewed transaction{'s together' if entry_count != 1 else ''}?"
-        )
-        title.setWordWrap(True)
-        layout.addWidget(title)
-        details = QPlainTextEdit()
-        details.setReadOnly(True)
-        text, posting_details = [], []
-        category_selections = tuple(
-            item
-            for item in preview.selections
-            if isinstance(item, OrdinaryCategorySelection) and rows[item.row_id].amount_minor != 0
-        )
-        entries = dict(zip((item.row_id for item in category_selections), preview.entries, strict=True))
-        transfer_entries = dict(
-            zip(
-                (item.row_id for item in preview.selections if isinstance(item, OrdinaryTransferSelection)),
-                preview.transfer_entries,
-                strict=True,
-            )
-        )
-        zero_reviews = {item.row_id: item for item in preview.zero_reviews}
-        transfer_drafts = {item.row_id: item for item in preview.pending_transfers}
-        for selection in preview.selections:
-            row = rows[selection.row_id]
-            if isinstance(selection, OrdinaryTransferSelection):
-                draft = transfer_drafts[selection.row_id]
-                text.append(
-                    f"{row.description or 'Description not printed'} · {_money(row.amount_minor)}\n"
-                    f"{row.financial_account or 'Not assigned'} · Transfer / card repayment\n"
-                    "Post this source side against transfer clearing. The counterpart remains unresolved. "
-                    "No income or spending is created; resolve the relationship separately in Transfers."
-                )
-                posting_details.append(
-                    f"{row.description or 'Description not printed'}\nSource: {draft.movement.source_sha256}\n"
-                    f"Source row: {draft.row_id}; source posting candidate: {draft.movement.posting_date} "
-                    f"({draft.movement.date_provenance}).\n"
-                    + "\n".join(
-                        f"{posting.account_id}: {_money(posting.amount_minor)} debit signed"
-                        for posting in transfer_entries[selection.row_id].postings
-                    )
-                )
-                continue
-            if selection.row_id in zero_reviews:
-                text.append(
-                    f"{row.description or 'Description not printed'} · $0.00\n"
-                    f"{row.financial_account or 'Not assigned'} · {PURPOSE_LABELS[selection.purpose]} / {categories.get(selection.category_id, selection.category_id)}\n"
-                    "Save the reviewed classification only. No journal entry, money movement or budget spending is created."
-                )
-                posting_details.append(
-                    f"Source row: {selection.row_id}\nOriginal date/provenance retained. Zero-value review creates no posting."
-                )
-                continue
-            entry = entries[selection.row_id]
-            source_date = (
-                getattr(row, "source_date", None)
-                or getattr(row, "date", None)
-                or str(getattr(row, "transaction_date", None) or "Unknown")
-            )
-            provenance = (
-                getattr(row, "date_provenance", None) or getattr(row, "posting_date_provenance", None) or "unknown"
-            )
-            posting_candidate = (
-                getattr(row, "posting_date", None)
-                or getattr(row, "posting_candidate", None)
-                or getattr(row, "date", None)
-                or "Unknown"
-            )
-            qualification = (
-                "\nOnly this cash component is reviewed; the whole HSA and investment portfolio remain outside this review."
-                if getattr(row, "tracking_scope", None) == "cash_component"
-                else ""
-            )
-            if not getattr(row, "source_description_known", True):
-                qualification += (
-                    "\nSource description unavailable / unknown. "
-                    f"Code-owned accounting label only: {getattr(row, 'accounting_description', 'Unavailable')}. "
-                    "This does not supply missing printed source text; no interest, contribution or investment purpose is inferred."
-                )
-            if review.review_kind == "register":
-                qualification += (
-                    "\nWhole liability effect only; principal/interest breakdown is unavailable and is not inferred."
-                )
-            if selection.pending_transfer_revision_id is not None:
-                qualification += "\nThis replaces the saved transfer designation with the category posting shown above."
-            date_detail = (
-                f"\nSource date: {source_date}; posting candidate: {posting_candidate} ({provenance}); "
-                f"accounting date: {entry.posting_date} ({'explicit override' if selection.accounting_date else provenance})."
-            )
-            date_qualification = (
-                date_detail
-                if str(source_date) != str(entry.posting_date)
-                or provenance in {"assumed", "unknown"}
-                or selection.accounting_date is not None
-                else ""
-            )
-            text.append(
-                f"{row.description or 'Description not printed'} · {_money(row.amount_minor)}\n"
-                f"{row.financial_account or 'Not assigned'} · {entry.posting_date} · "
-                f"{PURPOSE_LABELS[selection.purpose]} / {categories.get(selection.category_id, selection.category_id)}\n"
-                + _purpose_effects(
-                    selection.purpose,
-                    row.amount_minor,
-                    financial_kind="asset" if review.review_kind == "cash" else "liability",
-                )
-                + date_qualification
-                + qualification
-            )
-            posting_details.append(
-                f"{row.description or 'Description not printed'}\n"
-                f"Account: {row.financial_account or 'Not assigned'}; scope: {getattr(row, 'tracking_scope', None) or 'account total'}"
-                + date_detail
-                + "\n"
-                + "\n".join(
-                    f"{posting.account_id}: {_money(posting.amount_minor)} debit signed" for posting in entry.postings
-                )
-            )
-        details.setAccessibleName("Transactions and exact financial effects")
-        details.setPlainText(
-            (
-                f"Reason for correction: {user_review_note(preview.reason)}\n\n"
-                if correction_row_id is not None
-                else f"Shared reason for all {count} row{'s' if count != 1 else ''}: {user_review_note(preview.reason)}\n\n"
-            )
-            + "\n\n".join(text)
-        )
-        layout.addWidget(details, 1)
-        show_postings = QCheckBox("Show source and exact posting details")
-        posting_text = QPlainTextEdit("\n\n".join(posting_details))
-        posting_text.setReadOnly(True)
-        posting_text.setAccessibleName("Exact ledger posting detail")
-        posting_text.hide()
-        show_postings.toggled.connect(posting_text.setVisible)
-        layout.addWidget(show_postings)
-        layout.addWidget(posting_text)
-        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
-        confirm = buttons.addButton(
-            f"Confirm and save {count} choice{'s' if count != 1 else ''}"
-            if transfer_count or zero_count
-            else f"Confirm and post {entry_count} entr{'ies' if entry_count != 1 else 'y'}",
-            QDialogButtonBox.AcceptRole,
-        )
-        set_field_state(confirm, "ready")
-        confirm.clicked.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
+        accounting_date = self.accounting_date.text() if hasattr(self, "accounting_date") else None
+        old_ids = {category.id for category in self.categories}
+        before = profile_revision(self.jobs.profile)
+        dialog = V2CategoryDialog(self.jobs.profile, self, selected_category_id=category)
         try:
-            decision = dialog.exec()
+            dialog.exec()
+            selected = dialog.categories.currentItem() if dialog._readable else None
+            created = selected.data(Qt.UserRole) if selected is not None else None
         finally:
-            # This transient exact preview is no longer needed after dismissal.
-            # Dispose its Qt-owned hierarchy on the GUI thread rather than
-            # leaving parent/slot cycles for a later Python collection.
             dialog.deleteLater()
-        if decision != QDialog.Accepted:
+        if profile_revision(self.jobs.profile) == before:
             return
-        correction_matches = (
-            (
-                review._current() is not None
-                and review._current().row_id == correction_row_id
-                and review.reason.text().strip() == user_review_note(preview.reason)
-                and review.purpose.currentData() == preview.selections[0].purpose
-                and review.category.currentData() == preview.selections[0].category_id
-            )
-            if correction_row_id is not None
-            else True
+        self._change_restore = (
+            identifiers,
+            self._capture_change_form()[1],
+            action,
+            purpose,
+            created if created is not None and created not in old_ids else category,
+            accounting_date,
+            note,
         )
-        if (
-            correction_row_id is None
-            and (tuple(self.staged.values()) != preview.selections or self.note() != user_review_note(preview.reason))
-        ) or not correction_matches:
-            QMessageBox.warning(
-                review,
-                "Staged choices changed",
-                "Review the updated staged choices in a new exact preview before posting.",
-            )
-            return
-        if not review._profile_matches():
-            QMessageBox.warning(
-                review, "Profile changed", "The preview belongs to another profile. Nothing was posted."
-            )
-            return
-
-        post = StoreCommand("post_reviewed_ordinary_batch", (preview,), {})
-
-        review._submit_review_write(
-            post,
-            message=(
-                f"Posted {entry_count} financial transaction{'s' if entry_count != 1 else ''}; reviewed {zero_count} zero-value row{'s' if zero_count != 1 else ''}. "
-                + (
-                    f"{transfer_count} transfer side{'s' if transfer_count != 1 else ''} await resolution in Transfers. "
-                    if transfer_count
-                    else ""
-                )
-                + ("Zero-value reviews post no money. " if zero_count else "")
-                + ("Open Budget to see category impact." if entry_count > transfer_count else "")
-            ),
-            batch=correction_row_id is None,
-            row_id=correction_row_id,
-            initial=(
-                correction_row_id is None
-                and all(
-                    review._row_review_key(row) is None and not reviewed_elsewhere(row)
-                    for row in review.model.rows
-                    if row.row_id in {selection.row_id for selection in preview.selections}
-                )
-            ),
-        )
+        self.refresh(selected_row_id=identifiers[0] if len(identifiers) == 1 else None)

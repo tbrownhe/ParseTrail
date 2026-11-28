@@ -2042,7 +2042,7 @@ class V2WorkspaceWindow(QMainWindow):
                 self.account_group.layout().setContentsMargins(self._account_group_margins)
             self.account_group.setVisible(bool(summary.unassigned_source_accounts or summary.unassigned_activity_rows))
             self.review_button.setVisible(summary.has_unidentified_rows)
-            if self.navigation.currentRow() == self.REVIEW:
+            if self.navigation.currentRow() == self.REVIEW and self.review_tabs.currentIndex() == 1:
                 self._ensure_review_view()
         else:
             self.selected_details.setText("Select a document to see its account, dates and next action.")
