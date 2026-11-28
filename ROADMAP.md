@@ -46,8 +46,10 @@ owner agrees to remove persisted extraction JSON: complete immutable SQL facts,
 canonical fingerprints and extraction revisions retain the parsed record.
 General parser-upgrade replacement activation is deferred until cross-revision
 occurrence/consumption and conflict handling are verified. The
-owner explicitly authorizes another development DB reset for this restructuring;
-the current format-33 runtime remains unchanged while the proposal is discussed.
+owner explicitly authorizes another development DB reset for this restructuring
+and approves implementation, including separate versioned assessments, derived
+current draft readiness and source metadata/original BLOB separation. The owner's
+current format-33 runtime remains unchanged during implementation.
 No data conversion or compatibility layer is planned. Originals/catalog/settings
 are preserved; implementation, independent verification and replacement-baseline
 activation are pending.

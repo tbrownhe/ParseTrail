@@ -4,11 +4,12 @@ Date: 2026-11-28. Roadmap scope: V2-2/3/4/5/6 persistence and performance.
 Components: desktop client store, admission, commands/readers and verification.
 Authorization: owner requested an optimized proposal and explicitly authorized
 another database reset for this restructuring. This record proposes the work;
-implementation, reset and runtime replacement have not begun.
+implementation was authorized on November 28 after the three adjacent cleanups
+below were added. Reset and runtime replacement wait for integrated verification.
 On November 28 the owner also agreed to remove persisted JSON extraction
 snapshots, retain complete immutable SQL facts and their canonical fingerprints,
 and use explicit original re-extraction for suspected damage/parser upgrades.
-Implementation: proposed.
+Implementation: active; proposal update committed before source changes.
 Automated verification: read-only storage census and original-byte/hash checks;
 no replacement-schema or runtime tests yet.
 Design verification: no intended navigation or interaction change; existing
@@ -99,7 +100,8 @@ order; one redundant copy occupies approximately 3.3 MB.
 Conceptual shape (other typed columns and ownership constraints omitted here):
 
 ```text
-Sources(id INTEGER PK, sha256 BLOB UNIQUE, original_bytes, ...)
+Sources(id INTEGER PK, sha256 BLOB UNIQUE, size, suffix, ...)
+SourceOriginals(source_id INTEGER PK/FK, original_bytes)
 Definitions(id INTEGER PK, sha256 BLOB UNIQUE, declaration_bytes, ...)
 SourceExtractions(id INTEGER PK, source_id INTEGER FK, definition_id INTEGER FK,
                   canonical_sha256 BLOB, canonical_version, extraction_versions, ...)
@@ -112,7 +114,9 @@ SourceNodes(id INTEGER PK, extraction_id INTEGER FK, logical_id BLOB, kind,
 SourceObservations(id INTEGER PK/FK -> SourceNodes, section_id INTEGER FK, ...)
 DraftTransactions(id INTEGER PK, observation_id INTEGER UNIQUE FK, ...)
 DraftVersions(id INTEGER PK, draft_id INTEGER FK, prior_version_id INTEGER FK, ...)
-DraftVersionBlockers(version_id INTEGER FK, code, PRIMARY KEY(version_id, code))
+AssessmentRuns(id INTEGER PK, extraction_id INTEGER FK, rule_version,
+               input_sha256 BLOB, result_sha256 BLOB, ...)
+AssessmentFindings(run_id INTEGER FK, ordinal, code, ...)
 ```
 
 ### Provenance and relational constraints
@@ -230,6 +234,40 @@ amounts or create balancing entries. All affected decisions must be accounted
 for before replacement activation; unchanged correspondence alone grants no new
 posting authority.
 
+### Additional structural cleanups approved November 28
+
+1. **Version assessments separately from extraction.** The existing projection
+   persists `source_quality_findings()` and `summary_shape_blockers()` outputs
+   among immutable source facts, then audits with today's unversioned helpers.
+   Separate these derived results from the canonical extraction model. Persist
+   assessment-run identity, rule/recipe version, exact extraction/input fingerprint
+   and result fingerprint, with findings owned by that run. Candidate derivation
+   also binds the extraction identity/fingerprint and recipe version. Rule changes
+   must not relabel the retained extraction or require PDF decoding. Preserve
+   historical decisions' rule basis; current assessments have explicit heads and
+   revision-bound invalidation. Test a changed policy with unchanged extraction,
+   stable historical findings, incorrect run inputs and independent result audit.
+2. **Derive current draft readiness.** Roughly 93,000 initial blocker rows mostly
+   repeat generic requirements. Replace these repeated defaults with the candidate
+   recipe and set-based current readiness from facts, binding/purpose/date decisions,
+   consumption and relevant assessments/preferences. Preserve actual authored
+   interpretations, reasons, consent and history. Historical baseline requirements
+   remain reproducible under their recipe; do not present initial defaults as
+   current unresolved state. Test bind/unbind, category/purpose/date changes,
+   posting/withdrawal and policy/preference revisions. Update mandatory triggers,
+   exact DML guards and independent audit together; do not add per-row reads.
+3. **Separate original BLOBs from source metadata.** Keep identity/size/suffix in
+   `Sources`; a one-to-one immutable `SourceOriginals` table owns bytes in the same
+   profile. Import commits complete pairs atomically; audit verifies digest, byte
+   length and exact inventory. Ordinary SQL operations cannot read that BLOB table.
+   This clarifies and enforces access boundaries; no byte or speed saving is
+   asserted before measurement. Viewing/export/reparse/recovery explicitly obtains
+   verified original bytes and need not reconstruct unrelated extraction facts.
+
+These are implementation requirements, not additional product features. Retain
+confirmed financial request/effect receipts and journal manifests with their
+independent verification; retiring journal JSON is outside this packet.
+
 ### Efficient reads and stable audit boundaries
 
 Resolve source digests/logical keys in bulk at import and service boundaries;
@@ -269,9 +307,9 @@ child/foreign-key or source-scoped indexes merely because integers are smaller.
 
 | Chunk | Deliverable | Gate before its logical commit |
 | --- | --- | --- |
-| 1. Identity/DDL foundation | Final key inventory, digest/canonical codec, new fresh schema and strict fingerprint; extraction revisions/current heads, compact fact keys, ownership constraints and chosen location layout. No retained extraction JSON. One integrator owns shared store/schema files. | Synthetic exact-shape/FK/type checks, null/ownership corruption cases, inline-versus-interned location measurement, unchanged original-byte hashing and complete model/SQL/canonical reconstruction across every evidence variant. |
-| 2. Atomic import and independent admission | Bulk logical-to-local mapping, complete SQL fact/candidate insertion, initial activation, canonical parity, idempotent retry and cancellable full audit. | Different import orders, zero/empty/nonactivity sources, missing/extra/corrupt mappings, rollback/cancellation, conflicting exact retries, inactive facts excluded from live work, unsupported replacement activation refused and bounded query counts. |
-| 3. Financial lifecycle and relational consumers | Integer references across accounts, drafts, postings, allocations, review/transfer/specialist histories and service readers; stable canonical manifests/receipts. | Balanced exact journals, unique active consumption, source versus derived allocations, correction/withdrawal/repost, stale bases, category rename, statement/profile bulk operations and uncertain COMMIT reconciliation. |
+| 1. Identity/DDL foundation | Final key inventory, digest/canonical codec, new fresh schema and strict fingerprint; source metadata/original BLOB separation, extraction revisions/current heads, versioned assessment runs, compact fact keys, ownership constraints and chosen location layout. No retained extraction JSON or repeated initial blocker inventory. One integrator owns shared store/schema files. | Synthetic exact-shape/FK/type checks, null/ownership corruption cases, inline-versus-interned location measurement, unchanged original-byte hashing and complete model/SQL/canonical reconstruction across every evidence variant. |
+| 2. Atomic import and independent admission | Bulk logical-to-local mapping, complete original/fact/candidate insertion, initial activation, canonical parity, independently versioned assessments, idempotent retry and cancellable full audit. | Different import orders, zero/empty/nonactivity sources, missing/extra/corrupt mappings or BLOB pairs, rollback/cancellation, conflicting exact retries, inactive facts excluded from live work, policy-only changes without reparse, unsupported replacement activation refused and bounded query counts. |
+| 3. Financial lifecycle and relational consumers | Integer references across accounts, drafts, postings, allocations, review/transfer/specialist histories and service readers; set-based current readiness and stable canonical manifests/receipts. | Balanced exact journals, unique active consumption, source versus derived allocations, correction/withdrawal/repost, current blocker transitions, stale bases, category rename, statement/profile bulk operations and uncertain COMMIT reconciliation. |
 | 4. Storage/index and integrated verification | One index inventory, cold/warm SQL plans and query counts, no ordinary original-blob reads/full extraction reconstruction, scale latency/storage census. Update current contracts only when implementation is coherent. | Fresh private full-archive reimport; compare logical source/candidate/accounting results, file hashes, canonical extraction fingerprints, table/index sizes and import/audit/review/transfer/report latency. Explicit reparse comparison, corruption refusal, verified-original recovery and backup/restore; independent integrity review plus native journeys and clean process shutdown. |
 | 5. Authorized clean reset and handoff | Fresh profile identity and installed signed parsers, verified launcher/runtime, preserved Originals/settings/catalog. No old-row copy or compatibility runtime. | All prior gates pass; old application/services/workers stopped; explicit target and SQLite sidecars handled consistently; Originals pre/post hashes match; new open/save/backup/restore pass. Report exact reset scope and measured result. |
 
@@ -319,8 +357,22 @@ design review identified extraction-scoped uniqueness, immutable historical
 references and cross-revision consumption as prerequisites for supersession;
 the boundary above incorporates those findings. General replacement activation
 is deferred rather than presented as an implemented parser-upgrade feature.
-This proposal introduces no new product feature or user approval
-gate; the current user request asks for the proposal, not execution of the reset.
+The owner approved the expanded proposal and instructed implementation to begin.
+No additional feature approval gate is introduced. The authorized external reset
+and parser-ready runtime handoff follow integrated checks; they have not occurred.
+
+### Implementation ownership
+
+- Primary integrator: this record/planning links, lifecycle/migrations,
+  service/desktop integration, logical commits and final authorized handoff.
+- Ledger: profile store, transaction/resolution schema, draft/financial writers,
+  consumers, histories/receipts and focused financial tests.
+- Evidence: source facts, canonical extraction codec/reconstruction, versioned
+  assessments and focused evidence tests. Freeze shared table/API contracts with
+  ledger before integrating writers.
+- Integrity: independent staged/integrated persistence and financial review.
+  Fresh native usability review follows implemented journeys; implementation
+  agents do not attest owner acceptance. Specialists do not recursively delegate.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and
