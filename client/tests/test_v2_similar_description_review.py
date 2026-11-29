@@ -108,7 +108,16 @@ def test_similar_group_exclusion_search_sort_details_and_stage_exact_ids(
     excluded_id = child.internalPointer().row_id
     view.table.selectionModel().setCurrentIndex(child, QItemSelectionModel.NoUpdate)
     view.table.setFocus()
-    qtbot.keyClick(view.table, Qt.Key_D, Qt.ControlModifier | Qt.ShiftModifier)
+    modifiers_before = QApplication.keyboardModifiers()
+    assert modifiers_before == Qt.NoModifier
+    try:
+        qtbot.keyClick(view.table, Qt.Key_D, Qt.ControlModifier | Qt.ShiftModifier)
+    finally:
+        # QtTest leaves Shift active after this combined-modifier keyClick.
+        # Release this gesture's keys before later programmatic row selection.
+        qtbot.keyRelease(view.table, Qt.Key_Shift, Qt.NoModifier)
+        qtbot.keyRelease(view.table, Qt.Key_Control, Qt.NoModifier)
+        assert QApplication.keyboardModifiers() == modifiers_before
     assert {row.row_id for row in view.selected_items()} == members - {excluded_id}
     assert "Partly selected" in view.selection_label.text()
     assert "2 of 3 shown selected" in view.model.data(view.model.index(position, 6))
