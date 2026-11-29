@@ -340,6 +340,123 @@ def test_unique_full_description_on_recorded_page_uses_qt_search_geometry(descri
         viewer.close()
 
 
+def _five_page_find_pdf():
+    from devtools.parser_engine_pilot.synthetic_family_sources import pdf_document, text_page
+
+    pages = (
+        ("Public synthetic cover",),
+        ("Transaction Merchant Name or Transaction Description $ Amount", "10/02 CAFE BREAKFAST 10.00"),
+        ("Public synthetic continuation information", "This page has no financial activity."),
+        ("Public synthetic terms", "Retained original inspection practice."),
+        (
+            "Transaction Merchant Name or Transaction Description $ Amount",
+            "10/06 PAYMENT THANK YOU -30.00",
+            "10/08 CAFE DINNER 20.00",
+        ),
+    )
+    return pdf_document(tuple(text_page(*lines) for lines in pages))
+
+
+def test_first_manual_find_reaches_later_page_without_next_match(qtbot):
+    source = _five_page_find_pdf()
+    selected = replace(target(source, PdfLine(kind="pdf_line", page=2, line=1)), printed_description="CAFE BREAKFAST")
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=selected)
+    viewer.resize(1050, 700)
+    viewer.show()
+    try:
+        qtbot.waitUntil(lambda: not viewer.pending and "Unique full-description" in viewer.scope.text())
+        viewer.next_page.click()
+        assert viewer.page.value() == 3 and viewer._auto_description is None
+        viewer.page_text_toggle.setChecked(True)
+        viewer.view._focus_find()
+        default_clicks = []
+        viewer.previous_page.clicked.connect(lambda: default_clicks.append("previous"))
+        QTest.keyClicks(viewer.find_text, "CAFE DINNER")
+        QTest.keyClick(viewer.find_text, Qt.Key_Return)
+        assert not default_clicks
+        qtbot.waitUntil(lambda: viewer.find_count.text() == "1 of 1")
+        qtbot.wait(150)
+        assert viewer.page.value() == 5
+        assert viewer.pdf_view.pageNavigator().currentPage() == 4
+        assert "CAFE DINNER" in viewer.page_text.toPlainText()
+    finally:
+        viewer.close()
+
+
+def test_first_manual_find_never_navigates_inside_pdf_paint(monkeypatch, qtbot):
+    from parsetrail.gui import v2_document_viewer as module
+
+    base = module.QPdfView
+
+    class PaintProbe(base):
+        in_paint = False
+
+        def paintEvent(self, event):
+            self.in_paint = True
+            try:
+                super().paintEvent(event)
+            finally:
+                self.in_paint = False
+
+    monkeypatch.setattr(module, "QPdfView", PaintProbe)
+    viewer = module.V2DocumentViewer(saved_original(_five_page_find_pdf()), initial_page=5)
+    viewer.resize(1050, 700)
+    viewer.show()
+    try:
+        qtbot.waitUntil(lambda: not viewer.pending)
+        qtbot.wait(50)
+        observations = []
+        viewer.pdf_view.pageNavigator().jumped.connect(lambda _link: observations.append(viewer.pdf_view.in_paint))
+        viewer.find_text.setText("CAFE DINNER")
+        viewer.view._search()
+        assert viewer.search_model.count() == 0
+        viewer.pdf_view.viewport().repaint()  # Qt's lazy page search emits countChanged during painting.
+        qtbot.waitUntil(lambda: viewer.find_count.text() == "1 of 1")
+        assert observations and not any(observations)
+        assert viewer.page.value() == 5
+    finally:
+        viewer.close()
+
+
+def test_manual_return_submits_latest_query_and_stops_old_debounce(qtbot):
+    viewer = V2DocumentViewer(saved_original(_five_page_find_pdf()), initial_page=3)
+    viewer.show()
+    try:
+        qtbot.waitUntil(lambda: not viewer.pending)
+        viewer.find_text.setText("CAFE DINNER")
+        viewer.view._search()
+        viewer.search_model.updatePage(4)  # Result queued, not yet delivered.
+        viewer.find_text.setText("CAFE BREAKFAST")
+        queries = []
+        viewer.search_model.searchStringChanged.connect(lambda: queries.append(viewer.search_model.searchString()))
+        QTest.keyClick(viewer.find_text, Qt.Key_Return)
+        assert viewer.search_model.searchString() == "CAFE BREAKFAST"
+        assert not viewer._search_timer.isActive()
+        qtbot.waitUntil(lambda: viewer.find_count.text() == "1 of 1")
+        qtbot.wait(250)
+        assert queries == ["CAFE BREAKFAST"]
+        assert viewer.page.value() == 2
+    finally:
+        viewer.close()
+
+
+def test_manual_navigation_supersedes_pending_first_find_jump(qtbot):
+    viewer = V2DocumentViewer(saved_original(_five_page_find_pdf()), initial_page=3)
+    viewer.show()
+    try:
+        qtbot.waitUntil(lambda: not viewer.pending)
+        viewer.find_text.setText("CAFE DINNER")
+        viewer.view._search()
+        viewer.search_model.updatePage(4)
+        viewer.page.setValue(2)
+        qtbot.waitUntil(lambda: viewer.find_next.isEnabled())
+        assert viewer.page.value() == 2
+        viewer.find_next.click()
+        assert viewer.page.value() == 5 and viewer.find_count.text() == "1 of 1"
+    finally:
+        viewer.close()
+
+
 @pytest.mark.parametrize("case", ["repeated", "absent", "empty_text"])
 def test_description_fallback_retains_recorded_page_without_guessing(case):
     source = synthetic_pdf()

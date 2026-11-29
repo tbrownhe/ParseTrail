@@ -152,7 +152,7 @@ def test_valid_pdf_is_memory_backed_renders_and_navigation_search_text_work(tmp_
     assert viewer.pdf_view.zoomMode() == module.QPdfView.ZoomMode.FitToWidth
     viewer.find_text.setText("statement")
     viewer._search()
-    wait_until(lambda: viewer.search_model.count() == 1)
+    wait_until(lambda: viewer.find_count.text() == "1 of 1")
     assert viewer.page.value() == 1
     assert "Synthetic statement" in viewer.page_text.toPlainText()
     viewer.close()

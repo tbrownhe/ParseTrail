@@ -82,6 +82,15 @@ def _finish_viewers() -> None:
 atexit.register(_finish_viewers)
 
 
+class _DocumentFindEdit(QLineEdit):
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            # QLineEdit emits returnPressed but otherwise lets a dialog's
+            # default button consume Return (Previous in this toolbar).
+            event.accept()
+
+
 if QPdfSearchModel is not None:
 
     class _PageSearchModel(QPdfSearchModel):
@@ -190,6 +199,8 @@ class V2DocumentView(QWidget):
         self._navigation_target = navigation_target
         self._csv_truncated = False
         self._navigation_generation = 0
+        self._search_generation = 0
+        self._search_intent = self._search_delivery = None
         self._auto_description = None
         self._applying_target = False
         self._navigation_scope = ""
@@ -256,7 +267,7 @@ class V2DocumentView(QWidget):
         self.find_controls = QWidget()
         find = QHBoxLayout(self.find_controls)
         find.setContentsMargins(0, 0, 0, 0)
-        self.find_text = QLineEdit()
+        self.find_text = _DocumentFindEdit()
         self.find_text.setPlaceholderText("Find in document (Ctrl+F)")
         self.find_text.setAccessibleName("Find in original document")
         self.find_text.installEventFilter(self)
@@ -272,6 +283,9 @@ class V2DocumentView(QWidget):
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.timeout.connect(self._search)
+        self._search_result_timer = QTimer(self)
+        self._search_result_timer.setSingleShot(True)
+        self._search_result_timer.timeout.connect(self._deliver_search_results)
         self._auto_timer = QTimer(self)
         self._auto_timer.setSingleShot(True)
         self._auto_timer.timeout.connect(self._highlight_description)
@@ -549,14 +563,30 @@ class V2DocumentView(QWidget):
         self._zoom(1.2)
 
     def _find_previous(self) -> None:
+        if not self.ready or self.search_model is None:
+            return
+        if self._search_timer.isActive() or self.search_model.searchString() != self.find_text.text():
+            self._search()
+            return
         self._find_result(-1)
 
     def _find_next(self) -> None:
+        if not self.ready or self.search_model is None:
+            return
+        if self._search_timer.isActive() or self.search_model.searchString() != self.find_text.text():
+            self._search()
+            return
         self._find_result(1)
 
     def _queue_search(self, *_args) -> None:
         if not self._closed:
             self._cancel_auto_description("Automatic description highlight cleared for manual search.")
+            self._search_generation += 1
+            self._search_intent = self._search_delivery = None
+            self._search_result_timer.stop()
+            self.find_previous.setEnabled(False)
+            self.find_next.setEnabled(False)
+            self.find_count.clear()
             self._search_timer.start(200)
 
     def _page_changed(self, index: int) -> None:
@@ -604,9 +634,11 @@ class V2DocumentView(QWidget):
     def _search(self) -> None:
         if not self.ready or self.search_model is None:
             return
+        self._search_timer.stop()
         self._cancel_auto_description("Automatic description highlight cleared for manual search.")
         self._search_index = -1
-        self.search_model.setSearchString(self.find_text.text())
+        self._search_intent = (self._search_generation, self._navigation_generation, self.find_text.text())
+        self.search_model.setSearchString(self._search_intent[2])
         self._search_results()
 
     def _search_results(self) -> None:
@@ -614,17 +646,43 @@ class V2DocumentView(QWidget):
             return
         if self._auto_description is not None:
             return  # Automatic search never follows document-wide result callbacks.
+        if self._search_intent is None:
+            return
+        # Qt can discover a result while QPdfView is painting. Navigation must
+        # wait until that native callback has unwound, with its query captured.
+        self._search_delivery = self._search_intent
+        self._search_result_timer.start(0)
+
+    def _deliver_search_results(self) -> None:
+        captured, self._search_delivery = self._search_delivery, None
+        if (
+            self._closed
+            or self.search_model is None
+            or captured is None
+            or captured != self._search_intent
+            or captured[0] != self._search_generation
+            or captured[2] != self.find_text.text()
+            or captured[2] != self.search_model.searchString()
+            or self._auto_description is not None
+        ):
+            return
         count = self.search_model.count()
         if not self.find_text.text():
             count = 0
         self.find_previous.setEnabled(count > 0)
         self.find_next.setEnabled(count > 0)
         self.find_count.setText(f"{count} match(es)" if self.find_text.text() else "")
-        if count and self._search_index < 0 and self.find_text.text():
+        if count and self._search_index < 0 and self.find_text.text() and captured[1] == self._navigation_generation:
             self._find_result(1)
 
     def _find_result(self, direction: int) -> None:
-        if self.search_model is None or not self.search_model.count():
+        if (
+            self._closed
+            or self.search_model is None
+            or not self.search_model.count()
+            or self.search_model.searchString() != self.find_text.text()
+            or not self.find_text.text()
+        ):
             return
         self._search_index = (self._search_index + direction) % self.search_model.count()
         self.pdf_view.setCurrentSearchResultIndex(self._search_index)
@@ -660,6 +718,12 @@ class V2DocumentView(QWidget):
         self._navigation_target = target
         self._navigation_generation += 1
         self._cancel_auto_description()
+        self._search_result_timer.stop()
+        self._search_intent = self._search_delivery = None
+        self._search_index = -1
+        self.find_count.clear()
+        self.find_previous.setEnabled(False)
+        self.find_next.setEnabled(False)
         self._search_timer.stop()
         self.find_text.clear()
         self._search_timer.stop()
@@ -759,6 +823,7 @@ class V2DocumentView(QWidget):
 
     def _manual_pdf_navigation(self, *_args):
         if not self._applying_target:
+            self._navigation_generation += 1
             self._cancel_auto_description("Automatic description highlight cleared after manual navigation.")
 
     def eventFilter(self, watched, event):
@@ -874,6 +939,8 @@ class V2DocumentView(QWidget):
         self.pending, self.ready = False, False
         self._load_timer.stop()
         self._search_timer.stop()
+        self._search_result_timer.stop()
+        self._search_intent = self._search_delivery = None
         self._auto_timer.stop()
         self._auto_description = None
         if self._csv_reader is not None:
