@@ -120,6 +120,7 @@ READ_METHODS = frozenset(
     accountless_binding_review_snapshot binding_correction_snapshot binding_correction_history
     financial_account_scope_locked account_identity_lock institutions
     acquisition_snapshot asset_purchase_budget_history transaction_original_targets
+    tag_snapshot preview_transaction_tags preview_tag_kind_move tagged_category_report
 """.split()
 )
 
@@ -146,6 +147,7 @@ WRITE_METHODS = frozenset(
     assert_file_account clear_file_account_assertion assign_row_account assign_rows_account
     clear_row_account_assignment clear_row_account_assignments correct_reviewed_binding
     register_institution lock_pdf_import_account set_asset_purchase_budget_rate
+    save_tag_kind save_transaction_tag apply_transaction_tags move_transaction_tag
 """.split()
 )
 
@@ -524,6 +526,8 @@ def confirmed_receipt_id(command, value):
     """Identify only writes whose exact effects have an audited durable receipt."""
     if type(command) is not StoreCommand:
         return None
+    if command.method in TAG_WRITE_METHODS:
+        return command.kwargs.get("request_id")
     if command.method == "post_profile_review_batch":
         return "profile-review:" + command.args[0].request_sha256
     if command.method == "post_ordinary_changes":
@@ -552,6 +556,19 @@ def confirmed_receipt_id(command, value):
     return None
 
 
+TAG_WRITE_METHODS = frozenset(
+    {"save_tag_kind", "save_transaction_tag", "apply_transaction_tags", "move_transaction_tag"}
+)
+
+
+def confirmed_receipt_table(command):
+    return (
+        "TagMutationReceipts"
+        if type(command) is StoreCommand and command.method in TAG_WRITE_METHODS
+        else "PostingRequestReceipts"
+    )
+
+
 def profile_operations():
     from parsetrail.core.v2_profile_imports import profile_import_operations
 
@@ -571,6 +588,7 @@ def profile_operations():
 EXTERNAL_METHODS = frozenset(
     {
         "export_journal",
+        "export_tagged_category_report",
         "scan_folder",
         "discover_imports",
         "snapshot",
@@ -589,6 +607,12 @@ def execute_external(command, cancelled):
         raise ProfileServiceError("profile_external_command_unavailable")
     if cancelled():
         raise ProfileServiceError("profile_external_command_cancelled")
+    if command.name == "export_tagged_category_report":
+        from parsetrail.core.v2_tag_report_export import export_tagged_category_report
+
+        if len(command.args) != 2 or command.kwargs:
+            raise ProfileServiceError("profile_external_command_invalid")
+        return export_tagged_category_report(*command.args, cancelled=cancelled)
     if command.name == "read_account_setup":
         from parsetrail.core.v2_account_setup_files import read_setup_file
 

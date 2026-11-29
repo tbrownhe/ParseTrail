@@ -32,6 +32,7 @@ from parsetrail.core import v2_storage_journals as storage_journals
 from parsetrail.core import v2_storage_schema as storage_schema
 from parsetrail.core import v2_transaction_drafts as transaction_drafts
 from parsetrail.core import v2_transaction_schema as transaction_schema
+from parsetrail.core import v2_transaction_tags as transaction_tags
 from parsetrail.core.ledger import (
     AccountKind,
     Allocation,
@@ -150,7 +151,7 @@ from parsetrail.core.v2_transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -179,7 +180,7 @@ FOREIGN_KEYS = {**storage_schema.FOREIGN_KEYS, **source_facts.FOREIGN_KEYS}
 IMMUTABLE_TABLES = storage_schema.IMMUTABLE_TABLES + tuple(
     name for name in source_facts.TABLES if name != "CurrentSourceAssessments"
 )
-REVISION_TABLES = tuple(name for name in TABLE_COLUMNS if name != "ProfileState")
+REVISION_TABLES = tuple(name for name in TABLE_COLUMNS if name not in {"ProfileState", "TagState"})
 
 
 def current_profile_sql() -> str:
@@ -1527,6 +1528,64 @@ class V2ProfileStore:
         self._consolidation_identity_cache = None
         self._snapshot_read_cache = None
 
+    @_store_transaction(write=False)
+    def tag_snapshot(self, *, source_sha256=None):
+        transaction_tags.validate_catalog(self.connection)
+        return transaction_tags.snapshot(self, source_sha256=source_sha256)
+
+    @_store_transaction(write=False)
+    def preview_transaction_tags(self, transaction_ids, *, add_tag_ids=(), remove_tag_ids=(), expected_basis_sha256):
+        return transaction_tags.preview_assignments(
+            self,
+            transaction_ids,
+            add_tag_ids=add_tag_ids,
+            remove_tag_ids=remove_tag_ids,
+            expected_basis_sha256=expected_basis_sha256,
+        )
+
+    @_store_transaction(write=True)
+    def apply_transaction_tags(self, preview, *, request_id):
+        self._require_writable()
+        return transaction_tags.apply_assignments(self, preview, request_id=request_id)
+
+    @_store_transaction(write=True)
+    def save_tag_kind(self, kind_id, name, *, archived=False, expected_basis_sha256, request_id):
+        self._require_writable()
+        return transaction_tags.save_kind(
+            self, kind_id, name, archived=archived, expected_basis_sha256=expected_basis_sha256, request_id=request_id
+        )
+
+    @_store_transaction(write=True)
+    def save_transaction_tag(self, tag_id, kind_id, name, *, archived=False, expected_basis_sha256, request_id):
+        self._require_writable()
+        return transaction_tags.save_tag(
+            self,
+            tag_id,
+            kind_id,
+            name,
+            archived=archived,
+            expected_basis_sha256=expected_basis_sha256,
+            request_id=request_id,
+        )
+
+    @_store_transaction(write=False)
+    def preview_tag_kind_move(self, tag_id, kind_id, *, expected_basis_sha256):
+        return transaction_tags.preview_move(self, tag_id, kind_id, expected_basis_sha256=expected_basis_sha256)
+
+    @_store_transaction(write=True)
+    def move_transaction_tag(self, preview, *, request_id):
+        self._require_writable()
+        return transaction_tags.move_tag(self, preview, request_id=request_id)
+
+    @_store_transaction(write=False)
+    def tagged_category_report(
+        self, *, kind, start, end, tag_filter=transaction_tags.TagFilter(), category_id=None, cancelled=None
+    ):
+        self._validate_common_journal_read()
+        return transaction_tags.category_report(
+            self, kind=kind, start=start, end=end, tag_filter=tag_filter, category_id=category_id, cancelled=cancelled
+        )
+
     def profile_revision(self) -> int:
         row = self.connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()
         if row is None or type(row[0]) is not int or row[0] < 0:
@@ -1664,6 +1723,7 @@ class V2ProfileStore:
                         self._source_overlap_index,
                         lambda: self._reconciliation_history(None),
                         lambda: audit_transaction_records(self.connection, _decode_journal),
+                        lambda: transaction_tags.audit(self),
                     ):
                         if cancelled is not None and cancelled():
                             raise ProfileFormatError("profile_audit_cancelled")
@@ -1804,6 +1864,9 @@ class V2ProfileStore:
             connection.execute(
                 "INSERT INTO ProfileState(singleton,profile_id,commit_revision) VALUES (1,?,0)", (str(uuid.uuid4()),)
             )
+            transaction_tags.seed(connection)
+            # Seeds are creation metadata, preceding all authored tag history.
+            connection.execute("UPDATE TagState SET revision=0 WHERE singleton=1")
             connection.executemany(
                 "INSERT INTO Institutions(key,name) VALUES (?,?)",
                 ((item.id, item.name) for item in BUILTIN_INSTITUTIONS),

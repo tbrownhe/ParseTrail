@@ -804,10 +804,13 @@ class ProfileService:
                 ):
                     raise ProfileServiceError("profile_changed_before_commit")
                 receipt_id = operation.receipt_id(request.arguments, value) if operation.receipt_id else None
+                from parsetrail.core.v2_profile_commands import confirmed_receipt_table
+
+                receipt_table = confirmed_receipt_table(request.arguments)
                 if receipt_id is not None:
                     receipt_row = connection.execute(
                         "SELECT request_sha256,result_sha256,authorization_generation,record_sha256 "
-                        "FROM PostingRequestReceipts WHERE request_id=?",
+                        f"FROM {receipt_table} WHERE request_id=?",
                         (receipt_id,),
                     ).fetchone()
                     if receipt_row is not None:
@@ -890,7 +893,7 @@ class ProfileService:
                     token = self._token()
                     receipt = connection.execute(
                         "SELECT request_sha256,result_sha256,authorization_generation,record_sha256 "
-                        "FROM PostingRequestReceipts WHERE request_id=?",
+                        f"FROM {receipt_table} WHERE request_id=?",
                         (receipt_id,),
                     ).fetchone()
                     if (
@@ -906,6 +909,14 @@ class ProfileService:
                         return item.profile_id, item.file_instance, item.revision, item.preferences_sha256
 
                     reconciled_current = freshness(token) == freshness(committed_token)
+                    if receipt_table == "TagMutationReceipts":
+                        from parsetrail.core.v2_transaction_tags import basis as tag_basis
+
+                        # Financial revisions deliberately ignore annotations.
+                        # A receipt confirms the save, not a later tag snapshot.
+                        reconciled_current = reconciled_current and value.snapshot.basis_sha256 == tag_basis(
+                            self._store
+                        )
                     if not reconciled_current:
                         token = committed_token  # Historical saved acknowledgment, never a new view revision.
                 finally:

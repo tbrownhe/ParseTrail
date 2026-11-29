@@ -526,7 +526,47 @@ CREATE TABLE AssetValueAcknowledgements (
 );
 """
 
-SQL = ARCHIVE_SQL + FINANCIAL_SQL + RESOLUTION_SQL + TRANSACTION_SQL + ASSET_SETUP_SQL
+TAG_SQL = """
+CREATE TABLE TagState (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=0)
+);
+CREATE TABLE TagKinds (
+    id INTEGER PRIMARY KEY CHECK(id>0), name TEXT NOT NULL CHECK(length(name)>0 AND length(name)<=80),
+    name_key TEXT NOT NULL UNIQUE, archived INTEGER NOT NULL CHECK(archived IN (0,1))
+);
+CREATE TABLE TransactionTags (
+    id INTEGER PRIMARY KEY CHECK(id>0), kind_id INTEGER NOT NULL REFERENCES TagKinds(id),
+    name TEXT NOT NULL CHECK(length(name)>0 AND length(name)<=120), name_key TEXT NOT NULL,
+    archived INTEGER NOT NULL CHECK(archived IN (0,1)), UNIQUE(kind_id,name_key)
+);
+CREATE TABLE TransactionTagMemberships (
+    draft_id INTEGER NOT NULL REFERENCES DraftTransactions(draft_id),
+    tag_id INTEGER NOT NULL REFERENCES TransactionTags(id), PRIMARY KEY(draft_id,tag_id)
+) WITHOUT ROWID;
+CREATE INDEX transaction_tag_memberships_tag_draft ON TransactionTagMemberships(tag_id,draft_id);
+CREATE TABLE TagMutationReceipts (
+    id INTEGER PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
+    request_sha256 BLOB NOT NULL CHECK(typeof(request_sha256)='blob' AND length(request_sha256)=32),
+    request_payload TEXT NOT NULL, result_payload TEXT NOT NULL,
+    result_sha256 BLOB NOT NULL CHECK(typeof(result_sha256)='blob' AND length(result_sha256)=32),
+    authorization_generation TEXT NOT NULL,
+    record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32)
+);
+"""
+TAG_TABLES = frozenset({"TagState", "TagKinds", "TransactionTags", "TransactionTagMemberships", "TagMutationReceipts"})
+
+
+def tag_revision_trigger_sql(table, action):
+    if table not in TAG_TABLES - {"TagState"} or action not in {"INSERT", "UPDATE", "DELETE"}:
+        raise ValueError("tag_revision_trigger_invalid")
+    return (
+        f"CREATE TRIGGER revision_{table}_{action.lower()} AFTER {action} ON {table} BEGIN "
+        "UPDATE TagState SET revision=revision+1 WHERE singleton=1; END;"
+    )
+
+
+SQL = ARCHIVE_SQL + FINANCIAL_SQL + RESOLUTION_SQL + TRANSACTION_SQL + ASSET_SETUP_SQL + TAG_SQL
 TABLES, FOREIGN_KEYS, OBJECTS = metadata(SQL)
 MUTABLE_TABLES = frozenset(
     {
@@ -539,6 +579,10 @@ MUTABLE_TABLES = frozenset(
         "DraftHeads",
         "CurrentJournalEntries",
         "AssetPurchaseBudgetRates",
+        "TagState",
+        "TagKinds",
+        "TransactionTags",
+        "TransactionTagMemberships",
     }
 )
 IMMUTABLE_TABLES = tuple(name for name in TABLES if name not in MUTABLE_TABLES)
