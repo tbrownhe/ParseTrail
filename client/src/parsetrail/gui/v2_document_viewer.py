@@ -6,6 +6,7 @@ import atexit
 import csv
 import hashlib
 import io
+import re
 import time
 import weakref
 
@@ -14,6 +15,7 @@ from PySide6.QtCore import (
     QBuffer,
     QByteArray,
     QCoreApplication,
+    QEvent,
     QIODevice,
     QModelIndex,
     QObject,
@@ -58,6 +60,9 @@ except ImportError:
 MAX_CSV_ROWS = 100_000
 MAX_CSV_COLUMNS = 256
 MAX_CSV_CELLS = 500_000
+MAX_AUTO_HIGHLIGHT_PAGES = 100
+MAX_AUTO_HIGHLIGHT_TEXT = 200_000
+MAX_AUTO_HIGHLIGHT_DESCRIPTION = 1024
 _CSV_READERS: set[QThread] = set()
 _VIEWERS: set[V2DocumentView] = set()
 
@@ -75,6 +80,20 @@ def _finish_viewers() -> None:
 
 
 atexit.register(_finish_viewers)
+
+
+if QPdfSearchModel is not None:
+
+    class _PageSearchModel(QPdfSearchModel):
+        """Use Qt's page geometry without its document-wide background scan.
+
+        Qt 6.11's public resultsOnPage()/updatePage() search the requested page;
+        its timer normally visits every other page. Stop that owned timer.
+        Manual Find uses an ordinary QPdfSearchModel independently.
+        """
+
+        def timerEvent(self, event):
+            self.killTimer(event.timerId())
 
 
 class _CsvReader(QThread):
@@ -171,6 +190,9 @@ class V2DocumentView(QWidget):
         self._navigation_target = navigation_target
         self._csv_truncated = False
         self._navigation_generation = 0
+        self._auto_description = None
+        self._applying_target = False
+        self._navigation_scope = ""
         self._closed = False
         self._delete_pending = False
         self._host_connections = []
@@ -178,6 +200,7 @@ class V2DocumentView(QWidget):
         self.error: str | None = None
         self.needs_password = False
         self.pdf_document = self.pdf_view = self.pdf_buffer = self.search_model = None
+        self._auto_search_model = None
         self._csv_reader: _CsvReader | None = None
         self._search_index = -1
         layout = QVBoxLayout(self)
@@ -236,6 +259,7 @@ class V2DocumentView(QWidget):
         self.find_text = QLineEdit()
         self.find_text.setPlaceholderText("Find in document (Ctrl+F)")
         self.find_text.setAccessibleName("Find in original document")
+        self.find_text.installEventFilter(self)
         self.find_previous = QPushButton("Previous match")
         self.find_next = QPushButton("Next match")
         self.find_previous.clicked.connect(self._find_previous)
@@ -248,6 +272,9 @@ class V2DocumentView(QWidget):
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.timeout.connect(self._search)
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setSingleShot(True)
+        self._auto_timer.timeout.connect(self._highlight_description)
         self.find_text.textChanged.connect(self._queue_search)
         self.password_controls = QWidget()
         password_layout = QHBoxLayout(self.password_controls)
@@ -371,9 +398,16 @@ class V2DocumentView(QWidget):
         self.pdf_view.setPageSpacing(16)
         self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
         self.pdf_view.setDocument(self.pdf_document)
+        self.pdf_view.installEventFilter(self)
+        self.pdf_view.viewport().installEventFilter(self)
+        for scrollbar in (self.pdf_view.verticalScrollBar(), self.pdf_view.horizontalScrollBar()):
+            scrollbar.sliderPressed.connect(self._manual_pdf_navigation)
+            scrollbar.actionTriggered.connect(self._manual_pdf_navigation)
         self.pdf_view.pageNavigator().currentPageChanged.connect(self._page_changed)
         self.search_model = QPdfSearchModel(self)
         self.search_model.setDocument(self.pdf_document)
+        self._auto_search_model = _PageSearchModel(self)
+        self._auto_search_model.setDocument(self.pdf_document)
         self.search_model.countChanged.connect(self._search_results)
         self.pdf_view.setSearchModel(self.search_model)
         self.pdf_document.statusChanged.connect(self._pdf_status, Qt.QueuedConnection)
@@ -497,6 +531,8 @@ class V2DocumentView(QWidget):
         self.find_next.setEnabled(False)
 
     def _go_to_page(self, page: int) -> None:
+        if not self._applying_target:
+            self._manual_pdf_navigation()
         if self.ready and self.pdf_view is not None:
             self.pdf_view.pageNavigator().jump(page - 1, QPointF())
 
@@ -520,11 +556,14 @@ class V2DocumentView(QWidget):
 
     def _queue_search(self, *_args) -> None:
         if not self._closed:
+            self._cancel_auto_description("Automatic description highlight cleared for manual search.")
             self._search_timer.start(200)
 
     def _page_changed(self, index: int) -> None:
         if self._closed or self.pdf_document is None:
             return
+        if not self._applying_target and self._auto_description is not None and index != self._auto_description[1]:
+            self._manual_pdf_navigation()
         self.page.blockSignals(True)
         self.page.setValue(index + 1)
         self.page.blockSignals(False)
@@ -558,12 +597,14 @@ class V2DocumentView(QWidget):
 
     def _focus_find(self) -> None:
         if self.ready and self.pdf_view is not None:
+            self._cancel_auto_description("Automatic description highlight cleared for manual search.")
             self.find_text.setFocus()
             self.find_text.selectAll()
 
     def _search(self) -> None:
         if not self.ready or self.search_model is None:
             return
+        self._cancel_auto_description("Automatic description highlight cleared for manual search.")
         self._search_index = -1
         self.search_model.setSearchString(self.find_text.text())
         self._search_results()
@@ -571,6 +612,8 @@ class V2DocumentView(QWidget):
     def _search_results(self) -> None:
         if self._closed or self.search_model is None:
             return
+        if self._auto_description is not None:
+            return  # Automatic search never follows document-wide result callbacks.
         count = self.search_model.count()
         if not self.find_text.text():
             count = 0
@@ -616,6 +659,7 @@ class V2DocumentView(QWidget):
         """Apply only a recorded locator; a new target supersedes pending search."""
         self._navigation_target = target
         self._navigation_generation += 1
+        self._cancel_auto_description()
         self._search_timer.stop()
         self.find_text.clear()
         self._search_timer.stop()
@@ -634,9 +678,13 @@ class V2DocumentView(QWidget):
         if self.pdf_document is not None:
             page = getattr(location, "page", None)
             if type(page) is int and 1 <= page <= self.pdf_document.pageCount():
-                self.page.setValue(page)
-                self._go_to_page(page)
-                qualification.insert(0, f"Recorded source page {page}. No transaction highlight is asserted.")
+                self._applying_target = True
+                try:
+                    self.page.setValue(page)
+                    self._go_to_page(page)
+                finally:
+                    self._applying_target = False
+                qualification.insert(0, f"Recorded source page {page}.")
                 located = True
             else:
                 qualification.insert(0, "Recorded page is missing or outside this PDF. Showing the full document.")
@@ -676,6 +724,121 @@ class V2DocumentView(QWidget):
         self.scope.setText(
             " ".join(qualification) + " Full document; may contain other accounts. Read-only; opened in memory."
         )
+        self._navigation_scope = self.scope.text()
+        if self.pdf_document is not None and located:
+            description = target.printed_description
+            if not description or not description.strip():
+                self._description_status("No source description is available for automatic highlighting.")
+            elif len(description) > MAX_AUTO_HIGHLIGHT_DESCRIPTION:
+                self._description_status(
+                    "Source description exceeds the automatic highlight limit; use Find if needed."
+                )
+            elif self.pdf_document.pageCount() > MAX_AUTO_HIGHLIGHT_PAGES:
+                self._description_status(
+                    f"Automatic highlighting is limited to PDFs of {MAX_AUTO_HIGHLIGHT_PAGES} pages or fewer; use Find if needed."
+                )
+            else:
+                self._auto_description = (self._navigation_generation, page - 1, " ".join(description.split()))
+                self._description_status("Checking the source description on the recorded page…")
+                self._auto_timer.start(0)
+
+    def _description_status(self, text):
+        self.scope.setText(self._navigation_scope + " " + text)
+
+    def _cancel_auto_description(self, reason=None):
+        self._auto_timer.stop()
+        active = self._auto_description is not None
+        self._auto_description = None
+        if active and self._auto_search_model is not None:
+            self._auto_search_model.setSearchString("")
+            if self.pdf_view is not None:
+                self.pdf_view.setCurrentSearchResultIndex(-1)
+                self.pdf_view.setSearchModel(self.search_model)
+        if active and reason:
+            self._description_status(reason)
+
+    def _manual_pdf_navigation(self, *_args):
+        if not self._applying_target:
+            self._cancel_auto_description("Automatic description highlight cleared after manual navigation.")
+
+    def eventFilter(self, watched, event):
+        if watched is self.find_text and (
+            event.type() == QEvent.FocusIn
+            or (event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter))
+        ):
+            self._cancel_auto_description("Automatic description highlight cleared for manual search.")
+        if self.pdf_view is not None and watched in (self.pdf_view, self.pdf_view.viewport()):
+            if event.type() in (QEvent.Wheel, QEvent.MouseButtonPress):
+                self._manual_pdf_navigation()
+            elif event.type() == QEvent.KeyPress and event.key() in (
+                Qt.Key_PageUp,
+                Qt.Key_PageDown,
+                Qt.Key_Home,
+                Qt.Key_End,
+                Qt.Key_Up,
+                Qt.Key_Down,
+                Qt.Key_Left,
+                Qt.Key_Right,
+                Qt.Key_Space,
+            ):
+                self._manual_pdf_navigation()
+        return super().eventFilter(watched, event)
+
+    def _highlight_description(self):
+        captured = self._auto_description
+        if not self._auto_is_current(captured):
+            return
+        _generation, page, description = captured
+        text = self.pdf_document.getAllText(page).text()
+        if not self._auto_is_current(captured):
+            return
+        if not text.strip():
+            reason = "No searchable text is available on the recorded page; description not highlighted."
+        elif len(text) > MAX_AUTO_HIGHLIGHT_TEXT:
+            reason = "Recorded page text exceeds the automatic highlight limit; use Find if needed."
+        else:
+            normalized = " ".join(text.split())
+            pattern = re.escape(description)
+            if description[0].isalnum() or description[0] == "_":
+                pattern = r"(?<!\w)" + pattern
+            if description[-1].isalnum() or description[-1] == "_":
+                pattern += r"(?!\w)"
+            matches = re.finditer(pattern, normalized, re.IGNORECASE)
+            first = next(matches, None)
+            if next(matches, None) is not None:
+                reason = "Description occurs more than once on the recorded page; no unique highlight."
+            elif first is None:
+                reason = "Full source description was not found on the recorded page; no highlight."
+            else:
+                self._auto_search_model.setSearchString(description)
+                results = self._auto_search_model.resultsOnPage(page)
+                if not self._auto_is_current(captured):
+                    return
+                if len(results) == 1 and results[0].page() == page and results[0].rectangles():
+                    self.pdf_view.setCurrentSearchResultIndex(-1)
+                    self.pdf_view.setSearchModel(self._auto_search_model)
+                    self._applying_target = True
+                    try:
+                        self.pdf_view.pageNavigator().jump(results[0])
+                    finally:
+                        self._applying_target = False
+                    self._description_status(
+                        "Unique full-description match highlighted on the recorded page; this does not verify reviewed values."
+                    )
+                    return
+                reason = "Full description has no unique usable PDF search geometry; recorded page retained."
+        self._cancel_auto_description()
+        self._description_status(reason)
+
+    def _auto_is_current(self, captured):
+        return (
+            not self._closed
+            and self.ready
+            and captured is not None
+            and self._auto_description == captured
+            and captured[0] == self._navigation_generation
+            and self.pdf_document is not None
+        )
 
     def _selected_csv_cell(self, current, _prior) -> None:
         self.csv_cell.setPlainText(self.csv_model.data(current) or "")
@@ -711,6 +874,8 @@ class V2DocumentView(QWidget):
         self.pending, self.ready = False, False
         self._load_timer.stop()
         self._search_timer.stop()
+        self._auto_timer.stop()
+        self._auto_description = None
         if self._csv_reader is not None:
             reader = self._csv_reader
             self._csv_reader = None
@@ -719,6 +884,8 @@ class V2DocumentView(QWidget):
                 reader.source, reader.headers, reader.rows = b"", (), ()
         if self.search_model is not None:
             self.search_model.setDocument(None)
+        if self._auto_search_model is not None:
+            self._auto_search_model.setDocument(None)
         if self.pdf_view is not None:
             self.pdf_view.setDocument(None)
         if self.pdf_document is not None:

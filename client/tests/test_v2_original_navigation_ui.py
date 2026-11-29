@@ -283,8 +283,13 @@ def test_distinct_row_identities_same_pdf_page_remain_explicit_choices():
     manager = navigation.OriginalNavigationManager(None)
     same_description = target(source, PdfLine(kind="pdf_line", page=1, line=8), "Repeated payment")
     rows = (
-        replace(same_description, row_id="row-A"),
-        replace(same_description, row_id="row-B", location=PdfLine(kind="pdf_line", page=1, line=9)),
+        replace(same_description, row_id="row-A", primary_location=same_description.location),
+        replace(
+            same_description,
+            row_id="row-B",
+            location=PdfLine(kind="pdf_line", page=1, line=9),
+            primary_location=PdfLine(kind="pdf_line", page=1, line=9),
+        ),
     )
     opened = []
     manager._choose(rows, opened.append)
@@ -292,6 +297,207 @@ def test_distinct_row_identities_same_pdf_page_remain_explicit_choices():
     listing = next(iter(manager.choices)).findChild(navigation.QListWidget)
     assert listing.count() == 2
     assert "recorded line 8" in listing.item(0).text() and "recorded line 9" in listing.item(1).text()
+
+
+def test_primary_transaction_anchor_bypasses_header_and_continuation_choices():
+    source = synthetic_pdf()
+    primary = PdfLine(kind="pdf_line", page=2, line=7)
+    locations = (PdfLine(kind="pdf_line", page=1, line=2), primary, PdfLine(kind="pdf_line", page=3, line=1))
+    targets = tuple(
+        replace(target(source, location), row_id="exact-row", primary_location=primary) for location in locations
+    )
+    manager = navigation.OriginalNavigationManager(None)
+    opened = []
+    manager._choose(targets, opened.append)
+    assert len(opened) == 1 and opened[0].location == primary and not manager.choices
+
+
+def test_single_supporting_location_without_row_primary_opens_qualified_full_document():
+    source = synthetic_pdf()
+    supporting = replace(target(source, PdfLine(kind="pdf_line", page=1, line=2)), row_id="exact-row")
+    manager = navigation.OriginalNavigationManager(None)
+    opened = []
+    manager._choose((supporting,), opened.append)
+    assert len(opened) == 1 and opened[0].location is None
+    assert any("No reliable primary transaction page" in text for text in opened[0].qualifications)
+
+
+@pytest.mark.parametrize("description", ["Payment $20.00", "payment $20.00", "Second   page - orchid\nPayment  $20.00"])
+def test_unique_full_description_on_recorded_page_uses_qt_search_geometry(description):
+    source = synthetic_pdf()
+    selected = replace(target(source, PdfLine(kind="pdf_line", page=2, line=2)), printed_description=description)
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=selected)
+    try:
+        wait_until(lambda: not viewer.pending and "Checking" not in viewer.scope.text())
+        assert viewer.ready and viewer.page.value() == 2
+        assert "Unique full-description match highlighted" in viewer.scope.text()
+        assert viewer.pdf_view.searchModel() is viewer._auto_search_model
+        results = viewer._auto_search_model.resultsOnPage(1)
+        assert len(results) == 1 and results[0].rectangles()
+        assert len(results[0].rectangles()) == (2 if "orchid" in description else 1)
+        assert viewer.find_text.text() == "" and viewer.pdf_view.currentSearchResultIndex() == -1
+    finally:
+        viewer.close()
+
+
+@pytest.mark.parametrize("case", ["repeated", "absent", "empty_text"])
+def test_description_fallback_retains_recorded_page_without_guessing(case):
+    source = synthetic_pdf()
+    description = "Payment"
+    expected = "more than once"
+    if case == "repeated":
+        original = b"Second page - orchid"
+        source = source.replace(original, b"Payment".ljust(len(original)))
+    elif case == "absent":
+        description, expected = "Synthetic statement", "not found on the recorded page"
+    else:
+        for original in (b"Second page - orchid", b"Payment $20.00"):
+            source = source.replace(original, b" ".ljust(len(original)))
+        expected = "No searchable text"
+    selected = replace(target(source, PdfLine(kind="pdf_line", page=2, line=2)), printed_description=description)
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=selected)
+    try:
+        wait_until(lambda: not viewer.pending and "Checking" not in viewer.scope.text())
+        assert viewer.page.value() == 2 and expected in viewer.scope.text()
+        assert viewer._auto_description is None and viewer.pdf_view.searchModel() is viewer.search_model
+    finally:
+        viewer.close()
+
+
+def test_description_embedded_in_larger_word_is_not_an_automatic_match():
+    source = synthetic_pdf().replace(b"Payment $20.00", b"PAYMENTX STORE")
+    selected = replace(target(source, PdfLine(kind="pdf_line", page=2, line=2)), printed_description="Payment")
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=selected)
+    try:
+        wait_until(lambda: not viewer.pending and "Checking" not in viewer.scope.text())
+        assert viewer.page.value() == 2 and "not found on the recorded page" in viewer.scope.text()
+        assert viewer.pdf_view.searchModel() is viewer.search_model and viewer._auto_description is None
+    finally:
+        viewer.close()
+
+
+def test_reentrant_new_target_supersedes_old_description_before_geometry(monkeypatch, qtbot):
+    source = synthetic_pdf()
+    first = replace(target(source, PdfLine(kind="pdf_line", page=1, line=1)), printed_description="Synthetic statement")
+    latest = replace(
+        target(source, PdfLine(kind="pdf_line", page=2, line=2), "Latest target"), printed_description="Payment $20.00"
+    )
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=first)
+    try:
+        wait_until(lambda: not viewer.pending)
+        original = viewer.pdf_document.getAllText
+        changed = []
+
+        def change_during_text(page):
+            selection = original(page)
+            if not changed:
+                changed.append(True)
+                viewer.view.navigate_target(latest)
+            return selection
+
+        monkeypatch.setattr(viewer.pdf_document, "getAllText", change_during_text)
+        viewer.view.navigate_target(first)
+        viewer.view._highlight_description()
+        qtbot.waitUntil(lambda: "Unique full-description" in viewer.scope.text())
+        assert changed and viewer.page.value() == 2 and viewer.heading.text() == "Latest target"
+        assert viewer._auto_search_model.searchString() == "Payment $20.00"
+    finally:
+        viewer.close()
+
+
+def test_automatic_description_is_page_local_and_does_not_scan_background(qtbot):
+    source = synthetic_pdf()
+    original = b"Synthetic statement"
+    source = source.replace(original, b"Payment $20.00".ljust(len(original)))
+    selected = replace(target(source, PdfLine(kind="pdf_line", page=2, line=2)), printed_description="Payment $20.00")
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=selected)
+    try:
+        wait_until(lambda: not viewer.pending and "Checking" not in viewer.scope.text())
+        assert viewer._auto_search_model.count() == 1
+        qtbot.wait(350)
+        assert viewer._auto_search_model.count() == 1 and viewer.page.value() == 2
+    finally:
+        viewer.close()
+
+
+def test_repeated_page_highlight_timer_clear_and_detach_have_no_native_timer_warnings(qtbot, qtlog):
+    source = synthetic_pdf()
+    selected = replace(target(source, PdfLine(kind="pdf_line", page=2, line=2)), printed_description="Payment $20.00")
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=selected)
+    wait_until(lambda: not viewer.pending)
+    try:
+        for _number in range(5):
+            viewer.view.navigate_target(selected)
+            qtbot.waitUntil(lambda: "Unique full-description" in viewer.scope.text())
+            qtbot.wait(130)  # Qt's automatic-search timer interval is 100ms.
+            assert viewer._auto_search_model.count() == 1
+            viewer.view._focus_find()
+            qtbot.wait(130)
+            assert viewer._auto_description is None and viewer._auto_search_model.searchString() == ""
+        viewer.close()
+        assert viewer._auto_search_model.document() is None and viewer.pdf_document.pageCount() == 0
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        assert not isValid(viewer)
+        assert not [
+            record.message
+            for record in qtlog.records
+            if "killTimer" in record.message or "startTimer" in record.message or "QBasicTimer" in record.message
+        ]
+    finally:
+        if isValid(viewer):
+            viewer.close()
+
+
+def test_manual_navigation_search_and_latest_target_cancel_automatic_description(qtbot):
+    source = synthetic_pdf()
+    first = replace(target(source, PdfLine(kind="pdf_line", page=1, line=1)), printed_description="Synthetic statement")
+    latest = replace(
+        target(source, PdfLine(kind="pdf_line", page=2, line=2), "Latest target"), printed_description="Payment $20.00"
+    )
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=first)
+    try:
+        wait_until(lambda: not viewer.pending)
+        viewer.view.navigate_target(first)
+        viewer.view.navigate_target(latest)
+        qtbot.waitUntil(lambda: "Unique full-description" in viewer.scope.text())
+        assert viewer.page.value() == 2 and viewer.heading.text() == "Latest target"
+        viewer.view.navigate_target(latest)
+        viewer.previous_page.click()
+        qtbot.wait(250)
+        assert viewer.page.value() == 1 and viewer._auto_description is None
+        assert viewer.pdf_view.searchModel() is viewer.search_model
+        viewer.view.navigate_target(latest)
+        viewer.find_text.setText("statement")
+        qtbot.waitUntil(lambda: viewer.page.value() == 1)
+        assert viewer._auto_description is None and viewer.pdf_view.searchModel() is viewer.search_model
+        viewer.view._highlight_description()  # A stale deferred delivery has no remaining authority.
+        assert viewer.page.value() == 1 and viewer.find_text.text() == "statement"
+    finally:
+        viewer.close()
+
+
+@pytest.mark.parametrize("limit", ["pages", "text", "description"])
+def test_description_highlight_limits_are_explicit_and_preserve_page(monkeypatch, limit):
+    from parsetrail.gui import v2_document_viewer as module
+
+    monkeypatch.setattr(
+        module,
+        {
+            "pages": "MAX_AUTO_HIGHLIGHT_PAGES",
+            "text": "MAX_AUTO_HIGHLIGHT_TEXT",
+            "description": "MAX_AUTO_HIGHLIGHT_DESCRIPTION",
+        }[limit],
+        1,
+    )
+    source = synthetic_pdf()
+    selected = replace(target(source, PdfLine(kind="pdf_line", page=2, line=2)), printed_description="Payment $20.00")
+    viewer = V2DocumentViewer(saved_original(source), independent=True, navigation_target=selected)
+    try:
+        wait_until(lambda: not viewer.pending and "Checking" not in viewer.scope.text())
+        assert viewer.page.value() == 2 and "limit" in viewer.scope.text()
+        assert viewer._auto_description is None
+    finally:
+        viewer.close()
 
 
 def test_close_session_during_pending_selected_read_drains_without_window(monkeypatch, tmp_path):

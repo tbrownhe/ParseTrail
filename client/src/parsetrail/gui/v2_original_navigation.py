@@ -220,6 +220,41 @@ class OriginalNavigationManager(QObject):
 
     def _choose(self, items, callback, *, member=False, unavailable=()):
         if not member:
+            grouped = {}
+            for target in items:
+                if target.row_id is not None:
+                    grouped.setdefault((target.source_sha256, target.row_id), []).append(target)
+            primary_rows = {}
+            for identity, targets in grouped.items():
+                anchors = {
+                    anchor.model_dump_json(): anchor
+                    for target in targets
+                    if (anchor := getattr(target, "primary_location", None)) is not None
+                }
+                qualifications = tuple(dict.fromkeys(q for target in targets for q in target.qualifications))
+                if len(anchors) == 1:
+                    anchor = next(iter(anchors.values()))
+                    primary_rows[identity] = replace(targets[0], location=anchor, qualifications=qualifications)
+                elif targets[0].suffix == ".pdf":
+                    primary_rows[identity] = replace(
+                        targets[0],
+                        location=None,
+                        qualifications=(
+                            *qualifications,
+                            "No reliable primary transaction page is recorded; showing the full original.",
+                        ),
+                    )
+            selected = []
+            seen_rows = set()
+            for target in items:
+                identity = (target.source_sha256, target.row_id)
+                if identity in primary_rows:
+                    if identity not in seen_rows:
+                        selected.append(primary_rows[identity])
+                        seen_rows.add(identity)
+                else:
+                    selected.append(target)
+            items = tuple(selected)
             pages = {}
             distinct = []
             csv_records = {
