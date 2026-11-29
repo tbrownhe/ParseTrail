@@ -1,10 +1,10 @@
 # Transaction navigation to original documents
 
 Date: 2026-11-29. Scope: V2 source inspection and desktop interaction.
-Status: initial action handed off with its exact schema-35 database preserved.
-The direct-page/highlight follow-up and the Find issue discovered in fresh testing
-are implemented and verified; final stopped-app follow-up activation is in
-progress. Owner acceptance and release authorization are not claimed.
+Status: initial action, direct-page/highlight follow-up and the Find correction
+discovered in fresh testing are implemented, verified and handed off. The exact
+current schema-35 database is preserved. Owner acceptance and release
+authorization are not claimed.
 
 ## Outcome and authorization
 
@@ -465,3 +465,34 @@ Dinner opens directly at page 5 with its unique description highlighted, then
 UIA spinner 3 → Find CAFE DINNER → Enter returns the **first** result to page 5,
 1 of 1, with the correct highlighted PDF row. No Next match click is needed.
 Page Text corroboration and normal practice shutdown are recorded below.
+
+Page Text also corroborates page 5 / CAFE DINNER; screenshots `06` and `07` and
+`fix-recheck.txt` in the fresh-evidence directory record the same exact reported
+input sequence succeeding without Next match. This is an informed recheck, not
+another uncoached discovery or owner acceptance. The practice process exits **0**
+with empty stderr and no staged/financial edits in this run. Read-only public
+fixture corroboration retains two sources, one seeded journal and two financial
+accounts, with an empty foreign-key check.
+
+### Activated follow-up runtime
+
+After the owner's explicit closure confirmation, host process checks find no
+owner process. The unchanged reviewed helper performs read-only preparation,
+then the authorized runtime-only apply succeeds with raw exit **0**, activating
+`1672b107c1a1593d60e195ae5162d6f43d63a56a`. All **408** runtime/control files verify,
+including both original-navigation modules. Database bytes and file identity
+are exact before/after, with schema still **35**. The owner's current 946 sources,
+3,420 journal entries, 47 accounts, two acquisitions and four tangible value
+revisions remain unchanged; this preserves the additional review work since the
+earlier handoff. Originals, all 23 installed parser formats/catalog, preferences,
+settings and the three existing launcher controls remain unchanged.
+
+The previous manifest is retained under
+`runtime-update-backups/asset-rates-20261129T213334Z-4f5d3843/`. Separate read-only
+postchecking verifies every file digest, launcher controls against that previous
+manifest, and database digest against both recorded pre/post values, raw exit
+**0**. Logs: `scratch/original-highlight-owner-runtime-{preparation,update}.log`
+and `scratch/original-highlight-owner-runtime-postcheck.json`. The updater does
+not launch the normal app. The existing launcher is ready; no database migration,
+reset, source reimport, financial edit, parser change, signing or publication.
+Actual owner use/acceptance and other-platform behavior remain unclaimed.
