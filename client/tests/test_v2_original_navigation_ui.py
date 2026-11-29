@@ -23,7 +23,7 @@ from parsetrail.core.v2_original_navigation import (
 from parsetrail.gui import v2_original_navigation as navigation
 from parsetrail.gui.v2_document_viewer import V2DocumentViewer
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtGui import QContextMenuEvent, QStandardItem, QStandardItemModel
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QTableView
 from shiboken6 import delete, isValid
@@ -82,6 +82,43 @@ def test_right_press_and_keyboard_capture_row_without_changing_selected_batch(qt
     helper._menu.close()
     qtbot.wait(50)
     owner.close()
+
+
+@pytest.mark.parametrize("preceding_shortcut", [None, Qt.Key_Menu, Qt.Key_F10])
+def test_keyboard_context_event_targets_current_row_even_when_event_position_is_elsewhere(qtbot, preceding_shortcut):
+    owner = QDialog()
+    qtbot.addWidget(owner)
+    table = QTableView(owner)
+    model = QStandardItemModel(2, 1, table)
+    model.setItem(0, 0, QStandardItem("Focused breakfast"))
+    model.setItem(1, 0, QStandardItem("Pointer snack"))
+    table.setModel(model)
+    table.setCurrentIndex(model.index(0, 0))
+    captures = []
+
+    def request(index):
+        captures.append(index.row())
+        return OriginalRowRequest(str(index.row()), context=index.data())
+
+    helper = navigation.install_original_navigation(table, owner, request)
+    owner.show()
+    point = table.visualRect(model.index(1, 0)).center()
+    if preceding_shortcut is not None:
+        QTest.keyClick(
+            table, preceding_shortcut, Qt.ShiftModifier if preceding_shortcut == Qt.Key_F10 else Qt.NoModifier
+        )
+        first_menu = helper._menu
+    event = QContextMenuEvent(QContextMenuEvent.Keyboard, point, table.viewport().mapToGlobal(point))
+    QCoreApplication.sendEvent(table.viewport(), event)
+    try:
+        assert table.currentIndex().row() == 0
+        assert helper._menu.actions()[0].text() == "Focused breakfast"
+        assert captures == [0]
+        if preceding_shortcut is not None:
+            assert helper._menu is first_menu
+    finally:
+        helper._menu.close()
+        qtbot.wait(50)
 
 
 def test_pdf_target_missing_page_and_latest_navigation_supersedes_search(qtbot):

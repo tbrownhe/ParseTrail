@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, QPoint, Qt, QTimer
+from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -489,11 +490,31 @@ class _OriginalContextMenu(QObject):
         if event.type() == QEvent.KeyPress and (
             event.key() == Qt.Key_Menu or (event.key() == Qt.Key_F10 and event.modifiers() & Qt.ShiftModifier)
         ):
-            self._pressed_index = None
-            self._pressed_capture = None
-            self.show_menu(QPoint(-1, -1))
+            self._show_keyboard_menu()
+            return True
+        if event.type() == QEvent.ContextMenu and event.reason() == QContextMenuEvent.Keyboard:
+            # Windows can deliver this after the shortcut's KeyPress. Keep its
+            # reason before CustomContextMenu drops it, and never use its
+            # supplied pointer position to choose a keyboard target.
+            self._show_keyboard_menu()
             return True
         return False
+
+    def _show_keyboard_menu(self):
+        self._pressed_index = None
+        self._pressed_capture = None
+        menu = getattr(self, "_menu", None)
+        if (
+            menu is not None
+            and isValid(menu)
+            and menu.isVisible()
+            and getattr(self, "_menu_keyboard", False)
+            and getattr(self, "_keyboard_index", None) == self.table.currentIndex()
+        ):
+            return
+        if menu is not None and isValid(menu):
+            menu.close()
+        self.show_menu(QPoint(-1, -1))
 
     def show_menu(self, point):
         index = self._pressed_index
@@ -528,6 +549,8 @@ class _OriginalContextMenu(QObject):
             self.extra_actions(menu, index)
         menu.setAttribute(Qt.WA_DeleteOnClose)
         self._menu = menu
+        self._menu_keyboard = point.x() < 0
+        self._keyboard_index = QPersistentModelIndex(index) if self._menu_keyboard else None
         position = point if point.x() >= 0 else self.table.visualRect(index).center()
         menu.popup(self.table.viewport().mapToGlobal(position))
 
