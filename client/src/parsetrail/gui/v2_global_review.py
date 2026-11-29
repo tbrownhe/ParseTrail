@@ -37,6 +37,7 @@ from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_asset_purchase_choice import (
     ASSET_PURPOSES,
+    asset_edit_target,
     asset_labels,
     create_asset_draft,
     populate_destinations,
@@ -712,7 +713,7 @@ class V2GlobalReview(QWidget):
         self.categories_button = QPushButton("Manage categories…")
         self.categories_button.clicked.connect(self._categories)
         editor.addWidget(self.categories_button)
-        self.view_asset_button = QPushButton("View asset…")
+        self.view_asset_button = QPushButton("Value / annual change…")
         self.view_asset_button.clicked.connect(self._view_asset)
         self.view_asset_button.hide()
         editor.addWidget(self.view_asset_button)
@@ -1492,12 +1493,7 @@ class V2GlobalReview(QWidget):
         self.categories_button.setText("Create asset…" if purpose == "asset_purchase" else "Manage categories…")
         self.categories_button.setVisible(purpose != "asset_purchase_return")
         self.view_asset_button.setVisible(asset)
-        self.view_asset_button.setEnabled(
-            asset
-            and not self.jobs.pending
-            and self.category.currentData() is not None
-            and self.category.currentData() not in self.asset_drafts
-        )
+        self.view_asset_button.setEnabled(asset and not self.jobs.pending and self.category.currentData() is not None)
         self.category.blockSignals(True)
         self.category.clear()
         if asset:
@@ -1595,12 +1591,14 @@ class V2GlobalReview(QWidget):
         )
 
     def _update_actions(self, *_args):
-        self.view_asset_button.setEnabled(
-            self.purpose.currentData() in ASSET_PURPOSES
-            and not self.jobs.pending
-            and self.category.currentData() is not None
-            and self.category.currentData() not in self.asset_drafts
+        asset_target = asset_edit_target(
+            self.purpose.currentData(),
+            self.category.currentData(),
+            tuple(item.row_id for item in self.selected_items()),
+            self.staged,
         )
+        self.view_asset_button.setVisible(self.purpose.currentData() in ASSET_PURPOSES or asset_target is not None)
+        self.view_asset_button.setEnabled(not self.jobs.pending and asset_target is not None)
         if not hasattr(self, "preview_button"):
             return
         busy = self.jobs.pending
@@ -1855,7 +1853,19 @@ class V2GlobalReview(QWidget):
             self.refresh()
 
     def _view_asset(self):
-        identifier = self.category.currentData()
+        identifier = asset_edit_target(
+            self.purpose.currentData(),
+            self.category.currentData(),
+            tuple(item.row_id for item in self.selected_items()),
+            self.staged,
+        )
+        if identifier in self.asset_drafts:
+            if create_asset_draft(self, self.asset_drafts, identifier=identifier, staged=self.staged) is not None:
+                self._purposes_changed()
+                self.category.setCurrentIndex(self.category.findData(identifier))
+                self.model.category_labels.update(asset_labels(self.snapshot, self.asset_drafts))
+                self._update_staging()
+            return
         if self.purpose.currentData() == "asset_purchase_return":
             acquisition = next((a for a in self.snapshot.acquisitions if a.acquisition_id == identifier), None)
             identifier = acquisition.asset_account_id if acquisition is not None else None

@@ -27,12 +27,14 @@ from parsetrail.core.v2_builtin_categories import category_labels
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.gui.v2_asset_purchase_choice import (
     ASSET_PURPOSES,
+    asset_edit_target,
     asset_labels,
     create_asset_draft,
     destination_fields,
     populate_destinations,
     saved_destination,
 )
+from parsetrail.gui.v2_asset_value_form import rate_text
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
@@ -258,6 +260,24 @@ def confirm_changes(owner, preview, items, labels, purpose_labels, *, title):
     heading.setWordWrap(True)
     layout.addWidget(heading)
     lines = [f"Shared reason for all {len(preview.effects)} rows: {preview.reason}", ""]
+    new_assets = {}
+    for effect in preview.effects:
+        selection = effect.selection
+        if selection.new_asset_name is not None:
+            new_assets[selection.asset_account_id] = selection
+    for identifier, selection in new_assets.items():
+        lines.append(f"New asset: {labels.get(identifier, selection.new_asset_name)}")
+        point = selection.new_asset_valuation
+        if point is None:
+            lines.append("Independent value: Unknown. Annual change: Unknown (no dated value supplied).")
+        else:
+            lines.extend(
+                (
+                    f"Independent value as of {point.value_date}: {_money(point.amount_minor)} USD",
+                    f"Annual change: {rate_text(point.annual_rate_basis_points)} · Valuation note: {point.reason}",
+                )
+            )
+        lines.extend(("Purchase cost is separate from this independent value.", ""))
     for effect in preview.effects:
         item = items[effect.selection.row_id]
         before = purpose_labels.get(effect.before_purpose, "Needs review")
@@ -355,7 +375,7 @@ class OrdinaryBatchPanel(QGroupBox):
         self._common_form = None
         self._common_ids = ()
         self._pending_date_default = ""
-        self.view_asset_button = QPushButton("View asset…", review)
+        self.view_asset_button = QPushButton("Value / annual change…", review)
         self.view_asset_button.clicked.connect(self.view_asset)
         review.category_row.addWidget(self.view_asset_button)
         self.view_asset_button.hide()
@@ -438,10 +458,24 @@ class OrdinaryBatchPanel(QGroupBox):
         return True
 
     def view_asset(self):
+        identifier = asset_edit_target(
+            self.review.purpose.currentData(),
+            self.review.category.currentData(),
+            tuple(row.row_id for row in self.review.navigation.selected()),
+            self.staged,
+        )
+        if identifier in self.asset_drafts:
+            if (
+                create_asset_draft(self.review, self.asset_drafts, identifier=identifier, staged=self.staged)
+                is not None
+            ):
+                self.purpose_changed()
+                self.review.category.setCurrentIndex(self.review.category.findData(identifier))
+                self.update_summary()
+            return
         workspace = getattr(self.review, "workspace", None)
         if workspace is None:
             return
-        identifier = self.review.category.currentData()
         if self.review.purpose.currentData() == "asset_purchase_return":
             acquisition = next(
                 (a for a in self.review._change_snapshot.acquisitions if a.acquisition_id == identifier), None
@@ -781,15 +815,17 @@ class OrdinaryBatchPanel(QGroupBox):
         review.purpose.setEnabled(usable and not returning)
         review.category.setEnabled(usable and not returning and review.purpose.currentData() not in {None, "transfer"})
         review.manage_categories_button.setEnabled(usable)
-        self.view_asset_button.setVisible(review.purpose.currentData() in ASSET_PURPOSES)
+        asset_target = asset_edit_target(
+            review.purpose.currentData(),
+            review.category.currentData(),
+            tuple(row.row_id for row in rows),
+            self.staged,
+        )
+        self.view_asset_button.setVisible(review.purpose.currentData() in ASSET_PURPOSES or asset_target is not None)
         self.view_asset_button.setEnabled(
             usable
-            and review.category.currentData() is not None
-            and getattr(review, "workspace", None) is not None
-            and (
-                review.purpose.currentData() == "asset_purchase_return"
-                or review.category.currentData() not in self.asset_drafts
-            )
+            and asset_target is not None
+            and (asset_target in self.asset_drafts or getattr(review, "workspace", None) is not None)
         )
         review.action_button.hide()
         review.action_button.setEnabled(False)

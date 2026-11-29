@@ -1,18 +1,15 @@
 """Named tangible assets and independent, optional nonposting value estimates."""
 
 from datetime import date
-from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
-from PySide6.QtCore import QDate, QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QDateEdit,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
-    QGroupBox,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -25,6 +22,7 @@ from PySide6.QtWidgets import (
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import FinancialAccount
 from parsetrail.gui.v2_account_anchors import _typed_minor
+from parsetrail.gui.v2_asset_value_form import AssetValueForm, annual_rate, rate_text
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
@@ -51,6 +49,7 @@ class V2TangibleAssets(QDialog):
         self.workspace = workspace
         self.selected_account_id = None
         self._accounts = {}
+        self._values = {}
         self._failure_notice = None
         self._success_notice = None
         self._saving_estimate = False
@@ -68,16 +67,23 @@ class V2TangibleAssets(QDialog):
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
-        self.table = QTableWidget(0, 5)
+        self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ("Asset nickname", "Value date", "Entered value", "Estimated value today", "Recorded purchase cost")
+            (
+                "Asset nickname",
+                "Value date",
+                "Entered value",
+                "Annual change",
+                "Estimated value today",
+                "Recorded purchase cost",
+            )
         )
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setMinimumHeight(100)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for column in (1, 2, 3, 4):
+        for column in (1, 2, 3, 4, 5):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._table_selected)
         layout.addWidget(self.table, 1)
@@ -96,30 +102,15 @@ class V2TangibleAssets(QDialog):
         self.name.setPlaceholderText("For example, Family vehicle or Gold coins")
         form.addRow("New asset nickname", self.name)
         layout.addLayout(form)
-        self.valuation = QGroupBox("Add a dated value estimate (optional)")
-        self.valuation.setCheckable(True)
-        self.valuation.setChecked(False)
-        valuation_form = QFormLayout(self.valuation)
-        initial_date = value_date or date.today()
-        self.value_date = QDateEdit(QDate(initial_date.year, initial_date.month, initial_date.day))
-        self.value_date.setDisplayFormat("yyyy-MM-dd")
-        self.value_date.setCalendarPopup(True)
+        self.edit_value_button = QPushButton("Edit saved value / annual change…", self)
+        self.edit_value_button.clicked.connect(self._edit_saved_value)
+        layout.addWidget(self.edit_value_button)
+        self.valuation = AssetValueForm(self, value_date=value_date)
+        self.value_date = self.valuation.value_date
+        self.amount = self.valuation.amount
+        self.rate = self.valuation.rate
+        self.reason = self.valuation.reason
         self.value_date.dateChanged.connect(self._input_changed)
-        valuation_form.addRow("Value as of", self.value_date)
-        self.amount = QLineEdit()
-        self.amount.setPlaceholderText("Enter an independent value, zero or more")
-        valuation_form.addRow("Your value (USD)", self.amount)
-        self.rate = QLineEdit()
-        self.rate.setPlaceholderText("Optional: -10 decline, +5 growth, 0 flat")
-        valuation_form.addRow("Annual change (%)", self.rate)
-        self.reason = QLineEdit("Initial Review")
-        self.reason.setMaxLength(500)
-        valuation_form.addRow("Valuation note", self.reason)
-        hint = QLabel(
-            "Blank annual change leaves future value unknown. Enter 0 for flat value; negative declines, positive grows. Range: -100% to +1000%."
-        )
-        hint.setWordWrap(True)
-        valuation_form.addRow(hint)
         layout.addWidget(self.valuation)
         self.valuation.toggled.connect(self._input_changed)
         self.status = QLabel()
@@ -177,6 +168,7 @@ class V2TangibleAssets(QDialog):
             self.account.setCurrentIndex(max(0, self.account.findData(current)))
             self.account.blockSignals(False)
             by_account = {value.account_id: value for value in values}
+            self._values = by_account
             totals = {item.asset_account_id: item for item in self._acquisitions.totals}
             recorded = {item.asset_account_id for item in self._acquisitions.acquisitions if item.status == "active"}
             self.table.setSortingEnabled(False)
@@ -185,11 +177,17 @@ class V2TangibleAssets(QDialog):
                 value = by_account.get(account.id)
                 items = [QTableWidgetItem(account.name)]
                 if value is None:
-                    items += [QTableWidgetItem("Unknown"), _ValueItem("Unknown", None), _ValueItem("Unknown", None)]
+                    items += [
+                        QTableWidgetItem("Unknown"),
+                        _ValueItem("Unknown", None),
+                        _ValueItem("Unknown", None),
+                        _ValueItem("Unknown", None),
+                    ]
                 else:
                     items += [
                         QTableWidgetItem(str(value.value_date)),
                         _ValueItem(_money(value.amount_minor), value.amount_minor),
+                        _ValueItem(rate_text(value.annual_rate_basis_points), value.annual_rate_basis_points),
                         _ValueItem(
                             _money(value.estimated_minor) if value.estimated_minor is not None else "Unknown",
                             value.estimated_minor,
@@ -198,21 +196,21 @@ class V2TangibleAssets(QDialog):
                 total = totals.get(account.id)
                 cost = total.recorded_cost_minor if total is not None and account.id in recorded else None
                 items.append(_ValueItem(_money(cost) if cost is not None else "No recorded purchases", cost))
-                items[4].setToolTip(
+                items[5].setToolTip(
                     "Recorded acquisition amounts only. Prior cost and complete acquisition history may be unknown; this is not current value."
                 )
                 if total is not None and total.valuation_review_required:
-                    items[3] = _ValueItem("Review after return", None)
+                    items[4] = _ValueItem("Review after return", None)
                 for column, item in enumerate(items):
                     item.setData(Qt.UserRole + 1, account.id)
                     item.setToolTip(
                         "Recorded acquisition amounts only. Prior cost and complete acquisition history may be unknown; this is not current value."
-                        if column == 4
+                        if column == 5
                         else "A purchase return changed this holding; review remaining ownership and current value."
-                        if column == 3 and total is not None and total.valuation_review_required
+                        if column == 4 and total is not None and total.valuation_review_required
                         else item.text()
                     )
-                    if column == 3 and value is not None and value.estimated_minor is None:
+                    if column == 4 and value is not None and value.estimated_minor is None:
                         item.setToolTip(
                             "No estimate before the entered value date."
                             if value.as_of < value.value_date
@@ -220,7 +218,7 @@ class V2TangibleAssets(QDialog):
                             if value.annual_rate_basis_points is None
                             else "The estimate is outside the supported date or amount range."
                         )
-                    if column in (2, 3, 4):
+                    if column in (2, 3, 4, 5):
                         item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     self.table.setItem(index, column, item)
             self.table.setSortingEnabled(True)
@@ -251,6 +249,8 @@ class V2TangibleAssets(QDialog):
         if self._rendering:
             return
         self._success_notice = None
+        if self._view_account_id != self.account.currentData():
+            self.valuation.reset()
         self._view_account_id = self.account.currentData()
         self._sync_selection()
 
@@ -269,6 +269,7 @@ class V2TangibleAssets(QDialog):
         creating = self.account.currentData() is None
         self.name.setEnabled(creating and not self.jobs.writing)
         self.history_button.setEnabled(not creating and not self.jobs.pending)
+        self.edit_value_button.setEnabled(self._view_account_id in self._values and not self.jobs.pending)
         self._update()
 
     def _history(self):
@@ -287,29 +288,18 @@ class V2TangibleAssets(QDialog):
             if not creating:
                 raise ValueError("Select the optional value estimate to add a new value.")
             return None, None
-        amount = _typed_minor(self.amount.text())
-        if amount < 0:
-            raise ValueError("Enter an asset value of zero or more.")
-        rate = self._annual_rate()
-        if not self.reason.text().strip():
-            raise ValueError("Enter a valuation note.")
-        return amount, rate
+        point = self.valuation.proposal()
+        return point.amount_minor, point.annual_rate_basis_points
 
     def _annual_rate(self):
-        rate = None
-        if self.rate.text().strip():
-            try:
-                percentage = Decimal(self.rate.text().strip())
-                if (
-                    not percentage.is_finite()
-                    or not -100 <= percentage <= 1000
-                    or percentage * 100 != (percentage * 100).to_integral_value()
-                ):
-                    raise ValueError
-                rate = int(percentage * 100)
-            except (InvalidOperation, ValueError):
-                raise ValueError("Enter an annual change from -100 to +1000 with at most two decimal places.") from None
-        return rate
+        return annual_rate(self.rate.text())
+
+    def _edit_saved_value(self):
+        point = self._values.get(self._view_account_id)
+        if point is not None and not self.jobs.pending:
+            self.valuation.load(point)
+            self.rate.setFocus()
+            self.rate.selectAll()
 
     def _input_changed(self, *_args):
         self._failure_notice = None
@@ -442,6 +432,7 @@ class V2TangibleAssets(QDialog):
     def _busy(self, busy):
         for field in (self.account, self.table, self.name, self.valuation):
             field.setEnabled(not self.jobs.writing)
+        self.edit_value_button.setEnabled(not busy and self._view_account_id in self._values)
         self.name.setEnabled(self.account.currentData() is None and not self.jobs.writing)
         if busy:
             self.save.setEnabled(False)

@@ -227,8 +227,8 @@ def test_recorded_cost_current_value_return_warning_and_history_are_readable(
     view.resize(*size)
     view.show()
     wait_for_jobs(view)
-    assert view.table.item(0, 3).text() == "$5.00"
-    assert view.table.item(0, 4).text() == "$4.01"
+    assert view.table.item(0, 4).text() == "$5.00"
+    assert view.table.item(0, 5).text() == "$4.01"
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     artifacts.capture("01-recorded-cost-and-value-separate", view)
     with V2ProfileStore.open(current.profile_path) as store:
@@ -242,8 +242,8 @@ def test_recorded_cost_current_value_return_warning_and_history_are_readable(
         )
     view.refresh()
     wait_for_jobs(view)
-    assert view.table.item(0, 4).text() == "$0.00"
-    assert view.table.item(0, 3).text() == "Review after return"
+    assert view.table.item(0, 5).text() == "$0.00"
+    assert view.table.item(0, 4).text() == "Review after return"
     artifacts.capture("02-return-does-not-retain-stale-current-value", view)
     history = own_views(
         V2AssetAcquisitionHistory(
@@ -280,7 +280,7 @@ def test_recorded_cost_current_value_return_warning_and_history_are_readable(
     enter_text(qtbot, view.reason, "Full return confirmed; no remaining holding")
     qtbot.mouseClick(view.save, Qt.LeftButton)
     wait_for_jobs(view)
-    assert view.table.item(0, 3).text() == "$0.00"
+    assert view.table.item(0, 4).text() == "$0.00"
     assert view._acquisitions.valuation_review_required == ()
     artifacts.capture("05-explicit-same-day-remaining-value-clears-warning", view)
     with V2ProfileStore.open(current.profile_path, read_only=True) as store:
