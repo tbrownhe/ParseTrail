@@ -216,6 +216,12 @@ the same launcher and continue their existing work.
 
 ## Account setup portability proposal
 
+Owner refinement: keep the exchange format a simple fixed-schema JSON document,
+with a format identifier, integer version, institutions and accounts arrays.
+No plugin format, arbitrary schema mapping or general migration framework is
+needed. Validate the complete file before an idempotent, confirmed import. The
+matching-identity detail below is account metadata inside this fixed schema.
+
 Provide **Accounts → Export account setup… / Import account setup…**, with Import
 also discoverable on an empty Accounts page. A bounded, versioned UTF-8 JSON file
 contains stable public account keys, nicknames, institution references, currency,
@@ -268,15 +274,136 @@ review. A first known liability balance alone does not establish a loan date,
 disbursement or complete acquisition cost. Preserve **Review now / Later**,
 pending counts and a discoverable return to outstanding setup.
 
-Add any future **Track asset purchase…** as a separate explicit transaction action,
-available regardless of amount. A threshold could offer a dismissible suggestion
-later; it must not classify a transaction, recognize an asset or post financing.
-The owner's gold-watch example is an acquisition funded by an already captured
-card charge. Calling it another loan origination would risk counting debt twice.
-Unposted purchase allocation and an already-posted expense's atomic auditable
-reclassification are separate cases; both need exact cost/date/source ownership,
-clear spending/asset/debt effects and correction/withdrawal behavior. Market
-valuation remains independently authored and does not supply missing cost.
+The owner proposes a distinct outlay type for moving value into an illiquid asset.
+Agent UI design and ledger review agree on **Asset purchase**, alongside **Expense**
+and **Transfer / card payment** in the existing Type dropdown. It uses a named
+tangible-asset destination instead of an expense category. The selected statement
+row supplies the funding side; the explicit reviewed interpretation supplies the
+asset destination. No second imported statement or unresolved-transfer matching
+step is required. No transaction-size threshold controls eligibility.
+
+The owner explicitly chooses to **count asset purchases in a separate budget
+group**, while excluding them from expense totals. This is the controlling product
+decision for the following plan; no runtime behavior is changed by this proposal.
+
+### Review journey
+
+1. Select an eligible outlay at statement or full-profile scope, then choose
+   **Asset purchase**. This works for supported cash/card and account-total
+   register outlays; specialized loan-principal/interest rows retain their owning
+   workflows and proof requirements.
+2. Replace Category with **Asset**: choose an existing named holding or
+   **Create asset…**. Creation needs a nickname such as Gold watch, Motorcycle or
+   Gold holdings. Valuation is optional and separate. Cancelling the review set
+   must not leave an accidentally created asset; stage new asset drafts with the
+   review and create only those referenced by the confirmed set.
+3. Stage through the existing review-set workflow. Preserve exact row selection,
+   descriptions, source/date qualifications and per-row edits. A batch can target
+   one explicitly chosen existing asset; preview states the selected count and
+   total added cost. Never silently combine purchases into a newly created asset
+   or generate separate assets from description clustering. Separate assets can
+   be staged individually and confirmed together.
+4. Preview shows source account, amount, accounting date, asset destination and
+   effects on expense, asset cost, debt/cash and the Asset purchases budget group.
+   Confirm once; the saved row names its asset and offers **View asset**.
+5. A posted expense can change to Asset purchase in the same review flow. Preview
+   explicitly removes the old expense interpretation and replaces it atomically.
+   Preserve original history, exact source/date ownership and one active use.
+   Changing the destination or returning the row to review uses the same guarded
+   correction/withdrawal protocol.
+
+### Financial and reporting model
+
+| Reviewed source | Balanced effect | Expense | Asset purchases budget |
+| --- | --- | ---: | ---: |
+| Checking outlay 5,000 | Debit watch asset 5,000; credit checking 5,000 | 0 | +5,000 |
+| Card purchase 5,000 | Debit watch asset 5,000; credit card liability 5,000 | 0 | +5,000 |
+| Later card payment 5,000 | Debit card liability 5,000; credit checking 5,000 | 0 | 0 |
+| Reclassify posted expense 5,000 | Exact inverse of original plus replacement asset journal | −5,000 adjustment | +5,000 |
+
+Examples use synthetic amounts in one currency. The correction moves the same
+amount from the expense budget group to Asset purchases on the original reviewed
+accounting date; it does not increase total budget usage or change the source
+cash/debt effect. Only the corrected classification remains active.
+
+Keep three concepts separate:
+
+- **Recorded acquisition cost:** exact reviewed amounts allocated to this asset.
+  An addition need not establish the complete original price of an existing
+  asset. Never label a financed portion as its full purchase cost.
+- **Estimated current value:** a separately authored dated estimate, optionally
+  with the existing annual rate. The watch is not described as worth 5,000 merely
+  because that amount was paid. Book cost and estimated-value totals remain
+  distinct; unavailable value keeps its qualification rather than becoming zero.
+- **Financing:** a distinct borrowing/card-liability event. A generic card
+  purchase does not create another loan. A loan cash receipt may fund a later
+  purchase, but only the acquisition counts in the Asset purchases budget group.
+
+A nickname alone does not establish a complete zero opening or an inception
+date. Distinguish creating a new holding from adding cost to an existing item;
+either explicitly confirm inception/completeness or label the result as recorded
+acquisition cost with prior cost unknown. Estimated-value net worth must not
+silently substitute book cost for a missing current valuation.
+
+Asset purchases are visible in total budget usage and a dedicated **Asset
+purchases** planning group, with their own target; they are absent from ordinary
+expense totals. Pure cash-flow views still show actual cash movement on its real
+date: a card purchase affects the budget now and cash when the card is repaid.
+The repayment is not another acquisition or budget outlay. Keep material date and
+coverage qualifications beside those different measures.
+
+Existing explicit loan-to-asset allocations must feed the same acquisition
+projection exactly once. Complete acquisitions count their exact cost; a recorded
+financed portion counts only that known amount, visibly qualified as partial with
+the remainder unknown. Financing and downpayment legs must not separately count
+the same acquisition again. Estimated values never fill missing cost or create
+funding. Do not relabel generic asset purchases as loan origination.
+
+### Implementation chunks and verification gates
+
+1. **Acquisition foundation and small forward migration.** Add a typed acquisition
+   interpretation/history and queryable projection linking the qualified source
+   row, source account, asset destination, exact cost/date, journal and immutable
+   review version. Extend ordinary selections/capabilities/effects with a distinct
+   asset destination rather than putting a financial account in `category_id`.
+   Existing balanced postings can represent the money; journal/source allocation
+   validation needs the explicit new interpretation shape. Backfill typed links
+   to existing confirmed and retired financed-asset journals without rewriting
+   decisions, creating journals or consuming evidence again. Preserve the populated profile;
+   no reset or pre-baseline compatibility path.
+2. **Complete review slice.** Implement full-source-row cash/card and eligible
+   account-total register allocations, exact selection/staging, new asset drafts,
+   same-set confirmation, expense reclassification and withdrawal at both scopes.
+   Stale profile/source/binding/destination changes refuse before writes. Repeated
+   confirmation is idempotent; failed mixed sets roll back every effect and draft.
+3. **Budgets, assets and reports.** Project acquisitions directly from normalized
+   saved facts/journals. Add a planning-only Asset purchases group/target instead
+   of manufacturing an expense category: current category budget rates only own
+   income/expense categories. Show recorded cost/history separately from dated
+   values. Verify that reclassification moves budget usage, repayment adds none,
+   and existing financed allocations do not duplicate cost. No routine source
+   object reconstruction or original parsing.
+4. **Returns and integrated usability.** Before calling the purchase lifecycle
+   complete, support a linked full purchase return: exact credited cash/card
+   effect, reduction of recorded asset cost, and negative Asset purchases budget
+   activity on the actual return date. This is not income. Use an
+   **Asset purchase return** type on supported incoming/refund rows,
+   selecting the original acquisition rather than an unrelated asset balance.
+   Bound the return by the remaining refundable recorded purchase cost.
+   Distinguish a return from correcting an originally mistaken classification.
+   Review remaining ownership/value explicitly: a refunded purchase must not leave
+   an old estimate silently counted as the current value of a returned holding,
+   or automatically close a pooled holding that still contains other purchases.
+   Independently verify
+   source consumption, migration, rollback, reopen/backup/restore and repeated
+   correction. A fresh UI-focused agent discovers the complete journey from
+   screenshots, including cancel, batch staging and saved-asset access.
+
+Split outlays, partial returns, multi-source acquisition assembly, sales/disposals,
+gain/loss handling and automatic suggestions are subsequent bounded work. Unknown
+costs, interest/fees or sale proceeds are not silently assigned by the MVP. Any
+unsupported return/disposal remains explicitly unresolved rather than being
+misrepresented as ordinary income or an unrelated refund.
 
 Current finite setup discovery covers Capital Amount Financed and Wells deferred
 funding shapes. Yamaha's account-total loan register is a separate interpretation;
@@ -285,3 +412,9 @@ Capital-style Amount Financed row. Its absent prompt follows the current finite
 capability, rather than a hidden failed match. Supporting an evidenced Yamaha
 origination needs its own accounting/evidence shape. Do not broaden parser or
 accounting policy merely to make all lenders display the same task.
+An actual supported Yamaha account-total purchase row may instead be eligible
+for explicit Asset purchase during ordinary review; implementation must verify
+its exact source semantics. A first-known balance alone is never such a purchase.
+
+This remains a reviewed implementation proposal. No production code, migration,
+live profile or runtime has been changed in this planning follow-up.
