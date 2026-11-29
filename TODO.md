@@ -6,22 +6,6 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[See in original document](docs/work/2026-11-29-transaction-original-navigation.md)
-is implemented and agent-verified: shared row context/keyboard navigation to
-retained PDF/CSV locations, independent modeless originals, exact source choices
-and preserved selection/staging across V2 transaction views. Fresh Windows
-findings are fixed and rechecked; native/automation limits are in the record.
-Runtime-only activation awaits closure of the running owner app; preserve its
-exact schema-35 database and controls. No reimport is needed.
-
-[Annual change in purchase-created assets](docs/work/2026-11-28-import-followup-loan-setup.md#annual-change-available-during-asset-purchase-creation)
-is implemented/tested: optional independent dated value/rate in staged creation,
-draft re-edit, saved rate visibility and atomic confirmation with historical receipt
-preservation. Fresh discovery and integrated note/default/color/navigation recheck
-pass. The reviewed runtime-only update awaits closure of the running owner app;
-its database bytes and schema 35 will remain unchanged. Finish stopped-owner
-handoff before closing this entry.
-
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,
 recursive scope, ordinary Originals inputs, copyable pending-file recovery and

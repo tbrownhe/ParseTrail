@@ -10,7 +10,8 @@ to 35 and its pinned runtime updated with every original row and all Originals,
 catalog and settings preserved. Verification details follow below.
 The November 29 annual-change follow-up is implemented/tested below; fresh
 discovery and the first-review note/default fix are verified. Their runtime-only
-update is ready but waits for the owner to close the current app.
+update is activated after owner-confirmed closure on November 29, bundled with
+the original-navigation handoff and preserving exact schema-35 database bytes.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -998,9 +999,11 @@ journal and unchanged cost/value/expense amounts.
 There are no remaining material findings in the assigned journeys. This final
 pass is an informed recheck after genuinely fresh discovery, not owner acceptance
 or human-comprehension evidence. Other platforms and exhaustive accessibility/
-large-list behavior remain outside these native checks. The owner process is
-still running; a specific request to finish/save current review work and close
-the normal app is pending. Do not replace its runtime until the owner confirms
-closure and fresh process/sidecar/hash checks pass. The reviewed runtime-only
-helper remains unapplied; current owner database and installed runtime remain
-unchanged by these follow-ups. All code is committed in logical gated hunks.
+large-list behavior remain outside these native checks. The owner subsequently
+confirmed the normal app closed. Fresh process/sidecar/hash guards passed, and
+the unchanged reviewed runtime-only helper activated public revision `b5a3f3a`
+with exact database bytes/file identity, schema 35, originals/catalog/settings and
+launcher controls preserved. The original-navigation work record contains the
+[combined handoff evidence](2026-11-29-transaction-original-navigation.md#activated-runtime-handoff).
+No owner financial/value edits or app launch were performed. All code is committed
+in logical gated hunks.

@@ -2,18 +2,19 @@
 
 Date: 2026-11-29. Scope: V2 source inspection and desktop interaction.
 Status: implemented and agent-verified on Windows with the limits below. Fresh
-discovery findings are resolved. Runtime-only handoff awaits closure of the
-running owner app. Owner acceptance and release authorization are not claimed.
+discovery findings are resolved. Owner-confirmed stopped-app runtime handoff is
+complete, preserving the exact schema-35 database. Owner acceptance and release
+authorization are not claimed.
 
 ## Outcome and authorization
 
 The owner approves **See in original document** wherever a transaction line is
 available, opening its recorded location in a separate window. PayPal/Venmo
 statement retrieval is separate owner work; this task adds no parsers and reads
-none of those private files. Prior annual-change/review-note fixes are committed
-and verified, but their runtime-only handoff awaits owner app closure. Preserve
-that work and combine a verified runtime handoff when appropriate; never close
-the live app or discard its review choices silently.
+none of those private files. Prior annual-change/review-note fixes were committed
+and verified with runtime handoff awaiting owner app closure. The combined update
+is now activated after the owner's explicit "Closed" reply; preserve the live
+app's work and never discard review choices silently.
 
 Use public synthetic profiles/originals only. No finance edits, schema migration,
 reset, routine source reparse, external upload, production signing or release.
@@ -162,7 +163,8 @@ is pinned to `4bd89bcd7a03d8102f0ddd14dbe87fbc9d346c78` rather than mutable sour
 
 Limits: PDF page navigation does not infer highlight regions; XLSX has an explicit
 unsupported-viewer notice; CSV bounds remain visible. macOS, other scaling and
-owner acceptance remain untested. No owner/runtime changes for this task yet.
+owner acceptance remain untested. At this verification stage, no owner/runtime
+changes had occurred; the later authorized activation is recorded below.
 
 ## Fresh Windows discovery and fixes
 
@@ -209,8 +211,8 @@ cases at the new source inventory (`scratch/asset-rate-runtime-public-0k51hy03`)
 including clean-WAL read-only preparation, stopped-owner/input guards, staged
 tampering and uncertain-activation handling. Its reviewed SHA-256 remains
 `aa0739960cf5fd418a2da42d92b8e1f6ed9afef0b3be630808a92509a5cc5a4f`.
-Owner process inventory still reports the normal app running; no activation or
-owner database mutation has been attempted.
+At that stage, owner process inventory still reported the normal app running;
+no activation or owner database mutation had been attempted.
 
 Final code/API cleanup `88fab3b` names the new resolution's actual profile UUID
 `profile_id`; there is no old-field alias or persisted representation change.
@@ -273,8 +275,35 @@ These final small adapters received native scripted checks, not another fresh
 discovery pass; they change target wiring and preserve existing layout/workflows.
 
 All implementation and focused gates are committed in logical hunks; hooks pass.
-No owner profile, catalog, Originals, preferences or installed runtime was changed.
-The previously reviewed schema-35 runtime-only helper remains the handoff path;
-it must see the owner process stopped and preserve exact database bytes/file
-identity and launcher controls. The normal owner process remains running, so
-activation is pending its human closure. No schema migration/reset is required.
+The previously reviewed schema-35 runtime-only helper is the handoff path; it
+requires a stopped owner process and preserves exact database bytes/file identity
+and launcher controls. No schema migration/reset is required.
+
+## Activated runtime handoff
+
+The owner confirmed **Closed** on November 29. Fresh host process inventory found
+no owner process. The reviewed helper and its dependencies retained their exact
+reviewed hashes. Read-only preparation then verified schema 35, all existing
+runtime/control hashes, all 23 installed parser formats and unchanged inputs.
+
+The explicitly authorized `--apply --confirmed-stopped` operation completed with
+raw exit **0**, activating committed public runtime
+`b5a3f3a230418b89e146264e60acaf57adb3d559`. All **408** installed runtime/control
+files verify. Database bytes and file identity are exact; schema remains **35**.
+The 946 retained sources, 2,725 journal entries, 46 accounts, two acquisitions and
+four tangible value revisions remain unchanged. Originals, catalog, preferences,
+settings and all three strict launcher controls remain unchanged. This runtime
+also includes the previously pending annual-change/note/navigation follow-ups.
+
+The previous manifest is retained under
+`runtime-update-backups/asset-rates-20261129T205355Z-dbe64fd9/`. A separate read-only
+postcheck verified every installed file digest, both original-navigation modules,
+all three launcher-control digests against the previous manifest, and the database
+digest against both pre/post handoff values. It passed with raw exit **0**. Logs:
+`scratch/original-navigation-owner-runtime-{preparation,update}.log` and
+`scratch/original-navigation-owner-runtime-postcheck.json`.
+
+The updater did not open the normal app. The existing launcher is ready for the
+owner to reopen; installed interactive behavior and owner acceptance are not
+claimed from synthetic walkthroughs or file verification. No financial edits,
+database migration/reset, parser changes, signing or publication occurred.
