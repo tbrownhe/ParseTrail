@@ -7,9 +7,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Annual change in purchase-created assets](docs/work/2026-11-28-import-followup-loan-setup.md#annual-change-available-during-asset-purchase-creation)
-is active: optional independent dated value/rate in staged creation, draft re-edit,
-saved rate visibility and atomic confirmation with historical receipt preservation.
-Reuse schema 35; owner asset data remains untouched during development.
+is implemented/tested: optional independent dated value/rate in staged creation,
+draft re-edit, saved rate visibility and atomic confirmation with historical receipt
+preservation. Fresh screenshot discovery is blocked on desktop availability; the
+reviewed runtime-only update remains unapplied. Schema 35 and owner asset data
+remain unchanged. Resume fresh UI and stopped-owner handoff before closing.
 
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,

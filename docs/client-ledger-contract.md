@@ -223,6 +223,12 @@ An explicit **Asset purchase** interpretation moves the complete eligible cash,
 card or account-total register row into a selected tangible asset. It creates no
 expense or inferred value. New destinations remain drafts until the confirmed
 review set commits; cancelling or failing the set creates no orphan accounts.
+A new destination may carry an optional explicitly entered value/date, annual
+change and note. Its initial dated estimate is saved atomically with the account
+and confirmed purchase; a shared draft creates one estimate, not one per funding
+row. This never derives a value from purchase cost. A rate requires a dated base
+value, and a blank rate stays unknown. Later edits append dated estimates while
+retaining the exact original valuation and purchase proof.
 Expense-to-asset corrections retain the source effect and atomically retire the
 old interpretation before posting its replacement. Typed acquisition records link
 the source, interpretation and journal; tangible money without those records is

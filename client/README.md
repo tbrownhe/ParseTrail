@@ -429,6 +429,15 @@ independent dated estimates are available from tangible assets. Returns require
 explicit estimate review rather than silently retaining a returned holding's value.
 Budget uses a separate **Asset purchases** group/target, included in budget usage
 and excluded from expense totals; financing and repayments add no second cost.
+New assets can also stage an optional independent dated value and annual change
+before confirmation. **Value / annual change…** reopens a draft without changing
+its ID; accepted edits update its staged references explicitly. Confirmation shows
+the initial estimate once per asset, and cancellation saves neither account nor
+value. For saved assets, the same action or Accounts → **Tangible assets…** shows
+the saved rate. **Edit saved value / annual change…** loads the actual original
+date/value/rate/note for deliberate revision. Blank rate means unknown, zero flat,
+negative decline and positive growth; these estimates create no depreciation
+expense and never replace recorded purchase cost.
 
 The Accounts menu exports and imports **account setup** as versioned JSON. Restore it
 before importing documents to reuse account names, institution/product/scope and

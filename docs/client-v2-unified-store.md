@@ -59,6 +59,14 @@ journals or revision counters. Routine acquisition/budget reads use those SQL
 facts rather than decoding originals. Frozen public format-34 fixtures retain
 their exact schema SQL in deterministic gzip files for migration verification.
 
+Ordinary new-asset selections may include a typed independent initial valuation;
+this uses the existing `TangibleAssetValues` table without a schema change. Its
+account, point, purchase and receipt commit together. Receipt metadata binds the
+exact initial value revision, account and digest; later identical points cannot
+substitute for it. New optional command/result defaults are omitted exactly, so
+older current-profile receipt payloads/hashes remain unchanged. Initial-value
+writes/proof use batched selected rows rather than repeated global history reads.
+
 Account setup exchange is strict version-1 `parsetrail.account-setup` JSON, bounded
 at 2 MiB. It carries institution/account metadata and contextual matching identities,
 never sources, balances, journals, categories, budgets or standing permissions.

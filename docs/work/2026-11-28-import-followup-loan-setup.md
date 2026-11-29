@@ -8,7 +8,8 @@ forward migration 35. Fresh native discovery/recheck and independent reviews are
 complete. Following direct owner authorization, the existing profile is migrated
 to 35 and its pinned runtime updated with every original row and all Originals,
 catalog and settings preserved. Verification details follow below.
-The November 29 annual-change creation follow-up is active below.
+The November 29 annual-change follow-up is implemented/tested below; fresh
+discovery is blocked on desktop availability and its runtime update is unapplied.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -806,3 +807,94 @@ rollback of account/value/journals/receipts, repeated save/reopen, unchanged
 expense/budget effects and historical receipts. Run relevant desktop/lifetime
 integration, inspect actual native screens and record fresh discovery separately
 from scripted checks. No service, production signing, publication or release work.
+
+Core is committed as `b5eb87b`; desktop as `3463944`. The optional
+`NewAssetValuation` proposal is frozen and only valid for new purchase destinations.
+Explicit same-ID proposals must agree, including omitted versus supplied values;
+reference-only rows preserve the previous in-set reference semantics. Initial
+points are batched after new-account admission; no global history/return scan is
+needed for accounts which did not previously exist. Exact 2-write-per-value
+accounting and unexpected-trigger rollback remain enforced. Receipts bind the
+initial revision rather than merely matching a later identical point.
+
+Verification to date:
+
+- Core focused/ordinary/origination/command packet: 117 passed in 106.45 seconds,
+  raw exit zero. Final payload/performance pair: two passed in 6.25 seconds.
+  Compact ordinary/transaction reads plus all migration tests: 71 passed in
+  68.99 seconds, raw exit zero. No schema or owner-data change.
+- Independent synthetic probes verify historical defaults byte-for-byte against
+  committed prior classes, reference-before-definition, first-point proof,
+  same-point manual deduplication, zero-write retry and later-history validity.
+  A narrow 2,000-account value-writer probe uses 12 read queries and exactly 4,000
+  row/revision writes; proof uses one SQL query without a correlated subquery.
+  This is not a benchmark of the complete 2,000-purchase journey. Six independent
+  rollback checks pass in 20.02 seconds, raw exit zero.
+- A disposable copy of the prior public practice profile passes new admission/
+  audit with all 79 tables unchanged. It contains pre-follow-up name-only asset
+  reviews, returns, expense correction and later manual valuation. The source
+  bytes remain unchanged; no migration or new-format alias is involved.
+- Desktop's combined 68-test presentation/global/async/rate/asset packet passes
+  in 41.41 seconds, raw exit zero. Native 28-case packet passes in 52.82 seconds;
+  final-source rate/descriptor packet passes 13 cases in 12.01 seconds, raw zero.
+  Screens are inspected at client 1050×700 and 1280×800, Windows/Qt 6.11.2,
+  Segoe UI 9 / DPR 1. Modal GUI-thread destruction and native invalidation remain
+  asserted with normal GC.
+- One initial combined UI run hits an intermittent access violation at native
+  instance-method monkeypatch undo. The unmodified verbose repeat also passes;
+  causality is not proved. The test is structurally corrected to instrument and
+  restore the class descriptor while native objects remain valid, avoiding a
+  bound instance shadow/self-cycle. The same combined order then passes. No GC,
+  lifetime assertion or cleanup is disabled to obtain a pass.
+
+Fresh screenshot discovery is launched in a new public synthetic profile with
+two pending statements and no journals/values. Before any successful input,
+Windows activation fails and screenshots are black. The reviewer pauses with
+zero writes, pending the owner's explicit desktop-ready reply. Scripted native
+evidence is not substituted for this required fresh journey.
+
+A separate runtime-only format-35 helper is being prepared/reviewed. It must
+preserve database bytes and all existing launcher controls, public trust, catalog,
+Originals and preferences; only a verified public runtime and final manifest
+pointer may change. No schema update, migration or owner asset valuation is part
+of that handoff. It remains unapplied until UI and review gates are complete and
+the current owner app is safely stopped.
+
+The runtime-only helper's final SHA is
+`aa0739960cf5fd418a2da42d92b8e1f6ed9afef0b3be630808a92509a5cc5a4f`,
+with harness SHA
+`55d1703ad4af47206671ee00f657629aaab03657fb5965d8852897df40135936`.
+It retains all three strict-35 controls and database bytes/file instance. The
+public inventory is 403 source files plus three controls (406 manifest entries).
+Read-only preflight at `3463944` verifies schema 35 and 23 authenticated formats;
+no owner apply occurs. Independent review finds and resolves two synthetic-only
+issues before final freeze: ordinary SQLite `mode=ro` could create WAL sidecars
+on an otherwise clean WAL database, and late staging-file tampering could yield
+a success result followed by launcher refusal. Local immutable/query-only reads
+now preserve sidecar/hash/file-instance guards, and the complete inventory is
+verified immediately before and after pointer activation. No prior frozen helper
+is modified.
+
+All 14 final synthetic cases pass in both author and independent replay, raw
+exit zero. Three extra independent guards verify settings-change refusal,
+byte-identical database replacement refusal and preservation of externally changed
+database bytes/new manifest after an interrupted activation. An uncertain activated
+outcome is retained for reconciliation, never automatically reverted. There are
+no remaining actionable helper findings within the reviewed scope. Power-loss
+durability and owner activation remain untested. Scratch artifacts hold aggregate
+reports only; no private finance values enter Git or routine logs.
+
+Checkpoint: implementation and code/native/recovery verification are complete;
+source is committed, with lasting contracts updated. Fresh screenshot discovery
+has performed zero successful inputs or writes because activation fails and the
+capture is black. Its public profile remains open on the initial Documents view
+at `scratch/asset-purchase-practice-3lh3jhx0`, title **ParseTrail Annual Change
+Practice**. Resume `/root/fresh_annual_change_discovery` only after explicit
+desktop-ready confirmation; it has not seen implementation/source. Native process
+handle is retained for final exit verification. Do not substitute the scripted
+28/13-case evidence for unperformed fresh discovery, or apply the runtime helper
+before that gate and stopped-owner checks. The existing owner asset/database/
+runtime are unchanged by this follow-up; the currently installed Tangible assets
+editor already permits manual dated value/rate entry. No guessed rate or value is
+assigned to the owner's reported asset. Keep this selected TODO active until the
+remaining native journey and authorized runtime handoff complete.
