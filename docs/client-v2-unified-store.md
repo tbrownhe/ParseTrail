@@ -52,6 +52,22 @@ Pre-34 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
 fallback. V2 migrations are independent of the retained 1.x migration environment.
 
+Revision 35 adds `AccountMatchingIdentities`, `AssetAcquisitions`,
+`AssetPurchaseBudgetRates` and `AssetValueAcknowledgements`. Existing financed
+acquisitions receive derived typed links without rewriting prior decisions,
+journals or revision counters. Routine acquisition/budget reads use those SQL
+facts rather than decoding originals. Frozen public format-34 fixtures retain
+their exact schema SQL in deterministic gzip files for migration verification.
+
+Account setup exchange is strict version-1 `parsetrail.account-setup` JSON, bounded
+at 2 MiB. It carries institution/account metadata and contextual matching identities,
+never sources, balances, journals, categories, budgets or standing permissions.
+Preview/apply is explicit, atomic and revision-guarded; exact repeated imports make
+no writes, conflicts require omission, and nicknames never merge accounts. Alias
+context remains tied to the authored institution/kind/product/scope; incompatible
+metadata changes deactivate its matching use. CSV supplies no institution authority.
+Local export uses atomic replacement and account numbers remain private content.
+
 `core/v2_migrations` is the V2 Alembic tree; its runner accepts only an explicit
 profile path and uses `v2_alembic_version`. It never imports the legacy Alembic
 environment or discovers a database through application settings. Keep the

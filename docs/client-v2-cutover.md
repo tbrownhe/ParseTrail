@@ -52,8 +52,11 @@ Current development uses format 34 as the Alembic baseline, with integer storage
 identities, complete immutable SQL extraction facts, durable unposted candidates
 and separate normalized posted journals. Earlier development profiles are
 refused. Existing exact format-34 profiles may
-receive verified migration metadata without transferring or reconstructing their
-authored data; read-only access never stamps them. The earlier structural reset
+receive verified migration metadata and the registered additive upgrade to format
+35 without transferring or reconstructing their authored data. The upgrade adds
+portable matching identities, typed acquisitions, their planning targets and
+valuation acknowledgments; prior source, review and journal rows remain unchanged.
+Read-only access never stamps or upgrades an older revision. The earlier structural reset
 transferred no database content, accounts, preferences or reviews from a retained/
 reference workspace. The separately authorized compact-storage reset also copies
 no database rows, accounts or histories; the installed catalog, independent

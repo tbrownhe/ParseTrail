@@ -44,9 +44,11 @@ stabilizes compact progress geometry and removes unrelated rich-fact reconstruct
 from loan setup, with scoped SQL and validated history reuse inside owned write
 epochs. No schema or accounting-policy change; current authored work is preserved.
 Portable fixed-schema JSON account setup (including explicit matching aliases)
-and an opt-in **Asset purchase** review type are approved for implementation in
-that record. The owner selects a separate Asset purchases budget group
-that counts toward total budget usage while remaining outside expense totals.
+and opt-in **Asset purchase / return** review are implemented with the additive
+format-35 migration in that record. Asset purchases count in their own planning
+group toward total budget usage while remaining outside expense totals. Final
+fresh native discovery and the same-profile runtime handoff remain pending;
+core, desktop and independent financial/persistence checks pass.
 
 The [compact-identity implementation](docs/work/2026-11-28-compact-profile-identities.md)
 is complete: integer relational keys, separate content/logical identities, complete
@@ -410,7 +412,7 @@ or permission to reconstruct that history.
 | --- | --- | --- |
 | <a id="dec-1"></a>DEC-1 | **Resolved October 25:** reviewed openings/dated values only; arbitrary manual journals are outside scope. Owner use cases are missing opening information on new loans and missing final statements on recently closed loans. [Decision record](docs/work/2026-10-25-v2-account-positions.md#scope-and-controlling-decisions). | V2-4/7; retain explicit origin/review and unknown settlement facts; closing metadata cannot invent a payment or zero a balance. |
 | <a id="dec-2"></a>DEC-2 | **Resolved October 25:** local signed-catalog installation suffices for first 2.0 release; the catalog service follows separately. [Decision record](docs/work/2026-10-25-v2-account-positions.md#scope-and-controlling-decisions). | P2-5/7 remain initial-release work; P2-S is later separate scope. Production signing/publication remain specifically authorized actions. |
-| <a id="dec-3"></a>DEC-3 | **Resolved October 25:** defer the listed legacy capabilities for now, preserving them as important future product work, preferably in a future context run. [Action dispositions](docs/client-v2-menu-inventory.md#approved-initial-release-deferrals). | ML training, recurring detector, appreciation calculator, separate configuration export, standalone backup test, export presets/pivots, dashboard charts, server sign-out/contribution. First-release omission approved; permanent removal is not approved. |
+| <a id="dec-3"></a>DEC-3 | **Resolved October 25:** defer the listed legacy capabilities for now, preserving them as important future product work, preferably in a future context run. [Action dispositions](docs/client-v2-menu-inventory.md#approved-initial-release-deferrals). Account setup JSON is reopened by the approved November 29 task. | ML training, recurring detector, appreciation calculator, standalone backup test, export presets/pivots, dashboard charts, server sign-out/contribution. First-release omission approved; permanent removal is not approved. |
 
 ## Later local spending and cash planning
 

@@ -20,7 +20,7 @@ retains the earlier snapshot and proposal wording.
 | File → Back Up Database | A verified new profile snapshot includes source evidence and authored/reviewed data; native backup was accepted. | Final lifecycle/restore checks [V2-6](../ROADMAP.md#v2-6). |
 | File → Test Database Backup | Restore validates a copy before switching. | Separate read-only backup-test action is deferred under [DEC-3](../ROADMAP.md#dec-3). |
 | File → Restore Database | Restore creates a new verified `.db`, then switches; native restore was accepted. | [V2-6](../ROADMAP.md#v2-6); no overwrite or legacy migration. |
-| File → Export Account Configuration | Profile backup already retains account configuration. | Separate configuration export is deferred under [DEC-3](../ROADMAP.md#dec-3). |
+| File → Export Account Configuration | Accounts → Export/Import account setup exchanges fixed-schema JSON metadata and matching identities, with masked preview, explicit conflicts and no financial history or permissions. | Reopened and implemented by the [November 29 account/asset task](work/2026-11-28-import-followup-loan-setup.md#november-29-approved-implementation); platform/owner/release gates remain separate. |
 | File → Sign Out of Server | The pilot uses a local verified catalog and has no server sign-out action. | Deferred client/server actions under [DEC-2](../ROADMAP.md#dec-2)/[DEC-3](../ROADMAP.md#dec-3); separately scoped [P2-S](../ROADMAP.md#p2-s). |
 | Plugins → Plugin Manager | Signed catalog installation is available. | Offline starter/update behavior [P2-5](../ROADMAP.md#p2-5), service boundary [DEC-2](../ROADMAP.md#dec-2). |
 | Plugins → Troubleshoot Parsing | Immutable saved-evidence preview is available. | Diagnostics/authoring scope [P2-4](../ROADMAP.md#p2-4); integrated [V2-UX](../ROADMAP.md#v2-ux). |
@@ -204,7 +204,7 @@ inventory records the owner's October 25 decisions. The table above follows thes
 - [DEC-2](../ROADMAP.md#dec-2) resolved: local signed-catalog installation suffices
   for the first release; the catalog service follows separately.
 - [DEC-3](../ROADMAP.md#dec-3) resolved: both trained-model actions, recurring
-  detector, appreciation calculator, separate configuration export, standalone
+  detector, appreciation calculator, standalone
   backup-test action, export presets/pivots, dashboard charts, server sign-out
   and source submission are deferred from the first release.
 

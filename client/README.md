@@ -419,6 +419,25 @@ including blocked explanations. Reopen this queue with Review → Loan setup. A 
 position-only statement waits for an equal dated bank receipt to establish the
 accounting date; legal origination remains unknown. Setup is always explicitly reviewed.
 
+Ordinary review at statement and whole-profile scope supports **Asset purchase**
+with an existing or staged new tangible destination. The confirmation set shows
+the complete cost and budget effect; cancelling creates no new asset. **Asset
+purchase return** selects the original acquisition for an exact full return.
+Split purchases, partial returns and sales remain unsupported. Expense-to-asset
+correction is atomic. Recorded purchase cost/history, original documents and
+independent dated estimates are available from tangible assets. Returns require
+explicit estimate review rather than silently retaining a returned holding's value.
+Budget uses a separate **Asset purchases** group/target, included in budget usage
+and excluded from expense totals; financing and repayments add no second cost.
+
+The Accounts menu exports and imports **account setup** as versioned JSON. Restore it
+before importing documents to reuse account names, institution/product/scope and
+matching identities without restoring any documents, transactions or authorizations.
+The preview masks account numbers, shows conflicts and leaves identical accounts
+unchanged; explicit conflict skipping preserves the remaining accounts. Treat the
+JSON as private because it includes full account numbers. Schema 35 adds this
+metadata and acquisition support through an additive migration from baseline 34.
+
 Ordinary corrections show the active **Saved review note** as read-only context
 and an initially empty **Reason for correction**. An unchanged saved selection
 does not count as an unsaved draft or enable correction/withdrawal. Actual category

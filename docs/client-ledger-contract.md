@@ -21,7 +21,8 @@ boundaries. Work, commands, review and acceptance evidence belong in
 superseded migration/audit narrative and its historical evidence links.
 
 The current workspace supports reviewed account-total asset cash/card/register category
-movements with explicit expense, expense refund, income or income-adjustment
+movements with explicit expense, expense refund, income, income-adjustment,
+asset purchase or linked full asset purchase return
 purpose, whole-movement owned transfers/card payments and reviewed multi-receipt
 settlements with explicit sending/receiving fees, printed
 and reviewed manual openings, separate manual/source closing values and closure metadata.
@@ -37,8 +38,9 @@ Cash-category, card-category/date and source/manual opening corrections
 are available. Supported ordinary interpretations can be withdrawn, then freshly
 reviewed; posted-repeat repair retains one interpretation and retires its
 redundant counterpart atomically. Category/date corrections retain the original
-category class and exact source effect, which preserve purpose; changing purpose
-requires explicit withdrawal and fresh review. Whole transfers can be withdrawn
+category class and exact source effect, which preserve purpose. Changing purpose
+requires explicit replacement review; a confirmed ordinary review set may retire
+the old interpretation and post its replacement atomically. Whole transfers can be withdrawn
 or atomically replaced while retaining every dated leg and allocation history.
 The finite Yamaha register supports component-free account-total liability
 category movements through a separate review API with explicit purpose. Source
@@ -217,6 +219,30 @@ unequal amounts and reused/matched evidence block confirmation. Whole correction
 withdraws owned effects atomically while preserving an independent prior receipt.
 
 Tangible assets use general managed classification and descriptive nicknames.
+An explicit **Asset purchase** interpretation moves the complete eligible cash,
+card or account-total register row into a selected tangible asset. It creates no
+expense or inferred value. New destinations remain drafts until the confirmed
+review set commits; cancelling or failing the set creates no orphan accounts.
+Expense-to-asset corrections retain the source effect and atomically retire the
+old interpretation before posting its replacement. Typed acquisition records link
+the source, interpretation and journal; tangible money without those records is
+refused. Existing confirmed financing allocations feed this same history once,
+with partial known cost qualified and unknown remainder left unknown.
+
+**Asset purchase return** links an eligible credited row to one active original
+purchase for its exact full cost, currency and permitted date. It reduces recorded
+cost and Asset purchases budget usage on the return date, without income. Partial
+returns, sales/disposals, split outlays and multi-source assembly remain unsupported.
+An acquisition cannot be withdrawn while its active return depends on it.
+Returned holdings require explicit value review; an immutable acknowledgment can
+reconfirm an unchanged estimate, including zero. A new/backdated return invalidates
+that acknowledgment. Neither a refund nor recorded purchase cost supplies a value.
+
+Asset purchases use a separate planning-only budget group and effective-month
+target, included in total budget usage and excluded from expense totals. Financing,
+downpayments already included in a complete acquisition, and card repayments do
+not count the cost again. Acquisition history and exports expose source provenance,
+recorded cost, retirement and qualification separately from dated estimates.
 Dated values and optional signed annual value changes are nonposting estimates;
 they create no depreciation expense, cash movement, acquisition cost or previously
 unknown book opening. Missing annual rate leaves a later estimate unknown; explicit
@@ -469,7 +495,7 @@ The 1.4.2 database, archive and application remain separate and untouched.
 
 The [cutover contract](client-v2-cutover.md) defines the independent fallback
 and fresh-format boundary. The [roadmap](../ROADMAP.md#v2-7) records remaining
-cutover and release gates. Schema 33 is the forward Alembic baseline, including
+cutover and release gates. Schema 34 is the forward Alembic baseline, including
 development: small changes migrate existing work. Pre-baseline schemas remain
 refused; a difficult restructuring/reset requires explicit owner authorization.
 Historical rebuilds, shadow conversions and legacy category preservation are

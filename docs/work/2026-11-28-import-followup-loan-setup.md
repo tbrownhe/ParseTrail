@@ -3,8 +3,9 @@
 Date: 2026-11-28. Scope: V2 desktop import/review usability and performance.
 Implementation: progress/loan performance fixes implemented, independently
 reviewed, committed and verified in the pinned same-profile runtime. Account
-portability and asset-purchase implementation approved on November 29; active
-execution follows the reviewed proposal and execution section below.
+portability and asset purchases/returns are implemented on November 29 with
+forward migration 35. Final fresh native discovery waits for desktop availability;
+the same-profile handoff remains unapplied. Verification details follow below.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -460,3 +461,166 @@ dependencies; no specialist commits or recursive delegation. No owner-profile
 mutation or runtime activation occurs before the integrated result is concrete,
 verified and the owner app is safely stopped. Record activation and owner
 acceptance separately from automated/native verification.
+
+### Implementation verification in progress
+
+- Fixed JSON codec is bounded at 2 MiB with strict keys/types, duplicate-key and
+  nonfinite-value refusal. It retains portable public account keys, authored
+  matching identities and their original institution/classification context;
+  context changes make aliases inactive rather than retargeting them. CSV inputs
+  do not acquire PDF institution authority. Configured aliases preserve full-ID,
+  abbreviated-match consent and ambiguity guards. Account core: 35 focused and
+  88 existing/import/matching/consolidation checks pass with raw exit zero.
+- Root local-file publication/read adapter passes six checks: bounded reads,
+  strict schema, cancellation/failure preserving old files, atomic JSON export
+  and explicit command shapes. No profile connection or GUI-bound callback enters
+  file workers. Normal save-dialog overwrite confirmation remains with the GUI.
+- Acquisition foundation uses exact normalized journal links and separate asset
+  destinations; tangible accounts alone have no statement-backed source identity,
+  and all ordinary funding still requires its exact source allocation. Missing
+  typed asset records refuse common monetary reads. Newly appended optional
+  financial command fields omit only their exact new defaults, preserving old
+  receipt grammar/bytes rather than rewriting historical financial decisions.
+- Independent review catches and rechecks same-day valuation recovery, retired
+  budget-history visibility, full-return/qualification validation and export scope
+  wording. Explicit valuation review now appends immutable acknowledgments of the
+  return sequence, including reconfirming an identical historical value point;
+  no fake later date, rewriting or automatic zero estimate. A later/backdated
+  newly recorded return requires review again. Retired/unconfigured purchases do
+  not invalidate a known budget target; active purchase/return pairs still show.
+- Revision 35 remains additive to the frozen `v2_0034` baseline. Its current DDL
+  fingerprint is
+  `0dae7abc4e5769f57dd2561b9ce756fe751db36fd755d95a67de9d5fd02975b4`.
+  An earlier uncommitted candidate fingerprint is superseded by the valuation-
+  acknowledgment table; no compatibility path for that disposable candidate is
+  added. The owner profile remains at its unchanged installed revision during
+  development.
+- Two public synthetic SQL fixtures are generated with the actual prior pinned
+  format-34 public runtime. They retain an ordinary review receipt, expense
+  correction, renamed category/budget, pending transfer and financed acquisition
+  history including retirement and independent valuation. SQL replay matches the
+  frozen baseline fingerprint. All prior rows/journals/receipts are checked across
+  migration and failure rollback; only derived acquisition links are backfilled.
+  Migration/file packet after acknowledgment DDL: 55 passed in 39.66 seconds,
+  raw exit zero.
+- An authorized 946-source / 31-journal disposable format-34 snapshot migrates
+  without changing any original table row; a fresh profile restores all 28
+  exported financial accounts from 13,279 JSON bytes, repeats import without a
+  write, and contains no sources or journals. Source snapshot bytes are unchanged.
+  The final revision-35 repeat passes in 41.992 seconds including backup,
+  migration, protected-row comparison, configuration restore and explicit audit.
+  No live owner rows, Original files, settings or catalog are changed.
+- Desktop checks exercise source and profile scopes, staged UUID asset drafts,
+  cancelled creation, explicit same-name separate assets, atomic card expense
+  correction, full returns, cost/value distinction, masked account import,
+  conflict skips and real workspace JSON file actions. Native captures at both
+  supported sizes pass initial checks; final native and fresh uncoached discovery
+  remain required, along with final integrated regression and logical commits.
+
+These are intermediate evidence, not a claim of final completion, owner
+acceptance, live-profile migration or release authorization.
+
+### Integrated verification and commits
+
+Core foundation is committed as `6598d4f`; desktop integration as `7c5b41c`.
+Both pass changed-file hooks. The frozen baseline SQL fixtures use deterministic
+gzip to preserve exact schema bytes through text-formatting hooks. Migration
+checks after that packaging change: 49 passed in 26.58 seconds, raw exit zero.
+Core integration: 163 passed in 76.17 seconds; final provenance/export checks:
+19 passed in 9.20 seconds. Native desktop packet: 15 passed in 13.00 seconds,
+raw exit zero, Qt 6.11.2 / Windows at 96 DPI with Segoe UI 9, 1050×700 and
+1280×800. Related desktop regressions: 67 passed in 38.43 seconds. Independent
+financial/persistence review reports no remaining actionable finding after its
+targeted correction and return/value rechecks.
+
+The complete 3,421-test V2 selection is running against isolated profiles with
+normal GC. Fresh screenshot discovery uses a separate public synthetic profile,
+two signed-catalog Chase PDFs and metadata-only setup JSON. The first sandbox
+launch is invisible to desktop inventory and closes with raw exit zero; the
+visible host launch then proceeds. The isolated HOME has no Windows Desktop
+folder, producing a native picker warning; the reviewer dismisses it and selects
+the permitted JSON without feature coaching. This environment artifact is recorded
+separately from product task discovery. No owner app or private profile is used.
+
+Fresh discovery so far confirms metadata-only restore, a repeat import with zero
+additions, automatic matching of both subsequently imported PDFs, and readable
+asset confirmation with the separate budget effect and cost/value distinction.
+The reviewer cancels a staged new asset, clears the unsaved set and recovers
+without a saved review. Screenshots then turn black following detected desktop
+input/display change; further native input pauses pending the owner's desktop-ready
+reply. The saved purchase/return/value/budget portion remains unverified by fresh
+discovery at this checkpoint. Scripted native coverage is separate evidence.
+
+Dependent demo tooling now checks actual `user_version` against current schema
+and expects format 35 in its generated manifest: four existing checks pass in
+13.86 seconds, committed as `381c053`. The one-time same-profile handoff remains
+unapplied while its read-only preflight, synthetic rollback/activation tests and
+independent review run. A Windows rollback file-handle issue is found in the
+disposable handoff tests; it is not a live-profile failure. Do not claim activation
+or complete UI discovery until their remaining gates pass.
+
+Handoff helper preparation is now frozen (SHA-256
+`affdc912f1fa92ca38564d027c2eb2264d5b764b1e012f8e8c66ff42332d35d3`).
+It defaults to read-only, requires the locked interpreter/stopped app for apply,
+backs up original database/control bytes before the in-place forward migration,
+verifies every original row and preserved input, and activates a strict-35 launcher
+through the manifest last. Eight synthetic success/failure phases and three handle
+lifetime cases pass, raw exit zero, with normal GC. The earlier replacement failure
+is reproduced by an intentionally unclosed raw fixture connection and disappears
+when that exact connection is closed; ordinary store/audit contexts permit immediate
+replacement. No product store lifetime defect is established. The final retained
+synthetic harness SHA is
+`334d20885500ba7669134bcdf4a14639cbc8131a2e732ec26f4187cbe71fe777`.
+
+Independent replay covers the same eight phases and handle distinction, plus
+running-app, stale-database, changed-settings, WAL, hardlink and modified public
+runtime/trust guards, all before staging writes. Old-34 controls refuse committed
+35; new controls refuse an old manifest. Uncertain committed migration/activation
+is retained for explicit recovery rather than automatically overwritten. Process
+checks are point-in-time: the app must remain closed through activation. Owner
+read-only preparation verifies format 34, 946 Originals, 23 authenticated parser
+formats and 402 public runtime files; no owner mutation or launch occurs.
+
+### Final regression checkpoint; desktop-dependent work remains
+
+The complete 3,421-item V2 selection finishes in 1,187.97 seconds with 3,412
+passed, five skipped and four failed assertions (raw exit one). Two tests still expect baseline
+34 to be the current head; two retain the pre-acquisition SQL budget. These are
+corrected in `cce074c`, without a production-code change after the full run:
+
+- Head DDL is compared with the independently frozen 35 fingerprint, while the
+  baseline-34 identity/fingerprint stays exact. An unstamped head-shaped file is
+  explicitly refused, and only the registered 34→35 branch is present. Schema
+  plus complete migration packet: 56 passed in 34.32 seconds, raw exit zero.
+- Actual traces at one and 20 sources are full 18/18 and selected 14/14 queries.
+  The test requires exactly one typed-acquisition inventory query and one physical
+  count/completeness guard, then preserves the previous 16/12 budget for all other
+  reads. No evidence/BLOB authorizer guard is removed. Acquisitions, compact reads
+  and ordinary changes: 39 passed in 16.74 seconds, raw exit zero. This proves
+  bounded query counts, not large acquisition-inventory decode/memory limits.
+
+All four originally failing cases pass in those focused repeats. The entire
+20-minute selection is not rerun for these test-only changes; do not describe the
+original process as an all-green run. Its five skips are two optional NSIS release
+checks, two unavailable native symlink probes and a Win32 message test excluded by
+the offscreen platform. Eleven existing Qt activation deprecation warnings remain.
+Changed-file hooks pass on every implementation/test commit.
+
+Fresh discovery remains partial: the saved watch/camera purchase, expense
+correction, linked return, original/history, zero-value acknowledgment, budget and
+keyboard/resize goals still require desktop access. A readable ~1050×730 layout
+was observed; staged-row descriptive width required horizontal scrolling, a minor
+finding to recheck in the remaining native pass. Automated native tests separately
+cover these financial behaviors and both supported sizes. The public practice app
+remains open and idle; its final process exit is not yet established. Resume the
+same fresh reviewer after explicit desktop-ready confirmation; do not infer it
+from elapsed time. No significant blocker was observed in completed native goals.
+
+The selected TODO stays active. No owner database, runtime, settings, catalog or
+Originals are changed by this implementation checkpoint. After fresh discovery and
+any necessary fixes, rerun read-only handoff preparation at final committed HEAD,
+verify the same reviewed helper SHA and closed owner app, then use the explicit
+locked `client/.venv/Scripts/python.exe -B scratch/prepare_asset35_owner_handoff.py
+--apply --confirmed-stopped` for the authorized same-profile handoff. It must remain
+unapplied until those gates pass. Power-loss durability, other native platforms,
+owner acceptance and release authorization are not established here.
