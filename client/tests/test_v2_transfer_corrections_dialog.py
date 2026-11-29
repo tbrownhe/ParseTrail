@@ -7,6 +7,7 @@ import sqlite3
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -175,7 +176,10 @@ def test_replacement_can_share_outgoing_row_and_change_destination_atomically(tm
         replacement_event = next(event for event in dialog.events if event.status == "active")
         assert replacement_event.pair.incoming.account_id == "savings"
         with V2ProfileStore.open(profile, read_only=True) as store:
-            assert store._active_consumed() == {outgoing: -2000, evidence.payload.rows[0].row_id: 2000}
+            assert store._active_consumed() == {
+                outgoing: -2000,
+                source_observation_reference(evidence, evidence.payload.rows[0].row_id): 2000,
+            }
             assert incoming not in store._active_consumed()
     finally:
         dialog.close()

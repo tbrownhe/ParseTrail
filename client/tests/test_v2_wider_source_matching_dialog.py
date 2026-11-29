@@ -6,6 +6,7 @@ import hashlib
 import json
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
@@ -39,7 +40,7 @@ def _profile(profile, days, *, roles=None):
             store.import_source(content, definition, evidence, suffix=".csv")
             store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
             sources.append(evidence)
-    return tuple(source.payload.rows[0].row_id for source in sources)
+    return tuple(source_observation_reference(source, source.payload.rows[0].row_id) for source in sources)
 
 
 def _review(profile, left, right, decision, retained=None):
@@ -61,6 +62,15 @@ def _select(dialog, left, right):
         pair = dialog.candidates[dialog.table.item(index, 0).data(Qt.UserRole)]
         if {pair.left.row_id, pair.right.row_id} == {left, right}:
             dialog.table.selectRow(index)
+            from time import monotonic, sleep
+
+            from PySide6.QtWidgets import QApplication
+
+            deadline = monotonic() + 10
+            while dialog._selection_timer.isActive() or dialog.jobs.pending:
+                QApplication.processEvents()
+                sleep(0.005)
+                assert monotonic() < deadline
             return dialog._current()
     pytest.fail("Expected actual row pair is not reachable")
 
@@ -80,7 +90,7 @@ def test_same_day_roles_are_qualified_and_cross_day_purchases_are_not_candidates
     rows = _profile(
         profile, ("01/01/2026", "01/01/2026", "01/02/2026"), roles=("posting_date", "activity_date", "posting_date")
     )
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     try:
         assert dialog.table.rowCount() == 1
@@ -103,7 +113,7 @@ def test_implicit_group_is_inspectable_but_only_direct_relationship_can_be_clear
     root, first, second = _profile(profile, ("01/01/2026",) * 3)
     _review(profile, root, first, "repeat", root)
     _review(profile, root, second, "repeat", root)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept)
@@ -145,7 +155,7 @@ def test_saved_edge_opens_without_inventory_display_cap(tmp_path, app, monkeypat
         return replace(result, candidates=(pair,), truncated=True)
 
     monkeypatch.setattr(V2ProfileStore, "source_overlap_inventory", capped)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     try:
         assert dialog.table.rowCount() == 1 and "Display limit" in dialog.summary.text()
@@ -176,7 +186,7 @@ def test_posted_repeat_monetary_repair_stays_individual_and_preserves_history(tm
         return QMessageBox.Yes if accept else QMessageBox.No
 
     monkeypatch.setattr(QMessageBox, "question", answer)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:

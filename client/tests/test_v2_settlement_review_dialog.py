@@ -6,6 +6,7 @@ import hashlib
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.core.v2_workspace import V2Workspace
@@ -433,7 +434,10 @@ def test_assumed_date_opt_in_remains_explicit_but_opt_out_allows_whole_withdrawa
         store.bind_source_account(bank.source_sha256, "Checking A", "opaque", "checking")
         account = card.payload.accounts[0]
         store.bind_source_account(card.source_sha256, account.source_identity, account.source_identity_form, "card")
-    outgoing, incoming = bank.payload.rows[0].row_id, card.payload.accounts[0].rows[1].row_id
+    outgoing, incoming = (
+        source_observation_reference(bank, bank.payload.rows[0].row_id),
+        source_observation_reference(card, card.payload.accounts[0].rows[1].row_id),
+    )
     dialog = _dialog(path)
     try:
         assert not dialog.assumed_dates.isChecked()

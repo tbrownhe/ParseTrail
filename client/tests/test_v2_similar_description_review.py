@@ -158,7 +158,7 @@ def test_similar_group_exclusion_search_sort_details_and_stage_exact_ids(
                 choice = view.model.index(child, 6, parent)
                 assert view.table.visualRect(choice).center().x() < view.table.viewport().width()
                 if row.row_id in view.staged:
-                    assert view.model.data(choice) == "Expense staged · Food"
+                    assert view.model.data(choice) == "Expense · Food · staged"
                 else:
                     assert "Unreviewed" in view.model.data(choice)
     assert (window.width(), window.height()) == size
@@ -184,9 +184,7 @@ def test_similar_group_exclusion_search_sort_details_and_stage_exact_ids(
     view.preview_button.click()
     wait_for_jobs(view)
     modals.finish()
-    assert {
-        choice.row_id for preview in previews for child in preview.children for choice in child.selections
-    } == members - {excluded_id}
+    assert {choice.row_id for preview in previews for choice in preview.selections} == members - {excluded_id}
     assert set(view.staged) == members - {excluded_id}
     view.staged.clear()  # Explicitly discard the unsaved test set before closing.
     close_window(window, qtbot)
@@ -453,6 +451,11 @@ def test_gui_cohorts_allow_ready_cash_card_but_separate_date_attention_and_saved
         transfer=False,
         status="Ready for purpose review",
     ):
+        view._capabilities[identifier] = SimpleNamespace(
+            allowed_purposes=(*actions, "transfer") if transfer else actions,
+            can_classify=bool(actions),
+            state="pending" if pending else "saved",
+        )
         return SimpleNamespace(
             row_id=identifier,
             kind=kind,
@@ -462,7 +465,10 @@ def test_gui_cohorts_allow_ready_cash_card_but_separate_date_attention_and_saved
             posting_date=posting,
             eligible_transfer=transfer,
             row=SimpleNamespace(
-                allowed_purposes=actions, entry_key=entry, date_provenance=provenance, status="Ready for purpose review"
+                restriction=SimpleNamespace(allowed_purposes=actions),
+                entry_key=entry,
+                date_provenance=provenance,
+                status="Ready for purpose review",
             ),
         )
 

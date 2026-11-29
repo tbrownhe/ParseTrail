@@ -38,7 +38,10 @@ SOURCE = b"Date,Account,Description,Amount,ReportedBalance\n10/01/2026,Checking 
 
 
 @pytest.fixture(autouse=True)
-def current_qt_application(qapp):
+def current_qt_application(qapp, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, message: pytest.fail(f"{title}: {message}"))
     return qapp
 
 
@@ -201,11 +204,12 @@ def test_window_imports_pending_evidence_and_reuses_exact_source(tmp_path: Path,
         wait_for_inventory(window)
         wait_for_jobs(window._review_widget)
         assert window._review_widget.model.rowCount() == 1
+        source.write_bytes(SOURCE)
         window.start_import(source)
         _wait_finished(window.import_worker, app)
         wait_for_inventory(window)
         assert window.sources.model().rowCount() == 1
-        assert "already imported" in window.status.text()
+        assert "already saved" in window.status.text()
     finally:
         window.close()
         app.processEvents()
@@ -338,6 +342,8 @@ def test_profile_menu_shows_current_copyable_data_locations_and_privacy(tmp_path
             str(workspace.profile_path),
             str(workspace.catalog_cache.root),
             str(workspace.preferences_path),
+            str(workspace.managed_originals_path()),
+            str(workspace.import_settings_path),
         ]
         assert all(field.isReadOnly() for field in fields)
         privacy = " ".join(label.text() for label in shown[-1].findChildren(QLabel))
@@ -361,9 +367,10 @@ def test_window_cancel_reaches_worker_and_saves_nothing(tmp_path: Path, monkeypa
     workspace = _workspace(tmp_path)
     started = Event()
 
-    def wait_for_cancel(_path, *, cancelled, review_import=None, service=None):
+    def wait_for_cancel(_path, *, cancelled, review_import=None, service=None, expected_originals_root=None):
         assert review_import is not None
         assert service is window.profile_jobs.service
+        assert expected_originals_root == workspace.managed_originals_path()
         started.set()
         while not cancelled():
             sleep(0.001)
@@ -375,7 +382,13 @@ def test_window_cancel_reaches_worker_and_saves_nothing(tmp_path: Path, monkeypa
     try:
         window.start_import(tmp_path / "unused.csv")
         worker = window.import_worker
-        assert started.wait(2)
+        from time import monotonic
+
+        deadline = monotonic() + 5
+        while not started.is_set():
+            app.processEvents()
+            sleep(0.005)
+            assert monotonic() < deadline
         from PySide6.QtWidgets import QPushButton
 
         cancel_button = next(

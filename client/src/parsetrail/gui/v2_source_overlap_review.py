@@ -148,6 +148,7 @@ class V2SourceOverlapReview(QDialog):
         focus_row_id: str | None = None,
         focus_requires_review=False,
         initial_search="",
+        preferences_path=None,
     ):
         super().__init__(parent)
         install_form_styles(self)
@@ -162,7 +163,7 @@ class V2SourceOverlapReview(QDialog):
         self._close_after_job = False
         self._loading = False
         self._saved_notice = ""
-        self.jobs = ProfileJobs(self, profile)
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.jobs.busy_changed.connect(self._job_busy)

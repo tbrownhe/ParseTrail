@@ -32,7 +32,7 @@ def test_settings_and_embedded_choice_sync_without_recording_current_source(qtbo
     window.show()
     wait_for_inventory(window)
     window._select_review_source(sources[0])
-    window.navigation.setCurrentRow(window.REVIEW)
+    window._review_document()
     view = window._review_widget
     wait_for_jobs(view)
     assert isinstance(view, V2StatementSummaryReview)
@@ -41,6 +41,7 @@ def test_settings_and_embedded_choice_sync_without_recording_current_source(qtbo
     view.reason.setText("My initial statement assessment")
     fields = view.reference.text(), view.reason.text()
     click_menu(qtbot, window, "Settings", "Automatically record supported statement values")
+    wait_for_jobs(view)
     assert workspace.preferences().auto_record_statement_values
     assert view.auto_record.isChecked()
     assert not workspace.preferences().auto_post_loan_payments
@@ -50,9 +51,11 @@ def test_settings_and_embedded_choice_sync_without_recording_current_source(qtbo
     qtbot.mouseClick(view.details.button, Qt.LeftButton)
     view.auto_record.setFocus()
     qtbot.keyClick(view.auto_record, Qt.Key_Space)
+    wait_for_jobs(view)
     assert not workspace.preferences().auto_record_statement_values
     assert not window.auto_record_statement_values_action.isChecked()
     qtbot.keyClick(view.auto_record, Qt.Key_Space)
+    wait_for_jobs(view)
     assert workspace.preferences().auto_record_statement_values
     assert window.auto_record_statement_values_action.isChecked()
     assert "future imports" in view.status.text() and "Record action" in view.status.text()
@@ -86,6 +89,7 @@ def test_future_import_details_are_readable_and_leave_current_manual_action(
     qtbot.mouseClick(view.details.button, Qt.LeftButton)
     view.auto_record.setFocus()
     qtbot.keyClick(view.auto_record, Qt.Key_Space)
+    wait_for_jobs(view)
     assert workspace.preferences().auto_record_statement_values
     assert (view.reference.text(), view.reason.text()) == fields
     assert not view.has_unsaved_draft and not view.snapshot.complete
@@ -98,6 +102,7 @@ def test_future_import_details_are_readable_and_leave_current_manual_action(
     artifacts.capture("02-expanded-future-import-setting", view)
     view.reference.clear()
     qtbot.keyClick(view.auto_record, Qt.Key_Space)
+    wait_for_jobs(view)
     assert view.reference.text() == "" and not view.action_button.isEnabled()
     assert "review reference and reason" in view.status.text() and "Show details" in view.status.text()
     assert view.reference.property("formState") == "required"
@@ -123,23 +128,25 @@ def test_preference_failure_restores_both_controls_and_preserves_draft(qtbot, tm
     window.show()
     wait_for_inventory(window)
     window._select_review_source(sources[0])
-    window.navigation.setCurrentRow(window.REVIEW)
+    window._review_document()
     view = window._review_widget
     wait_for_jobs(view)
     fields = view.reference.text(), view.reason.text()
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
 
-    def unavailable(_enabled):
+    def unavailable(*_args, **_kwargs):
         raise OSError("Synthetic preference write failure")
 
-    monkeypatch.setattr(workspace, "set_auto_record_statement_values", unavailable)
+    monkeypatch.setattr("parsetrail.gui.v2_preferences_request.update_preferences", unavailable)
     window.auto_record_statement_values_action.trigger()
+    wait_for_jobs(view)
     assert warnings == [True]
     assert not window.auto_record_statement_values_action.isChecked() and not view.auto_record.isChecked()
     qtbot.mouseClick(view.details.button, Qt.LeftButton)
     view.auto_record.setFocus()
     qtbot.keyClick(view.auto_record, Qt.Key_Space)
+    wait_for_jobs(view)
     assert not view.auto_record.isChecked() and not workspace.preferences().auto_record_statement_values
     assert "not saved" in view.status.text()
     assert (view.reference.text(), view.reason.text()) == fields
@@ -182,6 +189,7 @@ def test_automatic_value_has_truthful_complete_status_and_history(
     inspected = []
 
     def inspect(dialog):
+        wait_for_jobs(dialog)
         assert dialog.snapshot.latest_dated_value.reason == AUTOMATIC_REASON
         assert dialog.snapshot.latest_dated_value.amount_minor == 14000
         assert "2026-01-31" in dialog.books.text()

@@ -162,6 +162,13 @@ def test_refused_profile_switch_requires_new_review_in_visible_reloaded_profile(
         wait_for_transfers(dialog)
         assert (_hash(original), _hash(other)) == initial
         assert dialog._snapshot_profile == other and dialog.profile_path.text() == str(other)
+        workspace = dialog.workspace
+        dialog.close()
+        dialog.deleteLater()
+        app.processEvents()
+        dialog = v2_transfer_review.V2TransferReview(workspace)
+        wait_for_transfers(dialog)
+        dialog.tabs.setCurrentWidget(dialog.matches_page)
         dialog.table.selectRow(0)
         dialog.note.setText("Explicitly reviewed the visible reloaded profile")
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)

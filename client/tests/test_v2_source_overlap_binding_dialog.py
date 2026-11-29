@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from devtools.parser_engine_pilot.review_source_overlap import DEFINITION, SOURCES, prepare_demo
 
 from .v2_institution_helpers import add_test_financial_account
+from .v2_job_wait import wait_for_jobs
 
 
 @pytest.mark.parametrize("accountless", [False, True])
@@ -45,7 +46,8 @@ def test_overlap_history_disables_account_reassignment_controls(tmp_path: Path, 
     if accountless:
         from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
 
-        dialog = V2AccountBindingReview(profile, source_id)
+        dialog = V2AccountBindingReview(profile, source_id, preferences_path=tmp_path / "prefs.json")
+        wait_for_jobs(dialog)
         dialog.table.selectRow(0)
         assert not dialog.file_button.isEnabled()
         assert not dialog.clear_file_button.isEnabled()
@@ -55,6 +57,7 @@ def test_overlap_history_disables_account_reassignment_controls(tmp_path: Path, 
 
         workspace = V2Workspace.open(profile, tmp_path / "catalog", preferences_path=tmp_path / "preferences.json")
         dialog = V2SourceAccountReview(workspace, source_id)
+        wait_for_jobs(dialog)
         dialog.account_combo.setCurrentIndex(dialog.account_combo.findData("cash"))
         assert not dialog.assign_button.isEnabled()
         assert not dialog.clear_button.isEnabled()

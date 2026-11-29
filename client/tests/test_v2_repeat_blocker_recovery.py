@@ -3,7 +3,8 @@
 from dataclasses import replace
 
 import pytest
-from parsetrail.core.v2_profile_store import V2ProfileStore
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
+from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
@@ -15,6 +16,19 @@ from .test_v2_review_cues import open_review
 from .test_v2_source_overlap import setup, source
 from .test_v2_wider_source_matching import decide, row
 from .v2_job_wait import wait_for_jobs
+
+
+def blocked_recovery(view, reason):
+    """The owning-workflow action can inspect a block; staging cannot bypass it."""
+    capability = view._change_capabilities[view._current().row_id]
+    assert capability.state == "blocked" and not capability.can_classify
+    assert reason in view.status.text() and view.status.property("formState") == "blocked"
+    assert "choose a purpose" not in view.status.text().lower()
+    assert not view.batch.stage_button.isEnabled()
+    assert view.purpose.currentData() is None and view.purpose.count() == 1
+    assert view.action_button.isVisible() and view.action_button.isEnabled()
+    assert view.action_button.text() == "Open possible repeats"
+    return view.action_button
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
@@ -37,10 +51,7 @@ def test_contextual_repeat_review_cancel_then_distinct_retains_staged_work(
     staged, note = dict(view.batch.staged), view.batch.note()
     select(qtbot, view, "Coffee")
     focused = view._current().row_id
-    assert "Possible repeat in another document" in view.status.text()
-    assert "choose a purpose" not in view.status.text()
-    assert not view.purpose.isEnabled() and not view.action_button.isVisible()
-    assert view.repeat_review_button.isVisible() and view.repeat_review_button.isEnabled()
+    blocked_recovery(view, "Cross-source occurrence needs review")
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     artifacts.capture("01-blocked-direct-recovery-action", window)
     modals = ModalSteps(qtbot)
@@ -55,10 +66,11 @@ def test_contextual_repeat_review_cancel_then_distinct_retains_staged_work(
         close_dialog(qtbot, dialog)
 
     modals.arm((V2SourceOverlapReview, cancel))
-    qtbot.mouseClick(view.repeat_review_button, Qt.LeftButton)
+    qtbot.mouseClick(view.action_button, Qt.LeftButton)
     modals.finish()
     qtbot.waitUntil(lambda: not view.review_pending and not window.inventory_pending, timeout=15000)
-    assert view._current().row_id == focused and not view.action_button.isEnabled()
+    assert view._current().row_id == focused
+    blocked_recovery(view, "Cross-source occurrence needs review")
     assert view.batch.staged == staged and view.batch.note() == note
 
     def review(dialog):
@@ -87,20 +99,19 @@ def test_contextual_repeat_review_cancel_then_distinct_retains_staged_work(
         (QDialog, confirm),
         (V2SourceOverlapReview, close_saved),
     )
-    qtbot.mouseClick(view.repeat_review_button, Qt.LeftButton)
+    qtbot.mouseClick(view.action_button, Qt.LeftButton)
     modals.finish()
     qtbot.waitUntil(lambda: not view.review_pending and not window.inventory_pending, timeout=15000)
     assert view._current().row_id == focused
     assert view.batch.staged == staged and view.batch.note() == note
     if decision == "distinct":
-        assert view.purpose.isEnabled() and not view.repeat_review_button.isVisible()
+        assert view.purpose.isEnabled() and not view.action_button.isVisible()
+        assert view._change_capabilities[focused].can_classify
         choices(qtbot, view)
         assert view.batch.stage_button.isEnabled()
         artifacts.capture("04-same-row-eligible-prior-stage-retained", window)
     else:
-        assert not view.purpose.isEnabled() and not view.action_button.isVisible()
-        assert "cannot post separately" in view.status.text()
-        assert view.repeat_review_button.isVisible()
+        blocked_recovery(view, "Repeated supporting evidence; post the retained row")
         assert view.table.columnWidth(1) >= 140
         artifacts.capture("04-supporting-occurrence-stays-blocked-prior-stage-retained", window)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
@@ -113,6 +124,11 @@ def test_contextual_repeat_review_cancel_then_distinct_retains_staged_work(
         else:
             assert pair.state == "repeat" and pair.retained_row_id == row(other)
             assert store.cash_activity_review_rows(other.source_sha256)[0].status == "Ready for purpose review"
+    if decision == "supporting":
+        with V2ProfileStore.open(workspace.profile_path) as store:
+            with pytest.raises(ProfileFormatError, match="source_overlap_review_required"):
+                store.post_reviewed_cash_category(focused, "expense:food", reason="Attempt separate supporting post")
+            assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
 
 
 def test_focus_follows_indirect_group_blocker_and_support_cannot_post(qtbot, tmp_path):
@@ -125,7 +141,7 @@ def test_focus_follows_indirect_group_blocker_and_support_cannot_post(qtbot, tmp
         a, b, c = map(row, (first, support, outsider))
         decide(store, a, c, "distinct")
         decide(store, a, b, retained=a)
-    dialog = V2SourceOverlapReview(profile, focus_row_id=a)
+    dialog = V2SourceOverlapReview(profile, focus_row_id=a, preferences_path=tmp_path / "prefs.json")
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)
@@ -136,6 +152,8 @@ def test_focus_follows_indirect_group_blocker_and_support_cannot_post(qtbot, tmp
         assert store.source_overlap_posting_blocks((a, b, c)) == {
             b: "Repeated supporting evidence; post the retained row"
         }
+        with pytest.raises(ProfileFormatError, match="source_overlap_review_required"):
+            store.post_reviewed_cash_category(b, "expense:food", reason="Attempt separate supporting post")
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
 
 
@@ -146,11 +164,13 @@ def test_capped_missing_focus_does_not_select_unrelated_pair(qtbot, tmp_path, mo
         first = source(store, "One", count=2)
         source(store, "Two", count=2)
         full = store.source_overlap_inventory()
+    first_refs = tuple(source_observation_reference(first, item.row_id) for item in first.payload.rows)
     focus = next(
-        item.row_id
-        for item in first.payload.rows
-        if item.row_id not in {full.candidates[0].left.row_id, full.candidates[0].right.row_id}
+        reference
+        for reference in first_refs
+        if reference not in {full.candidates[0].left.row_id, full.candidates[0].right.row_id}
     )
+    assert any(focus in {pair.left.row_id, pair.right.row_id} for pair in full.candidates)
     read_inventory = V2ProfileStore.source_overlap_inventory
 
     def capped(store, **_kwargs):
@@ -158,7 +178,7 @@ def test_capped_missing_focus_does_not_select_unrelated_pair(qtbot, tmp_path, mo
         return replace(inventory, candidates=(inventory.candidates[0],), truncated=True)
 
     monkeypatch.setattr(V2ProfileStore, "source_overlap_inventory", capped)
-    dialog = V2SourceOverlapReview(profile, focus_row_id=focus)
+    dialog = V2SourceOverlapReview(profile, focus_row_id=focus, preferences_path=tmp_path / "prefs.json")
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)

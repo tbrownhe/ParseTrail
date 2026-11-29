@@ -1,6 +1,8 @@
 """Cross-document discovery, visible grouping and one atomic reviewed set."""
 
 from dataclasses import replace
+from functools import partial
+from weakref import ref
 
 import pytest
 from parsetrail.core.v2_extraction_canonical import source_observation_reference
@@ -11,8 +13,9 @@ from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_global_review import V2GlobalReview, _pending
 from parsetrail.gui.v2_review_notes import user_review_note
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
-from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
+from shiboken6 import isValid
 
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps
 from .test_v2_card_purchase_review import _chase_profile
@@ -41,13 +44,44 @@ def choose(view, rows):
         selection.select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
 
 
+def _acknowledge_teardown_discard(qtbot, owner_ref, remaining):
+    owner = owner_ref()
+    if owner is None or not isValid(owner):
+        return
+    modal = QApplication.activeModalWidget()
+    prompts = {
+        (
+            "Leave this review?",
+            "Discard the staged or edited review choices? Saved entries and source evidence remain available.",
+        ),
+        (
+            "Leave pending transaction review?",
+            "Discard this staged review set? Saved decisions and original documents remain available.",
+        ),
+    }
+    if (
+        isinstance(modal, QMessageBox)
+        and modal.parentWidget() is owner
+        and (modal.windowTitle(), modal.text()) in prompts
+        and modal.button(QMessageBox.Yes) is not None
+    ):
+        if remaining > 1:
+            QTimer.singleShot(0, owner, partial(_acknowledge_teardown_discard, qtbot, owner_ref, remaining - 1))
+        qtbot.mouseClick(modal.button(QMessageBox.Yes), Qt.LeftButton)
+
+
+def _prepare_window_teardown(qtbot, window):
+    """Discard only owned test drafts after assertions, including failed ones."""
+    QTimer.singleShot(0, window, partial(_acknowledge_teardown_discard, qtbot, ref(window), 2))
+
+
 @pytest.mark.parametrize("size", [(900, 672), (1050, 700), (1280, 800)], ids=["900", "1050", "1280"])
 def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     qtbot, qapp, tmp_path, journey_artifacts, size, monkeypatch
 ):
     workspace, first, second = historical_workspace(tmp_path)
     window = V2WorkspaceWindow(workspace)
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=lambda owned: _prepare_window_teardown(qtbot, owned))
     window.resize(*size)
     window.show()
     wait_for_inventory(window)
@@ -190,7 +224,7 @@ def test_filters_sort_group_and_owner_rows_use_loaded_presentation_without_reads
 def test_source_handoff_retains_global_staged_set_and_return_context(qtbot, tmp_path):
     workspace, _, _ = historical_workspace(tmp_path)
     window = V2WorkspaceWindow(workspace)
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=lambda owned: _prepare_window_teardown(qtbot, owned))
     window.show()
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.REVIEW)
@@ -202,11 +236,17 @@ def test_source_handoff_retains_global_staged_set_and_return_context(qtbot, tmp_
     view.category.setCurrentIndex(view.category.findData("expense:food"))
     view._stage()
     staged = dict(view.staged)
+    target = view.selected_items()[0]
     view._source()
     assert window.review_tabs.currentIndex() == 1
     wait_for_jobs(window._review_widget)
-    assert window._review_widget.batch.title().startswith("Statement review set")
-    assert not window._review_widget.batch.staged
+    statement = window._review_widget
+    assert statement.source_sha256 == target.source_sha256
+    assert statement.navigation.current().row_id == target.row_id
+    assert statement.batch.isVisible() and statement.batch.title() == ""
+    assert not statement.batch.staged and not statement.batch.preview_button.isEnabled()
+    assert statement.purpose.currentData() is None and statement.category.currentData() is None
+    assert view.staged == staged
     assert view.summary.text().startswith("Profile review set:")
     window.review_tabs.setCurrentIndex(0)
     assert view.staged == staged and view.search.text() == "Coffee"
@@ -232,7 +272,7 @@ def test_profile_review_defers_statement_frame_until_explicit_statement_handoff(
     monkeypatch.setattr(V2ProfileStore, "ordinary_change_snapshot", ordinary_read)
     monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", source_read)
     window = V2WorkspaceWindow(workspace)
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=lambda owned: _prepare_window_teardown(qtbot, owned))
     window.show()
     window.navigation.setCurrentRow(window.REVIEW)
     wait_for_inventory(window)
@@ -263,12 +303,12 @@ def test_profile_review_defers_statement_frame_until_explicit_statement_handoff(
 def test_hidden_statement_review_defers_reads_and_preserves_staged_choices_on_activation(qtbot, tmp_path, monkeypatch):
     workspace, first, _ = historical_workspace(tmp_path)
     window = V2WorkspaceWindow(workspace)
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=lambda owned: _prepare_window_teardown(qtbot, owned))
     window.show()
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.REVIEW)
     wait_for_jobs(window._global_review)
-    window._review_global_source(first.source_sha256, first.payload.rows[0].row_id)
+    window._review_global_source(first.source_sha256, source_observation_reference(first, first.payload.rows[0].row_id))
     view = window._review_widget
     wait_for_jobs(view)
     view.purpose.setCurrentIndex(view.purpose.findData("expense"))

@@ -52,11 +52,15 @@ def prepared(tmp_path, *, bound=True, second=False):
                 )
             sources.append(evidence.source_sha256)
     preferences = tmp_path / "preferences.json"
-    save_preferences(preferences, V2Preferences())
+    save_preferences(preferences, V2Preferences(auto_post_loan_payments=False, auto_record_statement_values=False))
     return V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=preferences), sources
 
 
 def dispose(qtbot, view):
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+
+    workspace = getattr(view, "workspace", None)
+    profile = workspace.profile_path.resolve() if workspace is not None else None
     destroyed = []
     gui_thread = QThread.currentThread()
     view.destroyed.connect(lambda: destroyed.append(QThread.currentThread() == gui_thread))
@@ -65,6 +69,8 @@ def dispose(qtbot, view):
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     qtbot.waitUntil(lambda: not isValid(view))
     assert destroyed == [True]
+    if profile is not None:
+        qtbot.waitUntil(lambda: profile not in _SERVICES, timeout=20000)
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1100, 650), (1280, 800)])
@@ -225,7 +231,7 @@ def test_workspace_routes_pending_values_and_advances_after_explicit_record(qtbo
     wait_for_inventory(window)
     assert all(summary.pending_summary_values for summary in window._document_summaries.values())
     window._select_review_source(sources[0])
-    window.navigation.setCurrentRow(window.REVIEW)
+    window._review_document()
     view = window._review_widget
     assert isinstance(view, V2StatementSummaryReview)
     wait_for_jobs(view)
@@ -326,7 +332,7 @@ def test_value_report_uses_statement_account_and_date_without_changing_budget(
     budget_month = reports.budget_month.date()
     start, end = reports.start.date(), reports.end.date()
     window._select_review_source(sources[0])
-    window.navigation.setCurrentRow(window.REVIEW)
+    window._review_document()
     view = window._review_widget
     wait_for_jobs(view)
     assert window.document_spending_button.text() == "View account value"

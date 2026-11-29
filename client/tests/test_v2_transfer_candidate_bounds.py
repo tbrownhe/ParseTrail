@@ -32,7 +32,10 @@ class RawStore(Store):
         super().__init__(movements)
         self.connection = sqlite3.connect(":memory:")
         self.connection.execute("CREATE TABLE TransferPairReviews(revision_id,context_sha256,decision)")
-        self.connection.executemany("INSERT INTO TransferPairReviews VALUES (?,?,?)", decisions)
+        self.connection.executemany(
+            "INSERT INTO TransferPairReviews VALUES (?,?,?)",
+            ((revision, bytes.fromhex(context), decision) for revision, context, decision in decisions),
+        )
 
     def _transfer_movements(self, _preferences, _releasing=(), **_kwargs):
         return self.movements

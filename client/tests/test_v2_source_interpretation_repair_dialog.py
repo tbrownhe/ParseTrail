@@ -7,6 +7,8 @@ import sqlite3
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -18,7 +20,36 @@ from .test_v2_cash_activity_review import DEFINITION, SOURCE
 from .test_v2_source_overlap_dialog import _profile as overlap_profile
 from .test_v2_transfers import _profile as transfer_profile
 from .v2_institution_helpers import add_test_financial_account
-from .v2_job_wait import wait_for_jobs
+from .v2_job_wait import wait_for_jobs as _wait_for_jobs
+
+
+def wait_for_jobs(view, timeout=15):
+    """Wait for both actor reads and the deferred row/common editor selection."""
+    import time
+
+    from PySide6.QtTest import QTest
+
+    deadline = time.monotonic() + timeout
+    _wait_for_jobs(view, timeout)
+    while getattr(view, "review_pending", view.jobs.pending) and time.monotonic() < deadline:
+        QTest.qWait(5)
+    assert not getattr(view, "review_pending", view.jobs.pending), "Review selection did not settle"
+
+
+def dispose(dialog, app):
+    """The caller retains the parentless review until GUI-thread destruction."""
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+    from PySide6.QtCore import QCoreApplication, QEvent, QThread
+    from shiboken6 import isValid
+
+    destroyed = []
+    dialog.destroyed.connect(lambda: destroyed.append(QThread.currentThread() == app.thread()))
+    dialog.close()
+    finish_profile_jobs()
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    app.processEvents()
+    assert destroyed == [True] and not isValid(dialog)
 
 
 def _accept_occurrence_preview(dialog):
@@ -58,7 +89,9 @@ def _cash(profile, *, row_index=0, posted=True, corrected=False):
         if posted:
             category, other = ("expense:food", "expense:travel") if row_index == 0 else ("income:pay", "income:gift")
             key = store.post_reviewed_cash_category(
-                evidence.payload.rows[row_index].row_id, category, reason="Initial reviewed classification"
+                source_observation_reference(evidence, evidence.payload.rows[row_index].row_id),
+                category,
+                reason="Initial reviewed classification",
             )
             if corrected:
                 key = store.correct_reviewed_cash_category(key, other, reason="First correction")
@@ -78,7 +111,7 @@ def _card(profile):
         account = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
         key = store.post_reviewed_card_purchase(
-            account.rows[0].row_id,
+            source_observation_reference(evidence, account.rows[0].row_id),
             "expense:food",
             reason="Initial best guess review",
             preferences=V2Preferences(False, True),
@@ -104,7 +137,9 @@ def _double_posted(profile):
         )
         keys = [
             store.post_reviewed_cash_category(
-                source.payload.rows[0].row_id, "expense:food", reason="Originally reviewed purchase"
+                source_observation_reference(source, source.payload.rows[0].row_id),
+                "expense:food",
+                reason="Originally reviewed purchase",
             )
             for source in sources
         ]
@@ -126,27 +161,30 @@ def test_corrected_cash_withdrawal_uses_active_entry_then_reposts_fresh(tmp_path
         return QMessageBox.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = V2CashActivityReview(profile, evidence.source_sha256)
+    dialog = V2CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     wait_for_jobs(dialog)
     try:
         dialog.table.selectRow(row_index)
         wait_for_jobs(dialog)
-        assert not dialog.withdraw_button.isEnabled()
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("needs_review"))
+        assert not dialog.batch.stage_button.isEnabled()
         review_reason(dialog).setText("Withdraw the corrected interpretation")
         wait_for_jobs(dialog)
-        assert dialog.withdraw_button.isEnabled()
-        dialog.withdraw_button.click()
+        assert dialog.batch.stage_button.isEnabled()
+        stage_and_confirm(dialog)
         wait_for_jobs(dialog)
-        assert f"Active entry: {old_key}" in questions[0]
+        assert dialog.history[-1].entry_key == old_key
+        assert "1 reversals" in questions[0]
         assert "Accounting date: 2026-10-0" in questions[0]
         assert (
-            "asset value change $4.00" in questions[0]
+            "Checking: $4.00 debit signed" in questions[0]
             if row_index == 0
-            else "reviewed income change -$10.00" in questions[0]
+            else "Checking: -$10.00 debit signed" in questions[0]
         )
         assert dialog.model.rows[row_index].entry_key is None
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("classify"))
         assert "withdraw" in dialog.history_details.text()
         assert not review_action(dialog).isEnabled()
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("expense" if row_index == 0 else "income"))
@@ -160,10 +198,14 @@ def test_corrected_cash_withdrawal_uses_active_entry_then_reposts_fresh(tmp_path
         assert dialog.model.rows[row_index].entry_key not in {None, old_key}
         with V2ProfileStore.open(profile, read_only=True) as store:
             expected = -400 if row_index == 0 else 1000
-            assert store._active_consumed()[evidence.payload.rows[row_index].row_id] == expected
+            assert (
+                store._active_consumed()[
+                    source_observation_reference(evidence, evidence.payload.rows[row_index].row_id)
+                ]
+                == expected
+            )
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_card_withdrawal_uses_recorded_corrected_date_and_category_then_reposts_explicit_date(
@@ -192,16 +234,18 @@ def test_card_withdrawal_uses_recorded_corrected_date_and_category_then_reposts_
         wait_for_jobs(dialog)
         dialog.category.setCurrentIndex(dialog.category.findData("expense:food"))
         wait_for_jobs(dialog)
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("needs_review"))
         review_reason(dialog).setText("Withdraw active corrected expense")
         wait_for_jobs(dialog)
-        assert dialog.withdraw_button.isEnabled()
-        dialog.withdraw_button.click()
+        assert dialog.batch.stage_button.isEnabled()
+        stage_and_confirm(dialog)
         wait_for_jobs(dialog)
         assert "Accounting date: 2026-04-01" in questions[0]
         assert "2026-04-30" not in questions[0]
-        assert "Travel: reviewed expense change -$10.00" in questions[0]
-        assert "amount owed change -$10.00" in questions[0]
+        assert "Travel: -$10.00 debit signed" in questions[0]
+        assert "Card: $10.00 debit signed" in questions[0]
         assert dialog.model.rows[0].entry_key is None
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("classify"))
         assert not review_action(dialog).isEnabled()
         dialog.purpose.setCurrentIndex(dialog.purpose.findData("expense"))
         wait_for_jobs(dialog)
@@ -216,8 +260,7 @@ def test_card_withdrawal_uses_recorded_corrected_date_and_category_then_reposts_
         assert dialog.model.rows[0].entry_key not in {None, old_key}
         assert dialog.model.rows[0].effective_date == "2026-04-02"
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 @pytest.mark.parametrize("kind", ["cash", "card"])
@@ -231,7 +274,7 @@ def test_cancel_withdrawal_and_failed_snapshot_preserve_books_and_clear_actions(
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
     dialog = (
-        V2CashActivityReview(profile, evidence.source_sha256)
+        V2CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
         if kind == "cash"
         else V2CardPurchaseReview(_workspace(profile), evidence.source_sha256)
     )
@@ -240,9 +283,10 @@ def test_cancel_withdrawal_and_failed_snapshot_preserve_books_and_clear_actions(
     try:
         dialog.table.selectRow(0)
         wait_for_jobs(dialog)
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("needs_review"))
         review_reason(dialog).setText("Considered withdrawal")
         wait_for_jobs(dialog)
-        dialog.withdraw_button.click()
+        stage_and_confirm(dialog)
         wait_for_jobs(dialog)
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
 
@@ -255,8 +299,7 @@ def test_cancel_withdrawal_and_failed_snapshot_preserve_books_and_clear_actions(
         assert dialog.model.rowCount() == 0 and dialog.basis is None
         assert not dialog.withdraw_button.isEnabled() and not review_action(dialog).isEnabled()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
 
 
@@ -270,7 +313,7 @@ def test_stale_cash_context_cannot_post_correct_or_withdraw(tmp_path, app, monke
     warnings = []
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
-    dialog = V2CashActivityReview(profile, evidence.source_sha256)
+    dialog = V2CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     wait_for_jobs(dialog)
@@ -281,6 +324,8 @@ def test_stale_cash_context_cannot_post_correct_or_withdraw(tmp_path, app, monke
         wait_for_jobs(dialog)
         dialog.category.setCurrentIndex(dialog.category.findData("expense:travel"))
         wait_for_jobs(dialog)
+        if action == "withdraw":
+            dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("needs_review"))
         review_reason(dialog).setText("From loaded review frame")
         wait_for_jobs(dialog)
         old_basis = dialog.basis
@@ -291,24 +336,19 @@ def test_stale_cash_context_cannot_post_correct_or_withdraw(tmp_path, app, monke
             else:
                 store.rename_category_account("expense:travel", "Concurrent renamed category")
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
-        if action == "post":
-            stage_and_confirm(dialog)
-        else:
-            (dialog.withdraw_button if action == "withdraw" else dialog.action_button).click()
+        stage_and_confirm(dialog)
         wait_for_jobs(dialog)
         assert len(warnings) == 1
-        assert "changed_since_selection" in warnings[0]
-        if action == "post":
-            assert dialog.batch.staged and "staged choices are kept" in dialog.operation_status.text()
-            dialog.refresh(selected_row_id=dialog.model.rows[0].row_id)
-            wait_for_jobs(dialog)
+        assert "changed" in warnings[0]
+        assert dialog.batch.staged and "staged choices are kept" in dialog.operation_status.text()
+        dialog.refresh(selected_row_id=dialog.model.rows[0].row_id)
+        wait_for_jobs(dialog)
         assert dialog.basis != old_basis
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
         if action == "post":
             assert dialog.model.rows[0].financial_account == "Other checking"
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_single_row_review_never_withdraws_a_transfer_leg(tmp_path, app):
@@ -318,10 +358,8 @@ def test_single_row_review_never_withdraws_a_transfer_leg(tmp_path, app):
     outgoing, incoming = transfer_profile(profile, bank_date="01/03/2026")
     with V2ProfileStore.open(profile) as store:
         store.post_reviewed_transfer(outgoing, incoming, preferences=V2Preferences(), reason="Confirmed whole event")
-        source_id = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
-    dialog = V2CashActivityReview(profile, source_id)
+        source_id = decode_source_allocation(outgoing).source_sha256
+    dialog = V2CashActivityReview(profile, source_id, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     wait_for_jobs(dialog)
@@ -331,11 +369,11 @@ def test_single_row_review_never_withdraws_a_transfer_leg(tmp_path, app):
         review_reason(dialog).setText("Cannot cancel one transfer leg")
         wait_for_jobs(dialog)
         assert dialog.model.rows[0].entry_key is None
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("classify"))
         assert not dialog.withdraw_button.isEnabled()
-        assert review_action(dialog).isEnabled() and review_action(dialog).text().startswith("View ")
+        assert review_action(dialog).isEnabled() and review_action(dialog).text() == "Open transfer review"
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 @pytest.mark.parametrize("accept", [False, True])
@@ -347,7 +385,9 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
 
     profile = tmp_path / "repair.db"
     sources = _double_posted(profile)
-    retained_id, redundant_id = (source.payload.rows[0].row_id for source in sources)
+    retained_id, redundant_id = (
+        source_observation_reference(source, source.payload.rows[0].row_id) for source in sources
+    )
     questions = []
 
     def answer(_parent, _title, message):
@@ -357,7 +397,7 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
     monkeypatch.setattr(QMessageBox, "question", answer)
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -393,8 +433,7 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
                 assert store._active_consumed() == {retained_id: -400}
                 assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0] == journal_count
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_posted_repeat_repair_stale_preview_refuses_without_book_changes(tmp_path, app, monkeypatch):
@@ -405,7 +444,7 @@ def test_posted_repeat_repair_stale_preview_refuses_without_book_changes(tmp_pat
     _double_posted(profile)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -423,8 +462,7 @@ def test_posted_repeat_repair_stale_preview_refuses_without_book_changes(tmp_pat
         assert "not repaired" in dialog.status.text()
         assert not dialog.repair_button.isEnabled()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_card_preference_change_during_confirmation_reloads_without_posting(tmp_path, app, monkeypatch):
@@ -464,13 +502,13 @@ def test_card_preference_change_during_confirmation_reloads_without_posting(tmp_
         assert review_action(dialog).isEnabled()
         stage_and_confirm(dialog)
         wait_for_jobs(dialog)
-        assert len(warnings) == 1 and "review_preferences_changed" in warnings[0]
+        assert len(warnings) == 1 and "changed" in warnings[0]
         assert dialog.assumed_dates.isChecked()
         assert dialog.model.rows[0].entry_key is None
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("classify"))
         assert dialog.review_preferences == workspace.preferences()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
 
 
@@ -483,7 +521,9 @@ def test_validated_repair_can_reconfirm_repeat_after_later_evidence_review_witho
 
     profile = tmp_path / "reconfirm.db"
     sources = _double_posted(profile)
-    retained_id, redundant_id = (source.payload.rows[0].row_id for source in sources)
+    retained_id, redundant_id = (
+        source_observation_reference(source, source.payload.rows[0].row_id) for source in sources
+    )
     with V2ProfileStore.open(profile) as store:
         pair = store.source_overlap_inventory().candidates[0]
         store.repair_posted_repeat(
@@ -500,7 +540,7 @@ def test_validated_repair_can_reconfirm_repeat_after_later_evidence_review_witho
         journal_count = store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0]
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -523,8 +563,7 @@ def test_validated_repair_can_reconfirm_repeat_after_later_evidence_review_witho
             assert store._active_consumed() == {retained_id: -400}
             assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0] == journal_count
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_unproven_inactive_journal_history_cannot_be_excluded_by_ordinary_repeat_review(tmp_path, app):
@@ -532,7 +571,9 @@ def test_unproven_inactive_journal_history_cannot_be_excluded_by_ordinary_repeat
 
     profile = tmp_path / "unproven-history.db"
     sources = _double_posted(profile)
-    retained_id, redundant_id = (source.payload.rows[0].row_id for source in sources)
+    retained_id, redundant_id = (
+        source_observation_reference(source, source.payload.rows[0].row_id) for source in sources
+    )
     with V2ProfileStore.open(profile) as store:
         snapshot = store.source_interpretation_snapshot(sources[1].source_sha256, kind="cash")
         row = next(row for row in snapshot.rows if row.row_id == redundant_id)
@@ -541,7 +582,7 @@ def test_unproven_inactive_journal_history_cannot_be_excluded_by_ordinary_repeat
             expected_basis_sha256=snapshot.basis_sha256,
             reason="Ordinary withdrawal supplies no repeat-repair proof",
         )
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -557,8 +598,7 @@ def test_unproven_inactive_journal_history_cannot_be_excluded_by_ordinary_repeat
         assert not dialog.save_button.isEnabled()
         assert not dialog.repair_button.isEnabled()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 @pytest.mark.parametrize("kind", ["cash", "card"])
@@ -571,7 +611,7 @@ def test_prior_withdrawal_retry_after_fresh_repost_reports_current_state_truthfu
     evidence, old_key = _cash(profile, corrected=True) if kind == "cash" else _card(profile)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     dialog = (
-        V2CashActivityReview(profile, evidence.source_sha256)
+        V2CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
         if kind == "cash"
         else V2CardPurchaseReview(_workspace(profile), evidence.source_sha256)
     )
@@ -580,6 +620,7 @@ def test_prior_withdrawal_retry_after_fresh_repost_reports_current_state_truthfu
     try:
         dialog.table.selectRow(0)
         wait_for_jobs(dialog)
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("needs_review"))
         reason = "Same selected-entry withdrawal request"
         review_reason(dialog).setText(reason)
         wait_for_jobs(dialog)
@@ -587,29 +628,34 @@ def test_prior_withdrawal_retry_after_fresh_repost_reports_current_state_truthfu
             store.withdraw_reviewed_interpretation(old_key, expected_basis_sha256=dialog.basis, reason=reason)
             if kind == "cash":
                 fresh_key = store.post_reviewed_cash_category(
-                    evidence.payload.rows[0].row_id, "expense:food", reason="Fresh confirmed posting"
+                    source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+                    "expense:food",
+                    reason="Fresh confirmed posting",
                 )
             else:
                 fresh_key = store.post_reviewed_card_purchase(
-                    evidence.payload.accounts[0].rows[0].row_id,
+                    source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
                     "expense:travel",
                     reason="Fresh confirmed posting",
                     preferences=V2Preferences(),
                     accounting_date=date(2026, 4, 2),
                 )
+        warnings = []
+        monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
         before = hashlib.sha256(profile.read_bytes()).hexdigest()
-        dialog.withdraw_button.click()
+        stage_and_confirm(dialog)
         wait_for_jobs(dialog)
+        assert warnings and "changed" in warnings[0]
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        assert dialog.batch.staged
+        dialog.refresh(selected_row_id=dialog.model.rows[0].row_id)
+        wait_for_jobs(dialog)
         assert dialog.model.rows[0].entry_key == fresh_key
-        assert "recorded" in dialog.operation_status.text()
         assert "remains pending" not in dialog.operation_status.text()
-        assert "current posting state" in dialog.operation_status.text()
         with V2ProfileStore.open(profile, read_only=True) as store:
             assert len(store._active_consumed()) == 1
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_prior_repair_retry_after_retained_withdrawal_does_not_claim_one_active_interpretation(
@@ -620,10 +666,12 @@ def test_prior_repair_retry_after_retained_withdrawal_does_not_claim_one_active_
 
     profile = tmp_path / "repair-retry.db"
     sources = _double_posted(profile)
-    retained_id, redundant_id = (source.payload.rows[0].row_id for source in sources)
+    retained_id, redundant_id = (
+        source_observation_reference(source, source.payload.rows[0].row_id) for source in sources
+    )
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -654,5 +702,4 @@ def test_prior_repair_retry_after_retained_withdrawal_does_not_claim_one_active_
         assert dialog._current().left.active_allocated_minor == dialog._current().right.active_allocated_minor == 0
         assert not dialog.repair_button.isEnabled()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)

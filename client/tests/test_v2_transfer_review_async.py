@@ -275,11 +275,9 @@ def test_batch_stale_manifest_reloads_without_posting_any_pair(tmp_path, app, mo
         app.processEvents()
 
 
-def test_confirmed_batch_close_cancels_before_commit_and_reports_none(tmp_path, app, monkeypatch):
-    from parsetrail.core import v2_transfer_batch
-
+def test_confirmed_batch_close_waits_and_reports_committed_pair(tmp_path, app, monkeypatch):
     workspace, _, _ = _workspace(tmp_path)
-    original = v2_transfer_batch.post_reviewed_transfer_batch
+    original = V2ProfileStore.post_reviewed_transfer_batch
     started, release = threading.Event(), threading.Event()
 
     def delayed(*args, **kwargs):
@@ -287,7 +285,7 @@ def test_confirmed_batch_close_cancels_before_commit_and_reports_none(tmp_path, 
         assert release.wait(5)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(v2_transfer_batch, "post_reviewed_transfer_batch", delayed)
+    monkeypatch.setattr(V2ProfileStore, "post_reviewed_transfer_batch", delayed)
     monkeypatch.setattr(QDialog, "exec", lambda _manifest: QDialog.Accepted)
     dialog = V2TransferReview(workspace)
     try:
@@ -299,13 +297,14 @@ def test_confirmed_batch_close_cancels_before_commit_and_reports_none(tmp_path, 
             time.sleep(0.003)
             assert time.monotonic() < end
         assert not dialog.close()
-        assert "Cancellation requested" in dialog.status.text()
+        assert "Waiting" in dialog.status.text() and "confirmed" in dialog.status.text()
         release.set()
         wait_for_transfers(dialog)
-        assert "no pairs were posted" in dialog.status.text()
-        assert len(dialog.candidates) == 1 and not dialog.events
+        assert "1 transfer pairs posted" in dialog.status.text()
+        assert not dialog.candidates and len(dialog.events) == 1
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-            assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0] == 0
+            assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0] == 2
+            assert store.transfer_history()[0].status == "active"
     finally:
         release.set()
         dialog.close()

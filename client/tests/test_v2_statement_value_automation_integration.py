@@ -71,6 +71,7 @@ def test_new_account_auto_value_then_reports_withdrawal_and_retry_do_not_parse(t
         )
         assert not store.statement_summary_snapshot(result.source_sha256).complete
         assert store.document_summaries()[0].pending_summary_values == 1
+    path.write_bytes(source)  # Reintroduce the same archived source as a fresh intake.
     retry = workspace.import_file(path, review_import=forbidden)
     assert retry.status == "already_imported" and retry.statement_value_automation is None
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:

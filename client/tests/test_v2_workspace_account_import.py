@@ -57,6 +57,7 @@ def test_import_and_assign_is_one_confirmation_and_exact_retry_keeps_decisions(t
         assert store.source_account_bindings(result.source_sha256)[0].ledger_account_id == account.id
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         original = store.load_import(result.source_sha256)
+    path.write_bytes(original.source)  # Reintroduce the same archived source as a fresh intake.
     retry = workspace.import_file(path, review_import=lambda *_: pytest.fail("Exact source retry must not ask again"))
     assert retry.status == "already_imported"
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:

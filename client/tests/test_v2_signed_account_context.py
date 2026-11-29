@@ -19,6 +19,7 @@ from scripts.v2_catalog_release import signed_catalog_bytes
 from devtools.parser_engine_pilot.test_synchrony_source_output import DEFINITION, SOURCE, channels
 
 from .test_v2_document_browser import wait_for_inventory
+from .v2_job_wait import wait_for_jobs
 
 
 def _workspace(tmp_path: Path, *, context: bool = True, kind: str = "liability") -> V2Workspace:
@@ -101,6 +102,7 @@ def test_review_offers_inline_toggle_and_updates_menu(tmp_path: Path) -> None:
     window = V2WorkspaceWindow(workspace)
     wait_for_inventory(window)
     dialog = V2SourceAccountReview(workspace, workspace.source_ids()[0], window)
+    wait_for_jobs(dialog)
     try:
         window.show()
         dialog.show()
@@ -109,12 +111,14 @@ def test_review_offers_inline_toggle_and_updates_menu(tmp_path: Path) -> None:
         assert not dialog.abbreviated_matching_button.isChecked()
         assert dialog.matches[0].offer_enable_abbreviated_matching
         dialog.abbreviated_matching_button.click()
+        wait_for_jobs(dialog)
         assert window.abbreviated_matching_action.isChecked()
         assert dialog.abbreviated_matching_button.isVisible()
         assert dialog.abbreviated_matching_button.isChecked()
         assert dialog.matches[0].status == "automatic"
         assert workspace.account_bindings(workspace.source_ids()[0])[0].basis == "automatic"
         dialog.abbreviated_matching_button.click()
+        wait_for_jobs(dialog)
         assert dialog.abbreviated_matching_button.isVisible()
         assert not dialog.abbreviated_matching_button.isChecked()
         assert not window.abbreviated_matching_action.isChecked()

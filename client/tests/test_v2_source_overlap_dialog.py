@@ -57,12 +57,21 @@ def test_empty_inventory_and_workspace_entry(tmp_path: Path, monkeypatch):
     workspace = V2Workspace.create(
         tmp_path / "empty.db", tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
     )
-    dialog = V2SourceOverlapReview(workspace.profile_path)
+    dialog = V2SourceOverlapReview(workspace.profile_path, preferences_path=workspace.preferences_path)
     wait_for_jobs(dialog)
     assert dialog.table.rowCount() == 0 and not dialog.save_button.isEnabled()
     assert not dialog.preview_left.isEnabled() and "does not establish" in dialog.note.text()
     assert dialog.profile_path.text() == str(workspace.profile_path) and dialog.profile_path.isReadOnly()
     dialog.close()
+    from time import monotonic, sleep
+
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
+
+    deadline = monotonic() + 10
+    while workspace.profile_path.resolve() in _SERVICES:
+        app.processEvents()
+        sleep(0.005)
+        assert monotonic() < deadline
     opened = []
     monkeypatch.setattr(V2SourceOverlapReview, "exec", lambda review: opened.append(review.profile))
     window = V2WorkspaceWindow(workspace)
@@ -83,7 +92,7 @@ def test_same_day_repeat_preview_and_pending_correction_keep_evidence_and_money(
 
     profile = tmp_path / "review.db"
     _profile(profile)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)
@@ -141,7 +150,7 @@ def test_stale_batch_confirmation_refuses_after_a_different_saved_decision(qtbot
 
     profile = tmp_path / "stale.db"
     _profile(profile)
-    dialog = V2SourceOverlapReview(profile)
+    dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)

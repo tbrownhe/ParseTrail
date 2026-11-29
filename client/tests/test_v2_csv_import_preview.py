@@ -161,11 +161,14 @@ def test_batch_reuses_one_surface_and_keeps_completed_files_when_skipping_and_ca
 ):
     workspace, original = workspace_for(tmp_path)
     bad = tmp_path / "A-refused.csv"
-    bad.write_bytes(b"Unsupported,Columns\nsynthetic,example\n")
+    bad_source = b"Unsupported,Columns\nsynthetic,example\n"
+    bad.write_bytes(bad_source)
+    source_bytes = {bad: bad_source}
     paths = [bad]
     for name in ("B-first", "C-skip", "D-cancel"):
         path = tmp_path / (name + ".csv")
-        path.write_bytes(SOURCE.replace(b"Coffee", name.encode("ascii")))
+        source_bytes[path] = SOURCE.replace(b"Coffee", name.encode("ascii"))
+        path.write_bytes(source_bytes[path])
         paths.append(path)
     window = open_window(qtbot, workspace)
     modals = ModalSteps(qtbot)
@@ -214,8 +217,9 @@ def test_batch_reuses_one_surface_and_keeps_completed_files_when_skipping_and_ca
     settled(qtbot, window)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store.source_ids()) == 1
-        assert store.load_import(store.source_ids()[0]).source == paths[1].read_bytes()
+        assert store.load_import(store.source_ids()[0]).source == source_bytes[paths[1]]
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+    assert all(path.read_bytes() == source_bytes[path] for path in (paths[0], paths[2], paths[3]))
     assert original.read_bytes() == SOURCE and window.install_catalog_button.isEnabled()
 
 
@@ -225,10 +229,13 @@ def test_preview_setup_failure_releases_worker_and_restores_controls(
     workspace, source = workspace_for(tmp_path)
     window = open_window(qtbot, workspace)
 
-    def fail_names():
+    attempted = []
+
+    def fail_names(*_args, **_kwargs):
+        attempted.append(True)
         raise OSError("synthetic registry read failure")
 
-    monkeypatch.setattr(workspace, "institutions", fail_names)
+    monkeypatch.setattr("parsetrail.gui.v2_workspace_window.account_institutions", fail_names)
     modals = ModalSteps(qtbot)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
 
@@ -242,6 +249,8 @@ def test_preview_setup_failure_releases_worker_and_restores_controls(
     qtbot.mouseClick(window.import_button, Qt.LeftButton)
     modals.finish()
     settled(qtbot, window)
+    assert attempted == [True]
+    assert window.import_worker is None and window.import_preview is None and window.progress is None
     assert window.import_button.isEnabled() and window.install_catalog_button.isEnabled()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.source_ids() == ()

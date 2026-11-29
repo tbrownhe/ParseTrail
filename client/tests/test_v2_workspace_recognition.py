@@ -85,11 +85,14 @@ def test_explicit_validated_choice_saves_prepared_evidence_and_retry_needs_no_ch
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.load_import(result.source_sha256).source == SOURCE
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+    path.write_bytes(SOURCE)  # Reintroduce the same archived source as a fresh intake.
     assert (
         workspace.import_file(path, review_format=lambda *_: pytest.fail("Exact retry asked again")).status
         == "already_imported"
     )
-    assert len(seen) == 1 and path.read_bytes() == SOURCE
+    assert len(seen) == 1
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert store.load_original(result.source_sha256).source == SOURCE
 
 
 @pytest.mark.parametrize("decision", ["skip", "cancel", "source", "catalog", "token"])

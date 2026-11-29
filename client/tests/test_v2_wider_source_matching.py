@@ -8,13 +8,14 @@ import sqlite3
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint, source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import (
     BindingCorrectionTarget,
     ProfileFormatError,
     V2ProfileStore,
 )
-from parsetrail.core.v2_transactions import TransactionOwnershipError
+from parsetrail.core.v2_transactions import TransactionOwnershipError, transaction_scope
 
 from .test_v2_card_purchase_review import CHASE_DEFINITION, _chase_profile
 from .test_v2_source_overlap import account, setup, source
@@ -23,7 +24,7 @@ from .test_v2_statement_reconciliation import _review_and_post
 
 
 def row(evidence):
-    return evidence.payload.rows[0].row_id
+    return source_observation_reference(evidence, evidence.payload.rows[0].row_id)
 
 
 def decide(store, left, right, decision="repeat", retained=None, reason="Compared actual source occurrences"):
@@ -75,7 +76,7 @@ def test_alias_only_neighbor_blocks_root_and_every_actual_outsider_edge_needs_di
         setup(store)
         first = source(store, "Separate occurrences in one export", count=2)
         support = source(store, "Supporting export")
-        a, c = (r.row_id for r in first.payload.rows)
+        a, c = (source_observation_reference(first, r.row_id) for r in first.payload.rows)
         b = row(support)
         decide(store, a, b, retained=a)
         pair = store.source_overlap_pair(b, c)
@@ -119,7 +120,7 @@ def test_two_occurrences_from_one_source_cannot_become_repeat_group_and_is_atomi
     with V2ProfileStore.create(tmp_path / "chain.db") as store:
         setup(store)
         multiple = source(store, "Separate original occurrences", count=2)
-        a, c = (r.row_id for r in multiple.payload.rows)
+        a, c = (source_observation_reference(multiple, r.row_id) for r in multiple.payload.rows)
         b = row(source(store, "Supporting export"))
         decide(store, a, b, retained=b)
         before = store.connection.execute("SELECT * FROM SourceOverlapReviews").fetchall()
@@ -150,13 +151,15 @@ def test_implicit_same_group_pair_cannot_clear_group_and_actual_saved_edge_is_di
                 decide(store, b, c, decision)
         assert store.connection.execute("SELECT count(*) FROM SourceOverlapReviews").fetchone() == before
         decide(store, a, b, "pending")
-        assert store._source_overlap_index()[3] == {c: (a, store.source_overlap_pair(a, c).revision_id)}
+        with transaction_scope(store):
+            assert store._source_overlap_index()[3] == {c: (a, store.source_overlap_pair(a, c).revision_id)}
         capped = store.source_overlap_inventory(max_pairs=1)
         assert capped.candidates[0].state == "pending"
         actual = store.source_overlap_pair(a, c)
         assert actual.state == "repeat"
         decide(store, a, c, "distinct")
-        assert not store._source_overlap_index()[3]
+        with transaction_scope(store):
+            assert not store._source_overlap_index()[3]
 
 
 def test_same_day_hidden_candidates_and_direct_read_ignore_display_cap_and_refuse_stale_forms(tmp_path):
@@ -167,11 +170,15 @@ def test_same_day_hidden_candidates_and_direct_read_ignore_display_cap_and_refus
         inventory = store.source_overlap_inventory()
         assert inventory.total_pairs == 2116 and inventory.truncated and len(inventory.candidates) == 2000
         visible = {(p.left.row_id, p.right.row_id) for p in inventory.candidates}
+        first_prefix = f"source:v1:{first.source_sha256}:{extraction_fingerprint(first).hex()}:"
+        second_prefix = f"source:v1:{second.source_sha256}:{extraction_fingerprint(second).hex()}:"
+        first_refs = tuple(first_prefix + row.row_id for row in first.payload.rows)
+        second_refs = tuple(second_prefix + row.row_id for row in second.payload.rows)
         hidden = next(
-            tuple(sorted((a.row_id, b.row_id)))
-            for a in first.payload.rows
-            for b in second.payload.rows
-            if tuple(sorted((a.row_id, b.row_id))) not in visible
+            tuple(sorted((left, right)))
+            for left in first_refs
+            for right in second_refs
+            if tuple(sorted((left, right))) not in visible
         )
         pair = store.source_overlap_pair(*hidden)
         assert pair.state == "pending" and set(store.source_overlap_posting_blocks(hidden)) == set(hidden)
@@ -241,8 +248,10 @@ def test_posted_repair_keeps_journal_date_and_historical_proof_after_rebinding(t
                 expected_basis_sha256=frame.basis_sha256,
                 reason="Reviewed corrected binding",
             )
-        assert store._read_source_interpretation_history()[1] == (repair,)
-        assert store._ordinary_category_entry(key_b, active=False)[0].postings[0].account_id == "cash"
+        with transaction_scope(store):
+            assert store._read_source_interpretation_history()[1] == (repair,)
+        with transaction_scope(store):
+            assert store._ordinary_category_entry(key_b, active=False)[0].postings[0].account_id == "cash"
         decide(store, a, b, retained=a)
     V2ProfileStore.snapshot_to(path, tmp_path / "repair-backup.db")
 
@@ -276,7 +285,10 @@ def test_card_same_source_day_different_roles_and_effective_dates_repair_without
         )
         store.import_source(raw, CHASE_DEFINITION, second, suffix=".pdf")
         store.bind_source_account(second.source_sha256, section.source_identity, section.source_identity_form, "card")
-        a, b = purchase.row_id, shifted.row_id
+        a, b = (
+            source_observation_reference(first, purchase.row_id),
+            source_observation_reference(second, shifted.row_id),
+        )
         with pytest.raises(ProfileFormatError, match="source_overlap_review_required"):
             store.post_reviewed_card_purchase(
                 a,
@@ -311,7 +323,8 @@ def test_card_same_source_day_different_roles_and_effective_dates_repair_without
             store.load_import(first.source_sha256).evidence == first
             and store.load_import(second.source_sha256).evidence == second
         )
-        assert store._read_source_interpretation_history()[1] == (repair,)
+        with transaction_scope(store):
+            assert store._read_source_interpretation_history()[1] == (repair,)
     V2ProfileStore.snapshot_to(path, tmp_path / "card-backup.db")
 
 
@@ -320,7 +333,7 @@ def test_transfer_candidate_and_posting_cannot_bypass_alias_only_pending_edge(tm
         setup(store)
         account(store, "savings")
         multiple = source(store, "Separate original occurrences", count=2)
-        a, c = (r.row_id for r in multiple.payload.rows)
+        a, c = (source_observation_reference(multiple, r.row_id) for r in multiple.payload.rows)
         b = row(source(store, "Supporting export"))
         receiving = source(store, "Owned receipt", amount="$4.00", source_date="10/01/2026", account_id="savings")
         decide(store, a, b, retained=a)
@@ -406,7 +419,7 @@ def test_prior_reconciliation_rule_cannot_create_history_in_fresh_profile(tmp_pa
                 )
             assert store.connection.execute("SELECT count(*) FROM ReconciliationDecisions").fetchone() == (0,)
         current = store.statement_reconciliation_checks()[0]
-        assert current.rule == "v2-statement-reconciliation-6"
+        assert current.rule == "v2-statement-reconciliation-7"
         saved = store.save_reconciliation_decision(
             "cash",
             evidence.source_sha256,

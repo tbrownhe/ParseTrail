@@ -71,20 +71,28 @@ def test_input_automatic_input_uses_one_compact_surface_and_preserves_decisions(
     entered = [Event() for _ in paths]
     release = [Event() for _ in paths]
     skip_returned, finish_skip = Event(), Event()
-    original = workspace.import_file
+    from parsetrail.core import v2_profile_imports
 
-    def import_file(path, **kwargs):
-        index = paths.index(path)
-        entered[index].set()
-        wait_gate(release[index], kwargs["cancelled"])
+    original_paths = v2_profile_imports.import_paths
+
+    def import_paths(*args, **kwargs):
+        outcomes = original_paths(*args, **kwargs)
         try:
-            return original(path, **kwargs)
+            for index in range(len(paths)):
+                entered[index].set()
+                wait_gate(release[index], kwargs["cancelled"])
+                try:
+                    outcome = next(outcomes)
+                except StopIteration:
+                    return
+                if index == 2:
+                    skip_returned.set()
+                    wait_gate(finish_skip, kwargs["cancelled"])
+                yield outcome
         finally:
-            if index == 2:
-                skip_returned.set()
-                wait_gate(finish_skip, kwargs["cancelled"])
+            outcomes.close()
 
-    monkeypatch.setattr(workspace, "import_file", import_file)
+    monkeypatch.setattr(v2_profile_imports, "import_paths", import_paths)
     window, reports = start_window(qtbot, workspace, monkeypatch, size)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     destroyed = []
@@ -115,7 +123,18 @@ def test_input_automatic_input_uses_one_compact_surface_and_preserves_decisions(
         )
         artifacts.capture("02-required-confirmation", view)
         qtbot.mouseClick(view.import_button, Qt.LeftButton)
-        qtbot.waitUntil(lambda: entered[1].is_set() and progress.isVisible(), timeout=20000)
+        # The worker can enter file 2 while its queued outcome still awaits GUI
+        # delivery. The compact surface is already visible while saving file 1.
+        qtbot.waitUntil(
+            lambda: (
+                entered[1].is_set()
+                and progress.isVisible()
+                and progress.completed.value() == 1
+                and "File 2 of 3" in progress.file_context.text()
+                and progress.selected_path.text() == str(paths[1])
+            ),
+            timeout=20000,
+        )
         activate(qtbot, progress)
         assert not view.isVisible() and window.progress is progress
         assert progress.completed.value() == 1
@@ -173,17 +192,21 @@ def test_input_automatic_input_uses_one_compact_surface_and_preserves_decisions(
 def test_cancel_or_close_after_confirmed_save_waits_for_worker_and_keeps_import(qtbot, tmp_path, monkeypatch, close):
     workspace, paths = occu_workspace(tmp_path)
     saved, release = Event(), Event()
-    original = workspace.import_file
+    original_files = workspace.import_files
 
-    def import_file(path, **kwargs):
-        result = original(path, **kwargs)
-        if path == paths[0]:
-            saved.set()
-            # Model a confirmed write completing before GUI outcome delivery.
-            release.wait(10)
-        return result
+    def import_files(selected, **kwargs):
+        progress = kwargs["progress"]
 
-    monkeypatch.setattr(workspace, "import_file", import_file)
+        def delivered(count, item):
+            progress(count, item)
+            if count == 1:
+                saved.set()
+                # The actor has committed; defer delivery while the GUI cancels.
+                assert release.wait(10)
+
+        return original_files(selected, **{**kwargs, "progress": delivered})
+
+    monkeypatch.setattr(workspace, "import_files", import_files)
     window, reports = start_window(qtbot, workspace, monkeypatch)
     try:
         window.start_batch_import(paths)
