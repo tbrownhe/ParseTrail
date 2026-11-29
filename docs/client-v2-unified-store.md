@@ -1464,7 +1464,12 @@ context without reading original/definition blobs, journal payloads or complete
 evidence graphs. Only opening the selected source reads and verifies its bytes.
 The query uses one read snapshot; it grants no write authority.
 
-Distinct rows and locations are retained for an explicit source chooser. Missing
+All recorded source locations remain retained. A separate primary locator uses
+the first usable transaction fragment in recorded order, with observed-description
+fallback when fragments are unavailable; statement-header/date derivation support
+does not outrank the transaction itself. One exact row/source opens its primary
+directly, including continuation rows; different rows and sources retain explicit
+choices. Missing
 or invalid locators yield qualified whole-document targets. Manual entries and
 source-derived openings lacking a retained link are explicitly unavailable;
 account/date/description guesses are forbidden. Corrections/reversals identify
@@ -1474,6 +1479,12 @@ partial navigation. The GUI directs a smaller selection when these limits apply.
 Session-owned original windows reject stale intents and mismatched profile/file
 tokens; normal financial revisions do not discard a verified immutable original.
 This adds no tables, schema revision or financial writes.
+
+The PDF viewer may highlight a unique full-description text match on the recorded
+page using Qt search geometry. Search cannot establish a page or resolve an
+ambiguous occurrence; missing, repeated or unsearchable text leaves the recorded
+page qualified. Explicit user navigation/Find and newer targets supersede automatic
+work. Highlighting is presentation, not stored provenance or financial authority.
 
 ## Historical design
 

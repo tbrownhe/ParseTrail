@@ -582,8 +582,10 @@ available for a deliberate permanent copy. See the
 Right-click a transaction and choose **See in original document** (or use the
 keyboard Menu key / Shift+F10) to inspect its retained PDF page or CSV record in
 a separate window. The clicked row is inspected without changing the selected
-or staged batch. Groups and entries supported by several locations offer an
-explicit source choice. The window stays usable while its originating dialog is
+or staged batch. The transaction's recorded row location opens directly;
+supporting header/date locations do not add a page-choice prompt. Groups and
+entries supported by different transactions or sources offer an explicit choice.
+The window stays usable while its originating dialog is
 open and after that dialog closes. Reopening the same document reuses its window;
 up to four documents can remain open within a profile session.
 
@@ -591,7 +593,10 @@ CSV record numbers include the header and respect quoted multiline records.
 Missing locations show a qualified whole-document view; entries without retained
 source links explain why navigation is unavailable. Supporting originals for
 corrections and derived entries remain distinct from their reviewed amounts.
-PDF navigation targets pages; region highlighting is not inferred. Unsupported
+PDF navigation targets the recorded transaction page and highlights a unique
+full-description match there when searchable text and Qt geometry are available.
+Repeated or missing descriptions keep that page with a clear qualification.
+Manual navigation or Find takes over from automatic highlighting. Unsupported
 formats receive an explicit notice. Profile changes close these source windows.
 
 Document inventories and selected report tabs load through background read-only

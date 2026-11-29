@@ -1,10 +1,10 @@
 # Transaction navigation to original documents
 
 Date: 2026-11-29. Scope: V2 source inspection and desktop interaction.
-Status: implemented and agent-verified on Windows with the limits below. Fresh
-discovery findings are resolved. Owner-confirmed stopped-app runtime handoff is
-complete, preserving the exact schema-35 database. Owner acceptance and release
-authorization are not claimed.
+Status: initial action handed off with its exact schema-35 database preserved.
+The direct-page/highlight follow-up and the Find issue discovered in fresh testing
+are implemented and verified; final stopped-app follow-up activation is in
+progress. Owner acceptance and release authorization are not claimed.
 
 ## Outcome and authorization
 
@@ -27,9 +27,10 @@ focused gates. Keep one writer per shared file; no specialist commits/recursion.
 - Row right-click → **See in original document**. Target the row under the pointer
   without changing a selected/staged batch. Menu/Shift+F10 targets the focused row.
   Show concise target context so this distinction is visible.
-- One defensible target opens directly. Multiple sources/locations or real groups
-  require an explicit labeled member/source choice. Do not pick a representative
-  or collapse distinct transaction locations just because the document matches.
+- One exact transaction/source opens its recorded primary page directly; header
+  support does not add a choice. Multiple sources, different transactions or real
+  groups require an explicit labeled member/source choice. Do not collapse
+  distinct transaction identities just because their document matches.
 - Open a separate read-only modeless original with document/transaction context
   at the recorded PDF page or CSV record/cell. Preserve filters, scroll, choices
   and unsaved work. Reuse the same source within the profile session, retaining
@@ -38,8 +39,9 @@ focused gates. Keep one writer per shared file; no specialist commits/recursion.
   not a claim that page 1 contains the transaction. Manual/no-source lines explain
   why no original exists. Corrections/reversals identify supporting originals
   without asserting adjusted dates/amounts were printed.
-- PDF page targeting is required. Highlight regions only with proven usable
-  coordinates; no description/amount/page guessing. CSV means records, including
+- PDF page targeting is required. A unique full-description match on the recorded
+  page may use Qt's search geometry for highlighting, with ambiguity/absence
+  qualified and no description/amount/page guessing. CSV means records, including
   quoted multiline fields: header record 1, first data record 2. Respect visible
   truncation limits. Other unsupported formats have truthful fallback; no new
   spreadsheet parser or external-app launch is included.
@@ -356,3 +358,110 @@ simplification for continuation pages as well: use the first recorded transactio
 fragment rather than prompting for different pages of the same exact row. Actual
 row/source ambiguity still receives a choice. Runtime handoff remains subject to
 the normal app being stopped, using the existing reviewed runtime-only updater.
+
+Follow-up implementation is committed in `812219a` (primary SQL locator),
+`85bfa6f` (direct row/source grouping and automatic PDF highlights), and `342af32`
+(source-preview anchors/descriptions). All original location targets remain in
+the projection. Selected-field/header support cannot replace a valid row fragment,
+and an observation with only header support and no primary opens a qualified
+full-document view. Different exact transactions/sources remain separate choices.
+Source previews provide actual fragment anchors; truncated preview descriptions
+are excluded from automatic highlighting.
+
+Automatic PDF matching uses normalized whitespace and case-insensitive whole-word
+edges for the full description. Both text uniqueness and one usable recorded-page
+Qt search result are required. A separate GUI-owned page-search model supplies
+Qt geometry without its document-wide background scan; its public timer-event
+override stops only the delivered owned scan timer. Manual Find retains its own
+normal model. No Qt private fields or manually inferred overlay coordinates.
+Limits are 100 PDF pages, 200,000 selected-page characters and 1,024 description
+characters, with visible fallback and manual Find retained. New targets, manual
+Find and explicit page/scroll interaction cancel pending/active automatic work.
+Generation checks surround text and geometry callbacks and prevent stale jumps.
+
+Verification before fresh discovery:
+
+- Core/navigation/persistence/Synchrony pilot: **104 passed**, raw exit **0**.
+  A real converter regression retains header page 1 and transaction page 2, with
+  page 2 primary throughout. Six SQL statements and zero BLOB reads/writes remain.
+- Source-preview/adapters: **58 passed**, raw exit **0**; anchors and untruncated
+  source descriptions are supplied without modifying evidence/import decisions.
+- Desktop combined viewer/original/workspace suites: **128 passed**, raw exit
+  **0**. Native description/target/timer checks: **16 passed**, raw exit **0**.
+  Five repeated query/wait/clear/wait/requery cycles assert no timer warnings.
+- Root integrated 11-module run: **189 passed in 57.52 seconds**, raw exit **0**;
+  `scratch/original-description-integrated-gate.log`. Changed-file Ruff and hooks
+  pass. No source edits remain under test during commits.
+- Native actual-font visual inspection at 1050×700 and 1280×800 covers unique,
+  wrapped and repeated-description states; script raw exit **0**, normal GC and
+  invalidated native viewers. Artifacts:
+  `.tmp/original-description-native-hckwtv3a/`. Root also inspected the unique state.
+- Independent review finds no remaining actionable source/GUI integrity issue.
+  Its resolver run passes 16 checks, exit **0**. A separate 12-cycle behavioral
+  probe completes target/timer/manual/stale/fallback/invalidation assertions, but
+  exits **1** at a deliberately strict no-Qt-message assertion: null-document
+  detach produces existing QPdfSearchModel/QPdfLinkModel diagnostic types plus
+  the new model's corresponding diagnostic. There are no timer/QBasicTimer
+  warnings or established behavioral failures. This probe is qualified, not
+  recorded as a clean pass; production logging/assertions/GC were not suppressed.
+
+Fresh discovery is against pinned `342af3222f855a686cb93a7d956e973e5f038e26`
+in the isolated public practice workspace, titled **ParseTrail Description
+Highlight Practice**. This is a new reviewer without implementation/test/record
+knowledge; results and runtime handoff will be recorded below. The owner profile
+and installed runtime remain untouched by this follow-up at this stage.
+
+Fresh discovery on that pin passes direct CAFE BREAKFAST page 2 / CAFE DINNER
+page 5 opening without a location chooser, unique description highlights,
+repeated reopening after manual navigation/Find, and preservation of the selected
+transaction and one unsaved staged Food choice. No coaching was supplied; one
+wrong turn used document-level Related actions before discovering the row menu.
+Ambiguous/no-match cases were not naturally available in this fixture and remain
+covered by separate scripted/visual checks. Minor existing table compression at
+the small practice size is noted without a broader Review-layout change.
+Screenshots/notes: `scratch/original-highlight-fresh-ui/observations.txt`.
+The practice app closed normally, actual process exit **0**, empty stderr; only
+the explicitly authorized unsaved synthetic staged set was discarded.
+
+The reviewer also reproduced an existing manual Find failure twice: Enter on a
+CAFE DINNER search reported 1 of 1 but showed page 4; Next match recovered page 5.
+Screenshot `04-manual-find-first-result-wrong-page4.jpg` shows the wrong document
+page, and the root inspected it. Bounded investigation established two actual
+native-boundary defects with failing pre-fix regressions:
+
+- Find Return propagated to the enclosing QDialog's default **Previous page**
+  button. A spy records an unintended Previous click, explaining 5→4 and the
+  earlier viewer's 2→1 observation. A small Find-specific QLineEdit subclass
+  preserves normal returnPressed behavior and accepts Return/keypad Enter before
+  propagation to the dialog.
+- QPdfView painting can lazily request search results, whose countChanged signal
+  directly triggered result navigation inside the paint callback. A real Qt
+  painting-flag regression fails before the fix. A GUI-owned zero-delay timer now
+  delivers the first manual result after native painting unwinds, guarded by the
+  current query, search generation and navigation intent. Explicit Return also
+  stops the old debounce timer; newer text/targets/navigation/close reject stale
+  result delivery.
+
+`4dbdd4d` commits that bounded shared-reader correction. The legacy manual-search
+test now waits for the user-visible result status before asserting its page,
+retaining the actual page assertion. Gates: **72** UI/legacy viewer checks,
+**4** native manual regressions, and **45** root lifetime/original/actor/access
+checks all pass, raw exits **0**. An exact public five-page PDF native probe
+reaches page 5 and Page Text CAFE DINNER on the first Find, with zero Previous
+clicks, normal GC, invalidated native objects and empty stderr. Root-readable
+image: `.tmp/original-manual-find-page5.png`. Independent final review/probe also
+passes (including keypad Enter, newer-target refusal and pending-close cleanup),
+raw exit **0**, with no actionable finding. Hooks pass after normalizing test-file
+line endings. No source code remains uncommitted.
+
+The bounded informed Find recheck uses pinned
+`4dbdd4d10576019095a66ecb0b4d809566c287e3`; it is distinct from fresh discovery.
+The owner has explicitly confirmed **Closed—update when verification finishes**.
+Fresh process checks and the reviewed runtime-only handoff follow that final
+informed recheck; no further approval is required.
+
+The informed recheck now passes the exact reported OS-input sequence on that pin:
+Dinner opens directly at page 5 with its unique description highlighted, then
+UIA spinner 3 → Find CAFE DINNER → Enter returns the **first** result to page 5,
+1 of 1, with the correct highlighted PDF row. No Next match click is needed.
+Page Text corroboration and normal practice shutdown are recorded below.

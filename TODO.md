@@ -6,6 +6,12 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Direct transaction pages and description highlights](docs/work/2026-11-29-transaction-original-navigation.md#transaction-page-preference-and-description-highlighting-follow-up)
+are implemented and committed. Header/date support no longer adds a page choice
+for one transaction; a unique full-description match highlights on its recorded
+page. Focused, native and 189-case integration checks pass; independent review
+is complete. Fresh screenshot verification and runtime-only handoff are in progress.
+
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,
 recursive scope, ordinary Originals inputs, copyable pending-file recovery and
