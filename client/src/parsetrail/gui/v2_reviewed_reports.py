@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import category_labels
+from parsetrail.core.v2_original_navigation import OriginalJournalRequest
 from parsetrail.core.v2_profile_commands import ExternalCommand, StoreCommand
 from parsetrail.core.v2_profile_store import (
     AccountPosition,
@@ -45,6 +46,7 @@ from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_path_notice import show_path_notice
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
@@ -927,6 +929,13 @@ class V2ReviewedReportsDialog(QDialog):
         self.history_model = _AccountPositionHistoryModel(self)
         self.history_table = QTableView()
         self.history_table.setModel(self.history_model)
+        install_original_navigation(
+            self.history_table,
+            self,
+            self._history_original_request,
+            profile=self.profile,
+            preferences_path=self.read_jobs.preferences_path,
+        )
         self.history_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.history_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         history_header = self.history_table.horizontalHeader()
@@ -966,6 +975,10 @@ class V2ReviewedReportsDialog(QDialog):
         self._invalidate((4,))
         if self.tabs.currentIndex() == 4:
             self._queue_selected_read()
+
+    def _history_original_request(self, index):
+        row = self.history_model.rows[index.row()]
+        return OriginalJournalRequest(row.entry_key, row.description)
 
     def _show_position_history(self, *_args) -> None:
         index = self.positions_table.currentIndex()

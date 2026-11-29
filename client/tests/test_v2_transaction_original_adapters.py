@@ -25,6 +25,7 @@ from parsetrail.gui.v2_ordinary_review import OrdinaryReviewMixin
 from parsetrail.gui.v2_original_navigation import _OriginalContextMenu
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
+from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 from parsetrail.gui.v2_settlement_review import V2SettlementReview
 from parsetrail.gui.v2_statement_summary_review import V2StatementSummaryReview
 from parsetrail.gui.v2_transfer_plan import (
@@ -73,6 +74,7 @@ def movement(row_id, source="a" * 64):
         ("csv", 1),
         ("import_accounts", 1),
         ("evidence", 2),
+        ("positions", 1),
     ],
 )
 def test_all_transaction_surfaces_install_shared_action(qtbot, tmp_path, monkeypatch, surface, expected):
@@ -115,6 +117,9 @@ def test_all_transaction_surfaces_install_shared_action(qtbot, tmp_path, monkeyp
         "csv": V2CsvImportPreview,
         "import_accounts": V2ImportAccountReview,
         "evidence": lambda: V2EvidencePreview(SavedImport(raw, DEFINITION, evidence, ".csv")),
+        "positions": lambda: V2ReviewedReportsDialog(
+            workspace.profile_path, initial_tab=4, positions_only=True, preferences_path=workspace.preferences_path
+        ),
     }
     view = constructors[surface]()
     qtbot.addWidget(view)
@@ -188,6 +193,59 @@ def test_reports_use_journal_identity_including_derived_loan_links():
     first = V2ReviewedEntryDrilldown._original_request(NS(model=NS(result=NS(entries=(entry,)))), index)
     second = V2CashMovementDialog._original_request(NS(report=NS(rows=(NS(entry=entry),))), index)
     assert first == second == OriginalJournalRequest(entry.key, entry.description)
+
+
+def test_account_position_history_clicked_and_keyboard_source_actions(qtbot, tmp_path, monkeypatch):
+    from parsetrail.core.v2_extraction_canonical import source_observation_reference
+    from parsetrail.gui import v2_original_navigation as navigation
+    from PySide6.QtTest import QTest
+
+    from .test_v2_reports_responsiveness import wait_for_reports
+
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    raw_row = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        key = store.post_reviewed_cash_category(raw_row, "expense:food", reason="Reviewed synthetic groceries")
+        store.add_category_account("expense:travel", "Travel", "expense")
+        store.correct_reviewed_cash_category(key, "expense:travel", reason="Corrected synthetic category")
+    view = V2ReviewedReportsDialog(
+        workspace.profile_path, initial_tab=4, positions_only=True, preferences_path=workspace.preferences_path
+    )
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_reports(view)
+    account = next(i for i, row in enumerate(view.positions_model.rows) if row.account_id == "cash")
+    view.positions_table.setCurrentIndex(view.positions_model.index(account, 0))
+    view.show_history.setChecked(True)
+    assert len(view.history_model.rows) == 3
+    view.history_table.setCurrentIndex(view.history_model.index(0, 0))
+    before = tuple(index.row() for index in view.history_table.selectionModel().selectedRows())
+    adapter = view.history_table.findChild(_OriginalContextMenu)
+    captured = []
+    monkeypatch.setattr(
+        navigation,
+        "navigation_manager",
+        lambda *_args, **_kwargs: NS(navigate=lambda _owner, requests, **_kw: captured.append(requests)),
+    )
+    clicked = view.history_model.index(1, 1)
+    point = view.history_table.visualRect(clicked).center()
+    QTest.mousePress(view.history_table.viewport(), Qt.RightButton, pos=point)
+    adapter.show_menu(point)
+    next(action for action in adapter._menu.actions() if action.text() == "See in original document").trigger()
+    assert captured[-1].entry_id == view.history_model.rows[1].entry_key
+    assert tuple(index.row() for index in view.history_table.selectionModel().selectedRows()) == before
+    adapter._menu.close()
+    QTest.mouseRelease(view.history_table.viewport(), Qt.RightButton, pos=point)
+    QTest.keyClick(view.history_table, Qt.Key_Menu)
+    next(action for action in adapter._menu.actions() if action.text() == "See in original document").trigger()
+    assert captured[-1].entry_id == view.history_model.rows[0].entry_key
+    adapter._menu.close()
+    assert not view.inspect_button.isEnabled()  # Existing aggregate-only drilldown semantics.
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        for row in view.history_model.rows:
+            result = store.transaction_original_targets((OriginalJournalRequest(row.entry_key, row.description),))
+            assert result.targets and not result.unavailable
+            assert {target.row_id for target in result.targets} == {raw_row}
 
 
 @pytest.mark.parametrize("include_bank", [False, True])
