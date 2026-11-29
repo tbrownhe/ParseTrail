@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
@@ -45,6 +46,7 @@ from parsetrail.gui.v2_form_state import (
     set_field_state,
 )
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 if TYPE_CHECKING:
@@ -212,6 +214,9 @@ class V2SourceOverlapReview(QDialog):
         filters.addWidget(self.selected_count)
         layout.addLayout(filters)
         self.table = QTableWidget(0, len(self.HEADERS))
+        install_original_navigation(
+            self.table, self, self._original_requests, profile=profile, preferences_path=preferences_path
+        )
         install_table_selection(self.table)
         self.table.setHorizontalHeaderLabels(self.HEADERS)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -421,6 +426,26 @@ class V2SourceOverlapReview(QDialog):
             self._selection_timer.start(16)
             return
         self._selected()
+
+    def _original_requests(self, index):
+        position = index.data(Qt.UserRole)
+        if not isinstance(position, int) or not 0 <= position < len(self.candidates):
+            return None
+        pair = self.candidates[position]
+        row_ids = dict.fromkeys(
+            (pair.left.row_id, pair.right.row_id, *pair.left_group_row_ids, *pair.right_group_row_ids)
+        )
+        known = {row.row_id: row for candidate in self.candidates for row in (candidate.left, candidate.right)}
+        requests = []
+        for number, row_id in enumerate(row_ids, 1):
+            row = known.get(row_id)
+            context = (
+                f"{row.account_name}; {row.source_date}; {row.description or 'Description not printed'}"
+                if row is not None
+                else f"Supporting occurrence {number}; row {row_id[-12:]}"
+            )
+            requests.append(OriginalRowRequest(row_id, context=context))
+        return tuple(requests)
 
     def _populate(self, selected_ids=None) -> None:
         self.table.setSortingEnabled(False)

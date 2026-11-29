@@ -26,10 +26,12 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import BindingCorrectionTarget
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -62,7 +64,9 @@ def ordinary_binding_lock_notice(blockers) -> str:
     return " ".join(messages.get(code, f"Ordinary reassignment unavailable ({code}).") for code in blockers)
 
 
-def _fill(table, rows):
+def _fill(table, rows, identities=()):
+    sorting = table.isSortingEnabled()
+    table.setSortingEnabled(False)
     table.blockSignals(True)
     table.setRowCount(len(rows))
     table.clearSelection()
@@ -70,11 +74,14 @@ def _fill(table, rows):
     for index, values in enumerate(rows):
         for column, value in enumerate(values):
             item = QTableWidgetItem(str(value))
+            if identities:
+                item.setData(Qt.UserRole, identities[index])
             item.setToolTip(str(value))
             table.setItem(index, column, item)
     table.resizeColumnsToContents()
     table.horizontalHeader().setStretchLastSection(True)
     table.blockSignals(False)
+    table.setSortingEnabled(sorting)
 
 
 class V2BindingCorrection(QDialog):
@@ -129,6 +136,9 @@ class V2BindingCorrection(QDialog):
         self.summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
         review_layout.addWidget(self.summary)
         self.rows_table = QTableWidget(0, 4)
+        install_original_navigation(
+            self.rows_table, self, self._row_original_request, profile=profile, preferences_path=preferences_path
+        )
         self.rows_table.setHorizontalHeaderLabels(("Source date", "Description", "Amount", "Current account"))
         self.rows_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.rows_table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -166,6 +176,13 @@ class V2BindingCorrection(QDialog):
         affected_note.setWordWrap(True)
         affected_layout.addWidget(affected_note)
         self.affected_table = QTableWidget(0, 7)
+        install_original_navigation(
+            self.affected_table,
+            self,
+            self._affected_original_requests,
+            profile=profile,
+            preferences_path=preferences_path,
+        )
         self.affected_table.setHorizontalHeaderLabels(
             (
                 "Affected review",
@@ -268,7 +285,8 @@ class V2BindingCorrection(QDialog):
             "Historical journals retain their original financial accounts."
         )
         bindings = {binding.row_id: binding for binding in snapshot.current_bindings}
-        rows = snapshot.rows
+        affected_ids = set(snapshot.affected_row_ids)
+        rows = tuple(row for row in snapshot.rows if row.row_id in affected_ids)
 
         _fill(
             self.rows_table,
@@ -280,8 +298,8 @@ class V2BindingCorrection(QDialog):
                     names.get(bindings[row.row_id].ledger_account_id, "Unassigned"),
                 )
                 for row in rows
-                if row.row_id in set(snapshot.affected_row_ids)
             ),
+            tuple(row.row_id for row in rows),
         )
         messages = [
             self.BLOCKERS.get(blocker, f"Unsupported correction condition ({blocker})") for blocker in snapshot.blockers
@@ -326,7 +344,7 @@ class V2BindingCorrection(QDialog):
                     right.source_sha256[:16],
                 )
             )
-        _fill(self.affected_table, relationship_rows)
+        _fill(self.affected_table, relationship_rows, self.affected_items)
         for column, width in enumerate((145, 155, 175, 110, 155, 175, 110)):
             self.affected_table.setColumnWidth(column, width)
         self.affected_table.resizeRowsToContents()
@@ -384,12 +402,25 @@ class V2BindingCorrection(QDialog):
                 f"Invalidated transfer-suggestion review references: {item.invalidated_transfer_review_ids}\nVersion: {item.version}"
             )
 
+    def _row_original_request(self, index):
+        row_id = index.data(Qt.UserRole)
+        return OriginalRowRequest(row_id, context="Account-assignment source row") if row_id else None
+
+    def _affected_original_requests(self, index):
+        relationship = index.data(Qt.UserRole)
+        if not relationship:
+            return None
+        label, left_id, right_id, _detail = relationship
+        return tuple(OriginalRowRequest(row_id, context=label) for row_id in dict.fromkeys((left_id, right_id)))
+
     def _show_affected(self):
         index = self.affected_table.currentRow()
-        if self.snapshot is not None and 0 <= index < len(self.affected_items):
+        item = self.affected_table.item(index, 0)
+        relationship = item.data(Qt.UserRole) if item is not None else None
+        if self.snapshot is not None and relationship:
             names = cash_account_labels(self.snapshot.accounts)
             contexts = {row.row_id: row for row in self.snapshot.affected_review_rows}
-            _label, left_id, right_id, detail = self.affected_items[index]
+            _label, left_id, right_id, detail = relationship
             lines = [detail]
             for side, row_id in zip(("A", "B"), (left_id, right_id), strict=True):
                 row = contexts[row_id]

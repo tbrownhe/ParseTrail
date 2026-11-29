@@ -6,10 +6,11 @@ from types import SimpleNamespace as NS
 import pytest
 from parsetrail.core.source_evidence import CsvCell, CsvRow
 from parsetrail.core.v2_original_navigation import OriginalDocumentRequest, OriginalJournalRequest
-from parsetrail.core.v2_profile_store import SavedImport, V2ProfileStore
+from parsetrail.core.v2_profile_store import BindingCorrectionTarget, SavedImport, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
 from parsetrail.gui.v2_asset_acquisition_history import V2AssetAcquisitionHistory
+from parsetrail.gui.v2_binding_correction import V2BindingCorrection
 from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
 from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
 from parsetrail.gui.v2_cash_movement import V2CashMovementDialog
@@ -27,6 +28,7 @@ from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
 from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 from parsetrail.gui.v2_settlement_review import V2SettlementReview
+from parsetrail.gui.v2_source_overlap_review import V2SourceOverlapReview
 from parsetrail.gui.v2_statement_summary_review import V2StatementSummaryReview
 from parsetrail.gui.v2_transfer_plan import (
     V2TransferManualReview,
@@ -75,6 +77,8 @@ def movement(row_id, source="a" * 64):
         ("import_accounts", 1),
         ("evidence", 2),
         ("positions", 1),
+        ("overlap", 1),
+        ("binding_correction", 2),
     ],
 )
 def test_all_transaction_surfaces_install_shared_action(qtbot, tmp_path, monkeypatch, surface, expected):
@@ -119,6 +123,12 @@ def test_all_transaction_surfaces_install_shared_action(qtbot, tmp_path, monkeyp
         "evidence": lambda: V2EvidencePreview(SavedImport(raw, DEFINITION, evidence, ".csv")),
         "positions": lambda: V2ReviewedReportsDialog(
             workspace.profile_path, initial_tab=4, positions_only=True, preferences_path=workspace.preferences_path
+        ),
+        "overlap": lambda: V2SourceOverlapReview(workspace.profile_path, preferences_path=workspace.preferences_path),
+        "binding_correction": lambda: V2BindingCorrection(
+            workspace.profile_path,
+            BindingCorrectionTarget(source, "source", "Checking A", "opaque"),
+            preferences_path=workspace.preferences_path,
         ),
     }
     view = constructors[surface]()
@@ -185,6 +195,122 @@ def test_group_explicit_members_never_representative_or_current_selection():
     requests = V2GlobalReview._original_requests(NS(), index)
     assert len(requests) == 140  # Shared chooser selects a member before the bounded store request.
     assert [r.row_id for r in requests] == [str(i) for i in range(140)]
+
+
+def _capture_sorted_table_menu(monkeypatch, table):
+    from parsetrail.gui import v2_original_navigation as navigation
+    from PySide6.QtTest import QTest
+
+    table.setCurrentCell(0, 0)
+    table.selectRow(0)
+    before = tuple(index.row() for index in table.selectionModel().selectedRows())
+    adapter = table.findChild(_OriginalContextMenu)
+    captured = []
+    monkeypatch.setattr(
+        navigation,
+        "navigation_manager",
+        lambda *_args, **_kwargs: NS(navigate=lambda _owner, requests, **_kw: captured.append(requests)),
+    )
+    index = table.model().index(1, 1)
+    expected = adapter.request_for_index(index)
+    point = table.visualRect(index).center()
+    QTest.mousePress(table.viewport(), Qt.RightButton, pos=point)
+    adapter.show_menu(point)
+    next(action for action in adapter._menu.actions() if action.text() == "See in original document").trigger()
+    assert captured[-1] == expected
+    assert tuple(index.row() for index in table.selectionModel().selectedRows()) == before
+    adapter._menu.close()
+    QTest.mouseRelease(table.viewport(), Qt.RightButton, pos=point)
+    QTest.keyClick(table, Qt.Key_Menu)
+    next(action for action in adapter._menu.actions() if action.text() == "See in original document").trigger()
+    assert captured[-1] == adapter.request_for_index(table.currentIndex())
+    adapter._menu.close()
+    assert tuple(index.row() for index in table.selectionModel().selectedRows()) == before
+
+
+def test_overlap_sorted_pair_actions_include_every_retained_group_member(qtbot, tmp_path, monkeypatch):
+    from .test_v2_source_overlap_dialog import _profile
+
+    path = tmp_path / "overlap-originals.db"
+    _profile(path, amounts=(-400, -500), variants=("A", "B", "C"))
+    with V2ProfileStore.open(path) as store:
+        pair = store.source_overlap_inventory().candidates[0]
+        store.record_source_overlap_review(
+            pair.left.row_id,
+            pair.right.row_id,
+            decision="repeat",
+            retained_row_id=pair.left.row_id,
+            expected_basis_sha256=pair.basis_sha256,
+            reason="Synthetic retained group",
+        )
+    view = V2SourceOverlapReview(path, preferences_path=tmp_path / "prefs.json")
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_jobs(view)
+    view.state_filter.setCurrentIndex(view.state_filter.findData("all"))
+    assert any(len(pair.left_group_row_ids) > 1 or len(pair.right_group_row_ids) > 1 for pair in view.candidates)
+    view.table.sortItems(2, Qt.AscendingOrder)
+    view.reason.setText("Preserved overlap review draft")
+    with V2ProfileStore.open(path) as store:
+        for visual_row in range(view.table.rowCount()):
+            index = view.table.model().index(visual_row, 6)
+            pair = view.candidates[index.data(Qt.UserRole)]
+            expected = {pair.left.row_id, pair.right.row_id, *pair.left_group_row_ids, *pair.right_group_row_ids}
+            requests = view._original_requests(index)
+            assert {request.row_id for request in requests} == expected
+            assert len(requests) == len(expected)
+            result = store.transaction_original_targets(requests)
+            assert not result.unavailable and {target.row_id for target in result.targets} == expected
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+    _capture_sorted_table_menu(monkeypatch, view.table)
+    assert view.reason.text() == "Preserved overlap review draft"
+
+
+def test_binding_correction_sorted_rows_and_relationships_keep_exact_source_ids(qtbot, tmp_path, monkeypatch):
+    from .test_v2_source_overlap_dialog import _profile
+
+    path = tmp_path / "binding-originals.db"
+    sources = _profile(path, amounts=(-400, -500))
+    with V2ProfileStore.open(path) as store:
+        for day in ("2026-10-01", "2026-10-02"):
+            pair = next(pair for pair in store.source_overlap_inventory().candidates if pair.left.source_date == day)
+            store.record_source_overlap_review(
+                pair.left.row_id,
+                pair.right.row_id,
+                decision="distinct",
+                retained_row_id=None,
+                expected_basis_sha256=pair.basis_sha256,
+                reason="Synthetic relationship context",
+            )
+    target = BindingCorrectionTarget(sources[0].source_sha256, "source", "Checking A", "opaque")
+    view = V2BindingCorrection(path, target, preferences_path=tmp_path / "prefs.json")
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_jobs(view)
+    assert view.rows_table.rowCount() == 2 and view.affected_table.rowCount() == 2
+    assert view.history_table.findChild(_OriginalContextMenu) is None
+    view.rows_table.sortItems(1, Qt.DescendingOrder)
+    view.affected_table.sortItems(1, Qt.DescendingOrder)
+    view.reason.setText("Preserved binding correction draft")
+    with V2ProfileStore.open(path) as store:
+        for visual_row in range(view.rows_table.rowCount()):
+            index = view.rows_table.model().index(visual_row, 2)
+            request = view._row_original_request(index)
+            assert request.row_id == index.data(Qt.UserRole)
+            result = store.transaction_original_targets((request,))
+            assert not result.unavailable and {target.row_id for target in result.targets} == {request.row_id}
+        for visual_row in range(view.affected_table.rowCount()):
+            index = view.affected_table.model().index(visual_row, 4)
+            _label, left, right, _detail = index.data(Qt.UserRole)
+            requests = view._affected_original_requests(index)
+            assert {request.row_id for request in requests} == {left, right}
+            result = store.transaction_original_targets(requests)
+            assert not result.unavailable and {target.row_id for target in result.targets} == {left, right}
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+    _capture_sorted_table_menu(monkeypatch, view.rows_table)
+    view.tabs.setCurrentIndex(1)
+    _capture_sorted_table_menu(monkeypatch, view.affected_table)
+    assert view.reason.text() == "Preserved binding correction draft"
 
 
 def test_reports_use_journal_identity_including_derived_loan_links():
