@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -56,9 +59,9 @@ class V2ImportProgress(QDialog):
         body = QVBoxLayout(self.body)
         body.setContentsMargins(0, 0, 0, 0)
         self.file_context = QLabel()
-        self.file_context.setWordWrap(True)
         self.file_context.setTextFormat(Qt.PlainText)
         self.file_context.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.file_context.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         body.addWidget(self.file_context)
         self.selected_path = QLineEdit()
         self.selected_path.setReadOnly(True)
@@ -68,6 +71,7 @@ class V2ImportProgress(QDialog):
         self.phase = QLabel()
         self.phase.setWordWrap(True)
         self.phase.setTextFormat(Qt.PlainText)
+        self.phase.setFixedHeight(self.phase.fontMetrics().lineSpacing() * 2 + 4)
         body.addWidget(self.phase)
         self.completed = QProgressBar()
         self.completed.setRange(0, len(paths))
@@ -78,7 +82,17 @@ class V2ImportProgress(QDialog):
         self.outcomes = QLabel("No files completed yet.")
         self.outcomes.setWordWrap(True)
         self.outcomes.setTextFormat(Qt.PlainText)
-        body.addWidget(self.outcomes)
+        self.outcomes.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.outcomes.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        self.outcome_details = QScrollArea()
+        self.outcome_details.setFrameShape(QFrame.NoFrame)
+        self.outcome_details.setWidgetResizable(True)
+        self.outcome_details.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.outcome_details.setFocusPolicy(Qt.NoFocus)
+        self.outcome_details.verticalScrollBar().setFocusPolicy(Qt.NoFocus)
+        self.outcome_details.setFixedHeight(self.outcomes.fontMetrics().lineSpacing() * 5 + 4)
+        self.outcome_details.setWidget(self.outcomes)
+        body.addWidget(self.outcome_details)
         consequence = QLabel("Completed imports remain saved if you cancel.")
         consequence.setWordWrap(True)
         body.addWidget(consequence)
@@ -90,11 +104,21 @@ class V2ImportProgress(QDialog):
         actions.addWidget(self.cancel_button)
         layout.addLayout(actions)
         self.set_current(1, paths[0], "Reading and checking the document…")
+        # Text updates and returning from account review must not move the
+        # progress bar or cancellation target. Long result details scroll inside
+        # their reserved area; the original path remains selectable in full.
+        self.setFixedHeight(self.sizeHint().height())
 
     def set_current(self, index, path, phase):
-        self.file_context.setText(f"File {index} of {len(self.paths)}: {path.name}")
+        prefix = f"File {index} of {len(self.paths)}: "
+        metrics = self.file_context.fontMetrics()
+        available = self.width() - self.layout().contentsMargins().left() - self.layout().contentsMargins().right()
+        filename = metrics.elidedText(path.name, Qt.ElideMiddle, max(1, available - metrics.horizontalAdvance(prefix)))
+        self.file_context.setText(prefix + filename)
+        self.file_context.setAccessibleName(prefix + path.name)
         self.file_context.setToolTip(str(path))
         self.selected_path.setText(str(path))
+        self.selected_path.setToolTip(str(path))
         self.selected_path.setCursorPosition(0)
         if not self._cancelling:
             self.phase.setText(phase)
@@ -120,7 +144,6 @@ class V2ImportProgress(QDialog):
 
     def present(self, avoid=()):
         """Keep Cancel away from the preceding review's decision coordinates."""
-        self.adjustSize()
         parent = self.parentWidget()
         if parent is not None:
             self.move(parent.frameGeometry().center() - self.rect().center())

@@ -91,7 +91,9 @@ The workspace presents one compact progress window while preparing, saving or
 advancing an import. The reusable account/review surface is visible only for a
 current undecided request; both surfaces share workspace ownership and guarded
 queued handoffs. Filename, phase, completed counts and cancellation consequence
-stay current. Neutral waiting state clears prior evidence synchronously before the
+stay current. Filename/path length, phase changes and result details do not resize
+the progress surface; full paths and longer results remain selectable/copyable
+with bounded scrolling. Neutral waiting state clears prior evidence synchronously before the
 worker is released. Completion waits for the worker's actual outcome, preserves
 confirmed writes and disposes resources on the GUI thread. A final report gives
 per-file outcomes; cancellation never reports an already committed file as cancelled.
