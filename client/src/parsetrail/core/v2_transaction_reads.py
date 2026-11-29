@@ -73,6 +73,9 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     args = tuple(arguments)
     accounts = {row[0]: row[1:] for row in connection.execute("SELECT key,name,kind,role,tracking_scope FROM Accounts")}
+    from parsetrail.core.v2_asset_acquisitions import records as acquisition_records
+
+    acquisitions = {item.entry_key: item for item in acquisition_records(store) if item.kind != "financed"}
     if row_ids is None:
         bindings = {
             binding.row_id: binding.ledger_account_id for binding in store.current_account_bindings(source_sha256)
@@ -249,6 +252,17 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
                     purpose = _category_purpose(amount, category[1])
                     allowed, effective_day = (purpose,), entry.posting_date.isoformat()
                     status = "Posted: " + category[0]
+                elif entry.key in acquisitions:
+                    acquisition = acquisitions[entry.key]
+                    if (
+                        acquisition.source_row_id == row_id
+                        and acquisition.status == "active"
+                        and entry.postings[0].account_id == bound_account_id
+                    ):
+                        entry_key = entry.key
+                        purpose = "asset_purchase_return" if acquisition.kind == "return" else "asset_purchase"
+                        allowed, effective_day = (purpose,), entry.posting_date.isoformat()
+                        status = "Posted: " + acquisition.asset_name
         elif row_id in blocks:
             status = blocks[row_id]
         elif components:

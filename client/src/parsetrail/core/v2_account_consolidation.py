@@ -163,6 +163,12 @@ def account_lookup(store):
             bindings.setdefault((identity, form), []).append((source, canonical))
             if bound in mapping and form == "full" and identity:
                 values.setdefault(canonical, set()).add(identity)
+        from parsetrail.core.v2_account_setup import matching_identities
+
+        for canonical, identities in matching_identities(store).items():
+            for identity in identities:
+                if identity.form == "full":
+                    values.setdefault(canonical, set()).add(identity.value)
         return AccountLookup(
             MappingProxyType({key: tuple(sorted(value)) for key, value in values.items()}),
             MappingProxyType({key: tuple(value) for key, value in bindings.items()}),

@@ -40,13 +40,14 @@ in the linked work record; this is not owner acceptance or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 34; check `SCHEMA_VERSION`
+The current development profile schema is revision 35; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
 are refused. Format 34 is the owner-adopted forward Alembic baseline: small changes
 preserve existing work through migrations. Exact unstamped 34 receives migration
-metadata only after verified writable adoption; read-only opens never stamp.
+metadata and the registered forward upgrade only after verified writable adoption;
+read-only older-revision opens request an upgrade and never stamp or migrate.
 Pre-34 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
 fallback. V2 migrations are independent of the retained 1.x migration environment.

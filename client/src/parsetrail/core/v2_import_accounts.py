@@ -129,7 +129,18 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
 
     account_ids = {account.id for account in eligible}
     expected = (candidate.institution_key, candidate.account_kind, section.source_scope)
-    found = set()
+    from parsetrail.core.v2_account_setup import matching_identities
+
+    authored = matching_identities(store)
+    found = {
+        account.id
+        for account in eligible
+        if account.institution_key == candidate.institution_key
+        and account.kind == candidate.account_kind
+        and account.tracking_scope == section.source_scope
+        and account.product_type is not None
+        and any(alias.form == form and alias.value == identity for alias in authored.get(account.id, ()))
+    }
     from parsetrail.core.v2_account_consolidation import account_lookup
 
     for source, account_id in account_lookup(store).bindings.get((identity, form), ()):

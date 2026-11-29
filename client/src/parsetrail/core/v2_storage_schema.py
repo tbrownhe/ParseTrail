@@ -486,7 +486,47 @@ def metadata(sql: str) -> tuple[dict, dict, dict]:
     return tables, foreign_keys, objects
 
 
-SQL = ARCHIVE_SQL + FINANCIAL_SQL + RESOLUTION_SQL + TRANSACTION_SQL
+ASSET_SETUP_SQL = """
+CREATE TABLE AccountMatchingIdentities (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES Accounts(id),
+    institution_id INTEGER NOT NULL REFERENCES Institutions(id),
+    kind TEXT NOT NULL CHECK(kind IN ('asset','liability')),
+    tracking_scope TEXT NOT NULL CHECK(tracking_scope IN ('account_total','principal_component','cash_component')),
+    product_type TEXT CHECK(product_type IN ('checking','savings','credit_card','loan','hsa','investment','cash')),
+    identity_form TEXT NOT NULL CHECK(identity_form IN ('full','last_four','opaque')),
+    identity TEXT NOT NULL CHECK(length(identity)>0 AND length(identity)<=200),
+    UNIQUE(account_id,identity_form,identity)
+);
+CREATE TABLE AssetAcquisitions (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
+    entry_id INTEGER NOT NULL UNIQUE REFERENCES JournalEntries(entry_id),
+    asset_account_id INTEGER NOT NULL REFERENCES Accounts(id),
+    kind TEXT NOT NULL CHECK(kind IN ('purchase','return','financed')),
+    source_row_id INTEGER REFERENCES SourceObservations(row_id),
+    return_acquisition_id INTEGER REFERENCES AssetAcquisitions(id),
+    origination_event_id INTEGER REFERENCES LoanOriginationEvents(event_id),
+    cost_qualification TEXT NOT NULL CHECK(cost_qualification IN ('recorded','partial','complete')),
+    record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32),
+    CHECK((kind='financed' AND source_row_id IS NULL AND return_acquisition_id IS NULL AND origination_event_id IS NOT NULL)
+       OR (kind='purchase' AND source_row_id IS NOT NULL AND return_acquisition_id IS NULL AND origination_event_id IS NULL)
+       OR (kind='return' AND source_row_id IS NOT NULL AND return_acquisition_id IS NOT NULL AND origination_event_id IS NULL))
+);
+CREATE INDEX asset_acquisitions_asset_entry ON AssetAcquisitions(asset_account_id,entry_id);
+CREATE INDEX asset_acquisitions_return ON AssetAcquisitions(return_acquisition_id);
+CREATE TABLE AssetPurchaseBudgetRates (
+    effective_month TEXT PRIMARY KEY,
+    amount_minor INTEGER CHECK(amount_minor IS NULL OR (typeof(amount_minor)='integer' AND amount_minor>=0))
+) WITHOUT ROWID;
+CREATE TABLE AssetValueAcknowledgements (
+    id INTEGER PRIMARY KEY,
+    value_revision_id INTEGER NOT NULL REFERENCES TangibleAssetValues(revision_id),
+    through_return_entry_id INTEGER NOT NULL REFERENCES JournalEntries(entry_id),
+    record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32),
+    UNIQUE(value_revision_id,through_return_entry_id)
+);
+"""
+
+SQL = ARCHIVE_SQL + FINANCIAL_SQL + RESOLUTION_SQL + TRANSACTION_SQL + ASSET_SETUP_SQL
 TABLES, FOREIGN_KEYS, OBJECTS = metadata(SQL)
 MUTABLE_TABLES = frozenset(
     {
@@ -498,6 +538,7 @@ MUTABLE_TABLES = frozenset(
         "ProfileState",
         "DraftHeads",
         "CurrentJournalEntries",
+        "AssetPurchaseBudgetRates",
     }
 )
 IMMUTABLE_TABLES = tuple(name for name in TABLES if name not in MUTABLE_TABLES)

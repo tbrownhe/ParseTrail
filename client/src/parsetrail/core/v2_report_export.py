@@ -403,12 +403,15 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
         or report.origination_events
         or report.zero_reviews
         or report.tangible_asset_value_history
+        or report.asset_acquisitions
     ):
         return names
     workbook["Scope"].append(
         (
             "Resolution and acquisition history",
-            "Full-profile decision history, independent of the selected journal period. Matching state is current, not an inferred historical resolution date. "
+            "Resolution and value decision histories cover the full profile independently of the selected journal period. "
+            "Asset Purchase History is scoped to the selected accounting period; a referenced original acquisition may fall outside it. "
+            "Matching and acquisition status are current, not an inferred historical state. "
             "Each posted source leg retains its own date; links add no money. Zero reviews and asset value estimates create no journal entries. "
             "Acquisition movements do not establish an unknown prior opening. Asset acquisition values and subsequent valuations are distinct.",
         )
@@ -577,6 +580,47 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
             ],
         )
         names.append("Asset Value History")
+    if report.asset_acquisitions:
+        _sheet(
+            workbook,
+            "Asset Purchase History",
+            (
+                "Acquisition",
+                "Journal entry",
+                "Asset account",
+                "Asset name",
+                "Source row",
+                "Funding account",
+                "Accounting date",
+                "Recorded cost minor units",
+                "Remaining refundable minor units",
+                "Interpretation",
+                "Current status",
+                "Original acquisition",
+                "Cost qualification",
+                "Original document SHA-256",
+            ),
+            [
+                (
+                    item.acquisition_id,
+                    item.entry_key,
+                    item.asset_account_id,
+                    item.asset_name,
+                    item.source_row_id,
+                    item.source_account_id,
+                    item.accounting_date.isoformat(),
+                    str(item.amount_minor),
+                    str(item.remaining_minor),
+                    item.kind,
+                    item.status,
+                    item.return_acquisition_id,
+                    item.cost_qualification,
+                    item.source_sha256,
+                )
+                for item in report.asset_acquisitions
+            ],
+        )
+        names.append("Asset Purchase History")
     return names
 
 

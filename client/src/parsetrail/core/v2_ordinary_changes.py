@@ -10,7 +10,7 @@ import hashlib
 import json
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Literal
+from typing import ClassVar, Literal
 
 from parsetrail.core.ledger import Allocation, JournalEntry, LedgerError, Observation, Posting, validate_entry
 from parsetrail.core.v2_command_serialization import command_fields, command_json_default, command_payload
@@ -33,6 +33,14 @@ class OrdinaryChangeSelection:
     category_id: str | None = None
     expected_entry_key: str | None = None
     accounting_date: date | None = None
+    asset_account_id: str | None = None
+    new_asset_name: str | None = None
+    return_acquisition_id: str | None = None
+    __command_optional_defaults__: ClassVar = (
+        ("asset_account_id", None),
+        ("new_asset_name", None),
+        ("return_acquisition_id", None),
+    )
 
 
 @dataclass(frozen=True)
@@ -48,6 +56,8 @@ class OrdinaryChangeCapability:
     reason: str = ""
     owning_workflow: str | None = None
     allowed_purposes: tuple = ()
+    asset_account_id: str | None = None
+    return_acquisition_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,8 @@ class OrdinaryChangeSnapshot:
     profile_sha256: str
     preferences: V2Preferences
     excluded_row_count: int = 0
+    assets: tuple = ()
+    acquisitions: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -75,6 +87,18 @@ class OrdinaryChangeEffect:
     entries: tuple[JournalEntry, ...]
     transfer_date: date | None = None
     transfer_date_provenance: str | None = None
+    before_asset_account_id: str | None = None
+    after_asset_account_id: str | None = None
+    acquisition_id: str | None = None
+    budget_effect_minor: int = 0
+    asset_name: str | None = None
+    __command_optional_defaults__: ClassVar = (
+        ("before_asset_account_id", None),
+        ("after_asset_account_id", None),
+        ("acquisition_id", None),
+        ("budget_effect_minor", 0),
+        ("asset_name", None),
+    )
 
 
 @dataclass(frozen=True)
@@ -155,20 +179,41 @@ def _validate_request(selections, reason, preferences):
             or item.action not in {"classify", "needs_review"}
             or item.purpose is not None
             and type(item.purpose) is not str
-            or item.purpose not in (*CATEGORY_PURPOSE_KINDS, "transfer", None)
+            or item.purpose
+            not in (*CATEGORY_PURPOSE_KINDS, "transfer", "asset_purchase", "asset_purchase_return", None)
             or item.accounting_date is not None
             and type(item.accounting_date) is not date
             or item.expected_entry_key is not None
             and (type(item.expected_entry_key) is not str or not item.expected_entry_key)
             or item.action == "needs_review"
-            and (item.purpose is not None or item.category_id is not None)
+            and (
+                item.purpose is not None
+                or item.category_id is not None
+                or item.asset_account_id is not None
+                or item.new_asset_name is not None
+                or item.return_acquisition_id is not None
+            )
             or item.action == "classify"
             and (
-                item.purpose == "transfer"
+                item.purpose in {"transfer", "asset_purchase", "asset_purchase_return"}
                 and item.category_id is not None
-                or item.purpose != "transfer"
+                or item.purpose not in {"transfer", "asset_purchase", "asset_purchase_return", None}
                 and (type(item.category_id) is not str or not item.category_id)
             )
+            or any(
+                value is not None and (type(value) is not str or not value)
+                for value in (item.asset_account_id, item.new_asset_name, item.return_acquisition_id)
+            )
+            or item.purpose not in {"asset_purchase", "asset_purchase_return", None}
+            and any(
+                value is not None for value in (item.asset_account_id, item.new_asset_name, item.return_acquisition_id)
+            )
+            or item.purpose == "asset_purchase"
+            and (item.asset_account_id is None or item.return_acquisition_id is not None)
+            or item.purpose == "asset_purchase_return"
+            and (item.return_acquisition_id is None or item.new_asset_name is not None)
+            or item.new_asset_name is not None
+            and item.asset_account_id is None
         ):
             raise ProfileFormatError("ordinary_change_selection_invalid")
     return reason.strip()
@@ -191,7 +236,10 @@ def _ordinary_cache(store, context, rows):
         (json.dumps(keys),),
     ):
         allocations.setdefault(key, []).append((row, amount))
+    from parsetrail.core.v2_asset_acquisitions import records
+
     return {
+        "acquisitions": {value.entry_key: value for value in records(store)},
         "allocations": allocations,
         "observation_sources": {item.row_id: item.source_sha256 for item in rows},
         "fact_contexts": {
@@ -248,6 +296,8 @@ def _capability(store, item, context, cache):
         metadata = context.financial_account(store, item.financial_account_id)
         if row.amount_minor and metadata is not None and metadata[2] == "account_total":
             allowed += ("transfer",)
+            allowed += ("asset_purchase",) if row.amount_minor < 0 else ("asset_purchase_return",)
+        acquisition = cache["acquisitions"].get(row.entry_key)
         return OrdinaryChangeCapability(
             item.row_id,
             state,
@@ -258,6 +308,8 @@ def _capability(store, item, context, cache):
             True,
             state in {"reviewed", "reviewed_zero", "pending_transfer"},
             allowed_purposes=allowed,
+            asset_account_id=acquisition.asset_account_id if acquisition else None,
+            return_acquisition_id=acquisition.return_acquisition_id if acquisition else None,
         ), original
     except ProfileFormatError as exc:
         return OrdinaryChangeCapability(*values, str(exc), "source_review"), None
@@ -340,6 +392,9 @@ def snapshot(store, *, preferences, source_sha256=None, cancelled=None):
                     cancelled=cancelled,
                     context=context,
                 )
+                from parsetrail.core.v2_asset_acquisitions import snapshot as acquisition_snapshot
+
+                acquisition = acquisition_snapshot(store)
                 return OrdinaryChangeSnapshot(
                     rows,
                     store.category_accounts(),
@@ -348,6 +403,8 @@ def snapshot(store, *, preferences, source_sha256=None, cancelled=None):
                     profile_identity(store),
                     preferences,
                     excluded,
+                    acquisition.assets,
+                    acquisition.acquisitions,
                 )
 
 
@@ -377,10 +434,17 @@ def _inverse(original, *, correction, reason):
 def _prepare(store, selections, *, reason, basis, profile, preferences, cancelled):
     """Complete all qualifications without DML; returned values own no caches."""
     from parsetrail.core.ledger import AccountKind, LedgerAccount
+    from parsetrail.core.v2_asset_acquisitions import PURPOSES as ASSET_PURPOSES
+    from parsetrail.core.v2_asset_acquisitions import acquisition_key, records
     from parsetrail.core.v2_builtin_categories import builtin_category
     from parsetrail.core.v2_ordinary_change_sources import SelectedOrdinarySourceContext
     from parsetrail.core.v2_pending_transfers import PendingTransferDraft, _context, draft
-    from parsetrail.core.v2_profile_store import CATEGORY_PURPOSE_KINDS, permitted_posting_date, register_posting_date
+    from parsetrail.core.v2_profile_store import (
+        CATEGORY_PURPOSE_KINDS,
+        FinancialAccount,
+        permitted_posting_date,
+        register_posting_date,
+    )
     from parsetrail.core.v2_review_decisions import zero_draft
 
     selected_ids = frozenset(item.row_id for item in selections)
@@ -425,6 +489,15 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
             purpose = selection.purpose or capability.purpose
             if selection.action == "classify" and purpose not in capability.allowed_purposes:
                 raise ProfileFormatError("ordinary_change_purpose_invalid")
+            if purpose not in ASSET_PURPOSES and any(
+                value is not None
+                for value in (selection.asset_account_id, selection.new_asset_name, selection.return_acquisition_id)
+            ):
+                raise ProfileFormatError("asset_purchase_destination_invalid")
+            if purpose == "asset_purchase_return" and selection.new_asset_name is not None:
+                raise ProfileFormatError("asset_purchase_return_unavailable")
+            if purpose == "asset_purchase" and selection.return_acquisition_id is not None:
+                raise ProfileFormatError("asset_purchase_destination_invalid")
         releasing = tuple(original.key for original in originals.values())
         movements = None
         if any(item.action == "classify" and item.purpose == "transfer" for item in selections):
@@ -438,6 +511,45 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
         pending = context.pending_reviews(store)
         zeros = context.zero_reviews(store)
         accounts = dict(context.ledger_accounts(store))
+        acquisitions = records(store)
+        acquisition_by_id = {value.acquisition_id: value for value in acquisitions}
+        acquisition_by_entry = {value.entry_key: value for value in acquisitions}
+        asset_accounts = {
+            account.id: account
+            for account in store.active_financial_accounts()
+            if account.product_type == "tangible_asset"
+        }
+        new_assets = {}
+        for selection in selections:
+            if selection.new_asset_name is None:
+                continue
+            candidate = FinancialAccount(
+                selection.asset_account_id, selection.new_asset_name, "asset", None, product_type="tangible_asset"
+            )
+            store._financial_account_values(candidate)
+            if candidate.name != candidate.name.strip() or candidate.id in accounts:
+                raise ProfileFormatError("asset_purchase_new_asset_conflict")
+            if candidate.id in new_assets and new_assets[candidate.id] != candidate:
+                raise ProfileFormatError("asset_purchase_new_asset_conflict")
+            new_assets[candidate.id] = candidate
+        asset_accounts.update(new_assets)
+        for account in new_assets.values():
+            accounts[account.id] = LedgerAccount(account.id, account.name, AccountKind.ASSET)
+        returning = {}
+        for acquisition in acquisitions:
+            if (
+                acquisition.kind == "return"
+                and acquisition.status == "active"
+                and acquisition.entry_key not in releasing
+            ):
+                returning[acquisition.return_acquisition_id] = (
+                    returning.get(acquisition.return_acquisition_id, 0) - acquisition.amount_minor
+                )
+        remaining = {
+            key: value.amount_minor - returning.get(key, 0)
+            for key, value in acquisition_by_id.items()
+            if value.kind != "return"
+        }
         consumed = context.active_consumed(store)
         for row_id in originals:
             consumed.pop(row_id, None)
@@ -462,10 +574,48 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
             item, capability = items[row_id], caps[row_id]
             original = originals.get(row_id)
             purpose = (selection.purpose or capability.purpose) if selection.action == "classify" else None
-            category_id = selection.category_id if selection.action == "classify" and purpose != "transfer" else None
-            if selection.action == "classify" and (purpose, category_id) == (
+            category_id = (
+                selection.category_id
+                if selection.action == "classify" and purpose not in ("transfer", *ASSET_PURPOSES)
+                else None
+            )
+            asset_id = None
+            parent_id = selection.return_acquisition_id
+            asset_name = None
+            if purpose in ASSET_PURPOSES:
+                asset_id = selection.asset_account_id or capability.asset_account_id
+                if purpose == "asset_purchase_return":
+                    parent = acquisition_by_id.get(parent_id)
+                    if (
+                        parent is None
+                        or parent.status != "active"
+                        or parent.kind == "return"
+                        or parent.entry_key in releasing
+                        or item.amount_minor <= 0
+                        or item.amount_minor != remaining[parent_id]
+                        or asset_id is not None
+                        and asset_id != parent.asset_account_id
+                    ):
+                        raise ProfileFormatError("asset_purchase_return_unavailable")
+                    asset_id = parent.asset_account_id
+                    remaining[parent_id] -= item.amount_minor
+                elif item.amount_minor >= 0:
+                    raise ProfileFormatError("asset_purchase_outlay_required")
+                if asset_id not in asset_accounts:
+                    raise ProfileFormatError("asset_purchase_destination_required")
+                asset_name = asset_accounts[asset_id].name
+            prior_acquisition = acquisition_by_entry.get(original.key) if original else None
+            if (
+                prior_acquisition
+                and prior_acquisition.kind != "return"
+                and returning.get(prior_acquisition.acquisition_id, 0)
+            ):
+                raise ProfileFormatError("asset_purchase_has_active_returns")
+            if selection.action == "classify" and (purpose, category_id, asset_id, parent_id) == (
                 capability.purpose,
                 capability.category_id,
+                capability.asset_account_id,
+                capability.return_acquisition_id,
             ):
                 raise ProfileFormatError("ordinary_change_no_change:" + row_id)
             correction = bool(original and purpose == capability.purpose and selection.action == "classify")
@@ -512,14 +662,18 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
                     row_id, movement, _context(store, movement), prior_pending.revision_id if prior_pending else None
                 )
             elif selection.action == "classify":
-                metadata = context.financial_account(store, category_id)
-                category = metadata[:2] if metadata else None
-                builtin = builtin_category(category_id)
-                if category is None and builtin:
-                    category = (builtin.kind, "category")
-                    accounts[category_id] = LedgerAccount(category_id, builtin.name, AccountKind(builtin.kind), "USD")
-                if category != (CATEGORY_PURPOSE_KINDS.get(purpose), "category"):
-                    raise ProfileFormatError("ordinary_change_category_invalid")
+                destination = asset_id if purpose in ASSET_PURPOSES else category_id
+                if purpose not in ASSET_PURPOSES:
+                    metadata = context.financial_account(store, category_id)
+                    category = metadata[:2] if metadata else None
+                    builtin = builtin_category(category_id)
+                    if category is None and builtin:
+                        category = (builtin.kind, "category")
+                        accounts[category_id] = LedgerAccount(
+                            category_id, builtin.name, AccountKind(builtin.kind), "USD"
+                        )
+                    if category != (CATEGORY_PURPOSE_KINDS.get(purpose), "category"):
+                        raise ProfileFormatError("ordinary_change_category_invalid")
                 if original:
                     financial_id, amount = original.postings[0].account_id, original.postings[0].amount_minor
                     posting_date, description = original.posting_date, original.description
@@ -555,7 +709,7 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
                         posting_date = selection.accounting_date
                     amount, description = claim.amount.minor, claim.description.text
                 if correction:
-                    key = f"review:{item.kind}:correction:" + _hash([original.key, category_id, reason, request])
+                    key = f"review:{item.kind}:correction:" + _hash([original.key, destination, reason, request])
                 else:
                     key = f"review:{item.kind}:{purpose}:{row_id}"
                     generation = action_id or action_heads.get(row_id)
@@ -568,7 +722,7 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
                     f"source:{row_id}",
                     posting_date,
                     description,
-                    (Posting(financial_id, amount, (Allocation(row_id, amount),)), Posting(category_id, -amount)),
+                    (Posting(financial_id, amount, (Allocation(row_id, amount),)), Posting(destination, -amount)),
                     reviewed=True,
                     reason=reason,
                 )
@@ -577,6 +731,8 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
                 )
                 consumed[row_id] = amount
                 entries.append(replacement)
+                if purpose == "asset_purchase_return" and posting_date < acquisition_by_id[parent_id].accounting_date:
+                    raise ProfileFormatError("asset_purchase_return_precedes_purchase")
             if any(entry.key in saved_keys for entry in entries):
                 raise ProfileFormatError("ordinary_change_entry_conflict")
             effect = OrdinaryChangeEffect(
@@ -600,6 +756,12 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
                 tuple(entries),
                 date.fromisoformat(pending_draft.movement.posting_date) if purpose == "transfer" else None,
                 pending_draft.movement.date_provenance if purpose == "transfer" else None,
+                capability.asset_account_id,
+                asset_id,
+                acquisition_key(entries[-1].key) if purpose in ASSET_PURPOSES else None,
+                (entries[-1].postings[1].amount_minor if purpose in ASSET_PURPOSES else 0)
+                - (prior_acquisition.amount_minor if prior_acquisition else 0),
+                asset_name,
             )
             prepared.append(_PreparedEffect(effect, original, correction, action_id, pending_draft, zero))
         store._require_source_overlap_postable(tuple(item.row_id for item in selections))
@@ -673,7 +835,12 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
         for item in prepared
         if item.effect.after_category_id and item.effect.after_category_id not in existing_accounts
     }
-    expected_changes = 2 * len(missing_categories)
+    new_assets = {}
+    for item in prepared:
+        selection = item.effect.selection
+        if selection.new_asset_name is not None:
+            new_assets[selection.asset_account_id] = selection.new_asset_name
+    expected_changes = 2 * (len(missing_categories) + len(new_assets))
     for item in prepared:
         row_id = item.effect.selection.row_id
         for entry in item.effect.entries:
@@ -688,7 +855,13 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
             expected_changes += 2
         if item.zero:
             expected_changes += 8 if storage_rows[row_id] in draft_rows else 2
+        if item.effect.after_purpose in {"asset_purchase", "asset_purchase_return"}:
+            expected_changes += 2
     epoch = store.connection.total_changes
+    from parsetrail.core.v2_profile_store import FinancialAccount
+
+    for account_id, name in new_assets.items():
+        store.add_financial_account(FinancialAccount(account_id, name, "asset", None, product_type="tangible_asset"))
     for category_id in dict.fromkeys(
         item.effect.after_category_id for item in prepared if item.effect.after_category_id
     ):
@@ -753,6 +926,9 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
             pending_ids.append(insert_draft(store, item.pending, basis=basis, reason=reason))
         if item.zero:
             zero_ids.append(insert_zero(store, item.zero, basis=basis, reason=reason))
+    from parsetrail.core.v2_asset_acquisitions import insert_ordinary_records
+
+    insert_ordinary_records(store, tuple(item.effect for item in prepared), journal_ids, storage_rows)
     check_cancelled(cancelled)
     if store.connection.total_changes - epoch != expected_changes:
         raise ProfileFormatError("ordinary_change_unexpected_write")

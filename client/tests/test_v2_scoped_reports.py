@@ -129,10 +129,10 @@ def test_off_period_malformed_resolution_history_still_refuses_report(tmp_path):
             store.reviewed_category_summary(kind="expense", start=date(2040, 1, 1), end=date(2040, 2, 1))
 
 
-def test_format_34_date_index_is_used_and_required_and_33_is_refused(tmp_path):
+def test_current_date_index_is_used_and_required_and_33_is_refused(tmp_path):
     path = tmp_path / "current.db"
     with V2ProfileStore.create(path) as store:
-        assert store.connection.execute("PRAGMA user_version").fetchone() == (34,)
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (35,)
         plan = tuple(
             store.connection.execute(
                 "EXPLAIN QUERY PLAN SELECT entry_id FROM JournalEntryFacts WHERE posting_date>=? AND posting_date<?",

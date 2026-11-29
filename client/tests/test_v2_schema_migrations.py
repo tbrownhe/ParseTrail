@@ -1,16 +1,21 @@
 """Format-34 adoption and forward migrations never discard saved work."""
 
+import gzip
+import hashlib
+import json
 import os
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 from threading import Event, Lock
 
 import pytest
 from alembic import command
 from parsetrail.core import v2_profile_store as store_module
 from parsetrail.core import v2_schema_migrations as migrations
+from parsetrail.core.v2_command_serialization import command_json_default
 from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_service import ProfileOperation, ProfileService, ProfileServiceError
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
@@ -19,8 +24,26 @@ from sqlalchemy.exc import DatabaseError
 from .test_v2_pending_transfers import designate
 from .test_v2_transfer_batch import _profile
 
+FIXTURE = Path(__file__).with_name("fixtures") / "v2_format34_public_profile.sql.gz"
+BASELINE_METADATA = json.loads(FIXTURE.with_suffix("").with_suffix(".json").read_text(encoding="utf-8"))
+_BASELINE_READ_STATES = {}
 
-def populated(path):
+
+@pytest.fixture(autouse=True)
+def clear_baseline_read_states():
+    _BASELINE_READ_STATES.clear()
+    yield
+    _BASELINE_READ_STATES.clear()
+
+
+def populated(path, *, baseline=False):
+    if baseline:
+        content = gzip.decompress(FIXTURE.read_bytes())
+        assert hashlib.sha256(content).hexdigest() == BASELINE_METADATA["sql_sha256"]
+        with sqlite3.connect(path) as connection:
+            connection.executescript(content.decode("utf-8"))
+            assert migrations.schema_fingerprint(connection) == migrations.BASELINE.schema_sha256
+        return
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
         store.add_category_account("expense:food", "Food", "expense")
@@ -36,10 +59,54 @@ def populated(path):
 
 def unstamp(path):
     with sqlite3.connect(path) as connection:
+        revision = migrations.inspect_revision(connection)
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version == 35 and revision == "v2_0035":
+        # Build a real frozen baseline shape from public synthetic old-domain
+        # work. New tables must be empty; no authored acquisition/configuration
+        # data may be discarded by this test-only fixture construction.
+        _BASELINE_READ_STATES[path] = state(path)[1:]
+        baseline = sqlite3.connect(":memory:")
+        try:
+            baseline.executescript(gzip.decompress(FIXTURE.read_bytes()).decode("utf-8"))
+            names = {row[0] for row in baseline.execute("SELECT name FROM sqlite_master")}
+        finally:
+            baseline.close()
+        with sqlite3.connect(path) as connection:
+            tables = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'"
+                )
+                if row[0] not in names
+            ]
+            for table in tables:
+                assert connection.execute(f'SELECT count(*) FROM "{table}"').fetchone() == (0,)
+            for table in reversed(tables):
+                connection.execute(f'DROP TABLE "{table}"')
+            connection.execute("PRAGMA user_version=34")
+            assert migrations.schema_fingerprint(connection) == migrations.BASELINE.schema_sha256
+    with sqlite3.connect(path) as connection:
         connection.execute(f"DROP TABLE {migrations.VERSION_TABLE}")
 
 
 def state(path):
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as connection:
+        revision = migrations.inspect_revision(connection)
+        if revision != migrations.REVISIONS[-1].revision:
+            assert revision in (None, migrations.BASELINE_REVISION)
+            captured = _BASELINE_READ_STATES.get(path)
+            if captured is not None:
+                return (migrations._protected_rows(connection), *captured)
+            expected = BASELINE_METADATA["financial_state"]
+            return (
+                migrations._protected_rows(connection),
+                connection.execute("SELECT profile_id FROM ProfileState").fetchone()[0],
+                connection.execute("SELECT commit_revision FROM ProfileState").fetchone()[0],
+                tuple(expected[0]),
+                expected[1],
+                json.dumps(expected[2], sort_keys=True),
+            )
     with V2ProfileStore.open(path, read_only=True) as store:
         return (
             migrations._protected_rows(store.connection),
@@ -47,42 +114,101 @@ def state(path):
             store.profile_revision(),
             store._reconciliation_rule_and_version(),
             store._source_overlap_basis(),
-            store.account_positions(as_of=date(2026, 1, 31)),
+            json.dumps(store.account_positions(as_of=date(2026, 1, 31)), default=command_json_default, sort_keys=True),
         )
+
+
+def assert_preserved(path, before):
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as connection:
+        migrations._verify_protected_rows(connection, before[0])
+    # HEAD reads independently exercise current financial projections. A rolled
+    # back older revision remains read-only and is checked against every exact
+    # retained row; its frozen synthetic expectations come from the old runtime.
+    assert state(path)[1:] == before[1:]
 
 
 def test_fresh_creation_and_populated_unstamped_adoption_preserve_every_existing_value(tmp_path):
     path = tmp_path / "saved.db"
-    populated(path)
-    with V2ProfileStore.open(path, read_only=True) as store:
-        assert migrations.inspect_revision(store.connection) == migrations.BASELINE_REVISION
+    populated(path, baseline=True)
+    with sqlite3.connect(path) as connection:
+        assert migrations.inspect_revision(connection) == migrations.BASELINE_REVISION
     unstamp(path)
     before = state(path)
     with V2ProfileStore.open(path, audit=False) as store:
-        assert migrations.require_current(store.connection) == migrations.BASELINE_REVISION
+        assert migrations.require_current(store.connection) == migrations.REVISIONS[-1].revision
         assert not store.connection.in_transaction
-    assert state(path) == before
+    assert_preserved(path, before)
     # Retrying adoption reads the already committed stamp rather than restamping.
-    assert migrations.upgrade_profile(path) == migrations.BASELINE_REVISION
-    assert state(path) == before
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
+    assert_preserved(path, before)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_real_format34_financed_asset_history_backfills_without_new_money(tmp_path, monkeypatch, fail):
+    path = tmp_path / "prior-financed.db"
+    fixture = FIXTURE.with_name("v2_format34_financed_asset.sql.gz")
+    metadata = json.loads(fixture.with_suffix("").with_suffix(".json").read_text(encoding="utf-8"))
+    content = gzip.decompress(fixture.read_bytes())
+    assert hashlib.sha256(content).hexdigest() == metadata["sql_sha256"]
+    with sqlite3.connect(path) as connection:
+        connection.executescript(content.decode("utf-8"))
+        assert migrations.inspect_revision(connection) == migrations.BASELINE_REVISION
+        before = migrations._protected_rows(connection)
+        assert connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (7,)
+    original = path.read_bytes()
+    if fail:
+
+        def refused(_connection):
+            raise RuntimeError("Synthetic failure after acquisition backfill")
+
+        monkeypatch.setattr(migrations, "_before_commit", refused)
+        with pytest.raises(RuntimeError, match="after acquisition backfill"):
+            V2ProfileStore.open(path, audit=False)
+        assert path.read_bytes() == original
+        with sqlite3.connect(path) as connection:
+            assert migrations.inspect_revision(connection) == migrations.BASELINE_REVISION
+            migrations._verify_protected_rows(connection, before)
+        return
+    with V2ProfileStore.open(path, audit=False) as store:
+        migrations._verify_protected_rows(store.connection, before)
+        acquisitions = store.acquisition_snapshot()
+        assert len(acquisitions.acquisitions) == 2
+        assert sum(item.status == "active" for item in acquisitions.acquisitions) == 1
+        assert sum(item.amount_minor for item in acquisitions.acquisitions if item.status == "active") == 1_500_000
+        assert sum(item.recorded_cost_minor for item in acquisitions.totals) == 1_500_000
+        group = next(
+            item for item in store.monthly_budget_summary(date(2026, 1, 1)).categories if item.is_planning_group
+        )
+        assert group.reviewed_spending_minor == 1_500_000
+        assert store.tangible_asset_values(as_of=date(2026, 1, 16))[0].amount_minor == 1_500_000
+        store.audit_profile()
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
+    restored = V2ProfileStore.snapshot_to(path, tmp_path / "financed-restored.db")
+    with V2ProfileStore.open(restored, read_only=True) as store:
+        migrations._verify_protected_rows(store.connection, before)
+        assert store.acquisition_snapshot() == acquisitions
+        assert store.connection.execute("SELECT count(*) FROM AssetAcquisitions").fetchone() == (2,)
 
 
 def test_readonly_and_backup_restore_do_not_stamp_unstamped_source(tmp_path):
     path = tmp_path / "saved.db"
-    populated(path)
+    populated(path, baseline=True)
     unstamp(path)
     original = path.read_bytes()
-    with V2ProfileStore.open(path, read_only=True) as store:
-        assert migrations.inspect_revision(store.connection) is None
+    with pytest.raises(ProfileFormatError, match="upgrade_required"):
+        V2ProfileStore.open(path, read_only=True)
+    with sqlite3.connect(path) as connection:
+        assert migrations.inspect_revision(connection) is None
     backup = V2ProfileStore.snapshot_to(path, tmp_path / "checkpoint.dbb")
     restored = V2ProfileStore.snapshot_to(backup, tmp_path / "restored.db")
     assert path.read_bytes() == original
     with V2ProfileStore.open(restored, read_only=True) as store:
-        assert migrations.inspect_revision(store.connection) == migrations.BASELINE_REVISION
-    assert state(restored) == state(path)
+        assert migrations.inspect_revision(store.connection) == migrations.REVISIONS[-1].revision
+    assert_preserved(restored, state(path))
     with V2ProfileStore.open(restored):
         pass
-    assert state(restored) == state(path) and path.read_bytes() == original
+    assert_preserved(restored, state(path))
+    assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize(
@@ -94,7 +220,9 @@ def test_unsupported_or_malformed_schema_never_adopts_or_mutates(tmp_path, mutat
         pass
     with sqlite3.connect(path) as connection:
         if mutation in {"old", "new", "legacy"}:
-            connection.execute(f"PRAGMA user_version={ {'old': 33, 'new': 35, 'legacy': 1}[mutation] }")
+            connection.execute(
+                f"PRAGMA user_version={ {'old': 33, 'new': migrations.REVISIONS[-1].schema_version + 1, 'legacy': 1}[mutation] }"
+            )
         elif mutation == "empty":
             connection.execute(f"DELETE FROM {migrations.VERSION_TABLE}")
         elif mutation == "multiple":
@@ -167,7 +295,7 @@ def test_adoption_failure_rolls_back_metadata_and_all_existing_values(tmp_path, 
         monkeypatch.setattr(migrations, "_file_identity", changed)
     with pytest.raises(RuntimeError if failure != "identity" else ProfileFormatError):
         V2ProfileStore.open(path, audit=False)
-    assert state(path) == before
+    assert_preserved(path, before)
     with sqlite3.connect(path) as connection:
         assert migrations.inspect_revision(connection) is None
 
@@ -180,12 +308,20 @@ def future_revision(
     versions = tree / "versions"
     versions.mkdir(parents=True)
     (tree / "env.py").write_text((migrations.MIGRATIONS_PATH / "env.py").read_text())
-    (versions / "v2_0034.py").write_text((migrations.MIGRATIONS_PATH / "versions/v2_0034.py").read_text())
+    current_head = migrations.REVISIONS[-1]
+    for registered in migrations.REVISIONS:
+        filename = f"{registered.revision}.py"
+        (versions / filename).write_text((migrations.MIGRATIONS_PATH / "versions" / filename).read_text())
     (versions / "test_next.py").write_text(
-        "from alembic import op\nrevision='test_next'\ndown_revision='v2_0034'\n"
+        f"from alembic import op\nrevision='test_next'\ndown_revision={current_head.revision!r}\n"
         "branch_labels=None\ndepends_on=None\ndef upgrade():\n" + "\n".join("    " + line for line in body.splitlines())
     )
-    with sqlite3.connect(path) as connection:
+    template = tmp_path / "fingerprint-template.db"
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as source:
+        with sqlite3.connect(template) as target:
+            source.backup(target)
+    migrations.upgrade_profile(template)
+    with sqlite3.connect(template) as connection:
         connection.execute("BEGIN")
         for sql in target_sql:
             connection.execute(sql)
@@ -193,7 +329,9 @@ def future_revision(
         connection.rollback()
     monkeypatch.setattr(migrations, "MIGRATIONS_PATH", tree)
     monkeypatch.setattr(
-        migrations, "REVISIONS", (*migrations.REVISIONS, migrations.SchemaRevision("test_next", 35, fingerprint))
+        migrations,
+        "REVISIONS",
+        (*migrations.REVISIONS, migrations.SchemaRevision("test_next", current_head.schema_version + 1, fingerprint)),
     )
 
 
@@ -223,8 +361,8 @@ def test_future_additive_upgrade_atomicity_and_preserved_data(tmp_path, monkeypa
         with pytest.raises(expected_error):
             V2ProfileStore.open(path)
         with sqlite3.connect(path) as connection:
-            assert migrations.inspect_revision(connection) == migrations.BASELINE_REVISION
-            assert migrations._protected_rows(connection) == before[0]
+            assert migrations.inspect_revision(connection) == migrations.REVISIONS[-2].revision
+            migrations._verify_protected_rows(connection, before[0])
             assert connection.execute("SELECT 1 FROM sqlite_master WHERE name='test_next_index'").fetchone() is None
     else:
         with V2ProfileStore.open(path) as store:
@@ -232,7 +370,7 @@ def test_future_additive_upgrade_atomicity_and_preserved_data(tmp_path, monkeypa
             assert migrations._protected_rows(store.connection) == before[0]
             assert store.profile_identity() == before[1] and store.profile_revision() == before[2]
             assert store._reconciliation_rule_and_version() == before[3]
-        assert state(path) == before
+        assert_preserved(path, before)
 
 
 @pytest.mark.parametrize("unstamped,fail_audit", ((False, False), (True, False), (False, True), (True, True)))
@@ -264,8 +402,8 @@ def test_future_column_and_table_upgrade_uses_head_auditor_only_after_ddl(tmp_pa
         with pytest.raises(ProfileFormatError, match="head_admission_refusal"):
             V2ProfileStore.open(path)
         with sqlite3.connect(path) as connection:
-            assert migrations.inspect_revision(connection) == (None if unstamped else migrations.BASELINE_REVISION)
-            assert migrations._protected_rows(connection) == before[0]
+            assert migrations.inspect_revision(connection) == (None if unstamped else migrations.REVISIONS[-2].revision)
+            migrations._verify_protected_rows(connection, before[0])
         assert len(calls) == 1
     else:
         with V2ProfileStore.open(path) as store:
@@ -303,7 +441,7 @@ def test_cancelled_adoption_rolls_back_metadata_without_losing_saved_work(tmp_pa
         monkeypatch.setattr(migrations, "_before_commit", lambda _raw: cancelled.__setitem__(0, True))
     with pytest.raises(ProfileFormatError, match="cancelled"):
         V2ProfileStore.open(path, audit=False, cancelled=lambda: cancelled[0])
-    assert state(path) == before
+    assert_preserved(path, before)
     with sqlite3.connect(path) as connection:
         assert migrations.inspect_revision(connection) is None
 
@@ -316,7 +454,7 @@ def test_future_head_fresh_creation_stamps_only_the_trusted_new_file(tmp_path, m
     future_revision(
         tmp_path, monkeypatch, template, "\n".join(f"op.execute({statement!r})" for statement in sql), target_sql=sql
     )
-    monkeypatch.setattr(store_module, "SCHEMA_VERSION", 35)
+    monkeypatch.setattr(store_module, "SCHEMA_VERSION", migrations.REVISIONS[-1].schema_version)
     capture = migrations.capture_created_profile
 
     def future_head_ddl(connection, path, identity):
@@ -330,7 +468,7 @@ def test_future_head_fresh_creation_stamps_only_the_trusted_new_file(tmp_path, m
     path = tmp_path / "fresh-head.db"
     with V2ProfileStore.create(path) as store:
         assert migrations.require_current(store.connection) == "test_next"
-        assert store.connection.execute("PRAGMA user_version").fetchone() == (35,)
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (migrations.REVISIONS[-1].schema_version,)
         assert store.connection.execute("SELECT count(*) FROM ReviewMetadata").fetchone() == (0,)
         assert store.source_ids() == ()
     unstamp(path)
@@ -457,7 +595,7 @@ def test_service_close_cancels_first_adoption_and_cleans_up_owned_resources(tmp_
         assert service.close(10)
     with pytest.raises(ProfileFormatError, match="cancelled"):
         service.ready.result(1)
-    assert state(path) == before
+    assert_preserved(path, before)
     with sqlite3.connect(path) as connection:
         assert migrations.inspect_revision(connection) is None
 
@@ -542,8 +680,9 @@ def test_competing_adopters_reread_stamp_under_the_same_write_lock(tmp_path, mon
     monkeypatch.setattr(command, "stamp", stamp)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(migrations.upgrade_profile, path) for _ in range(2)]
-        assert [future.result(10) for future in futures] == [migrations.BASELINE_REVISION] * 2
-    assert len(stamps) == 1 and state(path) == before
+        assert [future.result(10) for future in futures] == [migrations.REVISIONS[-1].revision] * 2
+    assert len(stamps) == 1
+    assert_preserved(path, before)
 
 
 def test_distinct_profile_adopters_serialize_alembic_global_context_without_crossing_data(tmp_path, monkeypatch):
@@ -570,8 +709,10 @@ def test_distinct_profile_adopters_serialize_alembic_global_context_without_cros
     monkeypatch.setattr(command, "stamp", stamp)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(migrations.upgrade_profile, path) for path in paths]
-        assert [future.result(10) for future in futures] == [migrations.BASELINE_REVISION] * 2
-    assert max(peaks) == 1 and [state(path) for path in paths] == before
+        assert [future.result(10) for future in futures] == [migrations.REVISIONS[-1].revision] * 2
+    assert max(peaks) == 1
+    for path, saved in zip(paths, before, strict=True):
+        assert_preserved(path, saved)
 
 
 @pytest.mark.parametrize(

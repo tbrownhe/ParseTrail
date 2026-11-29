@@ -1,0 +1,6 @@
+{
+  "description": "Public synthetic prior-format migration and immutable history fixture",
+  "runtime_revision": "3c5bce797059c139f0391ba435d428c3691819bd",
+  "schema_sha256": "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993",
+  "sql_sha256": "38bed3b37da9e18705ddcbebf9d659e9890619fa31633f4df7987e904dd780b0"
+}

@@ -162,6 +162,28 @@ def _validate(connection, payload, result, *, oracle=None):
     sources = _source_facts(connection, row_ids)
     _require(set(sources) == set(row_ids))
     accounts = dict(connection.execute("SELECT key,kind FROM Accounts WHERE role='category'"))
+    from parsetrail.core.v2_asset_acquisitions import PURPOSES as ASSET_PURPOSES
+    from parsetrail.core.v2_asset_acquisitions import _digest, acquisition_key
+
+    assets = {
+        key
+        for (key,) in connection.execute(
+            "SELECT key FROM Accounts WHERE role='financial' AND kind='asset' AND product_type='tangible_asset'"
+        )
+    }
+    asset_records = {
+        record[0]: record[1:]
+        for record in connection.execute(
+            "SELECT j.key,q.key,a.key,q.kind,"
+            + REFERENCE_SQL
+            + ",parent.key,q.cost_qualification,lower(hex(q.record_sha256)) "
+            "FROM AssetAcquisitions q JOIN JournalEntries j ON j.entry_id=q.entry_id JOIN Accounts a ON a.id=q.asset_account_id "
+            "JOIN SourceObservations o ON o.row_id=q.source_row_id"
+            + _SOURCE_JOINS
+            + "LEFT JOIN AssetAcquisitions parent ON parent.id=q.return_acquisition_id WHERE j.key IN (SELECT value FROM json_each(?))",
+            (json.dumps(keys),),
+        )
+    }
     _validate_selected_reviews(connection, row_ids, sources, accounts)
     allocations = {}
     for key, row, amount in connection.execute(
@@ -215,13 +237,33 @@ def _validate(connection, payload, result, *, oracle=None):
         _require(effect["kind"] in {"cash", "card", "register"})
         _require(selection["action"] in {"classify", "needs_review"})
         purpose, category = effect["after_purpose"], effect["after_category_id"]
+        before_asset = effect.get("before_asset_account_id")
+        after_asset = effect.get("after_asset_account_id")
+        expected_budget_effect = (-amount if purpose in ASSET_PURPOSES else 0) - (
+            -amount if effect["before_purpose"] in ASSET_PURPOSES else 0
+        )
+        _require(
+            type(effect.get("budget_effect_minor", 0)) is int
+            and effect.get("budget_effect_minor", 0) == expected_budget_effect
+        )
+        if purpose not in ASSET_PURPOSES:
+            _require(after_asset is None and effect.get("acquisition_id") is None)
+        else:
+            _require(type(effect.get("asset_name")) is str and 0 < len(effect["asset_name"].strip()) <= 200)
+            _require(selection.get("asset_account_id") in {None, after_asset})
+            _require(
+                selection.get("new_asset_name") is None
+                or (purpose == "asset_purchase" and selection.get("asset_account_id") == after_asset)
+            )
         _require(selection["expected_entry_key"] == effect["before_entry_key"])
         if selection["action"] == "needs_review":
             _require(purpose is None and category is None)
         else:
             _require(purpose == (selection["purpose"] or effect["before_purpose"]))
-            _require(category == (selection["category_id"] if purpose != "transfer" else None))
-            _require(purpose == "transfer" or accounts.get(category) == CATEGORY_PURPOSE_KINDS[purpose])
+            _require(category == (selection["category_id"] if purpose not in ("transfer", *ASSET_PURPOSES) else None))
+            _require(
+                purpose in ("transfer", *ASSET_PURPOSES) or accounts.get(category) == CATEGORY_PURPOSE_KINDS[purpose]
+            )
         expected = [entries[entry["key"]] for entry in effect["entries"]]
         original = entries.get(effect["before_entry_key"])
         correction = original is not None and selection["action"] == "classify" and purpose == effect["before_purpose"]
@@ -230,8 +272,20 @@ def _validate(connection, payload, result, *, oracle=None):
             _require(original.key.startswith(f"review:{effect['kind']}:"))
             _require(allocations.get(original.key) == [(row_id, amount)])
             _require(original.postings[0].amount_minor == amount and original.postings[1].amount_minor == -amount)
-            _require(original.postings[1].account_id == effect["before_category_id"])
-            _require(_category_purpose(amount, accounts[effect["before_category_id"]]) == effect["before_purpose"])
+            _require(original.postings[1].account_id == (before_asset or effect["before_category_id"]))
+            if effect["before_purpose"] in ASSET_PURPOSES:
+                _require(before_asset in assets and original.key in asset_records)
+                _require(
+                    asset_records[original.key][1:4]
+                    == (
+                        before_asset,
+                        "return" if effect["before_purpose"] == "asset_purchase_return" else "purchase",
+                        row_id,
+                    )
+                )
+            else:
+                _require(before_asset is None)
+                _require(_category_purpose(amount, accounts[effect["before_category_id"]]) == effect["before_purpose"])
             _require(original.posting_date.isoformat() == effect["accounting_date"])
             _require(selection["accounting_date"] in {None, effect["accounting_date"]})
             inverse = expected[0]
@@ -251,7 +305,10 @@ def _validate(connection, payload, result, *, oracle=None):
             )
             if correction:
                 _require(corrections.get(original.key) == (inverse.key, expected[1].key, payload["reason"]))
-                _require(accounts[effect["before_category_id"]] == accounts[category])
+                if purpose in ASSET_PURPOSES:
+                    _require(effect["before_purpose"] == purpose)
+                else:
+                    _require(accounts[effect["before_category_id"]] == accounts[category])
             else:
                 _require(retirements.get(original.key) == (inverse.key, payload["reason"]))
                 number = next(action_ids)
@@ -267,7 +324,7 @@ def _validate(connection, payload, result, *, oracle=None):
                     )
                 )
                 _require(action[9] == _transfer_record_digest(*action[:9]))
-        monetary = amount != 0 and purpose in CATEGORY_PURPOSE_KINDS
+        monetary = amount != 0 and purpose in (*CATEGORY_PURPOSE_KINDS, *ASSET_PURPOSES)
         _require(len(expected) == int(original is not None) + int(monetary))
         if monetary:
             entry = expected[-1]
@@ -276,10 +333,42 @@ def _validate(connection, payload, result, *, oracle=None):
             _require(entry.event_id == f"source:{row_id}" and len(entry.postings) == 2)
             _require(entry.posting_date.isoformat() == effect["accounting_date"])
             _require(entry.postings[0].amount_minor == amount and entry.postings[1].amount_minor == -amount)
-            _require(entry.postings[1].account_id == category and not entry.postings[1].allocations)
+            destination = effect.get("after_asset_account_id") if purpose in ASSET_PURPOSES else category
+            _require(entry.postings[1].account_id == destination and not entry.postings[1].allocations)
             _require([(a.observation_id, a.amount_minor) for a in entry.postings[0].allocations] == [(row_id, amount)])
             _require(allocations.get(entry.key) == [(row_id, amount)])
-            _require(_category_purpose(amount, accounts[category]) == purpose)
+            if purpose in ASSET_PURPOSES:
+                _require(destination in assets and entry.key in asset_records)
+                record = asset_records[entry.key]
+                key, target, kind, source_row, parent, qualification, checksum = record
+                expected_kind = "return" if purpose == "asset_purchase_return" else "purchase"
+                _require(
+                    (key, target, kind, source_row, parent)
+                    == (
+                        acquisition_key(entry.key),
+                        destination,
+                        expected_kind,
+                        row_id,
+                        selection.get("return_acquisition_id"),
+                    )
+                )
+                _require(effect.get("acquisition_id") == key and qualification == "recorded")
+                fields = [
+                    key,
+                    entry.key,
+                    target,
+                    kind,
+                    source_row,
+                    parent,
+                    None,
+                    qualification,
+                    entry.posting_date.isoformat(),
+                    -amount,
+                ]
+                _require(checksum == _digest(fields))
+                _require((amount < 0) == (purpose == "asset_purchase"))
+            else:
+                _require(_category_purpose(amount, accounts[category]) == purpose)
             if original:
                 _require(
                     entry.postings[0].account_id == original.postings[0].account_id

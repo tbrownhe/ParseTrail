@@ -12,10 +12,16 @@ def command_field_descriptors(record_type):
 
 
 def command_fields(record, *, exclude=()):
+    optional = dict(getattr(type(record), "__command_optional_defaults__", ()))
     return {
         field.name: getattr(record, field.name)
         for field in command_field_descriptors(type(record))
         if field.name not in exclude
+        and not (
+            field.name in optional
+            and type(getattr(record, field.name)) is type(optional[field.name])
+            and getattr(record, field.name) == optional[field.name]
+        )
     }
 
 

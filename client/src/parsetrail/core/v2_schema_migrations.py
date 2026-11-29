@@ -37,7 +37,10 @@ HISTORICAL_BASELINE_0033 = SchemaRevision(
 BASELINE = SchemaRevision(BASELINE_REVISION, 34, "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993")
 # Every future revision supplies its independently reviewed exact target schema.
 # Preserve BASELINE and append revisions; never derive it from changing HEAD DDL.
-REVISIONS = (BASELINE,)
+REVISIONS = (
+    BASELINE,
+    SchemaRevision("v2_0035", 35, "0dae7abc4e5769f57dd2561b9ce756fe751db36fd755d95a67de9d5fd02975b4"),
+)
 
 
 @dataclass(frozen=True)

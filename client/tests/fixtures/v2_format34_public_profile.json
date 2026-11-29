@@ -1,0 +1,166 @@
+{
+  "description": "Public synthetic prior-format migration and immutable history fixture",
+  "runtime_revision": "3c5bce797059c139f0391ba435d428c3691819bd",
+  "schema_sha256": "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993",
+  "sql_sha256": "2bd2313728e104112284159bedb5128c0a16494caaa213244d304b0a9142b346",
+  "financial_state": [
+    [
+      "v2-statement-reconciliation-7",
+      "d85771b250be9316bc3bebe16ab33916c980131caadeac8ece5ad610a6f064de"
+    ],
+    "924c7aa29356be5d68b423cf31bbde4772c69cbce84aa51877699099c0aca071",
+    {
+      "as_of": "2026-01-31",
+      "currency": "USD",
+      "accounts": [
+        {
+          "account_id": "a",
+          "name": "Checking A",
+          "kind": "asset",
+          "currency": "USD",
+          "recorded_debit_minor": -3000,
+          "position_debit_minor": null,
+          "opening_status": "missing",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "latest_source_cutoff": null,
+          "latest_activity_date": "2026-01-07",
+          "pending_activity_rows": 0,
+          "excluded_unreviewed_entries": 0,
+          "live_reconciled_cutoff": null,
+          "coverage_warnings": [
+            "no_statement_coverage"
+          ],
+          "history": [
+            {
+              "posting_date": "2026-01-03",
+              "entry_key": "reversal:9f4714cf2d6b1f6d8036f95542a17ed297cb014c2176993d7cb7ee77dce79985",
+              "event_id": "source:source:v1:0fd947b75a7da2a7ee4831c04d5f38ee76846ec2bf85f0877c8efe202d80985f:58bbb6316c718b3a21fe092e8132178e7106975d17a475ed050e0b3110750236:634a53cf418d2f9cf643905ae46e1a90f2fabe92f31500c943751d5b0fcfb787",
+              "description": "Reversal: First sent",
+              "origin": "reversal",
+              "debit_change_minor": 1000,
+              "recorded_debit_minor": 1000,
+              "position_debit_minor": null,
+              "correction_role": "reversal"
+            },
+            {
+              "posting_date": "2026-01-03",
+              "entry_key": "review:cash:correction:b8930f72ae99161f2268b2e8482b9e33c39d173d16ee35b19146e272db8dae29",
+              "event_id": "source:source:v1:0fd947b75a7da2a7ee4831c04d5f38ee76846ec2bf85f0877c8efe202d80985f:58bbb6316c718b3a21fe092e8132178e7106975d17a475ed050e0b3110750236:634a53cf418d2f9cf643905ae46e1a90f2fabe92f31500c943751d5b0fcfb787",
+              "description": "First sent",
+              "origin": "imported",
+              "debit_change_minor": -1000,
+              "recorded_debit_minor": 0,
+              "position_debit_minor": null,
+              "correction_role": "replacement"
+            },
+            {
+              "posting_date": "2026-01-03",
+              "entry_key": "review:cash:expense:source:v1:0fd947b75a7da2a7ee4831c04d5f38ee76846ec2bf85f0877c8efe202d80985f:58bbb6316c718b3a21fe092e8132178e7106975d17a475ed050e0b3110750236:634a53cf418d2f9cf643905ae46e1a90f2fabe92f31500c943751d5b0fcfb787",
+              "event_id": "source:source:v1:0fd947b75a7da2a7ee4831c04d5f38ee76846ec2bf85f0877c8efe202d80985f:58bbb6316c718b3a21fe092e8132178e7106975d17a475ed050e0b3110750236:634a53cf418d2f9cf643905ae46e1a90f2fabe92f31500c943751d5b0fcfb787",
+              "description": "First sent",
+              "origin": "imported",
+              "debit_change_minor": -1000,
+              "recorded_debit_minor": -1000,
+              "position_debit_minor": null,
+              "correction_role": "original"
+            },
+            {
+              "posting_date": "2026-01-07",
+              "entry_key": "review:cash:expense:source:v1:0fd947b75a7da2a7ee4831c04d5f38ee76846ec2bf85f0877c8efe202d80985f:58bbb6316c718b3a21fe092e8132178e7106975d17a475ed050e0b3110750236:93e9c570de4cdc4f54c203ec500e4cb25b3ebb34f8163a8492f225f0a9426078",
+              "event_id": "source:source:v1:0fd947b75a7da2a7ee4831c04d5f38ee76846ec2bf85f0877c8efe202d80985f:58bbb6316c718b3a21fe092e8132178e7106975d17a475ed050e0b3110750236:93e9c570de4cdc4f54c203ec500e4cb25b3ebb34f8163a8492f225f0a9426078",
+              "description": "Second sent",
+              "origin": "imported",
+              "debit_change_minor": -2000,
+              "recorded_debit_minor": -3000,
+              "position_debit_minor": null,
+              "correction_role": null
+            }
+          ],
+          "latest_saved_reconciled_cutoff": null,
+          "current_saved_reconciled_cutoff": null,
+          "tracking_scope": "account_total",
+          "opening_origin": null,
+          "latest_dated_value": null,
+          "lifecycle": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "closure_residual_date": null,
+          "value_status": "missing",
+          "conflicting_dated_values": [],
+          "current_dated_values": []
+        },
+        {
+          "account_id": "c",
+          "name": "Other C",
+          "kind": "asset",
+          "currency": "USD",
+          "recorded_debit_minor": 0,
+          "position_debit_minor": null,
+          "opening_status": "missing",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "latest_source_cutoff": null,
+          "latest_activity_date": null,
+          "pending_activity_rows": 0,
+          "excluded_unreviewed_entries": 0,
+          "live_reconciled_cutoff": null,
+          "coverage_warnings": [
+            "no_statement_coverage"
+          ],
+          "history": [],
+          "latest_saved_reconciled_cutoff": null,
+          "current_saved_reconciled_cutoff": null,
+          "tracking_scope": "account_total",
+          "opening_origin": null,
+          "latest_dated_value": null,
+          "lifecycle": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "closure_residual_date": null,
+          "value_status": "missing",
+          "conflicting_dated_values": [],
+          "current_dated_values": []
+        },
+        {
+          "account_id": "b",
+          "name": "Savings B",
+          "kind": "asset",
+          "currency": "USD",
+          "recorded_debit_minor": 0,
+          "position_debit_minor": null,
+          "opening_status": "missing",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "latest_source_cutoff": null,
+          "latest_activity_date": "2026-01-07",
+          "pending_activity_rows": 2,
+          "excluded_unreviewed_entries": 0,
+          "live_reconciled_cutoff": null,
+          "coverage_warnings": [
+            "no_statement_coverage"
+          ],
+          "history": [],
+          "latest_saved_reconciled_cutoff": null,
+          "current_saved_reconciled_cutoff": null,
+          "tracking_scope": "account_total",
+          "opening_origin": null,
+          "latest_dated_value": null,
+          "lifecycle": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "closure_residual_date": null,
+          "value_status": "missing",
+          "conflicting_dated_values": [],
+          "current_dated_values": []
+        }
+      ],
+      "unbound_activity_rows": 0,
+      "activity_rows_without_full_allocation": 2,
+      "sources_with_incomplete_activity": 1,
+      "transfer_clearing_debit_minor": 0,
+      "unresolved_transfer_count": 0,
+      "unresolved_transfer_items": []
+    }
+  ]
+}

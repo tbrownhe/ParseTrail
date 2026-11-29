@@ -119,6 +119,7 @@ READ_METHODS = frozenset(
     document_summaries source_ids source_account_bindings account_bindings current_account_bindings
     accountless_binding_review_snapshot binding_correction_snapshot binding_correction_history
     financial_account_scope_locked account_identity_lock institutions
+    acquisition_snapshot asset_purchase_budget_history
 """.split()
 )
 
@@ -144,7 +145,7 @@ WRITE_METHODS = frozenset(
     rename_category_account set_category_budget_rate bind_source_account clear_source_account_binding
     assert_file_account clear_file_account_assertion assign_row_account assign_rows_account
     clear_row_account_assignment clear_row_account_assignments correct_reviewed_binding
-    register_institution lock_pdf_import_account
+    register_institution lock_pdf_import_account set_asset_purchase_budget_rate
 """.split()
 )
 
@@ -168,6 +169,12 @@ def write_store(store, command, cancelled):
 
 
 def write_compound(store, command, cancelled):
+    if type(command) is CompoundCommand and command.name == "account_setup_apply":
+        from parsetrail.core.v2_account_setup import apply_setup_import
+
+        if command.kwargs or len(command.args) != 2:
+            raise ProfileServiceError("profile_compound_command_invalid")
+        return apply_setup_import(store, command.args[0], skip_account_ids=command.args[1])
     if type(command) is CompoundCommand and command.name == "catalog_install":
         from parsetrail.core.v2_workspace import V2Workspace
 
@@ -205,6 +212,18 @@ def write_compound(store, command, cancelled):
 def read_compound(store, command, cancelled):
     if type(command) is not CompoundCommand:
         raise ProfileServiceError("profile_compound_command_unavailable")
+    if command.name == "account_setup_export":
+        from parsetrail.core.v2_account_setup import export_setup
+
+        if command.args or command.kwargs:
+            raise ProfileServiceError("profile_compound_command_invalid")
+        return export_setup(store)
+    if command.name == "account_setup_preview":
+        from parsetrail.core.v2_account_setup import preview_setup_import
+
+        if len(command.args) != 1 or command.kwargs:
+            raise ProfileServiceError("profile_compound_command_invalid")
+        return preview_setup_import(store, command.args[0])
     if command.name == "source_ordinary_changes":
         from parsetrail.core.v2_ordinary_changes import SourceOrdinaryChangeFrame
         from parsetrail.core.v2_transactions import command_preferences
@@ -493,7 +512,7 @@ def command_operation(command, *, write=False):
     if (
         type(command) is CompoundCommand
         and write
-        and command.name in {"category_change", "account_assignment_save", "catalog_install"}
+        and command.name in {"category_change", "account_assignment_save", "catalog_install", "account_setup_apply"}
     ):
         return "compound.write"
     if type(command) is ExternalCommand and command.name in EXTERNAL_METHODS:
@@ -559,6 +578,8 @@ EXTERNAL_METHODS = frozenset(
         "create_profile",
         "read_import_settings",
         "save_import_settings",
+        "read_account_setup",
+        "export_account_setup",
     }
 )
 
@@ -568,6 +589,18 @@ def execute_external(command, cancelled):
         raise ProfileServiceError("profile_external_command_unavailable")
     if cancelled():
         raise ProfileServiceError("profile_external_command_cancelled")
+    if command.name == "read_account_setup":
+        from parsetrail.core.v2_account_setup_files import read_setup_file
+
+        if len(command.args) != 1 or command.kwargs:
+            raise ProfileServiceError("profile_external_command_invalid")
+        return read_setup_file(command.args[0], cancelled=cancelled)
+    if command.name == "export_account_setup":
+        from parsetrail.core.v2_account_setup_files import write_setup_file
+
+        if len(command.args) != 2 or command.kwargs:
+            raise ProfileServiceError("profile_external_command_invalid")
+        return write_setup_file(*command.args, cancelled=cancelled)
     if command.name == "export_journal":
         from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
 

@@ -247,6 +247,8 @@ def set_value(
     store._require_writable()
     with store._atomic_write("tangible_asset_value"):
         history = value_history(store)
+        if expected_basis_sha256 is not None:
+            store._require_source_interpretation_basis(expected_basis_sha256, required=True)
         latest = next((r for r in reversed(history) if r[1:3] == (account_id, value_date.isoformat())), None)
         if latest is None or latest[1:6] != (
             account_id,
@@ -255,8 +257,6 @@ def set_value(
             annual_rate_basis_points,
             reason,
         ):
-            if expected_basis_sha256 is not None:
-                store._require_source_interpretation_basis(expected_basis_sha256, required=True)
             number = store.connection.execute(
                 "SELECT COALESCE(MAX(revision_id),0)+1 FROM TangibleAssetValues"
             ).fetchone()[0]
@@ -272,6 +272,11 @@ def set_value(
                     created,
                 ),
             )
+        else:
+            number = latest[0]
+        from parsetrail.core.v2_asset_acquisitions import acknowledge_value
+
+        acknowledge_value(store, number)
         return next(value for value in values(store, as_of=value_date) if value.account_id == account_id)
 
 
@@ -469,7 +474,7 @@ def _insert_event_record(store, record, created):
     references = {value: decode_source_allocation(value) for value in (row, bank_row) if value is not None}
     nodes = observation_ids(store.connection, references.values())
     accounts = entity_ids(store.connection, "account", (key for key in (account, destination) if key is not None))
-    return store.connection.execute(
+    physical_event = store.connection.execute(
         "INSERT INTO LoanOriginationEvents(key,row_id,extraction_id,account_id,destination_account_id,bank_row_id,"
         "manifest,entry_versions,reason,request_basis,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
         "RETURNING event_id",
@@ -488,6 +493,10 @@ def _insert_event_record(store, record, created):
             created,
         ),
     ).fetchone()[0]
+    from parsetrail.core.v2_asset_acquisitions import backfill_financed
+
+    backfill_financed(store)
+    return physical_event
 
 
 def stored_source_uses(store):

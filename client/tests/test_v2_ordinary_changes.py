@@ -85,7 +85,7 @@ def test_pending_snapshot_and_preview_are_read_only_and_source_scoped(tmp_path, 
         assert len(frame.rows) == len(frame.capabilities) == 1
         cap = frame.capabilities[0]
         assert cap.state == "pending" and cap.can_classify and not cap.can_return_to_review
-        assert cap.allowed_purposes == ("expense", "income_adjustment", "transfer")
+        assert cap.allowed_purposes == ("expense", "income_adjustment", "transfer", "asset_purchase")
         preview = _preview(store, [_selection(frame.rows[0].row_id)], frame=frame)
         assert preview.new_entry_count == 1 and preview.reversal_count == 0
         assert [p.amount_minor for p in preview.entries[0].postings] == [-401, 401]
@@ -204,7 +204,7 @@ def test_saved_card_date_is_never_recomputed_and_keep_saved_type_is_supported(tm
             for cap in changes.snapshot(store, preferences=V2Preferences()).capabilities
             if cap.row_id == source_observation_reference(card, row.row_id)
         )
-        assert cap.allowed_purposes == ("expense", "income_adjustment", "transfer")
+        assert cap.allowed_purposes == ("expense", "income_adjustment", "transfer", "asset_purchase")
         with pytest.raises(ProfileFormatError, match="saved_date_required"):
             _preview(
                 store,

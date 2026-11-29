@@ -150,7 +150,7 @@ from parsetrail.core.v2_transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 35
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -880,6 +880,8 @@ class MonthlyBudgetRow:
     target_effective_month: date | None
     reviewed_spending_minor: int
     remaining_minor: int | None
+    is_planning_group: bool = False
+    qualification: str = ""
 
 
 @dataclass(frozen=True)
@@ -1036,6 +1038,7 @@ class ReviewedJournalExport:
     zero_reviews: tuple = ()
     tangible_asset_value_history: tuple = ()
     account_consolidations: tuple = ()
+    asset_acquisitions: tuple = ()
 
 
 BANK_CASH_STATEMENT_PARSERS = frozenset(
@@ -2706,17 +2709,19 @@ class V2ProfileStore:
     def _ledger_account_index(self):
         self._validate_builtin_categories()
         self._validate_transfer_clearing()
-        account_rows = self.connection.execute("SELECT key,name,kind,currency,role,purpose FROM Accounts").fetchall()
+        account_rows = self.connection.execute(
+            "SELECT key,name,kind,currency,role,purpose,product_type FROM Accounts"
+        ).fetchall()
         return {
             account_id: LedgerAccount(
                 account_id,
                 name,
                 AccountKind(kind),
                 currency,
-                account_id if role == "financial" else None,
+                account_id if role == "financial" and product != "tangible_asset" else None,
                 purpose,
             )
-            for account_id, name, kind, currency, role, purpose in account_rows
+            for account_id, name, kind, currency, role, purpose, product in account_rows
         }
 
     def _card_purchase_source(self, row_id: str, *, _register: bool = False, _source_context=None):
@@ -3610,6 +3615,21 @@ class V2ProfileStore:
         accounts = cache["accounts"]
         financial = accounts.get(entry.postings[0].account_id)
         category = accounts.get(entry.postings[1].account_id)
+        acquisition = None
+        if category is not None and category.kind == AccountKind.ASSET and category.source_account_id is None:
+            from parsetrail.core.v2_asset_acquisitions import records
+
+            if "asset_records" not in cache:
+                cache["asset_records"] = {item.entry_key: item for item in records(self)}
+            acquisition = cache["asset_records"].get(entry_key)
+        asset_valid = (
+            acquisition is not None
+            and acquisition.source_row_id == row_id
+            and acquisition.asset_account_id == entry.postings[1].account_id
+            and acquisition.kind in {"purchase", "return"}
+            and acquisition.amount_minor == -amount
+            and (amount < 0) == (acquisition.kind == "purchase")
+        )
         cash = entry_key.startswith("review:cash:")
         register = entry_key.startswith("review:register:")
         if (
@@ -3632,8 +3652,10 @@ class V2ProfileStore:
             or financial.source_account_id is None
             or category is None
             or category.source_account_id is not None
-            or category.kind.value not in {"expense", "income"}
-            or cache["roles"].get(category.id) != "category"
+            or (
+                not asset_valid
+                and (category.kind.value not in {"expense", "income"} or cache["roles"].get(category.id) != "category")
+            )
             or (
                 cash
                 and (
@@ -3659,7 +3681,11 @@ class V2ProfileStore:
         if not entry_key.startswith(
             ("review:cash:correction:", "review:card:correction:", "review:register:correction:")
         ):
-            purpose = _category_purpose(amount, category.kind.value)
+            purpose = (
+                ("asset_purchase" if acquisition.kind == "purchase" else "asset_purchase_return")
+                if asset_valid
+                else _category_purpose(amount, category.kind.value)
+            )
             base = f"review:{'cash' if cash else 'register' if register else 'card'}:{purpose}:{row_id}"
             if entry_key != base and re.fullmatch(re.escape(base) + r":repost:[1-9][0-9]*", entry_key) is None:
                 raise ProfileFormatError("source_interpretation_unsupported")
@@ -3890,6 +3916,9 @@ class V2ProfileStore:
         self._validate_account_metadata()
         self._read_binding_corrections()
         self._validate_loan_history()
+        from parsetrail.core.v2_asset_acquisitions import validate_records
+
+        validate_records(self)
         payloads = dict(self.connection.execute("SELECT key,payload FROM JournalEntries"))
         if not self._loan_mutating and not self._origination_mutating:
             from parsetrail.core.v2_resolution import validate_history
@@ -4062,6 +4091,9 @@ class V2ProfileStore:
             ):
                 raise ProfileFormatError("financial_source_overallocated")
         self._source_overlap_index(_posting_only=True)
+        from parsetrail.core.v2_asset_acquisitions import validate_records
+
+        validate_records(self)
 
     def _has_posted_repeat_proof(self, row_id: str) -> bool:
         if self._active_consumed().get(row_id, 0):
@@ -7310,6 +7342,9 @@ class V2ProfileStore:
         self, *, kind: Literal["expense", "income"], start: date, end: date
     ) -> ReviewedCategorySummary:
         """Summarize reviewed category postings in the category's natural direction."""
+        from parsetrail.core.v2_asset_acquisitions import validate_records
+
+        validate_records(self)
         if kind not in {"expense", "income"}:
             raise ProfileFormatError("report_category_kind_invalid")
         if type(start) is not date or type(end) is not date or start >= end:
@@ -7375,13 +7410,38 @@ class V2ProfileStore:
             )
             for category in spending.categories
         )
+        from parsetrail.core.v2_asset_acquisitions import BUDGET_GROUP, budget_rate
+        from parsetrail.core.v2_asset_acquisitions import snapshot as acquisition_snapshot
+
+        acquisitions = acquisition_snapshot(self, start=month, end=next_month).acquisitions
+        active_acquisitions = tuple(item for item in acquisitions if item.status == "active")
+        acquisition_amount = sum(item.amount_minor for item in active_acquisitions)
+        effective, target = budget_rate(self, month)
+        # Inactive/unconfigured groups do not turn an otherwise fully configured
+        # existing budget into an unknown total. They become visible with usage
+        # or an explicitly configured target (including a deliberate zero).
+        if active_acquisitions or effective is not None:
+            rows += (
+                MonthlyBudgetRow(
+                    BUDGET_GROUP,
+                    "Asset purchases",
+                    target,
+                    effective,
+                    acquisition_amount,
+                    target - acquisition_amount if target is not None else None,
+                    True,
+                    "Partial cost; remainder unknown"
+                    if any(item.status == "active" and item.cost_qualification == "partial" for item in acquisitions)
+                    else "",
+                ),
+            )
         return MonthlyBudgetSummary(
             month,
             rows,
             sum(row.target_minor for row in rows if row.target_minor is not None)
             if all(row.target_minor is not None for row in rows)
             else None,
-            spending.total_minor,
+            spending.total_minor + acquisition_amount,
             spending.activity_rows_without_full_allocation,
             spending.sources_with_incomplete_activity,
             spending.excluded_unreviewed_entries,
@@ -7391,6 +7451,9 @@ class V2ProfileStore:
     @_store_transaction(write=False)
     def financial_journal_summary(self, *, start: date, end: date) -> FinancialJournalSummary:
         """Show reviewed account postings, keeping openings apart from period activity."""
+        from parsetrail.core.v2_asset_acquisitions import validate_records
+
+        validate_records(self)
         if type(start) is not date or type(end) is not date or start >= end:
             raise ProfileFormatError("report_period_invalid")
         from parsetrail.core.v2_journal_reads import exact_grouped_postings
@@ -7449,6 +7512,9 @@ class V2ProfileStore:
         """
         if type(as_of) is not date:
             raise ProfileFormatError("report_as_of_invalid")
+        from parsetrail.core.v2_asset_acquisitions import validate_records
+
+        validate_records(self)
         return self._account_positions(as_of)
 
     def _account_positions(self, as_of: date) -> AccountPositionsSummary:
@@ -7680,6 +7746,9 @@ class V2ProfileStore:
     @_store_transaction(write=False)
     def reviewed_journal_export(self, *, start: date, end: date, _account_ids=None) -> ReviewedJournalExport:
         """Read active reviewed entries with posting and source provenance for export."""
+        from parsetrail.core.v2_asset_acquisitions import validate_records
+
+        validate_records(self)
         period_entries = tuple(self._journal_entries_in_period(start, end, account_ids=_account_ids))
         excluded_unreviewed, excluded_openings, _active_count = self._period_journal_counts(start, end)
         action_history, repair_history = self._read_source_interpretation_history()
@@ -7800,6 +7869,7 @@ class V2ProfileStore:
             zero_history(self),
             value_history(self),
             tuple(self.account_consolidation_history()),
+            tuple(item for item in validate_records(self) if start <= item.accounting_date < end),
         )
 
     def _insert_reviewed_category(
@@ -8287,6 +8357,25 @@ class V2ProfileStore:
         from parsetrail.core.v2_ordinary_changes import snapshot
 
         return snapshot(self, preferences=preferences, source_sha256=source_sha256, cancelled=cancelled)
+
+    def acquisition_snapshot(self, *, asset_account_id=None, start=None, end=None, as_of=None):
+        from parsetrail.core.v2_asset_acquisitions import snapshot
+
+        return snapshot(self, asset_account_id=asset_account_id, start=start, end=end, as_of=as_of)
+
+    def set_asset_purchase_budget_rate(self, effective_month, amount_minor):
+        from parsetrail.core.v2_asset_acquisitions import set_budget_rate
+
+        return set_budget_rate(self, effective_month, amount_minor)
+
+    def asset_purchase_budget_history(self):
+        with transaction_scope(self):
+            return tuple(
+                CategoryBudgetRate("group:asset_purchases", date.fromisoformat(month + "-01"), amount)
+                for month, amount in self.connection.execute(
+                    "SELECT effective_month,amount_minor FROM AssetPurchaseBudgetRates ORDER BY effective_month"
+                )
+            )
 
     def preview_ordinary_changes(
         self, selections, *, reason, expected_basis_sha256, expected_profile_sha256, preferences, cancelled=None
@@ -11972,6 +12061,9 @@ class V2ProfileStore:
         from parsetrail.core.v2_origination import value_history
 
         value_history(self)
+        from parsetrail.core.v2_account_setup import validate_matching_identities
+
+        validate_matching_identities(self)
         if self.connection.execute(
             "SELECT 1 FROM Accounts WHERE product_type='tangible_asset' AND (institution_id IS NOT NULL OR full_account_number IS NOT NULL) LIMIT 1"
         ).fetchone():
