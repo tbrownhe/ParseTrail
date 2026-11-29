@@ -1,12 +1,12 @@
 """Loan raw use, principal, interest and cash reports remain separate and exact."""
 
-import hashlib
 from datetime import date
 from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
 from parsetrail.core.v2_cash_movement import read_cash_movement
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint, source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_report_drilldown import read_reviewed_entry_drilldown
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
@@ -71,7 +71,7 @@ def test_cash_principal_and_interest_purposes_export_distinct_evidence_dimension
     from parsetrail.gui.v2_cash_movement import V2CashMovementDialog
     from PySide6.QtCore import QDate, Qt
 
-    dialog = V2CashMovementDialog(profile)
+    dialog = V2CashMovementDialog(profile, preferences_path=tmp_path / "preferences.json")
     wait_for_jobs(dialog)
     dialog.start.setDate(QDate(2026, 1, 1))
     wait_for_jobs(dialog)
@@ -115,7 +115,10 @@ def app(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    yield QApplication.instance() or QApplication([])
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    finish_profile_jobs()
 
 
 def test_interest_only_has_source_preview_without_fake_financial_observation_or_loan_position(tmp_path, app):
@@ -143,7 +146,10 @@ def test_interest_only_has_source_preview_without_fake_financial_observation_or_
     assert event.entry_keys[0] in {e.key for e in result.related_entries(result.entries[0])}
     from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
 
-    dialog = V2ReviewedEntryDrilldown(profile, INTEREST, start=JAN, end=FEB)
+    dialog = V2ReviewedEntryDrilldown(
+        profile, INTEREST, start=JAN, end=FEB, preferences_path=tmp_path / "preferences.json"
+    )
+    wait_for_jobs(dialog)
     app.processEvents()
     assert dialog.source.findData(evidence.source_sha256) >= 0 and dialog.preview.isEnabled()
     assert dialog.source.count() == 2
@@ -210,10 +216,10 @@ def test_actual_bounded_pdf_components_survive_posting_and_verified_restore(tmp_
         event = _post(store, bank, rows)
         assert store.load_import(evidence.source_sha256).evidence == evidence
         proof = event.manifest.components[0]
-        assert proof.row_id == original_row.row_id
+        assert proof.row_id == source_observation_reference(evidence, original_row.row_id)
         assert proof.raw_amount_minor == original_row.amount.minor
         assert {field.name: field.raw for field in proof.printed_fields}["raw payment"] == original_row.amount.raw
-        assert proof.evidence_sha256 == hashlib.sha256(evidence.model_dump_json().encode()).hexdigest()
+        assert proof.evidence_sha256 == extraction_fingerprint(evidence).hex()
     restored = tmp_path / "restored.db"
     V2ProfileStore.snapshot_to(profile, restored)
     with V2ProfileStore.open(restored, read_only=True) as store:

@@ -1,6 +1,7 @@
 """Repeated archive validation is shared only within an unchanged operation."""
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_loan_history_lines import parse_loan_history
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_transactions import transaction_scope
@@ -55,9 +56,7 @@ def test_posting_index_reuse_ends_on_any_write_epoch_even_rolled_back(tmp_path):
     path = tmp_path / "index-epoch.db"
     _bank, rows = _profile(path)
     with V2ProfileStore.open(path) as store:
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (rows[0],)
-        ).fetchone()[0]
+        source = decode_source_allocation(rows[0]).source_sha256
         with transaction_scope(store, write=True):
             with store._verified_source_operation(retained_sources=frozenset({source})):
                 first = store._source_overlap_index(_posting_only=True)

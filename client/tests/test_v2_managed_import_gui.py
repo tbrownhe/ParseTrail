@@ -16,7 +16,7 @@ from parsetrail.gui.v2_managed_import import FolderImportDialog, OriginalsFolder
 from parsetrail.gui.v2_profile_jobs import _JOBS, _SERVICES
 from parsetrail.gui.v2_workspace_help import V2GettingStarted
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, QThread
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QThread
 from PySide6.QtWidgets import QDialog, QDialogButtonBox
 from shiboken6 import isValid
 
@@ -101,7 +101,7 @@ def test_folder_dialog_scans_real_snapshot_off_gui_thread_and_keeps_inputs_uncha
     dialog.show()
     enter_text(qtbot, dialog.root, root)
     if not recursive:
-        qtbot.mouseClick(dialog.recursive, Qt.LeftButton)
+        qtbot.mouseClick(dialog.recursive, Qt.LeftButton, pos=QPoint(8, dialog.recursive.height() // 2))
     assert dialog.destination.isReadOnly()
     qtbot.mouseClick(dialog.import_button, Qt.LeftButton)
     wait_for_jobs(dialog)

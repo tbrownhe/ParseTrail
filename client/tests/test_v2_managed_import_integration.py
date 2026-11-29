@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 from parsetrail.core import v2_managed_originals as managed
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_import_settings import ManagedImportSettings, load_import_settings, save_import_settings
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_imports import profile_import_operations
@@ -69,7 +70,7 @@ def test_actual_database_commit_precedes_any_filing(tmp_path, monkeypatch):
 
     def observed(organizer, path, digest, *args, **kwargs):
         with sqlite3.connect(workspace.profile_path.as_uri() + "?mode=ro", uri=True) as connection:
-            assert connection.execute("SELECT sha256 FROM Sources").fetchall() == [(expected,)]
+            assert connection.execute("SELECT sha256 FROM Sources").fetchall() == [(bytes.fromhex(expected),)]
         assert path.read_bytes() == SOURCE
         seen.append(digest)
         return organize(organizer, path, digest, *args, **kwargs)
@@ -297,7 +298,11 @@ def test_import_only_settings_never_enter_financial_preferences_or_database_rece
         row = evidence.payload.rows[0]
         snapshot = store.ordinary_change_snapshot(preferences=workspace.preferences())
         preview = store.preview_ordinary_changes(
-            (OrdinaryChangeSelection(row.row_id, "classify", "expense", "expense:food"),),
+            (
+                OrdinaryChangeSelection(
+                    source_observation_reference(evidence, row.row_id), "classify", "expense", "expense:food"
+                ),
+            ),
             reason="Initial Review",
             expected_basis_sha256=snapshot.basis_sha256,
             expected_profile_sha256=snapshot.profile_sha256,

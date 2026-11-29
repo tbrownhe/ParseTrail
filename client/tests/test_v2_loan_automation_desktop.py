@@ -1,5 +1,7 @@
 """Standing consent, low-friction review and truthful completed-loan presentation."""
 
+from dataclasses import replace
+
 import pytest
 from parsetrail.core.v2_import_accounts import _profile_identity
 from parsetrail.core.v2_loan_automation import AUTOMATIC_REASON, LoanAutomationResult, post_imported_loan_payment
@@ -10,6 +12,7 @@ from parsetrail.core.v2_workspace import BatchFileResult, BatchImportResult, V2W
 from parsetrail.gui.v2_batch_import import V2BatchImportReport
 from parsetrail.gui.v2_loan_document_review import V2LoanDocumentReview
 from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
+from parsetrail.gui.v2_profile_jobs import _SERVICES, finish_profile_jobs
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QThread
 from shiboken6 import isValid
@@ -23,6 +26,18 @@ from .test_v2_loan_payments import PREFERENCES, _post, _profile
 from .v2_job_wait import wait_for_jobs
 
 
+@pytest.fixture(autouse=True)
+def cleanup_jobs(qapp):
+    existing = set(qapp.topLevelWidgets())
+    yield
+    finish_profile_jobs()
+    for widget in set(qapp.topLevelWidgets()) - existing:
+        if isValid(widget):
+            widget.close()
+            widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
 def prepared(tmp_path, *, multiple=False):
     path = tmp_path / "loans.db"
     args = (
@@ -30,7 +45,7 @@ def prepared(tmp_path, *, multiple=False):
     )
     _bank, rows = _profile(path, **args)
     prefs = tmp_path / "preferences.json"
-    save_preferences(prefs, PREFERENCES)
+    save_preferences(prefs, replace(PREFERENCES, auto_post_loan_payments=False))
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs)
     with V2ProfileStore.open(path, read_only=True) as store:
         source = next(
@@ -60,12 +75,11 @@ def test_menu_opt_in_is_persistent_future_only_and_independent_of_date_permissio
     workspace, _source, _rows = prepared(tmp_path)
     workspace.set_allow_assumed_posting_dates(False)
     window = V2WorkspaceWindow(workspace)
-    qtbot.addWidget(window)
     window.show()
     wait_for_inventory(window)
-    assert not window.auto_post_loan_action.isChecked()
+    qtbot.waitUntil(lambda: not window.auto_post_loan_action.isChecked())
     click_menu(qtbot, window, "Settings", "Automatically post supported loan payments")
-    assert workspace.preferences().auto_post_loan_payments
+    qtbot.waitUntil(lambda: workspace.preferences().auto_post_loan_payments)
     assert not workspace.preferences().allow_assumed_posting_dates
     assert "future supported imports" in window.status.text()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
@@ -74,7 +88,7 @@ def test_menu_opt_in_is_persistent_future_only_and_independent_of_date_permissio
     window._sync_preference_controls()
     assert window.auto_post_loan_action.isChecked()
     window.auto_post_loan_action.trigger()
-    assert not workspace.preferences().auto_post_loan_payments
+    qtbot.waitUntil(lambda: not workspace.preferences().auto_post_loan_payments)
     dispose(qtbot, window)
 
 
@@ -84,7 +98,6 @@ def test_one_payment_is_selected_and_toggle_preserves_manual_draft_without_posti
 ):
     workspace, source, rows = prepared(tmp_path)
     view = V2LoanPaymentReview(workspace, source_sha256=source, focus_row_id=rows[0])
-    qtbot.addWidget(view)
     view.resize(*size)
     view.show()
     wait_for_jobs(view)
@@ -96,7 +109,8 @@ def test_one_payment_is_selected_and_toggle_preserves_manual_draft_without_posti
     reference = view.reference.text()
     qtbot.mouseClick(view.rules.button, Qt.LeftButton)
     click_checkbox(qtbot, view.auto_post)
-    assert workspace.preferences().auto_post_loan_payments
+    wait_for_jobs(view)
+    qtbot.waitUntil(lambda: workspace.preferences().auto_post_loan_payments)
     assert view._component_ids() == rows and view.reference.text() == reference
     assert view.confirm.isEnabled() and view.selected_event is None
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
@@ -106,7 +120,8 @@ def test_one_payment_is_selected_and_toggle_preserves_manual_draft_without_posti
     assert view.components.viewport().height() >= view.components.rowHeight(0)
     JourneyArtifacts(journey_artifacts, qapp, size).capture("02-selected-payment-future-consent", view)
     click_checkbox(qtbot, view.auto_post)
-    assert not workspace.preferences().auto_post_loan_payments
+    wait_for_jobs(view)
+    qtbot.waitUntil(lambda: not workspace.preferences().auto_post_loan_payments)
     qtbot.mouseClick(view.rules.button, Qt.LeftButton)
     qtbot.waitUntil(lambda: view.rules.height() < 50)
     qapp.processEvents()
@@ -120,7 +135,6 @@ def test_one_payment_is_selected_and_toggle_preserves_manual_draft_without_posti
 def test_multiple_components_are_not_selected_automatically(qtbot, tmp_path):
     workspace, source, _rows = prepared(tmp_path, multiple=True)
     view = V2LoanPaymentReview(workspace, source_sha256=source)
-    qtbot.addWidget(view)
     wait_for_jobs(view)
     assert len(view.rows) == 2 and not view._component_ids() and not view.confirm.isEnabled()
     dispose(qtbot, view)
@@ -142,7 +156,6 @@ def test_automatic_payment_is_complete_neutral_and_has_truthful_history(qtbot, q
         event = store.loan_history()[0]
         assert event.reason == AUTOMATIC_REASON and event.manifest.bank is None
     landing = V2LoanDocumentReview(workspace, source)
-    qtbot.addWidget(landing)
     landing.resize(1050, 700)
     landing.show()
     wait_for_jobs(landing)
@@ -153,8 +166,8 @@ def test_automatic_payment_is_complete_neutral_and_has_truthful_history(qtbot, q
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
     artifacts.capture("03-complete-neutral-automatic-payment", landing)
     dispose(qtbot, landing)
+    qtbot.waitUntil(lambda: workspace.profile_path.resolve() not in _SERVICES)
     saved = V2LoanPaymentReview(workspace, event_id=event.event_id, source_sha256=source, focus_row_id=rows[0])
-    qtbot.addWidget(saved)
     saved.show()
     wait_for_jobs(saved)
     assert "Automatically posted" in saved.summary.text()
@@ -175,7 +188,6 @@ def test_batch_report_separates_import_success_posting_and_manual_fallback(qtbot
         False,
     )
     report = V2BatchImportReport(result)
-    qtbot.addWidget(report)
     report.show()
     assert "Automatically posted" in report.recovery_guidance.text()
     assert "$200.00 principal" in report.recovery_guidance.text()
@@ -197,7 +209,6 @@ def test_saved_origination_is_neutral_and_complete(qtbot, qapp, tmp_path, journe
         event = store.post_loan_origination(funding(store, row))
         source = store.origination_snapshot().rows[0].source_sha256
     landing = V2LoanDocumentReview(workspace, source)
-    qtbot.addWidget(landing)
     landing.resize(1050, 700)
     landing.show()
     wait_for_jobs(landing)
@@ -221,7 +232,6 @@ def test_one_saved_row_does_not_mark_a_whole_statement_complete(qtbot, qapp, tmp
     with V2ProfileStore.open(path) as store:
         _post(store, None, (rows[0],))
     landing = V2LoanDocumentReview(workspace, evidence.source_sha256)
-    qtbot.addWidget(landing)
     landing.resize(1050, 700)
     landing.show()
     wait_for_jobs(landing)
@@ -229,6 +239,7 @@ def test_one_saved_row_does_not_mark_a_whole_statement_complete(qtbot, qapp, tmp
     assert landing.action_button.text() == "View payment"
     assert landing.action_button.property("formState") == "neutral"
     landing.table.selectRow(1)
+    wait_for_jobs(landing)
     assert landing.action_button.text() == "Review loan payment…"
     assert landing.action_button.property("formState") == "ready"
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("07-incomplete-statement-next-action", landing)

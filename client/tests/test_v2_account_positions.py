@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+from parsetrail.core.ledger import JournalEntry, Posting
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_storage_journals import insert_journal
+from parsetrail.core.v2_transactions import transaction_scope
 
 from .test_v2_card_purchase_review import _chase_profile
 from .test_v2_category_reports import DEFINITION, SOURCE
@@ -122,7 +125,10 @@ def test_date_corrections_restate_accounting_history_and_keep_all_audit_rows(tmp
         account = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
         original = store.post_reviewed_card_purchase(
-            account.rows[0].row_id, "expense:food", reason="Reviewed date", preferences=V2Preferences(False, True)
+            source_observation_reference(evidence, account.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed date",
+            preferences=V2Preferences(False, True),
         )
         replacement = store.correct_reviewed_card_purchase(
             original, "expense:food", reason="Correct accounting date", accounting_date=date(2026, 4, 1)
@@ -171,27 +177,20 @@ def test_posting_before_opening_after_review_is_a_position_conflict(tmp_path: Pa
     evidence = _profile(path)
     with V2ProfileStore.open(path) as store:
         _review_and_post(store, evidence)
-        store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-            (
-                "earlier",
-                json.dumps(
-                    {
-                        "key": "earlier",
-                        "event_id": "earlier",
-                        "posting_date": "2025-12-30",
-                        "description": "Synthetic earlier entry",
-                        "origin": "manual",
-                        "reviewed": True,
-                        "reason": "Simulated future admitted workflow",
-                        "postings": [
-                            {"account_id": "cash", "amount_minor": 1, "allocations": []},
-                            {"account_id": "internal:opening-equity:USD", "amount_minor": -1, "allocations": []},
-                        ],
-                    }
+        with transaction_scope(store, write=True):
+            insert_journal(
+                store.connection,
+                JournalEntry(
+                    key="earlier",
+                    event_id="earlier",
+                    posting_date=date(2025, 12, 30),
+                    description="Synthetic earlier entry",
+                    origin="manual",
+                    reviewed=True,
+                    reason="Simulated future admitted workflow",
+                    postings=(Posting("cash", 1), Posting("internal:opening-equity:USD", -1)),
                 ),
-            ),
-        )
+            )
         position = store.account_positions(as_of=date(2026, 1, 31)).accounts[0]
         assert position.opening_status == "conflict" and position.position_debit_minor is None
         assert position.recorded_debit_minor == 9_001
@@ -239,27 +238,20 @@ def test_unreviewed_postings_do_not_enter_positions_or_history(tmp_path: Path) -
         _review_and_post(store, evidence)
         for index, posting_date in enumerate(("2026-01-20", "2026-02-20")):
             key = f"unreviewed:{index}"
-            store.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-                (
-                    key,
-                    json.dumps(
-                        {
-                            "key": key,
-                            "event_id": key,
-                            "posting_date": posting_date,
-                            "description": "Unreviewed synthetic journal",
-                            "origin": "manual",
-                            "reviewed": False,
-                            "reason": "Simulated future workflow",
-                            "postings": [
-                                {"account_id": "cash", "amount_minor": 100, "allocations": []},
-                                {"account_id": "internal:opening-equity:USD", "amount_minor": -100, "allocations": []},
-                            ],
-                        }
+            with transaction_scope(store, write=True):
+                insert_journal(
+                    store.connection,
+                    JournalEntry(
+                        key=key,
+                        event_id=key,
+                        posting_date=date.fromisoformat(posting_date),
+                        description="Unreviewed synthetic journal",
+                        origin="manual",
+                        reviewed=False,
+                        reason="Simulated future workflow",
+                        postings=(Posting("cash", 100), Posting("internal:opening-equity:USD", -100)),
                     ),
-                ),
-            )
+                )
         position = store.account_positions(as_of=date(2026, 1, 31)).accounts[0]
         assert position.position_debit_minor == position.recorded_debit_minor == 9_000
         assert position.excluded_unreviewed_entries == 1

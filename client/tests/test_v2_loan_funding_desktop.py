@@ -1,12 +1,11 @@
 """Actual Qt deferred funding: no implied date, receipt selection or silent post."""
 
-from types import SimpleNamespace
-
 import pytest
-from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
+from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_loan_document_review import V2LoanDocumentReview
 from parsetrail.gui.v2_loan_funding_review import V2LoanFundingReview
+from parsetrail.gui.v2_profile_jobs import _SERVICES, finish_profile_jobs
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
@@ -14,8 +13,16 @@ from .qt_journey_helpers import JourneyArtifacts, activate
 from .test_v2_loan_setup import setup_profile
 
 
+@pytest.fixture(autouse=True)
+def cleanup_jobs():
+    yield
+    finish_profile_jobs()
+
+
 def workspace(path):
-    return SimpleNamespace(profile_path=path, preferences=V2Preferences)
+    return V2Workspace.open(
+        path, path.parent / "catalog", trusted_keys={}, preferences_path=path.parent / "preferences.json"
+    )
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
@@ -74,6 +81,7 @@ def test_receipt_requires_selection_assertion_preview_confirmation_and_reopens(
     assert dialog.explanation.text().startswith("Saved funding evidence")
     JourneyArtifacts(journey_artifacts, qapp, (1280, 800)).capture("funding-posted-history", dialog)
     dialog.reject()
+    qtbot.waitUntil(lambda: path.resolve() not in _SERVICES)
     reopened = V2LoanFundingReview(workspace(path), setup_id)
     qtbot.addWidget(reopened)
     reopened.show()

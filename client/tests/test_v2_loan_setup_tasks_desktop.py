@@ -1,6 +1,7 @@
 """Post-import loan setup remains discoverable, including waiting prerequisites."""
 
 from pathlib import Path
+from threading import get_ident
 
 import pytest
 from parsetrail.core.v2_preferences import V2Preferences, save_preferences
@@ -8,12 +9,50 @@ from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_workspace import BatchFileResult, BatchImportResult, V2Workspace
 from parsetrail.gui.v2_batch_import import V2BatchImportReport
 from parsetrail.gui.v2_loan_setup_tasks import V2LoanSetupTasks
-from PySide6.QtCore import Qt
+from parsetrail.gui.v2_profile_jobs import _SERVICES
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtWidgets import QTableView
+from shiboken6 import isValid
 
 from .qt_journey_helpers import JourneyArtifacts
 from .test_v2_account_anchors import manual
 from .test_v2_loan_setup import preview, setup_profile
 from .test_v2_origination import origination_profile
+
+
+@pytest.fixture
+def own_view(qtbot, qapp):
+    """Own one-shot test views through native disposal and service termination."""
+    owned = []
+    profiles = set()
+    gui_thread = get_ident()
+
+    def own(view):
+        assert view.thread() == qapp.thread()
+        widgets = [view, *view.findChildren(QTableView)]
+        destroyed_on = []
+        for widget in widgets:
+            widget.destroyed.connect(lambda: destroyed_on.append(get_ident()), Qt.DirectConnection)
+        owned.append((view, widgets, destroyed_on))
+        workspace = getattr(view, "workspace", None)
+        profiles.add(workspace.profile_path.resolve() if workspace is not None else view.jobs.profile)
+        return view
+
+    yield own
+    for view, _widgets, _destroyed_on in reversed(owned):
+        for name in ("jobs", "profile_jobs", "import_settings_jobs"):
+            jobs = getattr(view, name, None)
+            if jobs is not None:
+                qtbot.waitUntil(lambda jobs=jobs: not jobs.pending, timeout=15000)
+        view.close()
+        qtbot.waitUntil(lambda view=view: getattr(view, "_inventory_worker", None) is None, timeout=15000)
+        assert view.close()
+        view.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    for _view, widgets, destroyed_on in owned:
+        assert all(not isValid(widget) for widget in widgets)
+        assert destroyed_on == [gui_thread] * len(widgets)
+    qtbot.waitUntil(lambda: all(profile not in _SERVICES for profile in profiles), timeout=15000)
 
 
 def workspace(path, tmp_path):
@@ -23,7 +62,7 @@ def workspace(path, tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["capital", "waiting", "ready", "blocked"])
-def test_queue_explains_next_step_without_posting(qtbot, qapp, tmp_path, journey_artifacts, kind):
+def test_queue_explains_next_step_without_posting(qtbot, qapp, own_view, tmp_path, journey_artifacts, kind):
     path = tmp_path / "setup.db"
     if kind == "capital":
         origination_profile(path)
@@ -35,7 +74,7 @@ def test_queue_explains_next_step_without_posting(qtbot, qapp, tmp_path, journey
     current = workspace(path, tmp_path)
     before = path.read_bytes()
     dialog = V2LoanSetupTasks(current)
-    qtbot.addWidget(dialog)
+    own_view(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: not dialog.jobs.pending)
     assert dialog.table.rowCount() == 1 and dialog.action.isEnabled()
@@ -48,7 +87,9 @@ def test_queue_explains_next_step_without_posting(qtbot, qapp, tmp_path, journey
     assert path.read_bytes() == before
 
 
-def test_cancelled_batch_preserves_completed_import_and_links_its_loan_setup(qtbot, qapp, tmp_path, journey_artifacts):
+def test_cancelled_batch_preserves_completed_import_and_links_its_loan_setup(
+    qtbot, qapp, own_view, tmp_path, journey_artifacts
+):
     path = tmp_path / "setup.db"
     source, _ = setup_profile(path, bank=False)
     current = workspace(path, tmp_path)
@@ -60,7 +101,7 @@ def test_cancelled_batch_preserves_completed_import_and_links_its_loan_setup(qtb
         True,
     )
     dialog = V2BatchImportReport(result, workspace=current)
-    qtbot.addWidget(dialog)
+    own_view(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: not dialog.jobs.pending)
     assert dialog.loan_setup_action.isVisible() and "(1)" in dialog.loan_setup_action.text()
@@ -70,12 +111,12 @@ def test_cancelled_batch_preserves_completed_import_and_links_its_loan_setup(qtb
     assert dialog.review_loan_setups and current.source_ids() == (source,)
 
 
-def test_posting_removes_task_and_withdrawal_restores_it(qtbot, tmp_path):
+def test_posting_removes_task_and_withdrawal_restores_it(qtbot, own_view, tmp_path):
     path = tmp_path / "setup.db"
     _, bank = setup_profile(path)
     current = workspace(path, tmp_path)
     dialog = V2LoanSetupTasks(current)
-    qtbot.addWidget(dialog)
+    own_view(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: not dialog.jobs.pending)
     task_id = dialog.tasks[0].task_id
@@ -93,14 +134,14 @@ def test_posting_removes_task_and_withdrawal_restores_it(qtbot, tmp_path):
     dialog.reject()
 
 
-def test_source_handoff_waits_for_inventory_then_reveals_selected_statement(qtbot, tmp_path, monkeypatch):
+def test_source_handoff_waits_for_inventory_then_reveals_selected_statement(qtbot, own_view, tmp_path, monkeypatch):
     from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 
     path = tmp_path / "setup.db"
     source, _ = setup_profile(path, bank=False)
     current = workspace(path, tmp_path)
     window = V2WorkspaceWindow(current)
-    qtbot.addWidget(window)
+    own_view(window)
     opened = []
     monkeypatch.setattr(window, "_review_document", lambda: opened.append(window._selected_source()))
     window._loan_task_source_requested(source)
@@ -110,13 +151,13 @@ def test_source_handoff_waits_for_inventory_then_reveals_selected_statement(qtbo
     window.close()
 
 
-def test_scoped_queue_can_reveal_saved_setup_outside_the_batch(qtbot, tmp_path, journey_artifacts, qapp):
+def test_scoped_queue_can_reveal_saved_setup_outside_the_batch(qtbot, own_view, tmp_path, journey_artifacts, qapp):
     path = tmp_path / "setup.db"
     setup_profile(path, bank=False)
     current = workspace(path, tmp_path)
     before = path.read_bytes()
     dialog = V2LoanSetupTasks(current, source_sha256s=())
-    qtbot.addWidget(dialog)
+    own_view(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: not dialog.jobs.pending)
     assert not dialog.tasks and dialog.scope.isVisible() and dialog.show_all.isEnabled()
@@ -131,7 +172,7 @@ def test_scoped_queue_can_reveal_saved_setup_outside_the_batch(qtbot, tmp_path, 
     assert path.read_bytes() == before
 
 
-def test_saved_wells_setup_remains_discoverable_after_batch_results_close(qtbot, tmp_path):
+def test_saved_wells_setup_remains_discoverable_after_batch_results_close(own_view, tmp_path):
     from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 
     from .test_v2_document_browser import wait_for_inventory
@@ -139,7 +180,7 @@ def test_saved_wells_setup_remains_discoverable_after_batch_results_close(qtbot,
     path = tmp_path / "setup.db"
     setup_profile(path, bank=False)
     window = V2WorkspaceWindow(workspace(path, tmp_path))
-    qtbot.addWidget(window)
+    own_view(window)
     window.show()
     wait_for_inventory(window)
     assert window.outstanding_loan_setup_button.isVisible()

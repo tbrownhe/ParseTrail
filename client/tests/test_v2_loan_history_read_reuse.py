@@ -1,7 +1,9 @@
 """Loan validation reuse remains local to an unchanged source read transaction."""
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
+from parsetrail.core.v2_storage_ids import observation_ids
 
 from .test_v2_loan_payments import _post, _profile
 from .test_v2_statement_summary_review import summary_source
@@ -67,7 +69,9 @@ def test_one_manifest_reuses_admitted_source_but_rechecks_bindings_and_correctio
         store._loan_validate_source(event.manifest, active=True)
         assert loads == []
         assert corrections == []  # Current relational bindings do not replay correction history.
-        store.connection.execute("DELETE FROM SourceAccountBindings WHERE ledger_account_id='loan'")
+        store.connection.execute(
+            "DELETE FROM SourceAccountBindings WHERE ledger_account_id=(SELECT id FROM Accounts WHERE key='loan')"
+        )
         with pytest.raises(ProfileFormatError, match="loan_history_integrity"):
             store._loan_validate_source(event.manifest, active=True)
 
@@ -86,7 +90,9 @@ def test_rollback_refreshes_loan_history_and_current_source_guard(tmp_path, monk
                 assert len(calls) == 1
                 with pytest.raises(RuntimeError, match="Rollback synthetic binding edit"):
                     with store._atomic_write("changed"):
-                        store.connection.execute("DELETE FROM SourceAccountBindings WHERE ledger_account_id='loan'")
+                        store.connection.execute(
+                            "DELETE FROM SourceAccountBindings WHERE ledger_account_id=(SELECT id FROM Accounts WHERE key='loan')"
+                        )
                         # Historical interpretation stays discoverable; current
                         # source authorization is a separate preflight check.
                         assert store._read_loan_history()[0] == (event,)
@@ -186,13 +192,16 @@ def test_unselected_corrupt_loan_evidence_still_refuses_summary(tmp_path):
     import sqlite3
 
     with sqlite3.connect(path) as connection:
+        connection.execute("BEGIN")
+        reference = decode_source_allocation(event.manifest.components[0].row_id)
+        stored_row = observation_ids(connection, (reference,))[reference]
         trigger = connection.execute(
             "SELECT sql FROM sqlite_master WHERE name='immutable_SourceObservations_update'"
         ).fetchone()[0]
         connection.execute("DROP TRIGGER immutable_SourceObservations_update")
         connection.execute(
             "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE row_id=?",
-            (event.manifest.components[0].row_id,),
+            (stored_row,),
         )
         connection.execute(trigger)
     with pytest.raises(ProfileFormatError):

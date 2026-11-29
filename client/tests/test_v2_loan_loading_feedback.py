@@ -23,9 +23,11 @@ def test_delayed_loan_read_shows_busy_feedback_without_blocking_gui(
     source, _ = setup_profile(path)
     with V2ProfileStore.open(path, read_only=True) as store:
         setup_id = store.loan_setup_snapshot().rows[0].setup_id
-    workspace = SimpleNamespace(profile_path=path, preferences=V2Preferences)
+    workspace = SimpleNamespace(
+        profile_path=path, preferences=V2Preferences, preferences_path=tmp_path / "preferences.json"
+    )
     method = {
-        "landing": "loan_review_snapshot",
+        "landing": "loan_document_snapshot",
         "queue": "loan_setup_tasks",
         "funding": "loan_setup_funding_snapshot",
     }[screen]

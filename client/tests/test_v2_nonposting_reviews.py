@@ -3,6 +3,8 @@
 from dataclasses import replace
 
 import pytest
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore
 
 from .test_v2_loan_payments import _profile
@@ -33,9 +35,9 @@ def test_mixed_category_transfer_and_zero_batch_is_atomic_and_exactly_retryable(
         store.add_category_account("fees", "Fees", "expense")
         rows = evidence.payload.rows
         selections = (
-            OrdinaryCategorySelection(rows[0].row_id, "fees", "expense"),
-            OrdinaryTransferSelection(rows[1].row_id),
-            OrdinaryCategorySelection(rows[2].row_id, "fees", "expense"),
+            OrdinaryCategorySelection(source_observation_reference(evidence, rows[0].row_id), "fees", "expense"),
+            OrdinaryTransferSelection(source_observation_reference(evidence, rows[1].row_id)),
+            OrdinaryCategorySelection(source_observation_reference(evidence, rows[2].row_id), "fees", "expense"),
         )
         frame = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
         draft = store.preview_reviewed_ordinary_batch(
@@ -73,9 +75,7 @@ def test_zero_review_correction_withdrawal_preserves_no_money_and_pending_counts
     with V2ProfileStore.open(path) as store:
         store.add_category_account("fees", "Fees", "expense")
         store.add_category_account("other", "Other", "expense")
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (bank,)
-        ).fetchone()[0]
+        source = decode_source_allocation(bank).source_sha256
         state = store.source_interpretation_snapshot(source, kind="cash")
         assert state.rows[0].status == "Ready for purpose review"
         decision = store.review_zero_amount(
@@ -122,9 +122,15 @@ def test_pdf_import_identity_lock_blocks_product_institution_but_allows_name(tmp
     path = tmp_path / "identity.db"
     _profile(path)
     with V2ProfileStore.open(path) as store:
-        source = store.connection.execute(
-            "SELECT source_sha256 FROM SourceAccountBindings WHERE ledger_account_id='loan'"
-        ).fetchone()[0]
+        source = (
+            store.connection.execute(
+                "SELECT s.sha256 FROM SourceAccountBindings b JOIN SourceExtractions x ON x.id=b.extraction_id "
+                "JOIN Sources s ON s.id=x.source_id "
+                "JOIN Accounts a ON a.id=b.ledger_account_id WHERE a.key='loan'"
+            )
+            .fetchone()[0]
+            .hex()
+        )
         lock = store.lock_pdf_import_account("loan", source)
         account = next(a for a in store.financial_accounts() if a.id == "loan")
         store.update_financial_account(replace(account, name="My vehicle loan"))

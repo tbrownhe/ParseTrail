@@ -4,12 +4,19 @@ import pytest
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.gui.v2_loan_document_review import V2LoanDocumentReview
 from parsetrail.gui.v2_loan_origination_review import V2LoanOriginationReview
+from parsetrail.gui.v2_profile_jobs import _SERVICES, finish_profile_jobs
 from parsetrail.gui.v2_tangible_assets import V2TangibleAssets
 from PySide6.QtCore import Qt
 
 from .qt_journey_helpers import JourneyArtifacts
 from .test_v2_origination_desktop import check, prepared
 from .v2_job_wait import wait_for_jobs
+
+
+@pytest.fixture(autouse=True)
+def cleanup_jobs():
+    yield
+    finish_profile_jobs()
 
 
 def test_primary_and_conditional_financing_cues(qtbot, qapp, tmp_path, journey_artifacts):
@@ -26,6 +33,7 @@ def test_primary_and_conditional_financing_cues(qtbot, qapp, tmp_path, journey_a
     artifacts.capture("01-primary-loan-action", landing)
     assert landing.request_cancel()
     landing.close()
+    qtbot.waitUntil(lambda: workspace.profile_path.resolve() not in _SERVICES)
     view = V2LoanOriginationReview(workspace, focus_row_id=row)
     qtbot.addWidget(view)
     view.show()

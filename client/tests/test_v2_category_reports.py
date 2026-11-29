@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 
@@ -25,7 +26,10 @@ SOURCE = (
 def test_spending_summary_nets_corrections_and_keeps_unallocated_activity_visible(tmp_path: Path) -> None:
     profile = tmp_path / "fresh.db"
     evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
-    coffee, tea, deposit = evidence.payload.rows
+    coffee, tea, deposit = (
+        row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
+        for row in evidence.payload.rows
+    )
     with V2ProfileStore.create(profile) as store:
         store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("cash", "Checking", "asset", "synthetic"))
@@ -91,7 +95,9 @@ def test_spending_summary_nets_corrections_and_keeps_unallocated_activity_visibl
 def test_reviewed_income_uses_natural_sign_and_nets_category_correction(tmp_path: Path) -> None:
     profile = tmp_path / "fresh.db"
     evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
-    deposit = evidence.payload.rows[2]
+    deposit = evidence.payload.rows[2].model_copy(
+        update={"row_id": source_observation_reference(evidence, evidence.payload.rows[2].row_id)}
+    )
     with V2ProfileStore.create(profile) as store:
         store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("cash", "Checking", "asset", "synthetic"))

@@ -64,7 +64,24 @@ def test_consolidation_confirm_and_exact_retry_never_load_printed_graphs(tmp_pat
         preview = store.account_consolidation_snapshot("kept", "old")
         originals = {
             table: store.connection.execute(f"SELECT * FROM {table}").fetchall()
-            for table in ("Sources", "EvidenceSnapshots", "SourceObservations", "JournalEntries", "JournalAllocations")
+            for table in (
+                "Sources",
+                "SourceOriginals",
+                "SourceExtractions",
+                "CurrentExtractions",
+                "SourceFacts",
+                "SourceFactNodes",
+                "SourceSections",
+                "SourceObservations",
+                "SourceObservationComponents",
+                "SourceObservationFragments",
+                "SourceDispositions",
+                "SourceFactRawFields",
+                "SourceFactLocations",
+                "SourceFactQualifications",
+                "JournalEntries",
+                "JournalAllocations",
+            )
         }
 
         def no_printed_graph(*_args, **_kwargs):

@@ -122,7 +122,9 @@ def test_opt_in_posts_exact_lender_side_and_retry_or_withdrawal_never_reposts(tm
             ("internal:transfer-clearing:USD", -22000),
         ]
         store.withdraw_reviewed_loan(event.event_id, expected_event_version=event.version, reason="Owner correction")
-    retry = workspace.import_file(path, review_import=lambda *_: pytest.fail("Saved retry cannot ask"))
+    retry = workspace.import_file(
+        result.organization.destination, review_import=lambda *_: pytest.fail("Saved retry cannot ask")
+    )
     assert retry.status == "already_imported" and retry.loan_automation is None
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store.loan_history()) == 1 and store.loan_history()[0].status == "cancelled"
@@ -171,7 +173,9 @@ def test_enabling_later_does_not_post_previously_saved_evidence(tmp_path):
     first = workspace.import_file(path, review_import=choose_loan)
     assert first.loan_automation is None
     enable(workspace)
-    retry = workspace.import_file(path, review_import=lambda *_: pytest.fail("Existing source needs no new preview"))
+    retry = workspace.import_file(
+        first.organization.destination, review_import=lambda *_: pytest.fail("Existing source needs no new preview")
+    )
     assert retry.status == "already_imported" and retry.loan_automation is None
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store.source_ids()) == 1 and not store.loan_history()

@@ -69,7 +69,7 @@ def test_automatic_post_reports_and_withdrawal_never_parse_confirmed_source(tmp_
             store.reviewed_category_summary(kind="expense", start=date(2026, 1, 1), end=date(2026, 2, 1)).total_minor
             == 0
         )
-    retry = workspace.import_file(path, review_import=forbidden)
+    retry = workspace.import_file(result.organization.destination, review_import=forbidden)
     assert retry.status == "already_imported" and retry.loan_automation is None
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store.loan_history()) == 1 and store.loan_history()[0].status == "cancelled"

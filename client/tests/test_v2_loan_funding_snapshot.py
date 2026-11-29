@@ -131,13 +131,16 @@ def test_funding_read_refuses_corrupt_evidence_and_history_and_releases_transact
     source, bank = setup_profile(path)
     with V2ProfileStore.open(path) as store:
         store.post_loan_setup_funding(preview(store, bank))
-    table = "Sources" if corruption == "source" else "LoanOriginationEvents"
+    table = "SourceOriginals" if corruption == "source" else "LoanOriginationEvents"
     with sqlite3.connect(path) as connection:
         trigger_name = f"immutable_{table}_update"
         trigger = connection.execute("SELECT sql FROM sqlite_master WHERE name=?", (trigger_name,)).fetchone()[0]
         connection.execute(f"DROP TRIGGER {trigger_name}")
         if corruption == "source":
-            connection.execute("UPDATE Sources SET content=? WHERE sha256=?", (b"damaged synthetic source", source))
+            connection.execute(
+                "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+                (b"damaged synthetic source", bytes.fromhex(source)),
+            )
         else:
             connection.execute("UPDATE LoanOriginationEvents SET reason='Changed synthetic review'")
         connection.execute(trigger)

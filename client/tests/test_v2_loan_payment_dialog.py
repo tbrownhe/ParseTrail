@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_loan_payments import INTEREST
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -27,7 +28,10 @@ def app(monkeypatch):
 
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, text: pytest.fail(f"{title}: {text}"))
-    return QApplication.instance() or QApplication([])
+    yield QApplication.instance() or QApplication([])
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+
+    finish_profile_jobs()
 
 
 def workspace(path):
@@ -317,7 +321,7 @@ def second_bank_source(path):
         )
         store.import_source(raw, definition, evidence, suffix=".csv")
         store.bind_source_account(evidence.source_sha256, "Corrected checking", "opaque", "other-bank")
-    return evidence.payload.rows[0].row_id
+    return source_observation_reference(evidence, evidence.payload.rows[0].row_id)
 
 
 def test_whole_replacement_retains_dates_proofs_inverses_and_fresh_derived_ids(tmp_path, monkeypatch):
