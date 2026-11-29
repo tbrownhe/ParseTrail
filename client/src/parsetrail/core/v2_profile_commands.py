@@ -119,7 +119,7 @@ READ_METHODS = frozenset(
     document_summaries source_ids source_account_bindings account_bindings current_account_bindings
     accountless_binding_review_snapshot binding_correction_snapshot binding_correction_history
     financial_account_scope_locked account_identity_lock institutions
-    acquisition_snapshot asset_purchase_budget_history
+    acquisition_snapshot asset_purchase_budget_history transaction_original_targets
 """.split()
 )
 

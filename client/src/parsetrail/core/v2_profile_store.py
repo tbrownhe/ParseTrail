@@ -13365,6 +13365,12 @@ class V2ProfileStore:
             check_cancelled()
             return True
 
+    def transaction_original_targets(self, requests, *, cancelled=None):
+        """Read exact selected original locations without opening archived bytes."""
+        from parsetrail.core.v2_original_navigation import transaction_original_targets
+
+        return transaction_original_targets(self, requests, cancelled=cancelled)
+
     def load_original(self, source_sha256: str, *, cancelled=None):
         """Verify an intact embedded original without touching extraction facts."""
         try:
