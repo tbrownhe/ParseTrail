@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import ReconciliationSnapshot, V2ProfileStore
 
 from .test_v2_reconciliation_history import _add_ambiguous_source
@@ -18,13 +20,37 @@ from .test_v2_statement_journal_comparison import _profile
 from .test_v2_statement_reconciliation import _review_and_post
 from .v2_job_wait import wait_for_jobs
 
+_OWNED_VIEWS = []
+
 
 @pytest.fixture
 def app(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from shiboken6 import isValid
+
+    application = QApplication.instance() or QApplication([])
+    _OWNED_VIEWS.clear()
+    yield application
+    for view in reversed(_OWNED_VIEWS):
+        if isValid(view):
+            view.close()
+            view.deleteLater()
+    application.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert all(not isValid(view) for view in _OWNED_VIEWS)
+    _OWNED_VIEWS.clear()
+
+
+def _wait_closing_service(profile):
+    from parsetrail.gui.v2_profile_jobs import _SERVICES
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    deadline = time.monotonic() + 10
+    while (entry := _SERVICES.get(profile.resolve())) is not None and entry[1] == 0:
+        assert time.monotonic() < deadline, "Previous actor did not finish closing"
+        QApplication.processEvents()
+        time.sleep(0.005)
 
 
 def _reviewed_profile(profile: Path):
@@ -37,7 +63,9 @@ def _reviewed_profile(profile: Path):
 def _dialog(profile: Path):
     from parsetrail.gui.v2_statement_coverage import V2StatementCoverageDialog
 
-    dialog = V2StatementCoverageDialog(profile)
+    _wait_closing_service(profile)
+    dialog = V2StatementCoverageDialog(profile, preferences_path=profile.parent / "preferences.json")
+    _OWNED_VIEWS.append(dialog)
     wait_for_jobs(dialog)
     dialog.tabs.setCurrentIndex(3)
     wait_for_jobs(dialog)
@@ -118,7 +146,9 @@ def test_save_reopen_stale_history_and_position_cutoffs(tmp_path: Path, app, mon
     finally:
         dialog.close()
         app.processEvents()
-    positions = V2ReviewedReportsDialog(profile)
+    _wait_closing_service(profile)
+    positions = V2ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:
         positions.tabs.setCurrentIndex(4)
@@ -137,9 +167,13 @@ def test_save_reopen_stale_history_and_position_cutoffs(tmp_path: Path, app, mon
         positions.close()
         app.processEvents()
     with V2ProfileStore.open(profile) as store:
-        original = f"review:cash:expense:{evidence.payload.accounts[0].rows[1].row_id}"
+        original = "review:cash:expense:" + source_observation_reference(
+            evidence, evidence.payload.accounts[0].rows[1].row_id
+        )
         store.correct_reviewed_cash_category(original, "expense:travel", reason="Correct reviewed category")
-    positions = V2ReviewedReportsDialog(profile)
+    _wait_closing_service(profile)
+    positions = V2ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:
         positions.tabs.setCurrentIndex(4)
@@ -216,7 +250,9 @@ def test_stale_save_refuses_and_refreshes_current_check_then_failed_check_disabl
     finally:
         dialog.close()
         app.processEvents()
-    positions = V2ReviewedReportsDialog(profile)
+    _wait_closing_service(profile)
+    positions = V2ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:
         positions.tabs.setCurrentIndex(4)
@@ -320,7 +356,9 @@ def test_real_overlap_warning_codes_remain_supported_and_repeats_are_not_allocat
         assert not dialog.save_reconciliation_button.isEnabled()
         with V2ProfileStore.open(profile) as store:
             for retained, supporting in zip(section.rows, repeated.payload.accounts[0].rows, strict=True):
-                review_overlap(store, retained.row_id, supporting.row_id, retained=retained.row_id)
+                left = source_observation_reference(original, retained.row_id)
+                right = source_observation_reference(repeated, supporting.row_id)
+                review_overlap(store, left, right, retained=left)
         dialog._refresh_reconciliation()
         wait_for_jobs(dialog)
         supporting_index = next(
@@ -344,15 +382,28 @@ def test_constructor_and_refresh_use_one_coherent_snapshot_despite_concurrent_ch
     profile = tmp_path / "snapshot.db"
     evidence = _reviewed_profile(profile)
     with V2ProfileStore.open(profile) as store:
+        store.connection.execute("PRAGMA journal_mode=WAL")
         check = store.statement_reconciliation_checks()[0]
         store.save_reconciliation_decision(
             "cash", evidence.source_sha256, expected_input_version=check.input_version, reason="Confirmed before race"
         )
     original_snapshot = V2ProfileStore.reconciliation_snapshot
+    original_checks = V2ProfileStore.statement_reconciliation_checks
+    original_history = V2ProfileStore.reconciliation_history
     calls = []
+    active_connection = []
+    from parsetrail.gui.v2_profile_jobs import ProfileJobs
+
+    owner = ProfileJobs(None, profile, preferences_path=profile.parent / "preferences.json")
+    _OWNED_VIEWS.append(owner)
+    owner.service.ready.result(10)
 
     def concurrent_change(store):
-        snapshot = original_snapshot(store)
+        active_connection.append(store.connection)
+        try:
+            snapshot = original_snapshot(store)
+        finally:
+            active_connection.pop()
         calls.append(snapshot)
         if len(calls) == 1:
             # A writer commits immediately after the read, before the adapter uses
@@ -361,21 +412,28 @@ def test_constructor_and_refresh_use_one_coherent_snapshot_despite_concurrent_ch
                 writer.add_category_account("expense:concurrent", "Concurrent change", "expense")
         return snapshot
 
-    def independent_read_forbidden(*_args, **_kwargs):
-        raise AssertionError("Coverage must read checks and saved history in one service snapshot")
+    def owned_reader(method):
+        def read(store, *args, **kwargs):
+            if not store._audit_in_progress:
+                from parsetrail.core.v2_transactions import snapshot_generation
+
+                assert active_connection and active_connection[-1] is store.connection
+                assert store.connection.in_transaction and snapshot_generation(store.connection) is not None
+            return method(store, *args, **kwargs)
+
+        return read
 
     monkeypatch.setattr(V2ProfileStore, "reconciliation_snapshot", concurrent_change)
-    monkeypatch.setattr(V2ProfileStore, "statement_reconciliation_checks", independent_read_forbidden)
-    monkeypatch.setattr(V2ProfileStore, "reconciliation_history", independent_read_forbidden)
+    monkeypatch.setattr(V2ProfileStore, "statement_reconciliation_checks", owned_reader(original_checks))
+    monkeypatch.setattr(V2ProfileStore, "reconciliation_history", owned_reader(original_history))
     dialog = _dialog(profile)
     try:
-        assert len(calls) == 1
-        assert dialog.reconciliation_model.rows[0].input_version == check.input_version
-        assert _cell(dialog.reconciliation_history_model, 0, 2) == "Current inputs"
-        assert (
-            dialog.reconciliation_history_model.rows[0].input_version
-            == dialog.reconciliation_model.rows[0].input_version
-        )
+        assert len(calls) == 1, (dialog.reconciliation_status.text(), dialog.summary.text())
+        assert calls[0].checks[0].input_version == check.input_version
+        assert calls[0].history[0].input_version == calls[0].checks[0].input_version
+        # The old read was internally coherent, but an intervening commit
+        # prevents the actor from publishing it as current review authority.
+        assert not dialog.reconciliation_model.rows and not dialog.save_reconciliation_button.isEnabled()
         dialog._refresh_reconciliation()
         wait_for_jobs(dialog)
         assert len(calls) == 2
@@ -416,7 +474,9 @@ def test_multiple_bound_sections_keep_history_visible_and_positions_qualified(tm
     finally:
         dialog.close()
         app.processEvents()
-    positions = V2ReviewedReportsDialog(profile)
+    _wait_closing_service(profile)
+    positions = V2ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:
         positions.tabs.setCurrentIndex(4)

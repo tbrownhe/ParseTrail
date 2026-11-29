@@ -4,6 +4,7 @@ from datetime import date
 
 from openpyxl import load_workbook
 from parsetrail.core.v2_cash_movement import read_cash_movement
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_report_drilldown import read_reviewed_entry_drilldown
@@ -32,7 +33,10 @@ def _review_opening(store, source):
 def test_register_expense_and_repayment_keep_cash_spending_and_whole_liability_distinct(tmp_path, yamaha_source):
     profile = tmp_path / "register.db"
     evidence, bank = _profile(profile, yamaha_source)
-    charge, payment = evidence.payload.accounts[0].rows
+    charge, payment = (
+        row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
+        for row in evidence.payload.accounts[0].rows
+    )
     with V2ProfileStore.open(profile) as store:
         _review_opening(store, evidence.source_sha256)
         _post(store, evidence.source_sha256, charge.row_id)
@@ -60,10 +64,10 @@ def test_register_expense_and_repayment_keep_cash_spending_and_whole_liability_d
         assert store.reviewed_category_summary(kind="expense", start=FEB, end=MAR).total_minor == 1000
         assert report.loan_events == () and report.loan_source_links == ()
         assert store.connection.execute(
-            "SELECT kind,role,purpose FROM Accounts WHERE id='builtin:loan-interest'"
+            "SELECT kind,role,purpose FROM Accounts WHERE key='builtin:loan-interest'"
         ).fetchone() == ("expense", "category", "normal")
         assert store.connection.execute(
-            "SELECT count(*),coalesce(sum(amount_minor),0) FROM JournalPostings WHERE account_id='builtin:loan-interest'"
+            "SELECT count(*),coalesce(sum(amount_minor),0) FROM JournalPostings WHERE account_id=(SELECT id FROM Accounts WHERE key='builtin:loan-interest')"
         ).fetchone() == (0, 0)
         assert not store.connection.execute("SELECT 1 FROM DerivedFinancialObservations").fetchone()
     before = profile.read_bytes()
@@ -94,7 +98,10 @@ def test_register_expense_and_repayment_keep_cash_spending_and_whole_liability_d
 def test_generic_register_settlement_withdrawal_and_restore_preserve_zero_extra_expense(tmp_path, yamaha_source):
     profile = tmp_path / "settlement.db"
     evidence, bank = _profile(profile, yamaha_source)
-    charge, payment = evidence.payload.accounts[0].rows
+    charge, payment = (
+        row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
+        for row in evidence.payload.accounts[0].rows
+    )
     with V2ProfileStore.open(profile) as store:
         _post(store, evidence.source_sha256, charge.row_id)
         frame = store.settlement_review_snapshot(preferences=V2Preferences())

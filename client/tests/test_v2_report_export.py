@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_report_export import ReportExportError, write_reviewed_journal_workbook
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -36,14 +37,18 @@ def test_workbook_has_active_reviewed_entries_postings_corrections_and_scope(tmp
         store.add_category_account("expense:travel", "Travel", "expense")
         store.add_category_account("income:pay", "Pay", "income")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        original = store.post_reviewed_cash_category(coffee.row_id, "expense:food", reason="Reviewed coffee")
+        original = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, coffee.row_id), "expense:food", reason="Reviewed coffee"
+        )
         replacement = store.correct_reviewed_cash_category(original, "expense:travel", reason="Correct category")
-        store.post_reviewed_cash_category(deposit.row_id, "income:pay", reason="Confirmed income")
+        income_key = store.post_reviewed_cash_category(
+            source_observation_reference(evidence, deposit.row_id), "income:pay", reason="Confirmed income"
+        )
         store.rename_category_account("expense:travel", "=1+1")
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     with V2ProfileStore.open(profile, read_only=True) as store:
         export = store.reviewed_journal_export(start=date(2026, 10, 1), end=date(2026, 11, 1))
-        assert {entry.key for entry in export.entries} == {replacement, f"review:cash:income:{deposit.row_id}"}
+        assert {entry.key for entry in export.entries} == {replacement, income_key}
         assert export.activity_rows_without_full_allocation == 1
         assert export.sources_with_incomplete_activity == 1
         assert len(export.corrections) == 1

@@ -849,6 +849,7 @@ class V2StatementCoverageDialog(QDialog):
         self.save_reconciliation_button.setEnabled(False)
         if key[0] == "save":
             reasons = {
+                "profile_command_stale": "Inputs changed after this check was selected. Review the refreshed result.",
                 "reconciliation_changed_since_selection": "Inputs changed after this check was selected. Review the refreshed result.",
                 "reconciliation_check_not_successful": "The current check is not successful and cannot be saved.",
             }

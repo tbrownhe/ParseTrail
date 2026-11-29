@@ -82,7 +82,7 @@ def test_card_payment_pair_preserves_dates_and_has_no_expense(tmp_path: Path, ba
         assert all(entry["event_id"] == event and entry["reviewed"] for entry in entries)
         if entry_count == 2:
             assert store.connection.execute(
-                "SELECT kind,purpose FROM Accounts WHERE id='internal:transfer-clearing:USD'"
+                "SELECT kind,purpose FROM Accounts WHERE key='internal:transfer-clearing:USD'"
             ).fetchone() == ("asset", "clearing")
             assert (
                 sum(

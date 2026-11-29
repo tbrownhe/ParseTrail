@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
+from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
@@ -199,9 +200,7 @@ def test_dismiss_reopen_is_durable_nonposting_and_bound_to_reviewed_account_cont
             reason="Still unrelated",
         )
         add_test_financial_account(store, FinancialAccount("other", "Other checking", "asset", "synthetic"))
-        source_id = store.connection.execute(
-            "SELECT source_sha256 FROM SourceObservations WHERE row_id=?", (outgoing,)
-        ).fetchone()[0]
+        source_id = decode_source_allocation(outgoing).source_sha256
         with pytest.raises(ProfileFormatError, match="account_binding_has_transfer_review_history"):
             store.bind_source_account(source_id, "Checking A", "opaque", "other")
         from parsetrail.core.v2_profile_store import BindingCorrectionTarget
@@ -232,7 +231,18 @@ def test_replacement_failures_leave_original_event_and_allocations_intact(tmp_pa
         original = _post(store, outgoing, incoming)
         selected = _snapshot(store, replacing=original)
         if failure in {"second_leg", "new_post"}:
-            condition = "NEW.original_key LIKE '%:in'" if failure == "second_leg" else "NEW.key LIKE '%:v2:%'"
+            if failure == "second_leg":
+                original_keys = store.transfer_history()[0].entry_keys
+                assert len(original_keys) == 2
+                second_id = store.connection.execute(
+                    "SELECT entry_id FROM JournalEntries WHERE key=?", (original_keys[1],)
+                ).fetchone()[0]
+                assert type(second_id) is int
+                condition = f"NEW.original_id={second_id}"
+            else:
+                # Reversal insertions must complete before this deliberately
+                # refuses the replacement's new financial posting.
+                condition = "json_extract(NEW.payload,'$.origin')<>'reversal'"
             table = "JournalRetirements" if failure == "second_leg" else "JournalEntries"
             store.connection.execute(
                 f"CREATE TRIGGER fail_transfer BEFORE INSERT ON {table} WHEN {condition} BEGIN SELECT RAISE(ABORT,'synthetic failure'); END"
@@ -242,7 +252,7 @@ def test_replacement_failures_leave_original_event_and_allocations_intact(tmp_pa
             store.connection.execute(
                 f"CREATE TRIGGER fail_transfer BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'synthetic failure'); END"
             )
-        with pytest.raises(sqlite3.DatabaseError):
+        with pytest.raises(sqlite3.DatabaseError, match="synthetic failure"):
             store.replace_reviewed_transfer(
                 original,
                 outgoing,
@@ -419,7 +429,10 @@ def test_corrupt_transfer_history_refuses_common_reads_and_backup(tmp_path: Path
         store.withdraw_reviewed_transfer(
             event, expected_basis_sha256=selected.basis_sha256, reason="Withdraw whole interpretation"
         )
+        original_entry_keys = store.transfer_history()[0].entry_keys
+        assert len(original_entry_keys) == 2
     with sqlite3.connect(path) as connection:
+        parameters = ()
         if corruption == "event":
             table, action, sql = "TransferEvents", "update", "UPDATE TransferEvents SET reason='Altered reason'"
         elif corruption == "action":
@@ -432,14 +445,15 @@ def test_corrupt_transfer_history_refuses_common_reads_and_backup(tmp_path: Path
             table, action, sql = (
                 "TransferPairReviews",
                 "update",
-                "UPDATE TransferPairReviews SET context_sha256='altered'",
+                "UPDATE TransferPairReviews SET context_sha256=zeroblob(32)",
             )
         elif corruption == "partial_retirement":
             table, action, sql = (
                 "JournalRetirements",
                 "delete",
-                "DELETE FROM JournalRetirements WHERE original_key LIKE '%:in'",
+                "DELETE FROM JournalRetirements WHERE original_id=(SELECT entry_id FROM JournalEntries WHERE key=?)",
             )
+            parameters = (original_entry_keys[1],)
         elif corruption == "missing_event":
             table, action, sql = "TransferEvents", "delete", "DELETE FROM TransferEvents"
         else:
@@ -455,9 +469,22 @@ def test_corrupt_transfer_history_refuses_common_reads_and_backup(tmp_path: Path
         ).fetchone()[0]
         connection.execute(f"DROP TRIGGER immutable_{table}_{action}")
         if sql is None:
-            connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(data), key))
+            assert (
+                connection.execute(
+                    "UPDATE JournalEntries SET payload=? WHERE key=?",
+                    (json.dumps(data, sort_keys=True, separators=(",", ":")), key),
+                ).rowcount
+                == 1
+            )
         else:
-            connection.execute(sql)
+            changed = connection.execute(sql, parameters).rowcount
+            assert changed == (2 if corruption == "pair" else 1)
+            if corruption == "partial_retirement":
+                assert connection.execute("SELECT count(*) FROM JournalRetirements").fetchone() == (1,)
+            elif corruption == "pair":
+                assert connection.execute(
+                    "SELECT DISTINCT typeof(context_sha256),length(context_sha256) FROM TransferPairReviews"
+                ).fetchall() == [("blob", 32)]
         connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError):
@@ -523,11 +550,20 @@ def test_withdrawal_invalidates_saved_reconciliation_without_changing_spending_o
             store.post_reviewed_opening(account_id)
         interest, withdrawal = bank.payload.accounts[0].rows
         payment, purchase = card.payload.accounts[0].rows
-        store.post_reviewed_cash_category(interest.row_id, "income:interest", reason="Reviewed interest")
-        store.post_reviewed_card_purchase(
-            purchase.row_id, "expense:other", reason="Reviewed purchase", preferences=PREFERENCES
+        store.post_reviewed_cash_category(
+            source_observation_reference(bank, interest.row_id), "income:interest", reason="Reviewed interest"
         )
-        event = _post(store, withdrawal.row_id, payment.row_id)
+        store.post_reviewed_card_purchase(
+            source_observation_reference(card, purchase.row_id),
+            "expense:other",
+            reason="Reviewed purchase",
+            preferences=PREFERENCES,
+        )
+        event = _post(
+            store,
+            source_observation_reference(bank, withdrawal.row_id),
+            source_observation_reference(card, payment.row_id),
+        )
         check = next(check for check in store.statement_reconciliation_checks() if check.account_id == "cash")
         assert check.reconciled and check.posted_interpretations_reviewed
         saved = store.save_reconciliation_decision(
@@ -604,8 +640,23 @@ def test_malformed_transfer_storage_uses_profile_errors_across_versioned_reads_a
             "SELECT sql FROM sqlite_master WHERE name=?", (f"immutable_{table}_update",)
         ).fetchone()[0]
         connection.execute(f"DROP TRIGGER immutable_{table}_update")
-        connection.execute(f"UPDATE {table} SET {column}=?", (value,))
+        expected = connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+        guarded = (table, column) in {
+            ("TransferEvents", "record_sha256"),
+            ("TransferPairReviews", "context_sha256"),
+        }
+        if guarded:
+            with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+                connection.execute(f"UPDATE {table} SET {column}=?", (value,))
+            # The production CHECK remains unchanged. Bypass it only while
+            # injecting below-guard damage to exercise independent admission.
+            connection.execute("PRAGMA ignore_check_constraints=ON")
+        try:
+            assert connection.execute(f"UPDATE {table} SET {column}=?", (value,)).rowcount == expected
+        finally:
+            connection.execute("PRAGMA ignore_check_constraints=OFF")
         connection.execute(trigger)
+        assert connection.execute("PRAGMA ignore_check_constraints").fetchone() == (0,)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="transfer_history_integrity"):
         V2ProfileStore.open(path, read_only=True)
