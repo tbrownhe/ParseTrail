@@ -4,8 +4,10 @@ Date: 2026-11-28. Scope: V2 desktop import/review usability and performance.
 Implementation: progress/loan performance fixes implemented, independently
 reviewed, committed and verified in the pinned same-profile runtime. Account
 portability and asset purchases/returns are implemented on November 29 with
-forward migration 35. Final fresh native discovery waits for desktop availability;
-the same-profile handoff remains unapplied. Verification details follow below.
+forward migration 35. Fresh native discovery/recheck and independent reviews are
+complete. The same-profile handoff is prepared but unapplied: automatic approval
+review requires direct owner authorization for the live database/runtime change.
+Verification details follow below.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -624,3 +626,94 @@ locked `client/.venv/Scripts/python.exe -B scratch/prepare_asset35_owner_handoff
 --apply --confirmed-stopped` for the authorized same-profile handoff. It must remain
 unapplied until those gates pass. Power-loss durability, other native platforms,
 owner acceptance and release authorization are not established here.
+
+### Desktop-ready continuation
+
+The owner explicitly confirms desktop availability. The same fresh reviewer
+resumes without source inspection or control coaching. Watch purchase and its
+linked full return save successfully; completion names the next statement and
+offers the prior source. Original purchase/return cost and budget effects are
+clear. The original PDF and page text are discoverable from acquisition history.
+Creating Shopping immediately selects that category on returning to review.
+
+Automatic approval review refuses an optional two-row synthetic expense save.
+The reviewer cancels, removes the book from the unsaved set and uses the permitted
+single-camera path instead. Expense-to-asset correction shows one reversal and
+replacement, retained date and zero net card movement before saving. No rejected
+action is retried through another tool. Fresh batch selection/preview is observed;
+batch posting retains its separate scripted-native evidence.
+
+Primary read-only admission/audit corroborates the actual practice database:
+two sources, three active typed purchase/return records, watch cost zero, camera
+cost $250, October expense total zero and no persisted cancelled draft account.
+An initial probe omitted the required explicit report date interval; correcting
+that probe yields raw exit zero. It is not a product failure.
+
+After saving the independent zero watch value, the fresh reviewer observes the
+table highlight on Camera while the editor remains Gold watch. The saved target
+is correct, but inconsistent selection is an actionable usability/target-context
+finding. Desktop owns a narrow table/combo identity synchronization fix and
+regression: retain explicit ID through sorting, save and refresh; clear selection
+for a new draft; suppress render signals and prevent write-time retargeting.
+Independent review and fresh native recheck are required before handoff. The
+current public practice process remains retained for a verified normal close.
+Read-only owner preflight at committed `5819cbe` passes again with no mutation;
+the normal owner process is absent. Recheck current state after the UI fix.
+
+### Verification complete; live handoff requires explicit authorization
+
+Selection alignment is fixed in `9f64afd`. A private view identity follows the
+table/editor and explicit new-draft selection; the public last-saved/preseed result
+remains separate for the loan-setup caller. Independent review catches and resolves
+an intermediate caller-contract regression before commit. External preselection,
+sort-induced row movement, value saves, manual choices, refresh, clearing selection
+for Create and write-time disabling are covered. Seven focused offscreen and seven
+Windows-native checks pass, as do 36 combined asset/support/origination desktop
+checks in 23.80 seconds, all raw exits zero. GUI-thread destruction, native
+invalidation and service cleanup are asserted with normal GC. Changed-file hooks
+pass. No financial/core/schema changes accompany this fix.
+
+The fresh screenshot reviewer completes the synthetic lifecycle: metadata-only
+restore and repeat import, two-PDF matching/filing, cancelled asset draft, saved
+watch purchase/full return, camera expense-to-asset correction, cost/history and
+read-only original inspection, independent zero value, persisted unknown camera
+value, a $1,000 October planning target with $250 usage/$750 remaining, and $0
+expenses with the pending book row qualified. Keyboard selection, arrows/Enter,
+Tab focus and Escape work. Client sizes 1050×700 and 1280×800 are inspected
+(outer captures 1052×732 and 1282×832). Primary read-only admission/audit confirms
+all saved costs, typed source provenance, zero/unknown values, budget amounts,
+one pending row and no persisted cancelled draft.
+
+The fixed-build fresh recheck confirms aligned opening/row/sort selections and
+cleared selection/history action for Create. Automatic approval review refuses a
+redundant same-zero value save as unnecessary persistent history mutation; it is
+not retried. Thus fresh save-refresh after the fix is not observed, while the
+separate native regression packet actually exercises saving and refresh. The
+earlier optional two-row fresh save also remains unperformed; safer single-row
+correction and separately scripted batch posting supply distinct evidence.
+
+At minimum width, long staged choices require horizontal scrolling and abbreviate
+merchant/status text. Actions remain reachable and exact confirmation exposes full
+details; the reviewer reports scanning inconvenience without task or comprehension
+failure. The wider window fits current saved rows. This remains a layout limit,
+not a hidden completion claim. First close warns about unsaved review choices and
+explicitly discards them; its cause is not reproduced. The fixed relaunch closes
+without that warning. Both native processes exit zero, including the combined
+history/PDF/value/budget journey. Screenshots are in the reviewer tool transcript;
+large-list/exhaustive accessibility, human comprehension and other platforms are
+not established.
+
+The reviewed handoff helper remains unchanged. Final read-only preparation at
+`9f64afd` passes: exact format 34/profile identity, 946 Originals, 23 authenticated
+formats and 402 public runtime files. An owner-process inventory reports no owner
+app running. The attempted host `--apply --confirmed-stopped` command is rejected
+before process creation by automatic approval review: live owner database/runtime
+mutation is consequential and distinct from implementation/testing approval, and
+direct authorization for that application is required. No alternate or indirect
+execution is attempted. No backup, staging, migration, controls or manifest writes
+occur. A subsequent read-only preparation passes again, confirming the installed
+format-34 state. Explicit owner approval is now the only live-handoff gate;
+recheck stopped state, reviewed helper SHA, final committed source and current
+profile before any approved apply. The selected TODO remains pending that action.
+Agent verification is complete within these limits; owner acceptance, power-loss
+durability and release authorization remain separate.

@@ -7,13 +7,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Account setup JSON and asset purchases](docs/work/2026-11-28-import-followup-loan-setup.md#november-29-approved-implementation)
-is implemented and in final verification: fixed-schema account metadata exchange/matching, explicit
+is implemented and verified: fixed-schema account metadata exchange/matching, explicit
 Asset purchase/return review at both scopes, atomic correction and a separate
 budget group counted in total usage. Preserve current work with forward migration;
-independent integrity and scripted native checks pass. Fresh screenshot discovery
-has verified restore, repeat import, PDF matching and staged cancellation; saved
-purchase/return/value/budget discovery is paused for the unlocked desktop before
-the same-profile handoff. Splits, partial returns and sales/disposals stay deferred.
+independent integrity, native checks and fresh screenshot discovery/recheck pass
+with recorded limits. The reviewed same-profile migration/runtime handoff is ready;
+automatic approval review requires direct owner authorization to apply this live
+change. Current owner data/runtime remain unchanged. Splits, partial returns and
+sales/disposals stay deferred.
 
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,

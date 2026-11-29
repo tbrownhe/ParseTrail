@@ -46,9 +46,10 @@ epochs. No schema or accounting-policy change; current authored work is preserve
 Portable fixed-schema JSON account setup (including explicit matching aliases)
 and opt-in **Asset purchase / return** review are implemented with the additive
 format-35 migration in that record. Asset purchases count in their own planning
-group toward total budget usage while remaining outside expense totals. Final
-fresh native discovery and the same-profile runtime handoff remain pending;
-core, desktop and independent financial/persistence checks pass.
+group toward total budget usage while remaining outside expense totals. Fresh
+native discovery/recheck, core/desktop checks and independent reviews pass with
+recorded tooling/layout limits. The prepared same-profile runtime handoff awaits
+direct owner authorization after automatic approval review rejects live mutation.
 
 The [compact-identity implementation](docs/work/2026-11-28-compact-profile-identities.md)
 is complete: integer relational keys, separate content/logical identities, complete
