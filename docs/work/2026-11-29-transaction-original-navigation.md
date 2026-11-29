@@ -1,9 +1,9 @@
 # Transaction navigation to original documents
 
 Date: 2026-11-29. Scope: V2 source inspection and desktop interaction.
-Status: implemented; focused and integrated source checks pass. Fresh native
-discovery and runtime handoff are pending. Owner acceptance and release
-authorization are not claimed.
+Status: implemented and agent-verified on Windows with the limits below. Fresh
+discovery findings are resolved. Runtime-only handoff awaits closure of the
+running owner app. Owner acceptance and release authorization are not claimed.
 
 ## Outcome and authorization
 
@@ -152,7 +152,7 @@ Public fixture `scratch/original-navigation-practice-i7oq9adm` has a five-page P
 with real row locations on pages 2 and 5, a CSV whose record 2 contains a quoted
 newline, one explicitly seeded grocery journal and two pending card-payment
 intentions. It contains no owner inputs and has isolated HOME/preferences/catalog.
-Fresh uncoached interaction and final commits/handoff will be recorded here.
+Fresh discovery, informed rechecks and final commits are recorded below.
 
 Implementation commits after focused gates: `55ef675` (selected SQL resolver/read
 command), `7f09b14` (independent viewer/session and target lifecycle), `4bd89bc`
@@ -163,3 +163,118 @@ is pinned to `4bd89bcd7a03d8102f0ddd14dbe87fbc9d346c78` rather than mutable sour
 Limits: PDF page navigation does not infer highlight regions; XLSX has an explicit
 unsupported-viewer notice; CSV bounds remain visible. macOS, other scaling and
 owner acceptance remain untested. No owner/runtime changes for this task yet.
+
+## Fresh Windows discovery and fixes
+
+A fresh acceptance agent used native screenshots/input against the pinned public
+practice app, without implementation/test/record access. The initial whole-document
+button led to page 1 and manual search; this remains a whole-document action.
+The root's later note describing that as a wrong turn provided a slight cue that
+a distinct route existed, without supplying controls. Therefore subsequent
+context-action discovery is qualified as lightly assisted, not fully uncoached.
+
+The context action opened CAFE BREAKFAST at recorded page 2 and CAFE DINNER at
+page 5. CSV Cafe snack opened recorded logical record 3 with the correct selected
+cells and original text. Across these journeys, the CAFE selection and one staged,
+unsaved Expense/Food choice remained intact. Screenshots are readable at native
+1050×700. The fixture's PDF text is unusually small; the page-text pane made it
+inspectable. The reviewer did not establish window identity/reuse in this pass.
+
+Two material findings were reproduced and addressed:
+
+1. Native Shift+F10 could deliver a keyboard context event with the pointer row's
+   coordinates after the shortcut key event. The old custom-context signal lost
+   that event reason and showed the wrong row. `c506ddb` preserves the keyboard
+   event reason, targets the focused persistent index, clears mouse capture and
+   suppresses duplicate menus. Three exact event-variant regressions reproduce
+   the failure; the final shared UI suite has 29 passing checks. Independent
+   inspection finds no remaining actionable issue.
+2. Accounts → Balances and history → selected accounting history contains real
+   journal rows, but its separate `history_table` was missed by the initial
+   adapter inventory. `427ae88` adds an exact `entry_key` journal request there.
+   Correction history tests resolve original/reversal/replacement rows to their
+   retained sources while preserving a separate selected row. The existing
+   disabled aggregate **Inspect entries** button belongs to report tabs; this
+   change does not redesign aggregate report navigation.
+
+Evidence: `scratch/original-navigation-fresh-ui/02-keyboard-menu-wrong-row.png`,
+`03-csv-record-location.png`, `04-history-source-unavailable.png`,
+`05-preserved-staged-selection.png`. Only the synthetic unsaved set was discarded
+at normal practice shutdown; actual native child exit **0**. No owner inputs or
+data were accessed. Modal-origin and multi-source discovery were not completed
+in this first pass and remain for the bounded informed recheck.
+
+The unchanged runtime-only handoff helper also passes all 14 public synthetic
+cases at the new source inventory (`scratch/asset-rate-runtime-public-0k51hy03`),
+including clean-WAL read-only preparation, stopped-owner/input guards, staged
+tampering and uncertain-activation handling. Its reviewed SHA-256 remains
+`aa0739960cf5fd418a2da42d92b8e1f6ed9afef0b3be630808a92509a5cc5a4f`.
+Owner process inventory still reports the normal app running; no activation or
+owner database mutation has been attempted.
+
+Final code/API cleanup `88fab3b` names the new resolution's actual profile UUID
+`profile_id`; there is no old-field alias or persisted representation change.
+Root final resolver/command/UI/adapter run: **84 passed in 19.69 seconds**, raw
+exit **0** (`scratch/original-navigation-final-focused.log`). The history-specific
+adapter/report regressions also pass **44**, raw exit 0; independent review finds
+no remaining actionable history-provenance issue. There are now 18 transaction
+caller modules plus the shared viewer/session integration.
+
+Native keyboard qualification: the first three-case Windows run passed and exited
+0 but printed a recovered `0x8001010D` exception diagnostic during a nested Qt wait.
+It is not recorded as a clean run. Local Win32 FormatMessage identifies an outgoing
+call refused during an input-synchronous call; no originating DLL/UIA attribution
+or debugger-level first-chance claim is made. Two unchanged-source native replays
+then each passed all three cases with raw exit 0 and empty stderr. A plain-Qt
+three-popup baseline also exits 0 with empty stderr, normal GC and invalidated
+native menus/owners. No source-specific lifetime failure reproduced; no assertion,
+GC or exception reporting was disabled. Evidence:
+`scratch/original-keyboard-native-diagnostic-qrcfw_l4/`.
+
+The informed integrated recheck uses pinned
+`88fab3bb4d3f82120159fea062809ab1142188c8`, independently of mutable source.
+Keyboard invocation now labels the focused Lunch row while the pointer remains
+over CAFE. Accounts history opens Groceries at CSV record 5, October 7, −$5.00.
+From a modal reviewed-entry drilldown, the original accepts cell interaction
+while its origin remains open; after closing only the origin, the same native
+original handle remains usable and displays the selected amount's full value.
+Screenshots `06`–`09` in `scratch/original-navigation-fresh-ui/` establish these
+outcomes. Root also inspected the corrected history and modal-origin images.
+
+OS-input keyboard action activation remains unverified: the Computer Use API
+reactivates its input target, and subsequent Down targeted at the main window
+opened its system menu. This is an automation limitation, not an established
+product defect. A separate Qt-popup regression (`3aaddc9`) invokes Menu/Shift+F10,
+uses Down/Return on the active popup, and verifies exactly one focused request
+with the different selected batch preserved. Both cases pass offscreen and native.
+The native activation and combined four-case run also printed the same recovered
+`0x8001010D` diagnostic despite all assertions passing and raw exits 0; those runs
+are qualified too. No cause attribution or silent exception/GC suppression.
+
+Fresh dual-source chooser discovery is incomplete: this fixture presented no
+ready transfer pairs, and the reviewer saved no new finance decisions to create
+one. Automated resolver/chooser tests and inspected chooser screenshots cover
+explicit alternatives separately; do not claim uncoached multi-source success.
+Both real practice runs exited **0**, with empty application stderr. Read-only
+corroboration retains two sources, one journal and two financial accounts, with
+an empty foreign-key check (`final-fixture-check.json`).
+
+A final scoped QTableWidget/QTreeWidget inventory found three more actual-line
+surfaces: repeat-pair review and both account-binding-correction transaction
+tables. `f53d2d4` adds exact, sort-stable actions to them, including all retained
+repeat-group members and both relationship sides. Assignment revision/account/
+section/value summary tables are excluded; no QTreeWidget exists. Independent
+inspection finds no remaining actionable mapping issue. **73** adapter and
+binding/repeat regressions pass (45 adapter checks plus 28 existing checks), raw
+exit **0**. The final combined native four-case run covers sorted repeat/binding
+targets plus Qt keyboard activation, all passing with raw exit **0**, subject to
+the recovered native diagnostic above. There are **20** caller modules overall.
+These final small adapters received native scripted checks, not another fresh
+discovery pass; they change target wiring and preserve existing layout/workflows.
+
+All implementation and focused gates are committed in logical hunks; hooks pass.
+No owner profile, catalog, Originals, preferences or installed runtime was changed.
+The previously reviewed schema-35 runtime-only helper remains the handoff path;
+it must see the owner process stopped and preserve exact database bytes/file
+identity and launcher controls. The normal owner process remains running, so
+activation is pending its human closure. No schema migration/reset is required.

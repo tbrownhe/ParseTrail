@@ -7,9 +7,12 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [See in original document](docs/work/2026-11-29-transaction-original-navigation.md)
-is approved and active: shared row context/keyboard navigation to retained PDF/CSV
-locations and independent modeless originals across V2 transaction views. Preserve
-selection/staging, explicit source choices and profile boundaries.
+is implemented and agent-verified: shared row context/keyboard navigation to
+retained PDF/CSV locations, independent modeless originals, exact source choices
+and preserved selection/staging across V2 transaction views. Fresh Windows
+findings are fixed and rechecked; native/automation limits are in the record.
+Runtime-only activation awaits closure of the running owner app; preserve its
+exact schema-35 database and controls. No reimport is needed.
 
 [Annual change in purchase-created assets](docs/work/2026-11-28-import-followup-loan-setup.md#annual-change-available-during-asset-purchase-creation)
 is implemented/tested: optional independent dated value/rate in staged creation,
