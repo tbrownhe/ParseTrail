@@ -1,6 +1,7 @@
 """Named tangible assets and independent, optional nonposting value estimates."""
 
 from datetime import date
+from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QSignalBlocker, Qt
@@ -43,10 +44,19 @@ class _ValueItem(QTableWidgetItem):
 class V2TangibleAssets(QDialog):
     """One-shot dialog, disposed by its caller; financial mutations stay in services."""
 
-    def __init__(self, workspace, parent=None, *, value_date=None):
+    def __init__(
+        self, workspace=None, parent=None, *, profile_path=None, preferences_path=None, value_date=None, as_of=None
+    ):
+        if (workspace is None) == (profile_path is None):
+            raise ValueError("Provide a workspace or an explicit profile path.")
+        if workspace is None and preferences_path is None:
+            raise ValueError("An explicit profile path requires its preferences path.")
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
+        self.profile_path = Path(workspace.profile_path if workspace is not None else profile_path)
+        self.preferences_path = workspace.preferences_path if workspace is not None else preferences_path
+        self._as_of = as_of
         self.selected_account_id = None
         self._accounts = {}
         self._values = {}
@@ -55,7 +65,7 @@ class V2TangibleAssets(QDialog):
         self._saving_estimate = False
         self._rendering = False
         self._acquisitions = None
-        self.jobs = ProfileJobs(self, workspace.profile_path)
+        self.jobs = ProfileJobs(self, self.profile_path, preferences_path=self.preferences_path)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy)
@@ -67,6 +77,14 @@ class V2TangibleAssets(QDialog):
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
+        if as_of is not None:
+            scope = QLabel(
+                f"Saved values through {as_of.isoformat()}; estimates are calculated at that date. "
+                "Later points are outside this scope; absent points remain Unknown, not zero.",
+                self,
+            )
+            scope.setWordWrap(True)
+            layout.addWidget(scope)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
             (
@@ -74,7 +92,7 @@ class V2TangibleAssets(QDialog):
                 "Value date",
                 "Entered value",
                 "Annual change",
-                "Estimated value today",
+                f"Estimated at {as_of.isoformat()}" if as_of is not None else "Estimated value today",
                 "Recorded purchase cost",
             )
         )
@@ -138,7 +156,7 @@ class V2TangibleAssets(QDialog):
         self._view_account_id = account_id
 
     def refresh(self):
-        today = date.today()
+        today = self._as_of or date.today()
 
         read = CompoundCommand(
             "read_set",
@@ -218,6 +236,11 @@ class V2TangibleAssets(QDialog):
                             if value.annual_rate_basis_points is None
                             else "The estimate is outside the supported date or amount range."
                         )
+                    elif value is None and self._as_of is not None and column in (1, 2, 3, 4):
+                        item.setToolTip(
+                            f"No saved independent estimate on or before {self._as_of.isoformat()}. "
+                            "A later estimate may exist; unknown is not zero."
+                        )
                     if column in (2, 3, 4, 5):
                         item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     self.table.setItem(index, column, item)
@@ -278,7 +301,11 @@ class V2TangibleAssets(QDialog):
             return
         from parsetrail.gui.v2_asset_acquisition_history import V2AssetAcquisitionHistory
 
-        exec_disposable(V2AssetAcquisitionHistory(self.workspace.profile_path, self, asset_account_id=account_id))
+        exec_disposable(
+            V2AssetAcquisitionHistory(
+                self.profile_path, self, asset_account_id=account_id, preferences_path=self.preferences_path
+            )
+        )
 
     def _inputs(self):
         creating = self.account.currentData() is None

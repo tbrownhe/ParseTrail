@@ -736,6 +736,11 @@ class V2WorkspaceWindow(QMainWindow):
         self.edit_account_button = QPushButton("Edit account…")
         self.edit_account_button.clicked.connect(self._edit_account)
         account_actions.addWidget(self.edit_account_button)
+        self.tangible_value_button = QPushButton("Value / annual change…")
+        self.tangible_value_button.setAccessibleName("Selected tangible asset value and annual change")
+        self.tangible_value_button.clicked.connect(self._review_selected_tangible_asset)
+        self.tangible_value_button.hide()
+        account_actions.addWidget(self.tangible_value_button)
         self.import_account_setup_button = QPushButton("Import account setup…")
         self.import_account_setup_button.clicked.connect(self._import_account_setup)
         account_actions.addWidget(self.import_account_setup_button)
@@ -868,6 +873,7 @@ class V2WorkspaceWindow(QMainWindow):
             self._update_controls()
 
     def _account_document_selected(self, current=None, _previous=None):
+        self._update_tangible_value_action()
         if self._account_browser_refreshing:
             return
         item = self.accounts_list.currentItem()
@@ -1000,11 +1006,27 @@ class V2WorkspaceWindow(QMainWindow):
             view.focus_row(row_id)
 
     def _review_tangible_assets(self):
+        self._open_tangible_assets()
+
+    def _review_selected_tangible_asset(self):
+        item = self.accounts_list.currentItem()
+        if item is not None and item.data(Qt.UserRole + 1) == "tangible_asset":
+            self._open_tangible_assets(account_id=item.data(Qt.UserRole))
+
+    def _update_tangible_value_action(self):
+        item = self.accounts_list.currentItem()
+        tangible = item is not None and item.data(Qt.UserRole + 1) == "tangible_asset"
+        self.tangible_value_button.setVisible(tangible)
+        self.tangible_value_button.setEnabled(tangible and not self.inventory_pending and not self._write_in_progress())
+
+    def _open_tangible_assets(self, *, account_id=None):
         if self._write_in_progress():
             return
         from parsetrail.gui.v2_tangible_assets import V2TangibleAssets
 
-        exec_disposable(V2TangibleAssets(self.workspace, self))
+        dialog = V2TangibleAssets(self.workspace, self)
+        dialog.selected_account_id = account_id
+        exec_disposable(dialog)
         self._refresh_changed_profile()
 
     def _toggle_account_details(self, checked):
@@ -1757,6 +1779,7 @@ class V2WorkspaceWindow(QMainWindow):
                     product = account_product(account.product_type).label if account.product_type else "Account"
                     item = QListWidgetItem(f"{name}\n{product}")
                     item.setData(Qt.UserRole, account.id)
+                    item.setData(Qt.UserRole + 1, account.product_type)
                     item.setToolTip(labels[account.id])
                     self.accounts_list.addItem(item)
                     if account.id == selected_id:
@@ -1935,6 +1958,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.document_details_action.setEnabled(available)
         for button in (self.account_button, self.edit_account_button, self.categories_button, self.openings_button):
             button.setEnabled(batch_available)
+        self._update_tangible_value_action()
         self.import_account_setup_button.setEnabled(batch_available and not self.profile_jobs.pending)
         self.import_account_setup_action.setEnabled(self.import_account_setup_button.isEnabled())
         self.export_account_setup_action.setEnabled(batch_available and not self.profile_jobs.pending)

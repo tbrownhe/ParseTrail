@@ -136,6 +136,7 @@ class V2AccountAnchors(QDialog):
         install_initial_focus(self)
         self.profile = profile
         self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.preferences_path = self.jobs.preferences_path
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy_changed)
@@ -286,10 +287,19 @@ class V2AccountAnchors(QDialog):
     def _values_tab(self):
         layout = self._panel(
             "Dated values",
-            "Manual and source dated values share retained history. This form always records a new manual-origin fact, including an explicit "
+            "Statement and manual account observations share retained history here. Tangible asset estimates and annual change are managed separately. "
+            "This form always records a new manual-origin fact, including an explicit "
             "manual correction of a source point. Values do not replace openings, fill missing activity or establish settlement. "
             "A final zero leaves residual or unknown books visible.",
         )
+        self.tangible_value_notice = self._label()
+        self.tangible_value_notice.hide()
+        layout.addWidget(self.tangible_value_notice)
+        self.tangible_value_button = QPushButton("Value / annual change…")
+        self.tangible_value_button.setAccessibleName("Selected tangible asset value and annual change")
+        self.tangible_value_button.clicked.connect(self._review_tangible_value)
+        self.tangible_value_button.hide()
+        layout.addWidget(self.tangible_value_button)
         self.value_state = self._label()
         layout.addWidget(self.value_state)
         form = QFormLayout()
@@ -524,6 +534,14 @@ class V2AccountAnchors(QDialog):
             )
 
     def _render_snapshot(self):
+        tangible = self.snapshot is not None and self.snapshot.account.product_type == "tangible_asset"
+        self.tangible_value_notice.setVisible(tangible)
+        self.tangible_value_button.setVisible(tangible)
+        if tangible:
+            self.tangible_value_notice.setText(
+                f"{self.snapshot.account.name}: independent tangible asset estimates and annual change are separate "
+                "from the statement/manual observations below. Open Value / annual change to inspect the saved estimate."
+            )
         if self.snapshot is None:
             self.scope.setText("Account scope unavailable.")
             self.books.setText("Books unavailable; unknown is not zero.")
@@ -646,7 +664,8 @@ class V2AccountAnchors(QDialog):
             )
         else:
             self.value_state.setText(
-                f"No current dated value through {(self._as_of or date.today()).isoformat()}; unknown is not zero."
+                f"No current statement/manual account observation through {(self._as_of or date.today()).isoformat()}; "
+                "this list excludes tangible asset estimates. Unknown is not zero."
             )
         self._put(
             self.value_history,
@@ -913,6 +932,11 @@ class V2AccountAnchors(QDialog):
         if _args and self.snapshot is not None and not self.jobs.pending and not self._rendering:
             self._requires_edit = False
         ready = self.snapshot is not None and not self.jobs.pending and not self._requires_edit
+        self.tangible_value_button.setEnabled(
+            self.snapshot is not None
+            and not self.jobs.pending
+            and self.snapshot.account.product_type == "tangible_asset"
+        )
         opening = self.snapshot.opening if ready else None
         self.opening_save.setText(
             "Replace source with manual opening"
@@ -993,6 +1017,17 @@ class V2AccountAnchors(QDialog):
         self.lifecycle_save.setEnabled(
             bool(ready and valid_day and self.lifecycle_choice.currentData() and self.lifecycle_reason.text().strip())
         )
+
+    def _review_tangible_value(self):
+        if self.snapshot is None or self.jobs.pending or self.snapshot.account.product_type != "tangible_asset":
+            return
+        from parsetrail.gui.v2_tangible_assets import V2TangibleAssets
+
+        dialog = V2TangibleAssets(
+            parent=self, profile_path=self.profile, preferences_path=self.preferences_path, as_of=self._as_of
+        )
+        dialog.selected_account_id = self.snapshot.account.id
+        exec_disposable(dialog)
 
     def _write(self, title, message, action):
         if self.jobs.pending or self.snapshot is None:
