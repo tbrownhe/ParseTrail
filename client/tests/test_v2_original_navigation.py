@@ -3,6 +3,7 @@
 import csv
 import io
 import sqlite3
+from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 
@@ -75,6 +76,7 @@ def test_selected_rows_keep_same_document_distinct_locations_and_do_not_read_blo
     assert {t.row_id for t in result.targets} == set(rows)
     assert {t.source_sha256 for t in result.targets} == {evidence.source_sha256}
     assert {t.location.row for t in result.targets} == {2, 3}
+    assert all(t.primary_location == CsvRow(kind="csv_row", row=t.location.row) for t in result.targets)
     assert {t.printed_amount_minor for t in result.targets} == {-400, 1000}
     assert {t.printed_description for t in result.targets} == {"Coffee", "Deposit"}
     assert store.connection.total_changes == changes
@@ -276,6 +278,63 @@ def test_direct_locations_refuse_invented_pages_and_truthfully_qualify_unsupport
     assert targets[0].location.sheet == "Data" and "no in-app" in targets[0].qualifications[0]
 
 
+def test_direct_primary_uses_explicit_fragment_order_without_discarding_support():
+    header = PdfLine(kind="pdf_line", page=1, line=2)
+    transaction = PdfLine(kind="pdf_line", page=4, line=8)
+    continuation = PdfLine(kind="pdf_line", page=2, line=1)
+    locations = (header, continuation, transaction)
+    targets = original_document_targets("a" * 64, ".pdf", locations, primary_locations=(transaction, continuation))
+    assert tuple(t.location for t in targets) == locations
+    assert all(t.primary_location == transaction for t in targets)
+    assert all(t.primary_location is None for t in original_document_targets("a" * 64, ".pdf", locations))
+    invalid = PdfLine.model_construct(kind="pdf_line", page=0, line=1)
+    targets = original_document_targets("a" * 64, ".pdf", locations, primary_locations=(invalid, transaction))
+    assert all(t.primary_location == transaction for t in targets)
+    targets = original_document_targets("a" * 64, ".pdf", locations, primary_locations=(CsvRow(kind="csv_row", row=2),))
+    assert all(t.primary_location is None and any("transaction-row" in q for q in t.qualifications) for t in targets)
+    for primary in ([transaction], (transaction,) * 1025):
+        with pytest.raises(OriginalNavigationError, match="location_limit"):
+            original_document_targets("a" * 64, ".pdf", locations, primary_locations=primary)
+
+
+def test_synchrony_date_header_support_does_not_become_transaction_primary(tmp_path):
+    from parsetrail.core.v2_synchrony_source_output import from_synchrony_table
+
+    from devtools.parser_engine_pilot.test_synchrony_source_output import DEFINITION, SOURCE, channels
+
+    table, text = channels()
+    # Real converter output, with public synthetic transaction channels on page
+    # two and the complete date derivation's printed balances still on page one.
+    table = replace(
+        table,
+        pages=(table.pages[0], replace(table.pages[0], page=2)),
+        rows=tuple(replace(row, page=2) for row in table.rows),
+    )
+    text = replace(
+        text,
+        page_count=2,
+        lines=tuple(replace(line, page=2) if line.normalized.startswith("12/31 REF") else line for line in text.lines),
+    )
+    evidence = from_synchrony_table(DEFINITION, table, text)
+    row = evidence.payload.accounts[0].rows[0]
+    assert {location.page for location in row.date.locations} == {1, 2}
+    assert {fragment.location.page for fragment in row.fragments} == {2}
+    with V2ProfileStore.create(tmp_path / "synchrony-navigation.db") as store:
+        store.import_source(SOURCE, DEFINITION, evidence, suffix=".pdf")
+        deny_cold_content(store)
+        changes, sql = store.connection.total_changes, []
+        store.connection.set_trace_callback(sql.append)
+        result = store.transaction_original_targets(
+            (OriginalRowRequest(source_observation_reference(evidence, row.row_id)),)
+        )
+        store.connection.set_trace_callback(None)
+        store.connection.set_authorizer(None)
+        assert {target.location.page for target in result.targets} == {1, 2}
+        assert all(target.primary_location == row.fragments[0].location for target in result.targets)
+        assert all(target.printed_date is None for target in result.targets)
+        assert store.connection.total_changes == changes and len(sql) == 6
+
+
 @pytest.fixture
 def historical():
     """Minimal disposable relational fixture: two revisions share one logical ID."""
@@ -321,6 +380,8 @@ def test_historical_identity_and_continuation_locations_never_use_another_extrac
     )
     result = transaction_original_targets(historical, (OriginalRowRequest(first), OriginalRowRequest(second)))
     assert [(t.row_id, t.location.page) for t in result.targets] == [(first, 2), (first, 5), (second, 4)]
+    assert all(t.primary_location.page == 5 for t in result.targets if t.row_id == first)
+    assert all(t.primary_location is None for t in result.targets if t.row_id == second)
     # Invalid locations do not shift an occurrence to page 1 or another revision.
     historical.connection.execute("UPDATE SourceFactLocations SET page=0 WHERE node_id=2")
     result = transaction_original_targets(historical, (OriginalRowRequest(second),))
@@ -328,3 +389,40 @@ def test_historical_identity_and_continuation_locations_never_use_another_extrac
     historical.connection.execute("DELETE FROM SourceFactLocations WHERE node_id=2")
     result = transaction_original_targets(historical, (OriginalRowRequest(second),))
     assert result.targets[0].location is None and "No usable" in result.targets[0].qualifications[0]
+
+
+def test_fragment_order_and_observed_description_fallback_do_not_use_supporting_pages(historical):
+    first = encode_source_allocation(ExtractionNodeRef("a" * 64, "b" * 64, "d" * 64))
+    connection = historical.connection
+    connection.executemany("INSERT INTO SourceObservationFragments VALUES (?,1,?)", ((3, 0), (4, 1)))
+    connection.executemany(
+        "INSERT INTO SourceFactLocations(node_id,field_code,ordinal,kind,page,line) VALUES (?,12,0,'pdf_line',?,1)",
+        ((3, 6), (4, 3)),
+    )
+    connection.execute(
+        "INSERT INTO SourceFactLocations(node_id,field_code,ordinal,kind,page,line) VALUES (1,10,0,'pdf_line',4,8)"
+    )
+    targets = transaction_original_targets(historical, (OriginalRowRequest(first),)).targets
+    assert {target.location.page for target in targets} == {2, 3, 4, 6}
+    assert all(target.primary_location.page == 6 for target in targets)
+    connection.execute("UPDATE SourceFactLocations SET page=0 WHERE node_id IN (3,4)")
+    targets = transaction_original_targets(historical, (OriginalRowRequest(first),)).targets
+    assert all(target.primary_location == PdfLine(kind="pdf_line", page=4, line=8) for target in targets)
+    connection.execute("UPDATE SourceObservations SET description_provenance='derived' WHERE row_id=1")
+    targets = transaction_original_targets(historical, (OriginalRowRequest(first),)).targets
+    assert all(target.primary_location is None and target.printed_description is None for target in targets)
+    assert all(any("transaction-row" in qualification for qualification in target.qualifications) for target in targets)
+
+
+def test_component_node_keeps_its_own_location_without_parent_transaction_primary(historical):
+    connection = historical.connection
+    connection.execute("INSERT INTO SourceFactNodes VALUES (3,1,?,'component')", (bytes.fromhex("e" * 64),))
+    connection.execute("INSERT INTO SourceObservationComponents VALUES (3,1,0)")
+    connection.execute(
+        "INSERT INTO SourceFactLocations(node_id,field_code,ordinal,kind,page,line) VALUES (3,7,0,'pdf_line',7,9)"
+    )
+    result = transaction_original_targets(
+        historical, (OriginalNodeRequest(ExtractionNodeRef("a" * 64, "b" * 64, "e" * 64)),)
+    )
+    assert len(result.targets) == 1
+    assert result.targets[0].primary_location == result.targets[0].location == PdfLine(kind="pdf_line", page=7, line=9)

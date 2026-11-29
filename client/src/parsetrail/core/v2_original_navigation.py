@@ -18,7 +18,7 @@ from parsetrail.core.v2_evidence_reference import (
     decode_source_allocation,
     encode_source_allocation,
 )
-from parsetrail.core.v2_extraction_storage import decode_location
+from parsetrail.core.v2_extraction_storage import FIELD_CODES, decode_location
 from parsetrail.core.v2_storage_ids import digest_bytes
 from parsetrail.core.v2_transactions import transaction_scope
 
@@ -70,6 +70,7 @@ class OriginalTarget:
     printed_description: str | None = None
     printed_amount_minor: int | None = None
     qualifications: tuple[str, ...] = ()
+    primary_location: SourceLocation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,12 +127,19 @@ def _locations(suffix, locations):
     return tuple(valid) or (None,), tuple(dict.fromkeys(qualifications))
 
 
-def original_document_targets(source_sha256, suffix, locations, *, context=""):
+def _primary_location(suffix, locations):
+    """Select in retained evidence order, never by page number or printed text."""
+    return _locations(suffix, locations)[0][0]
+
+
+def original_document_targets(source_sha256, suffix, locations, *, context="", primary_locations=None):
     """Build direct targets after the caller verifies a selected file and hash.
 
     CSV row numbers are logical records: header 1, first data record 2; quoted
     newlines do not increment the record number. Cells and PDF pages are 1-based.
     This pure builder makes no claim that the document is saved in a profile.
+    Optional primary locations must be actual row fragments supplied by the
+    caller. Unclassified supporting locations do not establish a row anchor.
     """
     _digest(source_sha256)
     _context(context)
@@ -139,9 +147,19 @@ def original_document_targets(source_sha256, suffix, locations, *, context=""):
         raise OriginalNavigationError("original_navigation_invalid_suffix")
     if type(locations) is not tuple or len(locations) > MAX_TARGETS:
         raise OriginalNavigationError("original_navigation_location_limit")
+    if primary_locations is not None and (type(primary_locations) is not tuple or len(primary_locations) > MAX_TARGETS):
+        raise OriginalNavigationError("original_navigation_location_limit")
     values, qualifications = _locations(suffix, locations)
+    primary = _primary_location(suffix, primary_locations) if primary_locations is not None else None
+    if primary_locations is not None and primary is None:
+        qualifications += (
+            "No usable transaction-row location is recorded; supporting locations may refer to other pages.",
+        )
     return tuple(
-        OriginalTarget(source_sha256, suffix, value, context=context, qualifications=qualifications) for value in values
+        OriginalTarget(
+            source_sha256, suffix, value, context=context, qualifications=qualifications, primary_location=primary
+        )
+        for value in values
     )
 
 
@@ -282,12 +300,12 @@ def transaction_original_targets(store, requests, *, cancelled=None):
             if i not in nodes:
                 unavailable.append("The exact retained source/extraction location is unavailable.")
         node_ids = tuple(dict.fromkeys(node for values in nodes.values() for node in values))
-        facts, locators = {}, {}
+        facts, locators, fragment_locations, description_locations = {}, {}, {}, {}
         if node_ids:
             selected = json.dumps(node_ids)
             for row in _read(
                 connection,
-                "SELECT n.node_id,n.logical_id,x.canonical_sha256,s.sha256,s.suffix,"
+                "SELECT n.node_id,n.logical_id,n.kind,x.canonical_sha256,s.sha256,s.suffix,"
                 "EXISTS(SELECT 1 FROM SourceOriginals z WHERE z.source_id=s.id) AS has_original,"
                 "o.observed_date,o.date_provenance,o.amount_minor,o.amount_provenance,"
                 "o.description_text,o.description_provenance "
@@ -305,7 +323,7 @@ def transaction_original_targets(store, requests, *, cancelled=None):
                 "SELECT s.node_id,f.fragment_id,1,f.ordinal FROM selected s JOIN SourceObservationFragments f ON f.row_id=s.node_id "
                 "UNION ALL SELECT s.node_id,c.component_id,2,c.ordinal FROM selected s "
                 "JOIN SourceObservationComponents c ON c.row_id=s.node_id) "
-                "SELECT m.parent,l.* FROM members m JOIN SourceFactLocations l ON l.node_id=m.node_id "
+                "SELECT m.parent,m.kind_order,l.* FROM members m JOIN SourceFactLocations l ON l.node_id=m.node_id "
                 "ORDER BY m.parent,m.kind_order,m.ordinal,l.field_code,l.ordinal",
                 (selected,),
                 cancelled=cancelled,
@@ -316,6 +334,10 @@ def transaction_original_targets(store, requests, *, cancelled=None):
                 except (ValueError, TypeError, AttributeError):
                     location = None
                 locators.setdefault(row["parent"], []).append(location)
+                if row["kind_order"] == 1 and row["field_code"] == FIELD_CODES["location"]:
+                    fragment_locations.setdefault(row["parent"], []).append(location)
+                elif row["kind_order"] == 0 and row["field_code"] == FIELD_CODES["description"]:
+                    description_locations.setdefault(row["parent"], []).append(location)
         document_facts = {}
         if documents:
             for row in _read(
@@ -365,6 +387,18 @@ def transaction_original_targets(store, requests, *, cancelled=None):
                     ExtractionNodeRef(source, row["canonical_sha256"].hex(), row["logical_id"].hex())
                 )
                 locations, qualifications = _locations(row["suffix"], locators.get(node, ()))
+                if row["kind"] == "observation":
+                    primary = _primary_location(row["suffix"], fragment_locations.get(node, ()))
+                    if primary is None and row["description_provenance"] == "observed":
+                        primary = _primary_location(row["suffix"], description_locations.get(node, ()))
+                    if primary is None:
+                        qualifications += (
+                            "No usable transaction-row location is recorded; supporting locations may refer to other pages.",
+                        )
+                else:
+                    # A selected component/fragment retains its own locator,
+                    # rather than acquiring a different anchor from its parent.
+                    primary = locations[0]
                 qualifications += journal_qualification.get(i, ())
                 if journals.get(i):
                     qualifications += (
@@ -382,6 +416,7 @@ def transaction_original_targets(store, requests, *, cancelled=None):
                             row["description_text"] if row["description_provenance"] == "observed" else None,
                             row["amount_minor"] if row["amount_provenance"] == "observed" else None,
                             qualifications,
+                            primary,
                         )
                     )
         _check(cancelled)
