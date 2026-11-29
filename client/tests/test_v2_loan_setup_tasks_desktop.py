@@ -187,3 +187,53 @@ def test_saved_wells_setup_remains_discoverable_after_batch_results_close(own_vi
     assert window.outstanding_loan_setup_button.isEnabled()
     assert window.sources.documents_model.rows[0].pending_loan_setups == 1
     window.close()
+
+
+@pytest.mark.parametrize("operation", ["cancel", "post", "post_withdraw"])
+def test_return_from_setup_refreshes_only_after_profile_change(qtbot, own_view, tmp_path, monkeypatch, operation):
+    from parsetrail.gui.v2_loan_funding_review import V2LoanFundingReview
+    from PySide6.QtWidgets import QDialog
+
+    path = tmp_path / "return.db"
+    _, bank = setup_profile(path)
+    current = workspace(path, tmp_path)
+    dialog = own_view(V2LoanSetupTasks(current))
+    dialog.show()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    initial = dialog.tasks
+    changed, refreshed = [], []
+    dialog.changed.connect(lambda: changed.append(True))
+    original_refresh = dialog.refresh
+
+    def refresh():
+        refreshed.append(True)
+        original_refresh()
+
+    def inspect(child):
+        qtbot.waitUntil(lambda: not child.jobs.pending)
+        if operation != "cancel":
+            # A real committed change on another connection must also refresh;
+            # the presentation hint does not rely on a child success flag.
+            with V2ProfileStore.open(path) as store:
+                event = store.post_loan_setup_funding(preview(store, bank))
+                if operation == "post_withdraw":
+                    store.withdraw_loan_setup_funding(
+                        event.event_id, expected_version=event.version, reason="Correct synthetic funding"
+                    )
+        child.reject()
+        return QDialog.Rejected
+
+    monkeypatch.setattr(dialog, "refresh", refresh)
+    monkeypatch.setattr(V2LoanFundingReview, "exec", inspect)
+    dialog._review()
+    qtbot.waitUntil(lambda: not dialog.jobs.pending)
+    assert changed == refreshed == ([] if operation == "cancel" else [True])
+    assert dialog.tasks == (() if operation == "post" else initial)
+    with V2ProfileStore.open(path, read_only=True) as store:
+        events = store.origination_snapshot().events
+        assert len(events) == int(operation != "cancel")
+        if events:
+            assert events[0].status == ("active" if operation == "post" else "withdrawn")
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (
+            {"cancel": 0, "post": 2, "post_withdraw": 4}[operation],
+        )

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
@@ -154,6 +155,7 @@ class V2LoanSetupTasks(QDialog):
             self.source_requested.emit(task.source_sha256)
             self.accept()
             return
+        revision = profile_revision(self.workspace.profile_path)
         if task.kind == "capital_origination":
             from parsetrail.gui.v2_loan_origination_review import V2LoanOriginationReview
 
@@ -168,8 +170,12 @@ class V2LoanSetupTasks(QDialog):
 
             dialog = V2LoanFundingReview(self.workspace, task.task_id, self)
         exec_disposable(dialog)
-        self.changed.emit()
-        self.refresh()
+        # Returning from inspection is not a mutation. This stat hint only
+        # avoids presentation work; every reopened review still reads through
+        # the service and its posting guards remain authoritative.
+        if profile_revision(self.workspace.profile_path) != revision:
+            self.changed.emit()
+            self.refresh()
 
     def _original(self):
         task = self._current()
