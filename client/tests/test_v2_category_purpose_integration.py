@@ -276,6 +276,7 @@ def test_builtin_and_custom_same_name_remain_distinct_in_reports_and_selected_dr
 
     class CaptureDrilldown(QDialog):
         source_review_requested = Signal(str, str)
+        tags_changed = Signal()
 
         def __init__(self, _profile, account_id, **kwargs):
             super().__init__(kwargs["parent"])

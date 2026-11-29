@@ -197,10 +197,16 @@ class OrdinaryReviewMixin:
             button_box.addButton(self.preview_source_button, QDialogButtonBox.ActionRole)
             button_box.addButton(self.secondary_button, QDialogButtonBox.ActionRole)
         self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path, source_sha256=self.source_sha256)
-        self.layout().insertWidget(self.layout().indexOf(self.table) + 1, self.tag_bar)
+        # Tag metadata shares the existing navigation row instead of taking a
+        # transaction row from compact correction and saved-note workflows.
+        self.navigation.layout().setStretch(0, 2)
+        self.navigation.layout().insertWidget(1, self.tag_bar, 2)
         self.navigation.proxy.tag_accepts = self.tag_bar.accepts
         self.tag_bar.filter_changed.connect(self.navigation._filter)
         self.table.selectionModel().selectionChanged.connect(self._tag_selection)
+        self.navigation.selection_restored.connect(self._tag_selection)
+        self.tag_bar.snapshot_loaded.connect(self._tag_selection)
+        self.tag_bar.selection_requested.connect(self._tag_selection)
         self.model.modelReset.connect(self.tag_bar.reload)
         if embedded:
             self.layout().setContentsMargins(0, 0, 0, 0)

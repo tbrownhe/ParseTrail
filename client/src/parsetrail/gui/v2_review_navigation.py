@@ -159,6 +159,7 @@ class ReviewProxy(QSortFilterProxyModel):
 
 class ReviewNavigation(QWidget):
     scope_changed = Signal()
+    selection_restored = Signal()
     exact_row_requested = Signal(str)
 
     def __init__(self, parent, model, table):
@@ -296,6 +297,7 @@ class ReviewNavigation(QWidget):
                 selection.select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
         selection.blockSignals(False)
         self.update_count()
+        self.selection_restored.emit()
 
     def reveal_row(self, row_id):
         """Expose an exact report-linked row, including a reviewed or blocked owner."""

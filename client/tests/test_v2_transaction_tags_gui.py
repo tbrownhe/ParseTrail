@@ -7,6 +7,7 @@ from threading import get_ident
 from uuid import uuid4
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_transaction_tags import TagFilter
 from parsetrail.gui import v2_reviewed_reports as reports_gui
@@ -507,7 +508,7 @@ def test_active_kind_filter_saved_unavailable_retains_rows_and_rejects_stale_rea
     )
     qtbot.mouseClick(bar.edit, Qt.LeftButton)
     assert bar.snapshot is None and not bar._by_row
-    assert "all financial rows are retained" in bar.context.text()
+    assert "all financial rows are retained" in bar.context.toolTip()
     assert not bar.edit.isEnabled() and not bar.filters.isEnabled()
     view.search.setText("Coffee")
     view.search.clear()
@@ -517,3 +518,109 @@ def test_active_kind_filter_saved_unavailable_retains_rows_and_rejects_stale_rea
     assert bar.snapshot == snapshot
     view.reason.clear()
     assert view.shutdown()
+
+
+def test_inline_tag_creation_replaces_empty_editor_guidance(qtbot, tmp_path):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        snapshot = store.tag_snapshot()
+    ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
+    editor = V2EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(editor)
+    editor.show()
+    assert "No assignable tags" in editor.status.text()
+    modals = ModalSteps(qtbot)
+
+    def create(manager):
+        travel = next(kind.id for kind in manager.snapshot.kinds if kind.name == "Travel")
+        choose_combo(qtbot, manager.kind, travel)
+        enter_text(qtbot, manager.name, "Japan 2026")
+        qtbot.mouseClick(manager.save, Qt.LeftButton)
+        assert manager.changed
+        manager.reject()
+
+    modals.arm((V2TagManager, create))
+    qtbot.mouseClick(editor.manage, Qt.LeftButton)
+    modals.finish()
+    assert editor.table.rowCount() == 1 and editor.changed
+    assert "No assignable tags" not in editor.status.text()
+    assert "Save tags" in editor.status.text()
+    editor.reject()
+    finish_profile_jobs()
+
+
+def test_statement_four_member_tag_coverage_tracks_restored_selection_and_stays_compact(
+    qtbot, qapp, tmp_path, journey_artifacts
+):
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    snapshot, japan, _aiku = seed(workspace.profile_path)
+    coffee_row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
+    coffee_id = next(row.transaction_id for row in snapshot.transactions if row.row_id == coffee_row_id)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        preview = store.preview_transaction_tags(
+            (coffee_id,), add_tag_ids=(japan,), expected_basis_sha256=snapshot.basis_sha256
+        )
+        store.apply_transaction_tags(preview, request_id=uuid4().hex)
+    window, view = open_review(qtbot, workspace, size=(1050, 700))
+    qtbot.waitUntil(lambda: view.tag_bar.snapshot is not None and not view.tag_bar.jobs.pending, timeout=15000)
+    select(qtbot, view, "Coffee")
+    for description in ("Tea", "Snack", "Unassigned"):
+        select(qtbot, view, description, Qt.ControlModifier)
+    selected = tuple(row.row_id for row in view.navigation.selected())
+    assert len(selected) == 4 and set(view.tag_bar.selected_row_ids) == set(selected)
+    assert "(1/4)" in view.tag_bar.context.toolTip()
+    modals = ModalSteps(qtbot)
+    confirm = ModalSteps(qtbot)
+
+    def edit(dialog):
+        assert len(dialog.transaction_ids) == 4
+        choose_combo(qtbot, dialog.choices[japan], "add")
+        confirm_save(qtbot, confirm, dialog)
+
+    modals.arm((V2EditTransactionTags, edit))
+    qtbot.mouseClick(view.tag_bar.edit, Qt.LeftButton)
+    modals.finish()
+    assert view.refresh_preserving_draft()
+    qtbot.waitUntil(lambda: not view.review_pending and not view.tag_bar.jobs.pending, timeout=15000)
+    assert {row.row_id for row in view.navigation.selected()} == set(selected)
+    assert set(view.tag_bar.selected_row_ids) == set(selected)
+    assert "(4/4)" in view.tag_bar.context.toolTip()
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
+    artifacts.capture("four-member-tag-coverage-after-save-and-restore", window)
+    # Programmatic exact-scope restoration blocks native selection signals.
+    view.navigation.select_id(coffee_row_id)
+    view.navigation.select_ids(selected)
+    assert set(view.tag_bar.selected_row_ids) == set(selected)
+    assert "(4/4)" in view.tag_bar.context.toolTip()
+    # Even a missed presentation notification cannot narrow the NEXT mutation.
+    view.tag_bar.selection((coffee_row_id,))
+    assert len(view.navigation.selected()) == 4 and len(view.tag_bar.selected_row_ids) == 1
+
+    def reopened(dialog):
+        expected = {row.transaction_id for row in dialog.snapshot.transactions if row.row_id in selected}
+        assert set(dialog.transaction_ids) == expected and len(dialog.transaction_ids) == 4
+        artifacts.capture("reopened-editor-keeps-all-four-explicit-members", dialog)
+        dialog.reject()
+
+    modals.arm((V2EditTransactionTags, reopened))
+    qtbot.mouseClick(view.tag_bar.edit, Qt.LeftButton)
+    modals.finish()
+    assert set(view.tag_bar.selected_row_ids) == set(selected)
+    bar = view.tag_bar
+    long_tags = tuple(replace(tag, name=tag.name + " very long contextual tag" * 8) for tag in bar.snapshot.tags)
+    long_snapshot = replace(
+        bar.snapshot,
+        tags=long_tags,
+        transactions=tuple(
+            replace(row, tag_ids=tuple(tag.id for tag in long_tags)) for row in bar.snapshot.transactions
+        ),
+    )
+    prior_height = bar.height()
+    bar.set_snapshot(long_snapshot)
+    window.layout().activate()
+    assert bar.height() == prior_height
+    assert bar.context.height() <= bar.edit.height()
+    assert "very long contextual tag" in bar.context.toolTip()
+    artifacts.capture("bounded-context-with-many-long-tag-labels", window)
+    view.batch.staged.clear()
+    view.reason.clear()

@@ -114,6 +114,7 @@ class _EntryModel(QAbstractTableModel):
 
 class V2ReviewedEntryDrilldown(QDialog):
     source_review_requested = Signal(str, str)
+    tags_changed = Signal()
 
     def __init__(
         self,
@@ -190,8 +191,10 @@ class V2ReviewedEntryDrilldown(QDialog):
         splitter.setSizes([320, 200])
         layout.addWidget(splitter)
         self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path)
+        self.tag_bar.metadata_changed.connect(self.tags_changed.emit)
         self.tag_bar.filters.hide()
         self.tag_bar.snapshot_loaded.connect(self._tag_selection)
+        self.tag_bar.selection_requested.connect(self._tag_selection)
         self.table.selectionModel().selectionChanged.connect(self._tag_selection)
         layout.addWidget(self.tag_bar)
         # The transaction table leads; selected context and optional proof follow.

@@ -236,6 +236,7 @@ def test_cash_saved_note_context_and_new_reason(qtbot, qapp, tmp_path, journey_a
     assert_idle(view, LONG_NOTE)
     assert not view.has_unsaved_draft and view.batch.isVisible()
     assert (window.width(), window.height()) == size
+    artifacts.capture("00-layout-before-row-capacity-check", window)
     assert view.table.viewport().height() >= 4 * view.table.verticalHeader().defaultSectionSize()
     artifacts.capture("01-saved-long-note-empty-new-reason", window)
 
@@ -434,6 +435,7 @@ def test_card_date_correction_requires_new_reason_and_preserves_date_policy(qtbo
     assert view.accounting_date.text() == "2026-03-17"
     assert view.accounting_date.isReadOnly() and not view.accounting_date.isEnabled()
     assert (window.width(), window.height()) == (1050, 700)
+    artifacts.capture("00-layout-before-row-capacity-check", window)
     assert view.table.viewport().height() >= 3 * view.table.verticalHeader().defaultSectionSize()
     artifacts.capture("01-card-saved-note-and-date-neutral", window)
     view.manage_categories_button.setFocus()

@@ -1239,6 +1239,10 @@ class OrdinaryBatchPanel(QGroupBox):
                 if loading
                 else "Reload saved review to enable staging; draft choices are kept.",
             )
+        # The decision status already presents identical saved/no-op guidance.
+        # Keep one visible copy rather than taking a row from the transaction
+        # table; distinct staging guidance remains beside the Stage button.
+        self.stage_status.setVisible(self.stage_status.text() != review.status.text())
         self._present_staged_rows()
         # Membership and review-set visibility can change the available table
         # space. Complete that layout before the next click is positioned.

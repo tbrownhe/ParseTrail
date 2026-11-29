@@ -956,7 +956,7 @@ class V2ReviewedReportsDialog(QDialog):
             review_available=self.embedded,
         )
         dialog.source_review_requested.connect(self.source_review_requested.emit)
-        dialog.tag_bar.metadata_changed.connect(self.tags_changed.emit)
+        dialog.tags_changed.connect(self.tags_changed.emit)
         exec_disposable(dialog)
 
     def _create_positions_panel(self, today: date) -> None:

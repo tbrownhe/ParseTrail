@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -95,6 +96,32 @@ def _table(headers):
         table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
     table.verticalHeader().hide()
     return table
+
+
+class _TagContextLabel(QLabel):
+    """One bounded line, with full context in the tooltip and accessible text."""
+
+    def __init__(self, text, parent=None):
+        super().__init__(parent)
+        self._full_text = text
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full_text = text
+        self.setToolTip(text)
+        self.setAccessibleDescription(text)
+        self._elide()
+
+    def _elide(self):
+        super().setText(
+            self.fontMetrics().elidedText(self._full_text, Qt.ElideRight, max(0, self.contentsRect().width()))
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
 
 
 class V2TagFilterDialog(QDialog):
@@ -587,6 +614,8 @@ class V2EditTransactionTags(_TagRequestDialog):
             self.choices[tag.id] = choice
         if not self.table.rowCount():
             self.status.setText("No assignable tags yet. Create a tag to begin.")
+        else:
+            self.status.setText("Choose tag changes, then Save tags to review the exact result.")
         self._search(self.search.text())
 
     def _search(self, text):
@@ -664,6 +693,7 @@ class TagReviewBar(QWidget):
     filter_changed = Signal()
     metadata_changed = Signal()
     snapshot_loaded = Signal()
+    selection_requested = Signal()
 
     def __init__(self, parent, profile, *, preferences_path=None, source_sha256=None):
         super().__init__(parent)
@@ -688,7 +718,7 @@ class TagReviewBar(QWidget):
         self.filters.clicked.connect(self._filter)
         self.filters.setEnabled(False)
         layout.addWidget(self.filters)
-        self.context = _label("Loading tags…")
+        self.context = _TagContextLabel("Loading tags…")
         self.context.setAccessibleName("Selected transaction tags and tag filter scope")
         layout.addWidget(self.context, 1)
         self.reload()
@@ -739,7 +769,9 @@ class TagReviewBar(QWidget):
             return
         coverage = Counter(tag_id for row in ids for tag_id in row.tag_ids)
         labels = tag_labels(self.snapshot)
-        lines = [f"{labels[tag_id]} ({count}/{len(ids)})" for tag_id, count in sorted(coverage.items())]
+        # Coverage leads so it survives a narrow navigation row; kind-qualified
+        # names and complete filter scope remain in the full tooltip.
+        lines = [f"({count}/{len(ids)}) {labels[tag_id]}" for tag_id, count in sorted(coverage.items())]
         selected = "; ".join(lines) if lines else "Untagged" if ids else "Select transactions to edit tags"
         scope = filter_summary(self.snapshot, self.predicate)
         self.context.setText(selected + (" · " + scope if self.predicate != TagFilter() else ""))
@@ -780,6 +812,9 @@ class TagReviewBar(QWidget):
             dialog.deleteLater()
 
     def _edit(self):
+        # Capture the adapter's actual explicit selection at the action boundary.
+        # Presentation notifications may have been blocked during restoration.
+        self.selection_requested.emit()
         ids = tuple(self._by_row[i].transaction_id for i in self.selected_row_ids if i in self._by_row)
         if not ids or len(ids) != len(self.selected_row_ids):
             return

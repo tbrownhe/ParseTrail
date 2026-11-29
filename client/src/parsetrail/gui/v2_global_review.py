@@ -697,6 +697,7 @@ class V2GlobalReview(QWidget):
         layout.addWidget(self.selection_status)
         self.tag_bar = TagReviewBar(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self.tag_bar.filter_changed.connect(self._filter)
+        self.tag_bar.selection_requested.connect(self._tag_selection)
         self.table.selectionModel().selectionChanged.connect(self._tag_selection)
         layout.addWidget(self.tag_bar)
         actions = QHBoxLayout()
@@ -1454,6 +1455,7 @@ class V2GlobalReview(QWidget):
             self._selected()
 
     def _tag_selection(self, *_args):
+        self._invalidate_selection()
         rows = self.selected_items()
         self.tag_bar.selection(
             tuple(item.row_id for item in rows),

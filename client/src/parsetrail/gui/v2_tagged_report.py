@@ -97,6 +97,7 @@ class V2TaggedReportDrilldown(QDialog):
         self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path)
         self.tag_bar.filters.hide()
         self.tag_bar.snapshot_loaded.connect(self._selection)
+        self.tag_bar.selection_requested.connect(self._selection)
         self.tag_bar.metadata_changed.connect(self._tags_saved)
         self.table.selectionModel().selectionChanged.connect(self._selection)
         layout.addWidget(self.tag_bar)
