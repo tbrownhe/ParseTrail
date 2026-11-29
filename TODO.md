@@ -6,6 +6,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Account setup JSON and asset purchases](docs/work/2026-11-28-import-followup-loan-setup.md#november-29-approved-implementation)
+is approved and active: fixed-schema account metadata exchange/matching, explicit
+Asset purchase/return review at both scopes, atomic correction and a separate
+budget group counted in total usage. Preserve current work with forward migration;
+independent integrity, fresh screenshot discovery and native verification precede
+the same-profile handoff. Splits, partial returns and sales/disposals stay deferred.
+
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,
 recursive scope, ordinary Originals inputs, copyable pending-file recovery and

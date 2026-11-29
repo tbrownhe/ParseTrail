@@ -3,7 +3,8 @@
 Date: 2026-11-28. Scope: V2 desktop import/review usability and performance.
 Implementation: progress/loan performance fixes implemented, independently
 reviewed, committed and verified in the pinned same-profile runtime. Account
-portability and optional asset-purchase workflows remain proposals below.
+portability and asset-purchase implementation approved on November 29; active
+execution follows the reviewed proposal and execution section below.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -418,3 +419,44 @@ its exact source semantics. A first-known balance alone is never such a purchase
 
 This remains a reviewed implementation proposal. No production code, migration,
 live profile or runtime has been changed in this planning follow-up.
+
+## November 29 approved implementation
+
+The owner approves implementation of the fixed-schema account setup exchange and
+Asset purchase proposal, including the chosen separate budget group. The earlier
+planning-only statements above describe that checkpoint, not a current stop gate.
+Preserve the populated format-34 profile through a small forward Alembic migration;
+no reset, pre-baseline conversion or compatibility fallback. Current owner data
+remains read-only during development; test on synthetic/disposable profiles and
+the task-authorized snapshot only. No service, signing, publication or release work.
+
+Ownership and cohesive gates:
+
+1. Ledger owns the acquisition domain, ordinary-change/core store integration,
+   schema/revision/backfill and budget/financial projections. It is the sole
+   writer of shared schema/store files, including authored account-matching
+   identities requested by the configuration worker. Freeze baseline 34; append
+   revision 35 with independently computed exact DDL fingerprint. Verify unchanged
+   previous rows, exact journals/source consumption, corrections, returns,
+   rollback, reopen and backup/restore.
+2. Account-configuration worker owns the bounded fixed JSON codec, deterministic
+   export/preview/atomic import, authored matching identities and the account-import
+   matching integration, with no financial data or standing permissions carried.
+   Verify malformed/conflicting/duplicate/stale/idempotent behavior and unique
+   compatible matching after a genuinely fresh import of the configuration.
+3. Desktop owns GUI integration at both review scopes, staged asset drafts and
+   destination fields, full-return selection, budget/asset presentation and local
+   account setup actions/preview. Preserve exact selection and cancellation,
+   keyboard/visual usability, worker completion and GUI-thread disposal. Establish
+   headless DTO/command contracts before dependent UI implementation.
+4. Primary owns command registry, cross-component contracts, integrated checks,
+   this record/status and logical commits after focused gates. Independent
+   financial/persistence review follows the implemented changes. A fresh
+   UI-focused agent then discovers the complete integrated journeys through
+   screenshots; resolve significant findings and recheck native lifetime/exits.
+
+Commit this scope/ownership update before source changes. Serialize shared
+dependencies; no specialist commits or recursive delegation. No owner-profile
+mutation or runtime activation occurs before the integrated result is concrete,
+verified and the owner app is safely stopped. Record activation and owner
+acceptance separately from automated/native verification.

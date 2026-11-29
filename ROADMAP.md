@@ -44,8 +44,8 @@ stabilizes compact progress geometry and removes unrelated rich-fact reconstruct
 from loan setup, with scoped SQL and validated history reuse inside owned write
 epochs. No schema or accounting-policy change; current authored work is preserved.
 Portable fixed-schema JSON account setup (including explicit matching aliases)
-and an opt-in **Asset purchase** review type are proposals in that record, pending
-implementation scope. The owner selects a separate Asset purchases budget group
+and an opt-in **Asset purchase** review type are approved for implementation in
+that record. The owner selects a separate Asset purchases budget group
 that counts toward total budget usage while remaining outside expense totals.
 
 The [compact-identity implementation](docs/work/2026-11-28-compact-profile-identities.md)
