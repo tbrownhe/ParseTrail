@@ -26,6 +26,14 @@ from parsetrail.core.v2_transfer_batch import profile_identity
 
 
 @dataclass(frozen=True)
+class NewAssetValuation:
+    value_date: date
+    amount_minor: int
+    annual_rate_basis_points: int | None = None
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class OrdinaryChangeSelection:
     row_id: str
     action: Literal["classify", "needs_review"]
@@ -36,10 +44,12 @@ class OrdinaryChangeSelection:
     asset_account_id: str | None = None
     new_asset_name: str | None = None
     return_acquisition_id: str | None = None
+    new_asset_valuation: NewAssetValuation | None = None
     __command_optional_defaults__: ClassVar = (
         ("asset_account_id", None),
         ("new_asset_name", None),
         ("return_acquisition_id", None),
+        ("new_asset_valuation", None),
     )
 
 
@@ -136,6 +146,8 @@ class OrdinaryChangeResult:
     zero_review_revision_ids: tuple[int, ...] = ()
     source_interpretation_action_ids: tuple[int, ...] = ()
     already_saved: bool = False
+    asset_value_revision_ids: tuple[int, ...] = ()
+    __command_optional_defaults__: ClassVar = (("asset_value_revision_ids", ()),)
 
 
 @dataclass(frozen=True)
@@ -174,6 +186,21 @@ def _validate_request(selections, reason, preferences):
     if type(reason) is not str or not 0 < len(reason.strip()) <= 500:
         raise ProfileFormatError("ordinary_change_reason_required")
     for item in selections:
+        if item.new_asset_valuation is not None:
+            from parsetrail.core.v2_origination import _value_request_values
+
+            proposal = item.new_asset_valuation
+            if (
+                type(proposal) is not NewAssetValuation
+                or item.action != "classify"
+                or item.purpose != "asset_purchase"
+                or item.new_asset_name is None
+                or item.asset_account_id is None
+            ):
+                raise ProfileFormatError("ordinary_change_selection_invalid")
+            _value_request_values(
+                proposal.value_date, proposal.amount_minor, proposal.annual_rate_basis_points, proposal.reason
+            )
         if (
             type(item.action) is not str
             or item.action not in {"classify", "needs_review"}
@@ -532,6 +559,14 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
             if candidate.id in new_assets and new_assets[candidate.id] != candidate:
                 raise ProfileFormatError("asset_purchase_new_asset_conflict")
             new_assets[candidate.id] = candidate
+        draft_metadata = {}
+        for selection in selections:
+            if selection.new_asset_name is None:
+                continue
+            metadata = (selection.new_asset_name, selection.new_asset_valuation)
+            prior_metadata = draft_metadata.setdefault(selection.asset_account_id, metadata)
+            if metadata != prior_metadata:
+                raise ProfileFormatError("asset_purchase_new_asset_conflict")
         asset_accounts.update(new_assets)
         for account in new_assets.values():
             accounts[account.id] = LedgerAccount(account.id, account.name, AccountKind.ASSET)
@@ -797,6 +832,39 @@ def preview(store, selections, *, reason, expected_basis_sha256, expected_profil
                 raise ProfileFormatError("ordinary_change_refused") from None
 
 
+def _insert_initial_values(store, proposals, cancelled):
+    """Append prevalidated points for accounts created in this atomic review set.
+
+    New accounts have no prior estimates or returns to acknowledge. Match the
+    existing independent-value record format without rescanning global history
+    after each point. The selected receipt independently proves these records.
+    """
+    if not proposals:
+        return ()
+    from parsetrail.core.v2_loan_payments import digest
+    from parsetrail.core.v2_resolution import now
+
+    number = store.connection.execute("SELECT COALESCE(MAX(revision_id),0) FROM TangibleAssetValues").fetchone()[0]
+    accounts = entity_ids(store.connection, "account", tuple(proposals))
+    created = now(store)
+    records, revision_ids = [], []
+    for account, proposal in proposals.items():
+        check_cancelled(cancelled)
+        number += 1
+        record = (
+            number,
+            account,
+            proposal.value_date.isoformat(),
+            proposal.amount_minor,
+            proposal.annual_rate_basis_points,
+            proposal.reason.strip(),
+        )
+        records.append((number, accounts[account], *record[2:], digest_bytes(digest([*record, created])), created))
+        revision_ids.append(number)
+    store.connection.executemany("INSERT INTO TangibleAssetValues VALUES (?,?,?,?,?,?,?,?)", records)
+    return tuple(revision_ids)
+
+
 def _append_prepared(store, prepared, *, basis, reason, cancelled):
     from parsetrail.core.v2_pending_transfers import insert_draft
     from parsetrail.core.v2_profile_store import _journal_payload, _transfer_record_digest
@@ -836,11 +904,14 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
         if item.effect.after_category_id and item.effect.after_category_id not in existing_accounts
     }
     new_assets = {}
+    new_values = {}
     for item in prepared:
         selection = item.effect.selection
         if selection.new_asset_name is not None:
             new_assets[selection.asset_account_id] = selection.new_asset_name
-    expected_changes = 2 * (len(missing_categories) + len(new_assets))
+            if selection.new_asset_valuation is not None:
+                new_values[selection.asset_account_id] = selection.new_asset_valuation
+    expected_changes = 2 * (len(missing_categories) + len(new_assets) + len(new_values))
     for item in prepared:
         row_id = item.effect.selection.row_id
         for entry in item.effect.entries:
@@ -862,6 +933,7 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
 
     for account_id, name in new_assets.items():
         store.add_financial_account(FinancialAccount(account_id, name, "asset", None, product_type="tangible_asset"))
+    value_ids = _insert_initial_values(store, new_values, cancelled)
     for category_id in dict.fromkeys(
         item.effect.after_category_id for item in prepared if item.effect.after_category_id
     ):
@@ -938,6 +1010,7 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
         tuple(pending_ids),
         tuple(zero_ids),
         tuple(action_ids),
+        asset_value_revision_ids=tuple(value_ids),
     )
 
 

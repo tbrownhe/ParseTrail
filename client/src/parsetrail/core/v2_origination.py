@@ -179,6 +179,12 @@ def _validate_manifest(store, data, principal):
 def _value_request(store, account_id, value_date, amount_minor, annual_rate_basis_points, reason):
     reason = reason_text(reason)
     _tangible(store, account_id)
+    return _value_request_values(value_date, amount_minor, annual_rate_basis_points, reason)
+
+
+def _value_request_values(value_date, amount_minor, annual_rate_basis_points, reason):
+    """Validate an independent value, including before its new account is saved."""
+    reason = reason_text(reason)
     if (
         type(value_date) is not date
         or type(amount_minor) is not int

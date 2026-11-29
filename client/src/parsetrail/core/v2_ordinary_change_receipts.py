@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import date
 
 from parsetrail.core.v2_command_serialization import command_payload
 from parsetrail.core.v2_evidence_reference import decode_source_allocation
@@ -137,7 +138,10 @@ def _validate(connection, payload, result, *, oracle=None):
         "zero_review_revision_ids",
         "source_interpretation_action_ids",
     }
-    _require(type(result) is dict and set(result) == fields)
+    _require(type(result) is dict and fields <= set(result) <= fields | {"asset_value_revision_ids"})
+    if "asset_value_revision_ids" in result:
+        fields.add("asset_value_revision_ids")
+        _require(bool(result["asset_value_revision_ids"]))
     effects = payload["effects"]
     _require(type(effects) is list and 0 < len(effects) <= 2000)
     for field in fields:
@@ -415,6 +419,73 @@ def _validate(connection, payload, result, *, oracle=None):
     _require(used_pending == result["pending_transfer_revision_ids"])
     _require(used_zeros == result["zero_review_revision_ids"])
     _require(used_actions == result["source_interpretation_action_ids"])
+    _validate_new_asset_values(connection, effects, result.get("asset_value_revision_ids", []))
+
+
+def _validate_new_asset_values(connection, effects, revision_ids):
+    """Bind initial values to exact purchase/source effects, never the latest estimate."""
+    from parsetrail.core.v2_loan_payments import digest
+
+    drafts = {}
+    for effect in effects:
+        selection = effect["selection"]
+        proposal = selection.get("new_asset_valuation")
+        name, account = selection.get("new_asset_name"), selection.get("asset_account_id")
+        if proposal is not None:
+            _require(
+                selection["action"] == "classify"
+                and selection["purpose"] == "asset_purchase"
+                and effect["after_purpose"] == "asset_purchase"
+                and name is not None
+                and account == effect.get("after_asset_account_id")
+                and type(proposal) is dict
+                and set(proposal) == {"value_date", "amount_minor", "annual_rate_basis_points", "reason"}
+            )
+            day, amount, rate, reason = (
+                proposal["value_date"],
+                proposal["amount_minor"],
+                proposal["annual_rate_basis_points"],
+                proposal["reason"],
+            )
+            _require(type(day) is str and date.fromisoformat(day).isoformat() == day)
+            _require(type(amount) is int and 0 <= amount < 2**63)
+            _require(rate is None or type(rate) is int and -10000 <= rate <= 100000)
+            _require(type(reason) is str and 0 < len(reason.strip()) <= 500)
+        if name is not None:
+            metadata = (name, proposal)
+            _require(drafts.setdefault(account, metadata) == metadata)
+    expected = [(account, proposal) for account, (_name, proposal) in drafts.items() if proposal is not None]
+    _require(len(expected) == len(revision_ids))
+    if not expected:
+        return
+    saved = {
+        row[0]: row
+        for row in connection.execute(
+            "WITH selected AS (SELECT v.* FROM TangibleAssetValues v "
+            "WHERE v.revision_id IN (SELECT value FROM json_each(?))), "
+            "first_values AS (SELECT account_id,min(revision_id) AS initial_revision FROM TangibleAssetValues "
+            "WHERE account_id IN (SELECT account_id FROM selected) GROUP BY account_id) "
+            "SELECT v.revision_id,a.key,v.value_date,v.amount_minor,v.annual_rate_basis_points,v.reason,"
+            "lower(hex(v.record_sha256)),v.created_at,first.initial_revision FROM selected v "
+            "JOIN Accounts a ON a.id=v.account_id JOIN first_values first ON first.account_id=v.account_id",
+            (json.dumps(revision_ids),),
+        )
+    }
+    _require(set(saved) == set(revision_ids))
+    for number, (account, proposal) in zip(revision_ids, expected, strict=True):
+        record = saved[number]
+        _require(number == record[8])
+        _require(
+            record[1:6]
+            == (
+                account,
+                proposal["value_date"],
+                proposal["amount_minor"],
+                proposal["annual_rate_basis_points"],
+                proposal["reason"].strip(),
+            )
+        )
+        _require(record[6] == digest([*record[:6], record[7]]))
 
 
 def _validate_selected_reviews(connection, row_ids, sources, accounts):
