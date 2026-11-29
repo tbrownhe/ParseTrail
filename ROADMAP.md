@@ -39,6 +39,13 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
+The [post-import follow-up](docs/work/2026-11-28-import-followup-loan-setup.md)
+stabilizes compact progress geometry and removes unrelated rich-fact reconstruction
+from loan setup, with scoped SQL and validated history reuse inside owned write
+epochs. No schema or accounting-policy change; current authored work is preserved.
+Portable account setup (including explicit matching aliases) and opt-in purchase
+asset tracking are proposals in that record, pending separate implementation scope.
+
 The [compact-identity implementation](docs/work/2026-11-28-compact-profile-identities.md)
 is complete: integer relational keys, separate content/logical identities, complete
 immutable SQL extraction facts and canonical fingerprints replace extraction JSON.
