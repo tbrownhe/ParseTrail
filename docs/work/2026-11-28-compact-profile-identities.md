@@ -3,23 +3,28 @@
 Date: 2026-11-28. Roadmap scope: V2-2/3/4/5/6 persistence and performance.
 Components: desktop client store, admission, commands/readers and verification.
 Authorization: owner requested an optimized proposal and explicitly authorized
-another database reset for this restructuring. This record proposes the work;
+another database reset for this restructuring. This record tracks the work;
 implementation was authorized on November 28 after the three adjacent cleanups
-below were added. Reset and runtime replacement wait for integrated verification.
+below were added. Reset and runtime replacement followed integrated verification.
 On November 28 the owner also agreed to remove persisted JSON extraction
 snapshots, retain complete immutable SQL facts and their canonical fingerprints,
 and use explicit original re-extraction for suspected damage/parser upgrades.
-Implementation: active; proposal update committed before source changes.
-Automated verification: compact schema, canonical/source/financial controls and
-fresh full-archive import pass; broader regression and final handoff checks remain
-in progress. Detailed results and limits follow below.
+Implementation: complete; proposal update committed before source changes.
+Automated verification: compact schema, canonical/source/financial controls,
+fresh full-archive import, the full combined V2 regression and final pinned
+launcher/handoff checks pass. Detailed results and limits follow below.
 Design verification: fresh native screenshot discovery and informed rechecks
 cover import context, review, transfers, reports and original access. Findings
 about target reveal, date qualification and transfer feedback are resolved.
 Independent review: source, financial, admission and error-path implementation
-reviews pass their focused controls; final populated backup/restore is in progress.
+reviews pass their focused controls; populated backup/restore matches all 76
+tables. The last selection/recovery corrections pass independent rechecks.
 Owner acceptance: storage direction agreed; integrated implementation testing pending.
 Release authorization: not authorized.
+
+Final handoff: empty format-34 owner profile installed after verification, with
+authenticated parsers, unchanged Originals/catalog/settings and a verified
+offline format-33 database backup. No previous financial rows were copied.
 
 ## Scope and controlling decisions
 
@@ -568,6 +573,219 @@ and parser-ready runtime handoff follow integrated checks; they have not occurre
   controls without a finding; the institution-removed retry guard is inspected
   statically. Further specialist/legacy-fixture regression work remains in
   progress, so these counts are not a claim of a fully passing client suite.
+- Native lifetime follow-up produces causal synthetic reproducers. After a
+  closed parentless coverage dialog loses its caller ownership, normal worker
+  GC destroys its native hierarchy on the worker; the next workspace's Qt event
+  processing faults. The specialized fixture now owns views through GUI-thread
+  deletion and native invalidation. Six production one-shot coverage/loan/
+  settlement callers also use explicit disposal instead of retaining hidden
+  dialogs. The controlled predecessor sequence passes 17 checks with exit zero;
+  all observed destructions are on the GUI thread. Ten additional hierarchy/
+  caller checks pass with native Windows rendering, as do 12 transfer async
+  checks. Closing after an explicit confirmed transfer save truthfully reports
+  waiting for its outcome rather than claiming cancellation.
+- A second combined run reaches 176 successful loan checks before a native
+  failure. A controlled normal-worker-GC probe proves the same ownership gap in
+  the loan-setup-task test fixture; its production modal caller already has
+  explicit disposal. Corrected fixture ownership, actual destruction-thread and
+  native-invalidation assertions pass all nine task checks. The exact 22-file
+  predecessor with the injected normal-GC boundary completes 262 passed and one
+  Windows symlink-capability skip, exit zero. Nine native Windows checks also
+  pass with readable 1,100 by 650 screenshots and 100% scaling. The original
+  uninstrumented full combined suite remains a separate final gate; the tests
+  neither disable GC nor warm imports to conceal the failure.
+- Updated isolated import/demo/tool group passes 141 checks together, exit zero.
+  Both profiling scripts also complete fresh small synthetic runs: serial six
+  documents with one and two preparation workers have the same portable parity
+  digest, three loan events and zero failures; summary import verifies continuous
+  and restarted recording, exact duplicate handling and a bounded PDF worker.
+- Independent UI design review identifies remaining shared-selection regressions:
+  preserve single-row and common-selection drafts separately, retain each authored
+  pending-card date, reject noncanonical dates before staging and preserve an
+  explicit cleared override without resurrecting the staged value. The repair
+  uses the existing controls and headless authority. Seventy-four combined checks
+  pass with raw exit zero, including canonical-date validation, explicit cleared
+  overrides, per-row/common draft separation and preserving unrelated staged work.
+  Exact 1,050 by 700 and 1,280 by 800 geometry retains four cash or three card
+  rows with long copyable saved notes. A pending refresh preserves the latest
+  actual user selection without carrying the departing row's form to its target.
+  Failed reads retain the dirty/discard guard while clearing financial snapshot
+  authority; explicit retry restores exact edits. Independent review repeats both
+  recovery/inventory controls successfully. The parent stops automatic failure
+  retry loops and keeps an already loaded same-profile review inspectable during
+  document-inventory failure. The source/date/intent policy does not change.
+- Final correction-note/staging packet passes 12 controls, exit zero: seven
+  fresh-process journeys and five staging controls. End-of-note keyboard checks
+  verify the actual final caret/marker are visible and the full unchanged note
+  can be selected and copied; Qt's trailing scrollbar padding is not the outcome.
+  Exact retained table-height and supported-window-size gates remain intact.
+- Final fresh native discovery uses a separate public synthetic two-card-row
+  profile and a hash-verified pinned runtime. An unfamiliar acceptance agent
+  discovers Documents to Review activity, authors distinct dates and categories,
+  switches rows/filters, returns from category management and applies shared Food
+  without losing either date. Confirmation identifies exactly two rows and their
+  effects; cancel saves nothing and retains the set. Confirm saves both dates
+  correctly, including after navigating away and back. Actual screenshots at
+  approximately 1,050 by 700 client size show readable fields/actions and scope,
+  preserved source dates and discoverable provenance. Keyboard selection/Tab/
+  category typing work; no product blocker or user assistance is observed.
+  Tool popup targeting/cache issues require screenshot-based recovery. Long-note
+  inspection and cross-process UI persistence are not part of this fresh native
+  attempt; automated geometry and earlier real-archive restart checks remain
+  separate evidence. The actual child process closes with raw exit zero.
+  The earlier candidate's launcher handle reports no raw child exit and is not
+  claimed as zero. Final uninstrumented combined V2 regression remains in progress
+  before owner reset/handoff. This is agent verification, not owner acceptance.
+- Independent fresh read-only audit of that closed native synthetic profile
+  verifies exactly two current balanced journals and two qualified raw-source
+  allocations, the two authored dates, Food expense of 1,300 USD minor units,
+  original byte digest/size and independently reconstructed current extraction
+  fingerprint. Foreign-key checks pass and the database hash remains unchanged.
+  Scoped elevated read is needed for the host-created temporary artifact; no
+  permissions, content or ACLs are changed. Latest-selection scope restoration
+  also receives independent static review without a new finding.
+- The first uninstrumented whole-V2 attempt collects 3,332 cases but is
+  interrupted at an outdated modal-interception fixture after six assertion
+  failures. No native fault is observed in this attempt; it is not a passing
+  combined result. Account-position fixtures still used raw source IDs and
+  invented journal keys; they now resolve qualified references and saved keys.
+  Global-review race probes target the current ordinary-change snapshot and
+  confirmation helper, retaining committed-row suppression, stale-delivery and
+  single-refresh assertions. Sixteen focused position/race controls pass.
+  Original-browser race fixtures use the original-byte DTO/API and guarantee
+  release of delayed reads; both supported-size checks and cleanup pass in
+  separate fresh processes. The original 160-pixel collapsed PDF viewport gate
+  remains: compact document-page margins/spacing reclaim space instead of
+  increasing the window or relaxing the assertion. Compatible global-review
+  category creation receives the same direct Add mode as statement review.
+- Native Windows long-note verification exposes a further real small-window
+  fit difference: 105-pixel cash and 87-pixel card viewports at 1,050 by 700.
+  Compact decision-card padding/margins/spacing retains the original 120/90-pixel
+  gates and full saved-note/reason access; all 11 native geometry/correction-note
+  checks and the 74-check offscreen packet pass with raw exit zero. Window
+  reactivation after an external replacement can correctly queue a read before
+  confirmation reaches the actor. The regression recognizes only that exact
+  same-profile changed-context guard or an explicit stale-facts actor refusal,
+  while requiring unchanged commit count, identical staged selections, exact
+  journal/source inventories and successful recovery. Financial guards are
+  unchanged; this is not an arbitrary-warning allowance.
+- The second whole-V2 attempt exits normally with 633 passed, 20 failed and two
+  platform skips in 168.79 seconds; no native fault. Failures are confined to
+  legacy category-purpose fixtures (raw IDs, old confirmation/locking assumptions
+  and integer-key predicates) and old core-journey navigation. Current source
+  references and staged report/correction journeys pass 11 focused integration
+  checks; three report-display/export checks also pass after qualified-reference
+  fixture updates. Remaining fixture repair and the final combined gate continue.
+- One-time handoff script remains outside shipped code and defaults to read-only.
+  Its actual owner dry-run verifies unchanged 946 Originals, catalog/settings and
+  old database, with authenticated 23-format installed catalog. Supported synthetic
+  empty creation verifies baseline 34 and zero financial data. Independent static
+  cutover review covers exact nonlinked paths, offline backup/rollback, stopped
+  owner processes and manifest-last activation. Findings about dangling sidecars
+  and truthful preserved-public-trust provenance are corrected and rechecked.
+  Neither apply nor owner runtime activation has occurred at this point.
+- The remaining category-purpose fixture module passes 22 checks and its combined
+  boundary packet passes 54; core/report routes pass 11, drilldown 17 and report
+  disposal/display/export three. These retain exact financial effects and replace
+  old one-step/locked-purpose assumptions with the current atomic staged workflow.
+  Normal-GC destruction-thread/native-invalidation checks cover newly modernized
+  parentless dialog fixtures. A third combined attempt passes the earlier failure
+  region and reaches 20% without an assertion failure, then is deliberately
+  interrupted after discovering that the shared fixture redirects HOME/USERPROFILE
+  but leaves Windows APPDATA/LOCALAPPDATA at their normal defaults. The fixture
+  now redirects both to its temporary tree as well; 52 preference, preflight and
+  workspace controls pass with exit zero. The sandbox restricts external writes;
+  the stronger test setup also prevents personal settings from influencing reads.
+  The final combined run uses this fully isolated environment; interrupted runs
+  are not counted as a completed combined gate.
+- Fourth isolated combined attempt reaches profile-wide review after the previous
+  failure region passes, then is interrupted at another obsolete heading assertion
+  whose failed fixture leaves a staged-work close prompt. Remaining 203 files
+  after that module run separately to expose further failures before the final
+  combined rerun; neither partial run substitutes for that gate. Two CSV-preview
+  controls are repaired and all six module checks pass: retain synthetic input
+  bytes before successful managed filing moves the input, and inject preview
+  setup failure at the current actor-backed institution-list boundary. Failed,
+  skipped and cancelled inputs remain verified unchanged. A funding journey
+  fails only in the interrupted combined context; its fresh two-case module and
+  exact 33-case nearby predecessor pass, so its combined result remains open
+  rather than being attributed to a speculative production cause.
+- The 203-file remainder reaches 53% before an old zero-review confirmation
+  assertion leaves another staged-work teardown prompt; it is interrupted, not
+  counted as complete. Later 94 files continue separately with an output-only
+  hook that prints failures before a subsequent teardown could hide their trace.
+  It does not change assertions, retries, source code, GC or event delivery.
+  Pending-transfer fixture bodies now match independent-scope reset and saved-
+  identity invalidation; all seven checks pass with frozen staged notes and
+  manifests, exact zero-money inventories and explicit cancelled retry recovery.
+  Workbook export uses qualified source references and returned journal keys;
+  both export controls pass with all financial totals/formula-escaping assertions
+  retained. Repeat-recovery and zero-review fixture modernization remains in
+  progress. All earlier partial/failing runs remain separate from the final gate.
+- Source-repair selection failures recur only after earlier UI cases: the first
+  coherent combined attempt exits normally with 2,631 passed, 20 failed, five
+  skips and no native fault. A minimal two-case sequence proves the cause:
+  QtTest's simulated Ctrl+Shift+D shortcut leaves Shift active, so later
+  programmatic selectRow calls clear their initial selection. The owning test
+  now releases just its simulated modifier keys in a finally block and verifies
+  the prior state is restored. No production selection/financial guard changes.
+  The exact two-case sequence and full 33-case Similar/source-repair/overlap order
+  pass with raw exit zero and normal GC. The Windows native account-edit
+  unintended-window check also passes separately; its offscreen skip does not
+  imply an unperformed native check. The final full combined gate is rerun with
+  this isolated input lifecycle before any reset.
+
+### Final integrated gate and authorized handoff
+
+- The final coherent run covers all 287 selected V2 test files in one Windows
+  process: **3,329 passed, five skipped, 11 deprecation warnings in 1,131.21
+  seconds; raw process exit 0**. Python 3.13.15/PySide6 6.11.2, offscreen Qt,
+  normal GC and isolated HOME/USERPROFILE/APPDATA/LOCALAPPDATA are retained.
+  An output-only pytest hook prints failure details early; it changes no
+  assertions, retries, GC or event delivery. Earlier failed/interrupted runs
+  above remain distinct evidence. Platform-specific skips are not platform
+  attestations; the account-edit unintended-native-window case also passes
+  separately on the actual Windows desktop.
+- The other four skips are two Windows symlink-capability controls and two
+  unsigned installer-compiler controls unavailable in this environment. They
+  remain explicit limits; this client-development handoff is not an installer
+  build, cross-platform validation or release authorization.
+- Independent financial/evidence review, complete populated backup/restore
+  comparison, fresh screenshot-based discovery and native correction/lifetime
+  rechecks are complete. Fresh discovery covers row-specific review proposals,
+  filtering/category creation, staging/cancel/confirm, persistence, transfer
+  resolution and report-to-original navigation. The integrated fixes preserve
+  exact source references, dates, amounts, immutable history and explicit
+  confirmation. Other OS/scaling/accessibility, owner acceptance and release
+  gates remain separate.
+- After a stopped-process/sidecar check, the independently reviewed one-time
+  handoff script applies the explicitly authorized reset. Its reviewed SHA256
+  is `03697123d5fbf599e6eeacc1cf198a10bbacb31413617cf16356327ce9b3bd0f`.
+  The installed runtime identifies source commit
+  `bb8c11cb7740b6fd3a4ba21b20d0a41b78d41462`; all **397** pinned runtime/control
+  files and the locked interpreter match their manifest hashes. The one-time
+  scripts remain ignored development artifacts, outside the shipped product.
+- Final owner profile: format **34**, Alembic **v2_0034**, **770,048 bytes**,
+  15 catalog institutions, one built-in category, **zero financial accounts,
+  sources, journal entries or other authored financial rows**. Full admission,
+  exact schema fingerprint, SQLite integrity and foreign keys pass using the
+  actual installed runtime. The authenticated installed catalog retains all
+  **23 parser formats**. No compatibility layer, migration of old rows or
+  old-runtime fallback was added; general reparse replacement remains deferred.
+- All **946 Originals / 219,458,039 bytes**, all three catalog files and all four
+  settings files retain their exact pre-reset path/content hashes. The old
+  513,269,760-byte format-33 database is moved to a clearly named offline backup
+  below the owner workspace; its original hash is verified. Backup and activation
+  provenance stay private outside Git. No owner documents were reimported as part
+  of handoff, and no prior account names or decisions were transferred.
+- The actual `Open-ParseTrail.cmd` launches the new pinned runtime. Native
+  screenshot/AX inspection at approximately 1,052 by 732 confirms readable empty
+  Documents, enabled file/folder import actions, the existing Originals
+  destination and an empty Accounts page. The exact native child handle is held
+  through normal close: **raw exit 0**, no remaining ParseTrail window/process.
+  Subsequent read-only verification again validates every runtime hash, catalog,
+  empty profile and preserved filesystem inventory; database bytes are unchanged
+  by the launch. The owner can now import the Originals tree and categorize.
 
 SQLite references: [rowid storage and INTEGER PRIMARY KEY](https://www.sqlite.org/rowidtable.html),
 [AUTOINCREMENT semantics](https://www.sqlite.org/autoinc.html), and

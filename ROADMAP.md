@@ -39,20 +39,21 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
-The [compact-identity proposal](docs/work/2026-11-28-compact-profile-identities.md)
-defines the next physical-storage cleanup: integer relational keys, separately
-retained content/logical identities and measured provenance/index layouts. The
-owner agrees to remove persisted extraction JSON: complete immutable SQL facts,
-canonical fingerprints and extraction revisions retain the parsed record.
-General parser-upgrade replacement activation is deferred until cross-revision
-occurrence/consumption and conflict handling are verified. The
-owner explicitly authorizes another development DB reset for this restructuring
-and approves implementation, including separate versioned assessments, derived
-current draft readiness and source metadata/original BLOB separation. The owner's
-current format-33 runtime remains unchanged during implementation.
-No data conversion or compatibility layer is planned. Originals/catalog/settings
-are preserved; implementation, independent verification and replacement-baseline
-activation are pending.
+The [compact-identity implementation](docs/work/2026-11-28-compact-profile-identities.md)
+is complete: integer relational keys, separate content/logical identities, complete
+immutable SQL extraction facts and canonical fingerprints replace extraction JSON.
+Versioned assessments, derived current draft readiness and separate source
+metadata/original BLOBs preserve fast downstream reads and exact provenance.
+Format **34 / v2_0034** is the current forward Alembic baseline. General
+parser-upgrade replacement activation remains deferred until cross-revision
+occurrence/consumption and conflict handling are verified.
+Fresh 946-original import, independent financial/evidence and backup/restore
+checks, the full combined V2 regression and native screenshot discovery pass.
+The explicitly authorized reset installs an empty parser-ready owner profile and
+verified pinned launcher, preserving Originals/catalog/settings and an offline
+old-database backup. No old financial rows, compatibility layer or old-runtime
+fallback are carried forward. Owner import/categorization comes next; other
+platforms, owner acceptance and release authorization remain separate.
 
 The [managed import packet](docs/work/2026-11-27-managed-originals.md) is implemented
 and independently reviewed on Windows: post-commit verified filesystem filing,
@@ -63,9 +64,10 @@ exact external handoff launcher/settings/folder check pass without data changes.
 Owner originals remain untouched. macOS/Linux safe filing is unimplemented and
 must be resolved before claiming that platform capability or release readiness.
 
-The [current stability packet](docs/work/2026-11-27-review-stability-and-migrations.md)
-adopts schema 33 as the forward Alembic baseline, preserves existing authored work
-for small changes, and requires explicit owner authorization for difficult resets.
+The [earlier stability packet](docs/work/2026-11-27-review-stability-and-migrations.md)
+established schema 33 as the initial forward Alembic baseline; compact format 34
+above supersedes it after the authorized reset. Small forward migrations preserve
+authored work; difficult resets require explicit owner authorization.
 Shared ordinary bulk changes and discoverable category management must work at
 statement and full-profile scope. Native new-profile/catalog/import/cancellation/
 save/reopen/backup/restore checks precede one empty import-ready handoff; the owner
@@ -73,8 +75,9 @@ will import and configure accounts. No automatic checkpoint or disposable-worksp
 product feature is added. Implementation, independent financial/persistence
 review, Windows functional/scale checks and screenshot inspection are complete.
 The empty signed-parser workspace is verified through its actual pinned launcher;
-owner import/categorization comes next. Live uncoached automation, other-platform,
-owner-acceptance and release gates remain separate.
+owner import/categorization comes next. That packet's live uncoached automation
+limit is superseded by the compact packet's fresh native discovery evidence.
+Other-platform, owner-acceptance and release gates remain separate.
 
 ## V2 optimization remediation
 
