@@ -29,6 +29,7 @@ from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
 from parsetrail.gui.v2_review_notes import user_review_note
+from parsetrail.gui.v2_transaction_tags import TagReviewBar
 
 INITIAL_REVIEW_REASON = "Initial Review"
 
@@ -195,6 +196,12 @@ class OrdinaryReviewMixin:
                     button.deleteLater()
             button_box.addButton(self.preview_source_button, QDialogButtonBox.ActionRole)
             button_box.addButton(self.secondary_button, QDialogButtonBox.ActionRole)
+        self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path, source_sha256=self.source_sha256)
+        self.layout().insertWidget(self.layout().indexOf(self.table) + 1, self.tag_bar)
+        self.navigation.proxy.tag_accepts = self.tag_bar.accepts
+        self.tag_bar.filter_changed.connect(self.navigation._filter)
+        self.table.selectionModel().selectionChanged.connect(self._tag_selection)
+        self.model.modelReset.connect(self.tag_bar.reload)
         if embedded:
             self.layout().setContentsMargins(0, 0, 0, 0)
             self.layout().setSpacing(3)
@@ -202,6 +209,18 @@ class OrdinaryReviewMixin:
             self.overlap_note.hide()
             self.layout().removeWidget(self.cancel_read_button)
             self.navigation.layout().addWidget(self.cancel_read_button)
+
+    def _tag_selection(self, *_args):
+        rows = self.navigation.selected()
+        labels = {}
+        positions = {row.row_id: position for position, row in enumerate(self.model.rows)}
+        for row in rows:
+            position = positions[row.row_id]
+            labels[row.row_id] = " · ".join(
+                str(self.model.data(self.model.index(position, column)) or "Unknown")
+                for column in range(min(4, self.model.columnCount()))
+            )
+        self.tag_bar.selection(tuple(row.row_id for row in rows), labels)
 
     def _original_request(self, index):
         source = self.navigation.proxy.mapToSource(index)
@@ -1210,6 +1229,7 @@ class OrdinaryReviewMixin:
         """Caller obtained any discard decision; never abandon a confirmed write."""
         if not self.jobs.writing:
             self._selection_timer.stop()
+        self.tag_bar.shutdown()
         return self.jobs.close()
 
     def _profile_matches(self):

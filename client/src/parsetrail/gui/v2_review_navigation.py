@@ -131,11 +131,14 @@ class ReviewProxy(QSortFilterProxyModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.words, self.status = (), "needs"
+        self.tag_accepts = None
         self.setDynamicSortFilter(True)
 
     def filterAcceptsRow(self, source_row, _parent):
         model = self.sourceModel()
         row = model.rows[source_row]
+        if self.tag_accepts is not None and not self.tag_accepts(row.row_id):
+            return False
         state = review_state(row)
         if self.status == "needs" and state == "reviewed":
             return False

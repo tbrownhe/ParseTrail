@@ -36,6 +36,7 @@ from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_profile_request import run_profile_request
+from parsetrail.gui.v2_transaction_tags import TagReviewBar
 
 
 def _relationship_map(report):
@@ -162,7 +163,7 @@ class V2ReviewedEntryDrilldown(QDialog):
             self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         for column in (0, 2, 3):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
@@ -188,6 +189,11 @@ class V2ReviewedEntryDrilldown(QDialog):
         self.show_details.toggled.connect(self.details.setVisible)
         splitter.setSizes([320, 200])
         layout.addWidget(splitter)
+        self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path)
+        self.tag_bar.filters.hide()
+        self.tag_bar.snapshot_loaded.connect(self._tag_selection)
+        self.table.selectionModel().selectionChanged.connect(self._tag_selection)
+        layout.addWidget(self.tag_bar)
         # The transaction table leads; selected context and optional proof follow.
         layout.removeWidget(self.entry_summary)
         layout.removeWidget(self.show_details)
@@ -221,6 +227,7 @@ class V2ReviewedEntryDrilldown(QDialog):
         self.refresh()
 
     def done(self, result):
+        self.tag_bar.shutdown()
         self.jobs.close()
         super().done(result)
 
@@ -285,6 +292,30 @@ class V2ReviewedEntryDrilldown(QDialog):
             self.details.setPlainText(
                 "No active reviewed entries in this account and period. Pending evidence is not zero activity."
             )
+
+    def _tag_selection(self, *_args):
+        if self.drilldown is None:
+            self.tag_bar.selection(())
+            return
+        links = {link.derived_observation_id: link.row_id for link in self.drilldown.report.loan_source_links}
+        row_ids = tuple(
+            dict.fromkeys(
+                links.get(allocation.observation_id, allocation.observation_id)
+                for index in self.table.selectionModel().selectedRows()
+                for posting in self.drilldown.entries[index.row()].postings
+                for allocation in posting.allocations
+            )
+        )
+        labels = {
+            links.get(
+                allocation.observation_id, allocation.observation_id
+            ): f"{entry.posting_date} · {entry.description} · {self.drilldown.account.name} · Selected account effect {_money(self.drilldown.effect_minor(entry))}"
+            for index in self.table.selectionModel().selectedRows()
+            for entry in (self.drilldown.entries[index.row()],)
+            for posting in entry.postings
+            for allocation in posting.allocations
+        }
+        self.tag_bar.selection(row_ids, labels)
 
     def _selected(self, *_args):
         self._review_targets = {}

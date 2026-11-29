@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import weakref
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from parsetrail.core.v2_profile_store import (
     ReviewedCategorySummary,
     ReviewedCategoryTotal,
 )
+from parsetrail.core.v2_transaction_tags import TagFilter, TaggedCategoryReport
 from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
@@ -49,7 +51,10 @@ from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_path_notice import show_path_notice
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
+from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
+from parsetrail.gui.v2_tagged_report import V2TaggedReportDrilldown
+from parsetrail.gui.v2_transaction_tags import V2TagFilterDialog, filter_summary
 
 # Retained for diagnostics: active GUI adapters, never independent DB readers.
 _REPORT_READERS: weakref.WeakSet[ProfileJobs] = weakref.WeakSet()
@@ -375,6 +380,7 @@ class V2ReviewedReportsDialog(QDialog):
     review_requested = Signal()
     source_review_requested = Signal(str, str)
     categories_changed = Signal()
+    tags_changed = Signal()
 
     def __init__(
         self, profile: Path, parent=None, *, embedded=False, initial_tab=0, positions_only=False, preferences_path=None
@@ -384,6 +390,8 @@ class V2ReviewedReportsDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.Widget)
         self.profile = profile
+        self.tag_filter = TagFilter()
+        self._tag_catalog = None
         self.read_jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.read_jobs.completed.connect(self._report_finished)
         self.read_jobs.failed.connect(self._report_failed)
@@ -428,6 +436,18 @@ class V2ReviewedReportsDialog(QDialog):
         period_layout.addWidget(period_scope)
         period_scope.setVisible(not embedded)
         layout.addWidget(self.period_controls)
+        self.tag_controls = QWidget()
+        tag_layout = QHBoxLayout(self.tag_controls)
+        tag_layout.setContentsMargins(0, 0, 0, 0)
+        self.tags_button = QPushButton("Tags…")
+        self.tags_button.clicked.connect(self._choose_tags)
+        tag_layout.addWidget(self.tags_button)
+        self.tag_scope = QLabel("All tags · no tag limits")
+        self.tag_scope.setTextFormat(Qt.PlainText)
+        self.tag_scope.setWordWrap(True)
+        self.tag_scope.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        tag_layout.addWidget(self.tag_scope, 1)
+        layout.addWidget(self.tag_controls)
         self.model = _CategoryModel("expense", self)
         self.table = QTableView()
         self.table.setModel(self.model)
@@ -575,6 +595,34 @@ class V2ReviewedReportsDialog(QDialog):
         self.tabs.setCurrentIndex(4)
         self._queue_selected_read(0)
 
+    def _choose_tags(self):
+        try:
+            snapshot = run_profile_request(
+                self, self.profile, StoreCommand("tag_snapshot"), preferences_path=self.read_jobs.preferences_path
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Tags unavailable", str(exc))
+            return
+        self._tag_catalog = snapshot
+        dialog = V2TagFilterDialog(snapshot, self.tag_filter, self)
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+            self.tag_filter = dialog.predicate
+            self.tag_scope.setText(filter_summary(snapshot, self.tag_filter))
+            self.tags_button.setText("Tags (filtered)…" if self.tag_filter != TagFilter() else "Tags…")
+            self._invalidate((0, 3))
+            self._queue_selected_read(0)
+        finally:
+            dialog.deleteLater()
+
+    def invalidate_tags(self):
+        self._tag_catalog = None
+        if self.tag_filter != TagFilter():
+            self._invalidate((0, 3))
+            if self.tabs.currentIndex() in (0, 3):
+                self._queue_selected_read(0)
+
     def _update_report_menu(self):
         self.export_action.setEnabled(self.export_button.isEnabled())
 
@@ -633,7 +681,7 @@ class V2ReviewedReportsDialog(QDialog):
         return self.start.date().toPython(), self.end.date().toPython()
 
     def _key(self, tab: int) -> tuple:
-        return str(self.profile), *self._dates(tab)
+        return str(self.profile), *self._dates(tab), *((self.tag_filter,) if tab in (0, 3) else ())
 
     def _models(self):
         return self.model, self.account_model, self.budget_model, self.income_model, self.positions_model
@@ -693,6 +741,16 @@ class V2ReviewedReportsDialog(QDialog):
             command = StoreCommand("monthly_budget_summary", args=(dates[0],))
         elif tab == 1:
             command = StoreCommand("financial_journal_summary", kwargs={"start": dates[0], "end": dates[1]})
+        elif self.tag_filter != TagFilter():
+            command = StoreCommand(
+                "tagged_category_report",
+                kwargs={
+                    "kind": "expense" if tab == 0 else "income",
+                    "start": dates[0],
+                    "end": dates[1],
+                    "tag_filter": self.tag_filter,
+                },
+            )
         else:
             command = StoreCommand(
                 "reviewed_category_summary",
@@ -868,16 +926,37 @@ class V2ReviewedReportsDialog(QDialog):
             account_id, expected = row.category_id, row.amount_minor
         else:
             return
+        if tab in (0, 3) and self.tag_filter != TagFilter():
+            frozen = self.spending_report if tab == 0 else self.income_report
+            report = replace(
+                frozen,
+                categories=(row,),
+                rows=tuple(effect for effect in frozen.rows if effect.category_id == account_id),
+                total_minor=expected,
+            )
+            tagged_dialog = V2TaggedReportDrilldown(
+                self.profile, report, self, preferences_path=self.read_jobs.preferences_path, category_id=account_id
+            )
+            try:
+                tagged_dialog.exec()
+                if tagged_dialog.changed:
+                    self.invalidate_tags()
+                    self.tags_changed.emit()
+            finally:
+                tagged_dialog.deleteLater()
+            return
         dialog = V2ReviewedEntryDrilldown(
             self.profile,
             account_id,
             start=start,
             end=end,
             expected_total_minor=expected,
+            preferences_path=self.read_jobs.preferences_path,
             parent=self,
             review_available=self.embedded,
         )
         dialog.source_review_requested.connect(self.source_review_requested.emit)
+        dialog.tag_bar.metadata_changed.connect(self.tags_changed.emit)
         exec_disposable(dialog)
 
     def _create_positions_panel(self, today: date) -> None:
@@ -1119,16 +1198,32 @@ class V2ReviewedReportsDialog(QDialog):
         if tab not in (0, 1, 3) or self._loaded.get(tab) != self._key(tab):
             return
         start, end = self.start.date().toPython(), self.end.date().toPython()
-        default = self.profile.with_name(f"reviewed-{start:%Y%m%d}-{end:%Y%m%d}.xlsx")
+        tagged = tab in (0, 3) and self.tag_filter != TagFilter()
+        default = self.profile.with_name(
+            f"reviewed-{start:%Y%m%d}-{end:%Y%m%d}.csv" if tagged else f"reviewed-{start:%Y%m%d}-{end:%Y%m%d}.xlsx"
+        )
         selected, _filter = QFileDialog.getSaveFileName(
-            self, "Export active reviewed journal rows", str(default), "Excel workbooks (*.xlsx);;All files (*)"
+            self,
+            "Export active reviewed journal rows",
+            str(default),
+            "CSV files (*.csv);;All files (*)" if tagged else "Excel workbooks (*.xlsx);;All files (*)",
         )
         if not selected:
             return
         destination = Path(selected)
         if not destination.suffix:
-            destination = destination.with_suffix(".xlsx")
+            destination = destination.with_suffix(".csv" if tagged else ".xlsx")
 
+        if tab in (0, 3) and self.tag_filter != TagFilter():
+            report = self.spending_report if tab == 0 else self.income_report
+            if self.export_jobs.submit(
+                ("tagged_export", destination),
+                ExternalCommand("export_tagged_category_report", (report, destination)),
+                write=True,
+            ):
+                self.total.setText("Saving exact tag-filtered reviewed rows…")
+                self.export_button.setEnabled(False)
+            return
         if self.export_jobs.submit(
             ("prepare_export", destination),
             StoreCommand("reviewed_journal_export", kwargs={"start": start, "end": end}),
@@ -1150,10 +1245,16 @@ class V2ReviewedReportsDialog(QDialog):
         show_path_notice(
             self,
             "Reviewed export saved",
-            f"Saved {count} active reviewed entries.",
+            f"Saved {count} matching category posting effects."
+            if isinstance(key, tuple) and key[0] == "tagged_export"
+            else f"Saved {count} active reviewed entries.",
             saved,
-            "The workbook includes posting lines, source allocations, corrections and coverage notes. "
-            "It contains financial data and is not encrypted by ParseTrail.",
+            (
+                "The CSV contains the exact matching category posting effects and frozen tag filter scope. "
+                if isinstance(key, tuple) and key[0] == "tagged_export"
+                else "The workbook includes posting lines, source allocations, corrections and coverage notes. "
+            )
+            + "It contains financial data and is not encrypted by ParseTrail.",
         )
 
     def _refresh_budget(self, *_args) -> None:
@@ -1173,6 +1274,7 @@ class V2ReviewedReportsDialog(QDialog):
                 "Applied automatically" if interval_valid else "Choose an end date after the start date",
             )
         self.period_controls.setVisible(tab in (0, 1, 3))
+        self.tag_controls.setVisible(tab in (0, 3))
         self.export_button.hide()
         ready = self._loaded.get(tab) == self._key(tab)
         self.export_button.setEnabled(ready and tab in (0, 1, 3) and not self.export_jobs.pending)
@@ -1199,6 +1301,21 @@ class V2ReviewedReportsDialog(QDialog):
             self.income_report,
             self.positions_report,
         )[tab]
+        if isinstance(report, TaggedCategoryReport):
+            self.tag_scope.setText(report.filter_summary)
+            kind = "expenses" if tab == 0 else "income"
+            self.total.setText(
+                f"Net reviewed {kind}: {_money(report.total_minor)} · {len(report.rows)} matching category posting effects"
+            )
+            self.qualification.setText(
+                f"Matching pending transactions: {report.pending_transaction_count} in this period; {report.undated_pending_transaction_count} with unknown dates. Pending tags do not add posted money. Source and tagging coverage may be incomplete. Transfers and repayments do not add spending."
+            )
+            self.scope.setText(
+                " ".join(report.qualifications)
+                + " Overlapping tags do not multiply a posting. Excluding Travel does not establish complete baseline coverage."
+            )
+            self._update_inspect_button()
+            return
         count = report.activity_rows_without_full_allocation
         pending_note = (
             f"{count} imported row(s) pending across all dates (may include repeats)."

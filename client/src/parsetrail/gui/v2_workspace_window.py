@@ -901,6 +901,7 @@ class V2WorkspaceWindow(QMainWindow):
             view = self._global_review = V2GlobalReview(self.workspace, self)
             self.global_review_host.addWidget(view)
             view.changed.connect(self.refresh)
+            view.tag_bar.metadata_changed.connect(self._tags_changed)
             view.source_requested.connect(self._review_global_source)
             view.original_requested.connect(self._open_global_original)
             view.jobs.busy_changed.connect(self._embedded_busy)
@@ -976,6 +977,7 @@ class V2WorkspaceWindow(QMainWindow):
             setattr(self, attribute, view)
             view.review_requested.connect(lambda: self._open_pending_review(page))
             view.source_review_requested.connect(self._review_report_source)
+            view.tags_changed.connect(self._tags_changed)
             if page != self.ACCOUNTS:
                 view.review_pending_button.hide()
                 view.tabs.currentChanged.connect(self._report_tab_changed)
@@ -1464,6 +1466,9 @@ class V2WorkspaceWindow(QMainWindow):
             source_id,
         )
         view.jobs.failed.connect(self._document_review_failed)
+        tag_bar = getattr(view, "tag_bar", None)
+        if tag_bar is not None:
+            tag_bar.metadata_changed.connect(self._tags_changed)
         self.review_empty.hide()
         self.review_host.addWidget(view)
         changed = getattr(view, "changed", None)
@@ -1479,6 +1484,16 @@ class V2WorkspaceWindow(QMainWindow):
         if transfers_requested is not None:
             transfers_requested.connect(self._open_transfers, Qt.QueuedConnection)
         view.jobs.busy_changed.connect(self._embedded_busy)
+
+    def _tags_changed(self):
+        """Reconcile annotations without refreshing financial drafts or journals."""
+        for view in (self._global_review, self._review_widget):
+            bar = getattr(view, "tag_bar", None)
+            if bar is not None:
+                bar.reload()
+        for view in (self._reports_view, self._positions_view):
+            if view is not None:
+                view.invalidate_tags()
 
     def _document_review_failed(self, *_args):
         # The child keeps its draft and exposes explicit recovery. Do not turn

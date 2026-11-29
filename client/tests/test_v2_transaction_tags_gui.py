@@ -1,0 +1,497 @@
+"""Synthetic tag journeys through the current shared desktop adapters."""
+
+import csv
+from dataclasses import replace
+from datetime import date
+from threading import get_ident
+from uuid import uuid4
+
+import pytest
+from parsetrail.core.v2_profile_store import V2ProfileStore
+from parsetrail.core.v2_transaction_tags import TagFilter
+from parsetrail.gui import v2_reviewed_reports as reports_gui
+from parsetrail.gui import v2_transaction_tags as tags_gui
+from parsetrail.gui.v2_global_review import V2GlobalReview
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
+from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
+from parsetrail.gui.v2_tagged_report import V2TaggedReportDrilldown
+from parsetrail.gui.v2_transaction_tags import (
+    V2EditTransactionTags,
+    V2TagFilterDialog,
+    V2TagManager,
+    filter_summary,
+    matches_tags,
+)
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from shiboken6 import isValid
+
+from .qt_journey_helpers import JourneyArtifacts, ModalSteps, activate, choose_combo, enter_text
+from .test_v2_multirow_review import choices as financial_choices
+from .test_v2_multirow_review import select, workspace_rows
+from .test_v2_report_drilldown import _profile
+from .test_v2_reports_responsiveness import wait_for_reports
+from .test_v2_review_cues import open_review
+from .v2_job_wait import wait_for_jobs
+
+
+def seed(profile, *, assigned=()):
+    with V2ProfileStore.open(profile) as store:
+        snapshot = store.tag_snapshot()
+        travel = next(kind.id for kind in snapshot.kinds if kind.name == "Travel")
+        business = next(kind.id for kind in snapshot.kinds if kind.name == "Business")
+        result = store.save_transaction_tag(
+            None, travel, "Japan 2026", expected_basis_sha256=snapshot.basis_sha256, request_id=uuid4().hex
+        )
+        japan = result.saved_tag_id
+        result = store.save_transaction_tag(
+            None,
+            business,
+            "Aiku Apothecary",
+            expected_basis_sha256=result.snapshot.basis_sha256,
+            request_id=uuid4().hex,
+        )
+        aiku = result.saved_tag_id
+        result = store.save_transaction_tag(
+            None,
+            travel,
+            "Long trip with a readable name " + "x" * 60,
+            expected_basis_sha256=result.snapshot.basis_sha256,
+            request_id=uuid4().hex,
+        )
+        if assigned:
+            preview = store.preview_transaction_tags(
+                tuple(assigned), add_tag_ids=(japan,), expected_basis_sha256=result.snapshot.basis_sha256
+            )
+            result = store.apply_transaction_tags(preview, request_id=uuid4().hex)
+        return result.snapshot, japan, aiku
+
+
+def confirm_save(qtbot, modals, dialog, *, accept=True, artifacts=None):
+    def confirmation(box):
+        assert "exactly" in box.text() and "Other memberships" in box.text()
+        if artifacts:
+            artifacts.capture("tag-change-confirmation", box)
+        qtbot.mouseClick(box.button(QMessageBox.Save if accept else QMessageBox.Cancel), Qt.LeftButton)
+
+    modals.arm((QMessageBox, confirmation))
+    qtbot.mouseClick(dialog.save, Qt.LeftButton)
+    assert "not confirmed" not in dialog.status.text(), dialog.status.text()
+    modals.finish()
+
+
+@pytest.mark.parametrize("size", [(620, 510), (920, 650)])
+def test_editor_exact_members_coverage_cancel_add_remove_and_gui_disposal(
+    qtbot, qapp, tmp_path, journey_artifacts, size
+):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    snapshot, japan, aiku = seed(workspace.profile_path)
+    ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    dialog = V2EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    # The actual entry point has a persistent review-bar service lease.
+    lease = ProfileJobs(dialog, workspace.profile_path, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(dialog)
+    dialog.resize(*size)
+    dialog.show()
+    activate(qtbot, dialog)
+    choose_combo(qtbot, dialog.choices[japan], "add")
+    choose_combo(qtbot, dialog.choices[aiku], "add")
+    enter_text(qtbot, dialog.search, "Japan")
+    assert sum(not dialog.table.isRowHidden(i) for i in range(dialog.table.rowCount())) == 1
+    qtbot.keyClick(dialog.search, Qt.Key_A, Qt.ControlModifier)
+    qtbot.keyClick(dialog.search, Qt.Key_Backspace)
+    assert not dialog.search.text()
+    artifacts.capture("mixed-add-editor", dialog)
+    qtbot.mouseClick(dialog.member_toggle, Qt.LeftButton)
+    assert dialog.members.isVisible() and "Transaction reference" in dialog.members.toPlainText()
+    artifacts.capture("exact-members-disclosure", dialog)
+    qtbot.mouseClick(dialog.member_toggle, Qt.LeftButton)
+    modals = ModalSteps(qtbot)
+    confirm_save(qtbot, modals, dialog, accept=False, artifacts=artifacts)
+    assert not dialog.changed and dialog.choices[japan].currentData() == "add"
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert all(not row.tag_ids for row in store.tag_snapshot().transactions)
+    confirm_save(qtbot, modals, dialog)
+    assert dialog.result() == QDialog.Accepted and dialog.changed
+    current = dialog.snapshot
+    assert {row.transaction_id for row in current.transactions if row.tag_ids} == set(ids)
+    assert all(set(row.tag_ids) == {japan, aiku} for row in current.transactions if row.transaction_id in ids)
+    second = V2EditTransactionTags(workspace.profile_path, current, ids, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(second)
+    second.show()
+    choose_combo(qtbot, second.choices[japan], "remove")
+    confirm_save(qtbot, modals, second)
+    assert all(row.tag_ids == (aiku,) for row in second.snapshot.transactions if row.transaction_id in ids)
+    destroyed = []
+    gui_thread = get_ident()
+    second.destroyed.connect(lambda: destroyed.append(get_ident()))
+    second.deleteLater()
+    qapp.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not isValid(second) and destroyed == [gui_thread]
+    lease.close()
+    finish_profile_jobs()
+
+
+def test_manager_validation_archive_restore_move_and_stale_editor_recovery(qtbot, qapp, tmp_path, journey_artifacts):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    snapshot, japan, _aiku = seed(workspace.profile_path)
+    ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        preview = store.preview_transaction_tags(ids, add_tag_ids=(japan,), expected_basis_sha256=snapshot.basis_sha256)
+        snapshot = store.apply_transaction_tags(preview, request_id=uuid4().hex).snapshot
+    editor = V2EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(editor)
+    editor.show()
+    choose_combo(qtbot, editor.choices[japan], "remove")
+    manager = V2TagManager(workspace.profile_path, snapshot, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(manager)
+    manager.show()
+    manager._new("kind")
+    enter_text(qtbot, manager.name, " travel ")
+    qtbot.mouseClick(manager.save, Qt.LeftButton)
+    assert "already exists" in manager.status.text()
+    enter_text(qtbot, manager.name, "Conference")
+    qtbot.mouseClick(manager.save, Qt.LeftButton)
+    assert manager.changed and any(kind.name == "Conference" for kind in manager.snapshot.kinds)
+    tag_row = next(
+        i for i in range(manager.table.rowCount()) if manager.table.item(i, 0).data(Qt.UserRole) == ("tag", japan)
+    )
+    manager.table.selectRow(tag_row)
+    enter_text(qtbot, manager.name, "Japan summer 2026")
+    manager.archived.setChecked(True)
+    qtbot.mouseClick(manager.save, Qt.LeftButton)
+    assert next(tag for tag in manager.snapshot.tags if tag.id == japan).archived
+    tag_row = next(
+        i for i in range(manager.table.rowCount()) if manager.table.item(i, 0).data(Qt.UserRole) == ("tag", japan)
+    )
+    manager.table.selectRow(tag_row)
+    manager.archived.setChecked(False)
+    qtbot.mouseClick(manager.save, Qt.LeftButton)
+    tag_row = next(
+        i for i in range(manager.table.rowCount()) if manager.table.item(i, 0).data(Qt.UserRole) == ("tag", japan)
+    )
+    manager.table.selectRow(tag_row)
+    conference = next(kind.id for kind in manager.snapshot.kinds if kind.name == "Conference")
+    choose_combo(qtbot, manager.kind, conference)
+    modals = ModalSteps(qtbot)
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, (760, 590))
+    artifacts.capture("manager-rename-archive-and-move", manager)
+
+    def move_preview(box):
+        assert "historical" in box.text() and "2 assigned transactions" in box.text()
+        assert "Japan summer 2026" in box.text() and "either kind" in box.text()
+        artifacts.capture("kind-move-preview", box)
+        qtbot.mouseClick(box.button(QMessageBox.Save), Qt.LeftButton)
+
+    modals.arm((QMessageBox, move_preview))
+    qtbot.mouseClick(manager.move, Qt.LeftButton)
+    modals.finish()
+    assert next(tag for tag in manager.snapshot.tags if tag.id == japan).kind_id == conference
+    manager.close()
+    qtbot.mouseClick(editor.save, Qt.LeftButton)
+    assert "changed since" in editor.status.text() and editor.choices[japan].currentData() == "remove"
+    artifacts.capture("stale-refused-choices-retained", editor)
+    qtbot.mouseClick(editor.reload_button, Qt.LeftButton)
+    assert editor.choices[japan].currentData() == "remove"
+    confirm_save(qtbot, modals, editor)
+    assert not any(japan in row.tag_ids for row in editor.snapshot.transactions)
+    finish_profile_jobs()
+
+
+def test_filter_picker_any_all_exclusions_archived_and_untagged(qtbot, qapp, tmp_path, journey_artifacts):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    snapshot, japan, aiku = seed(workspace.profile_path)
+    picker = V2TagFilterDialog(snapshot)
+    qtbot.addWidget(picker)
+    picker.show()
+    choose_combo(qtbot, picker.choices[japan], "include")
+    choose_combo(qtbot, picker.choices[aiku], "include")
+    choose_combo(qtbot, picker.mode, "all")
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, (700, 560))
+    artifacts.capture("tag-filter-picker-any-all-and-kind-exclusions", picker)
+    picker.untagged.setChecked(True)
+    assert not picker.apply.isEnabled() and "Untagged cannot match" in picker.validation.text()
+    artifacts.capture("contradictory-tag-filter-retains-choices", picker)
+    picker.untagged.setChecked(False)
+    travel = next(tag.kind_id for tag in snapshot.tags if tag.id == japan)
+    picker.kind_checks[travel].setChecked(True)
+    assert not picker.apply.isEnabled() and "conflict" in picker.validation.text()
+    picker.kind_checks[travel].setChecked(False)
+    picker.accept()
+    predicate = picker.predicate
+    assert predicate.include_mode == "all"
+    assert not matches_tags((japan,), snapshot, predicate)
+    assert matches_tags((japan, aiku), snapshot, predicate)
+    assert matches_tags((japan,), snapshot, replace(predicate, include_mode="any"))
+    assert not matches_tags((japan, aiku), snapshot, replace(predicate, exclude_tag_ids=(aiku,)))
+    travel = next(tag.kind_id for tag in snapshot.tags if tag.id == japan)
+    assert not matches_tags((japan, aiku), snapshot, TagFilter(exclude_kind_ids=(travel,)))
+    assert matches_tags((aiku,), snapshot, TagFilter(exclude_kind_ids=(travel,)))
+    assert matches_tags((), snapshot, TagFilter(untagged=True))
+    assert not matches_tags((japan,), snapshot, TagFilter(untagged=True))
+    assert "All" in filter_summary(snapshot, predicate)
+
+
+def test_profile_bar_save_preserves_explicit_selection_financial_drafts_and_group_members(qtbot, tmp_path):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    snapshot, japan, _aiku = seed(workspace.profile_path)
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_jobs(view)
+    qtbot.waitUntil(lambda: view.tag_bar.snapshot is not None and not view.tag_bar.jobs.pending, timeout=15000)
+    choose_combo(qtbot, view.descriptions, "exact")
+    view.table.selectAll()
+    selected = tuple(item.row_id for item in view.selected_items())
+    assert selected
+    choose_combo(qtbot, view.purpose, "expense")
+    choose_combo(qtbot, view.category, "expense:food")
+    view.reason.setText("Financial draft stays exactly here")
+    qtbot.mouseClick(view.stage_button, Qt.LeftButton)
+    assert view.staged
+    before = (view.reason.text(), view.purpose.currentData(), view.category.currentData(), dict(view.staged), selected)
+    modals = ModalSteps(qtbot)
+
+    def edit(dialog):
+        assert len(dialog.transaction_ids) == len(selected)
+        assert "Coffee" in dialog.members.toPlainText() and "Everyday checking" in dialog.members.toPlainText()
+        choose_combo(qtbot, dialog.choices[japan], "add")
+        confirm_save(qtbot, modals_inner, dialog)
+
+    modals_inner = ModalSteps(qtbot)
+    modals.arm((V2EditTransactionTags, edit))
+    qtbot.mouseClick(view.tag_bar.edit, Qt.LeftButton)
+    modals.finish()
+    assert before == (
+        view.reason.text(),
+        view.purpose.currentData(),
+        view.category.currentData(),
+        dict(view.staged),
+        tuple(item.row_id for item in view.selected_items()),
+    )
+    assert "Japan 2026" in view.tag_bar.context.text()
+    view.staged.clear()
+    view.reason.clear()
+    assert view.shutdown()
+
+
+def test_tagged_report_filters_do_not_affect_budgets_and_frozen_drilldown(
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts
+):
+    profile = tmp_path / "posted.db"
+    _profile(profile)
+    snapshot, japan, aiku = seed(profile)
+    ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
+    with V2ProfileStore.open(profile) as store:
+        preview = store.preview_transaction_tags(
+            ids, add_tag_ids=(japan, aiku), expected_basis_sha256=snapshot.basis_sha256
+        )
+        store.apply_transaction_tags(preview, request_id=uuid4().hex)
+    preferences = tmp_path / "synthetic-preferences.json"
+    dialog = V2ReviewedReportsDialog(profile, preferences_path=preferences)
+    qtbot.addWidget(dialog)
+    dialog.resize(900, 670)
+    dialog.show()
+    dialog.set_period(date(2026, 10, 1), date(2026, 11, 1))
+    dialog.tag_filter = TagFilter(include_tag_ids=(japan, aiku), include_mode="all")
+    dialog.invalidate()
+    wait_for_reports(dialog)
+    assert dialog.spending_report.total_minor == 700
+    assert "in this period" in dialog.qualification.text()
+    frozen = dialog.spending_report
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, (900, 670))
+    artifacts.capture("filtered-reviewed-expenses", dialog)
+    seen = []
+
+    def inspect(tagged):
+        tagged.show()
+        qtbot.waitUntil(lambda: tagged.tag_bar.snapshot is not None and not tagged.tag_bar.jobs.pending, timeout=15000)
+        assert isinstance(tagged, V2TaggedReportDrilldown)
+        assert tagged.report.rows == tuple(row for row in frozen.rows if row.category_id == tagged.category_id)
+        assert tagged.report.total_minor == sum(row.amount_minor for row in tagged.report.rows)
+        seen.append(tagged.report)
+        artifacts.capture("frozen-filtered-category-drilldown", tagged)
+        tagged.reject()
+        return QDialog.Rejected
+
+    monkeypatch.setattr(V2TaggedReportDrilldown, "exec", inspect)
+    dialog.table.selectRow(0)
+    dialog._inspect_current()
+    assert seen
+    destination = tmp_path / "exact-filtered-report.csv"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(destination), "CSV files (*.csv)")
+    )
+    notices = []
+    monkeypatch.setattr(reports_gui, "show_path_notice", lambda *_args, **_kwargs: notices.append(_args))
+    dialog._export_reviewed_rows()
+    qtbot.waitUntil(lambda: not dialog.export_jobs.pending, timeout=15000)
+    assert notices and destination.is_file()
+    with destination.open(encoding="utf-8-sig", newline="") as stream:
+        records = list(csv.DictReader(stream))
+    assert records[0]["Tag filter"] == frozen.filter_summary
+    postings = [row for row in records if row["Record type"] == "Posting"]
+    assert len(postings) == len(frozen.rows)
+    assert sum(int(row["Amount minor units"]) for row in postings) == frozen.total_minor
+    dialog.tabs.setCurrentIndex(2)
+    wait_for_reports(dialog)
+    assert dialog.budget_report is not None and not dialog.tag_controls.isVisible()
+    dialog.tabs.setCurrentIndex(1)
+    wait_for_reports(dialog)
+    assert dialog.account_report is not None and not dialog.tag_controls.isVisible()
+    dialog.close()
+    finish_profile_jobs()
+
+
+@pytest.mark.parametrize("size", [(1024, 768), (1280, 800)])
+def test_statement_tag_save_keeps_staged_choice_note_selection_and_visible_placement(
+    qtbot, qapp, tmp_path, journey_artifacts, size
+):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    _snapshot, japan, _aiku = seed(workspace.profile_path)
+    window, view = open_review(qtbot, workspace, size=size)
+    qtbot.waitUntil(lambda: view.tag_bar.snapshot is not None and not view.tag_bar.jobs.pending, timeout=15000)
+    select(qtbot, view, "Coffee")
+    financial_choices(qtbot, view)
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    assert view.batch.staged
+    before = (dict(view.batch.staged), view.reason.text(), tuple(row.row_id for row in view.navigation.selected()))
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    artifacts.capture("statement-review-tags-alongside-staged-financial-choice", window)
+    modals = ModalSteps(qtbot)
+    confirmation = ModalSteps(qtbot)
+
+    def edit(dialog):
+        assert "Coffee" in dialog.members.toPlainText() and "Everyday checking" in dialog.members.toPlainText()
+        choose_combo(qtbot, dialog.choices[japan], "add")
+        confirm_save(qtbot, confirmation, dialog)
+
+    modals.arm((V2EditTransactionTags, edit))
+    qtbot.mouseClick(view.tag_bar.edit, Qt.LeftButton)
+    modals.finish()
+    qtbot.waitUntil(lambda: not view.tag_bar.jobs.pending, timeout=15000)
+    assert before == (
+        dict(view.batch.staged),
+        view.reason.text(),
+        tuple(row.row_id for row in view.navigation.selected()),
+    )
+    artifacts.capture("statement-tags-saved-financial-staging-retained", window)
+    view.batch.staged.clear()
+    view.reason.clear()
+
+
+def test_tagged_drilldown_sorts_money_numerically_and_keeps_explicit_scope(qtbot, tmp_path):
+    profile = tmp_path / "posted.db"
+    _profile(profile)
+    snapshot, japan, _aiku = seed(profile)
+    with V2ProfileStore.open(profile) as store:
+        report = store.tagged_category_report(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1))
+    rows = tuple(
+        replace(report.rows[0], amount_minor=amount, description=f"Amount {amount}") for amount in (900, 10000, -300, 0)
+    )
+    report = replace(report, rows=rows, total_minor=sum(row.amount_minor for row in rows))
+    dialog = V2TaggedReportDrilldown(profile, report, preferences_path=tmp_path / "prefs.json")
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.table.sortByColumn(3, Qt.AscendingOrder)
+    assert [dialog.proxy.index(i, 3).data(Qt.UserRole) for i in range(4)] == [-300, 0, 900, 10000]
+    assert dialog.category_id is None
+    dialog.reject()
+    finish_profile_jobs()
+
+
+@pytest.mark.parametrize("refresh_fails", [False, True])
+def test_committed_noncurrent_tag_save_reconciles_before_publishing(qtbot, tmp_path, monkeypatch, refresh_fails):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    snapshot, japan, _aiku = seed(workspace.profile_path)
+    identifiers = tuple(row.transaction_id for row in snapshot.transactions[:2])
+    dialog = V2EditTransactionTags(
+        workspace.profile_path, snapshot, identifiers, preferences_path=workspace.preferences_path
+    )
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.choices[japan].setCurrentIndex(dialog.choices[japan].findData("add"))
+    original = tags_gui.run_profile_request
+    writes = []
+    reads = []
+
+    def superseded(*args, **kwargs):
+        command = args[2]
+        if command.method == "tag_snapshot":
+            reads.append(command)
+            if refresh_fails:
+                raise OSError("synthetic refresh unavailable")
+        outcome = original(*args, **kwargs)
+        if command.method == "apply_transaction_tags":
+            writes.append(outcome)
+            return replace(outcome, current=False, publication_error="synthetic superseding publication")
+        return outcome
+
+    monkeypatch.setattr(tags_gui, "run_profile_request", superseded)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.Save)
+    qtbot.mouseClick(dialog.save, Qt.LeftButton)
+    assert writes and writes[0].committed and reads and dialog.changed
+    if refresh_fails:
+        assert "Tags were saved" in dialog.status.text() and not dialog.current_available
+        assert not dialog.save.isEnabled() and not dialog.table.isEnabled()
+        assert dialog.snapshot == snapshot
+        monkeypatch.setattr(tags_gui, "run_profile_request", original)
+        qtbot.mouseClick(dialog.reload_button, Qt.LeftButton)
+        assert dialog.current_available and dialog.save.isEnabled()
+    else:
+        assert dialog.result() == QDialog.Accepted and dialog.current_available
+    assert all(japan in row.tag_ids for row in dialog.snapshot.transactions if row.transaction_id in identifiers)
+    finish_profile_jobs()
+
+
+def test_active_kind_filter_saved_unavailable_retains_rows_and_rejects_stale_read_failure(qtbot, tmp_path, monkeypatch):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    snapshot, japan, _aiku = seed(workspace.profile_path)
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    view.show()
+    wait_for_jobs(view)
+    qtbot.waitUntil(lambda: view.tag_bar.snapshot is not None and not view.tag_bar.jobs.pending, timeout=15000)
+    bar = view.tag_bar
+    travel = next(tag.kind_id for tag in snapshot.tags if tag.id == japan)
+    bar.predicate = TagFilter(exclude_kind_ids=(travel,))
+    view._filter()
+    view.table.selectAll()
+    assert view.selected_items()
+    before = view.model.rowCount()
+    original = tags_gui.run_profile_request
+
+    def unavailable(*args, **kwargs):
+        command = args[2]
+        if command.method == "tag_snapshot":
+            raise OSError("synthetic current tag read failed")
+        outcome = original(*args, **kwargs)
+        return replace(outcome, current=False) if command.method == "apply_transaction_tags" else outcome
+
+    monkeypatch.setattr(tags_gui, "run_profile_request", unavailable)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.Save)
+
+    def edit(dialog):
+        dialog.choices[japan].setCurrentIndex(dialog.choices[japan].findData("add"))
+        dialog._save()
+        assert "Tags were saved" in dialog.status.text()
+        dialog.reject()
+        return QDialog.Rejected
+
+    monkeypatch.setattr(V2EditTransactionTags, "exec", edit)
+    monkeypatch.setattr(
+        bar, "reload", lambda: bar._failed(bar._generation, OSError("synthetic current tag read failed"))
+    )
+    qtbot.mouseClick(bar.edit, Qt.LeftButton)
+    assert bar.snapshot is None and not bar._by_row
+    assert "all financial rows are retained" in bar.context.text()
+    assert not bar.edit.isEnabled() and not bar.filters.isEnabled()
+    view.search.setText("Coffee")
+    view.search.clear()
+    assert view.model.rowCount() == before
+    bar.set_snapshot(snapshot)
+    bar._failed(bar._generation - 1, OSError("stale failure"))
+    assert bar.snapshot == snapshot
+    view.reason.clear()
+    assert view.shutdown()

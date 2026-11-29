@@ -1,0 +1,804 @@
+"""Shared tag authoring and filtering. Services own all metadata transactions."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import replace
+from uuid import uuid4
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.core.v2_transaction_tags import TagFilter
+from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_request import run_profile_request
+
+
+def tag_labels(snapshot):
+    kinds = {kind.id: kind for kind in snapshot.kinds}
+    return {
+        tag.id: f"{kinds[tag.kind_id].name} / {tag.name}"
+        + (" (archived)" if tag.archived or kinds[tag.kind_id].archived else "")
+        for tag in snapshot.tags
+    }
+
+
+def filter_summary(snapshot, predicate):
+    labels = tag_labels(snapshot)
+    kinds = {kind.id: kind.name for kind in snapshot.kinds}
+    parts = []
+    if predicate.include_tag_ids:
+        parts.append(
+            f"Include {predicate.include_mode.title()}: "
+            + ", ".join(labels.get(i, str(i)) for i in predicate.include_tag_ids)
+        )
+    if predicate.exclude_tag_ids:
+        parts.append("Exclude: " + ", ".join(labels.get(i, str(i)) for i in predicate.exclude_tag_ids))
+    if predicate.exclude_kind_ids:
+        parts.append("No tag of kind: " + ", ".join(kinds.get(i, str(i)) for i in predicate.exclude_kind_ids))
+    if predicate.untagged:
+        parts.append("Untagged only")
+    return " · ".join(parts) or "All tags · no tag limits"
+
+
+def matches_tags(tag_ids, snapshot, predicate):
+    """Project a verified metadata snapshot; never calculate financial effects."""
+    assigned = set(tag_ids)
+    included = set(predicate.include_tag_ids)
+    if predicate.untagged and assigned:
+        return False
+    if included and not (included <= assigned if predicate.include_mode == "all" else included & assigned):
+        return False
+    if assigned & set(predicate.exclude_tag_ids):
+        return False
+    excluded = set(predicate.exclude_kind_ids)
+    return not any(tag.id in assigned and tag.kind_id in excluded for tag in snapshot.tags)
+
+
+def _label(text):
+    label = QLabel(text)
+    label.setTextFormat(Qt.PlainText)
+    label.setWordWrap(True)
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+    return label
+
+
+def _table(headers):
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setTabKeyNavigation(False)
+    table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+    for column in range(1, len(headers)):
+        table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+    table.verticalHeader().hide()
+    return table
+
+
+class V2TagFilterDialog(QDialog):
+    def __init__(self, snapshot, predicate=TagFilter(), parent=None):
+        super().__init__(parent)
+        self.snapshot = snapshot
+        self.predicate = predicate
+        self.setWindowTitle("Filter by tags")
+        self.resize(700, 560)
+        layout = QVBoxLayout(self)
+        layout.addWidget(_label("Tag limits apply together. Archived tags remain available for historical analysis."))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search kinds or tags")
+        self.search.setAccessibleName("Search tag filters")
+        layout.addWidget(self.search)
+        form = QFormLayout()
+        self.mode = QComboBox()
+        self.mode.addItem("Any included tag", "any")
+        self.mode.addItem("All included tags", "all")
+        self.mode.setCurrentIndex(max(0, self.mode.findData(predicate.include_mode)))
+        form.addRow("Include match", self.mode)
+        self.untagged = QCheckBox("Untagged transactions only")
+        self.untagged.setChecked(predicate.untagged)
+        form.addRow(self.untagged)
+        layout.addLayout(form)
+        self.table = _table(("Kind / Tag", "Filter"))
+        self.table.setAccessibleName("Tag filter choices")
+        self.choices = {}
+        labels = tag_labels(snapshot)
+        for tag in sorted(snapshot.tags, key=lambda tag: labels[tag.id].casefold()):
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            label = QTableWidgetItem(labels[tag.id])
+            label.setToolTip(labels[tag.id])
+            self.table.setItem(row, 0, label)
+            choice = QComboBox()
+            choice.setAccessibleName(f"Filter {labels[tag.id]}")
+            for label, key in (("No limit", "none"), ("Include", "include"), ("Exclude", "exclude")):
+                choice.addItem(label, key)
+            choice.setCurrentIndex(
+                1 if tag.id in predicate.include_tag_ids else 2 if tag.id in predicate.exclude_tag_ids else 0
+            )
+            self.table.setCellWidget(row, 1, choice)
+            self.choices[tag.id] = choice
+        layout.addWidget(self.table, 1)
+        self.kind_table = _table(("Kind", "No tag of this kind"))
+        self.kind_table.setAccessibleName("Exclude tag kinds")
+        self.kind_table.setMaximumHeight(155)
+        self.kind_checks = {}
+        for kind in sorted(snapshot.kinds, key=lambda kind: kind.name.casefold()):
+            row = self.kind_table.rowCount()
+            self.kind_table.insertRow(row)
+            self.kind_table.setItem(row, 0, QTableWidgetItem(kind.name + (" (archived)" if kind.archived else "")))
+            check = QCheckBox("Exclude kind")
+            check.setAccessibleName(f"No tag of kind {kind.name}")
+            check.setChecked(kind.id in predicate.exclude_kind_ids)
+            self.kind_table.setCellWidget(row, 1, check)
+            self.kind_checks[kind.id] = check
+        layout.addWidget(self.kind_table)
+        layout.addWidget(
+            _label(
+                "Excluding Travel does not establish complete baseline spending. Tagging and source coverage may be incomplete."
+            )
+        )
+        self.validation = _label("")
+        self.validation.setAccessibleName("Tag filter validation")
+        layout.addWidget(self.validation)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.apply = buttons.button(QDialogButtonBox.Ok)
+        self.apply.setText("Apply filters")
+        clear = buttons.addButton("Clear limits", QDialogButtonBox.ResetRole)
+        clear.clicked.connect(self._clear)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.untagged.toggled.connect(self._validate)
+        self.mode.currentIndexChanged.connect(self._validate)
+        for choice in self.choices.values():
+            choice.currentIndexChanged.connect(self._validate)
+        for check in self.kind_checks.values():
+            check.toggled.connect(self._validate)
+        self._validate()
+        self.search.textChanged.connect(self._search)
+        self.search.setFocus()
+
+    def _search(self, text):
+        for row in range(self.table.rowCount()):
+            self.table.setRowHidden(row, text.casefold() not in self.table.item(row, 0).text().casefold())
+
+    def _clear(self):
+        for choice in self.choices.values():
+            choice.setCurrentIndex(0)
+        for check in self.kind_checks.values():
+            check.setChecked(False)
+        self.untagged.setChecked(False)
+        self.mode.setCurrentIndex(0)
+
+    def accept(self):
+        if not self._validate():
+            return
+        self.predicate = TagFilter(
+            tuple(i for i, choice in self.choices.items() if choice.currentData() == "include"),
+            self.mode.currentData(),
+            tuple(i for i, choice in self.choices.items() if choice.currentData() == "exclude"),
+            tuple(i for i, check in self.kind_checks.items() if check.isChecked()),
+            self.untagged.isChecked(),
+        ).canonical()
+        super().accept()
+
+    def _validate(self, *_args):
+        included = {identifier for identifier, choice in self.choices.items() if choice.currentData() == "include"}
+        excluded_kinds = {identifier for identifier, check in self.kind_checks.items() if check.isChecked()}
+        blocked = {tag.id for tag in self.snapshot.tags if tag.id in included and tag.kind_id in excluded_kinds}
+        text = ""
+        if included and self.untagged.isChecked():
+            text = "Untagged cannot match included tags. Clear included tags or Untagged."
+        elif included and (bool(blocked) if self.mode.currentData() == "all" else included <= blocked):
+            text = "Included tags conflict with No tag of kind. Clear the conflicting kind exclusions or included tags."
+        self.validation.setText(text)
+        self.apply.setEnabled(not text)
+        return not text
+
+
+class _SavedTagsUnavailable(Exception):
+    """A committed action must never be presented as an unsaved failure."""
+
+
+class _TagRequestDialog(QDialog):
+    def __init__(self, profile, snapshot, parent=None, *, preferences_path=None):
+        super().__init__(parent)
+        self.profile, self.snapshot = profile, snapshot
+        self.preferences_path = preferences_path
+        self.changed = False
+        self.current_available = True
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+
+    def request(self, method, args=(), kwargs=None, *, write=False):
+        outcome = run_profile_request(
+            self,
+            self.profile,
+            StoreCommand(method, args, kwargs or {}),
+            write=write,
+            preferences_path=self.preferences_path,
+            title="Saving tags" if write else "Checking tags",
+            progress_delay=150,
+            controller=self.jobs,
+            return_outcome=write,
+        )
+        if not write:
+            return outcome
+        if outcome.committed:
+            self.changed = True
+        if not outcome.current:
+            try:
+                snapshot = self.request("tag_snapshot")
+            except Exception as exc:
+                self.current_available = False
+                raise _SavedTagsUnavailable(str(exc)) from exc
+            return replace(outcome.value, snapshot=snapshot)
+        return outcome.value
+
+    def done(self, result):
+        if not self.jobs.close():
+            return
+        super().done(result)
+
+    def _error(self, exc):
+        if isinstance(exc, _SavedTagsUnavailable):
+            self.status.setText(
+                "Tags were saved. Current tag state is unavailable; editing is disabled. Reload tags to reconcile the current state before another change."
+            )
+            self.table.setEnabled(False)
+            self.save.setEnabled(False)
+            for name in ("manage", "new_kind", "new_tag"):
+                control = getattr(self, name, None)
+                if control is not None:
+                    control.setEnabled(False)
+            if isinstance(getattr(self, "move", None), QPushButton):
+                self.move.setEnabled(False)
+            clear_exception_tracebacks(exc)
+            return
+        reason = {
+            "tag_name_conflict": "A tag with this name already exists in this kind.",
+            "tag_kind_name_conflict": "A kind with this name already exists.",
+            "tag_name_invalid": "Enter a nonempty name within the length limit, without control characters.",
+            "tag_basis_stale": "Tags changed since this view was loaded.",
+            "tag_preview_changed": "The selected tag state changed after the preview.",
+            "tag_archived": "An archived tag cannot be newly assigned.",
+            "tag_kind_archived": "Restore the kind before assigning its tags.",
+        }.get(str(exc), str(exc))
+        self.status.setText(
+            f"Tags were not confirmed saved. {reason} Your choices are retained. Reload tags, check the current state and retry."
+        )
+        self.status.setToolTip(str(exc))
+        clear_exception_tracebacks(exc)
+
+
+class V2TagManager(_TagRequestDialog):
+    """Each definition Save is explicit; closing does not roll it back."""
+
+    def __init__(self, profile, snapshot, parent=None, *, preferences_path=None):
+        super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
+        self.setWindowTitle("Manage tags and kinds")
+        self.resize(760, 590)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                "Kinds organize tags; they do not change accounting categories. Each Save below takes effect immediately."
+            )
+        )
+        self.table = _table(("Kind / Tag", "Status"))
+        self.table.setAccessibleName("Saved tags and kinds")
+        layout.addWidget(self.table, 1)
+        self.table.itemSelectionChanged.connect(self._selected)
+        actions = QHBoxLayout()
+        self.new_kind = QPushButton("New kind")
+        self.new_tag = QPushButton("New tag")
+        self.new_kind.clicked.connect(lambda: self._new("kind"))
+        self.new_tag.clicked.connect(lambda: self._new("tag"))
+        actions.addWidget(self.new_kind)
+        actions.addWidget(self.new_tag)
+        layout.addLayout(actions)
+        form = QFormLayout()
+        self.type_label = _label("New tag")
+        form.addRow("Editing", self.type_label)
+        self.name = QLineEdit()
+        self.name.setMaxLength(200)
+        self.name.setAccessibleName("Tag or kind name")
+        form.addRow("Name *", self.name)
+        self.kind = QComboBox()
+        self.kind.setAccessibleName("Kind for new tag or move destination")
+        form.addRow("Kind *", self.kind)
+        self.archived = QCheckBox("Archived · retain assignments and historical filters")
+        form.addRow(self.archived)
+        layout.addLayout(form)
+        self.status = _label("")
+        layout.addWidget(self.status)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        self.save = buttons.addButton("Save definition", QDialogButtonBox.ActionRole)
+        self.save.clicked.connect(self._save)
+        self.move = buttons.addButton("Move to kind…", QDialogButtonBox.ActionRole)
+        self.move.clicked.connect(self._move)
+        reload_button = buttons.addButton("Reload tags", QDialogButtonBox.ActionRole)
+        reload_button.clicked.connect(self._reload)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._editing = ("tag", None)
+        self._populate()
+        self._new("tag")
+
+    def _populate(self):
+        self.table.blockSignals(True)
+        self.table.setRowCount(0)
+        self.kind.clear()
+        for kind in sorted(self.snapshot.kinds, key=lambda kind: kind.name.casefold()):
+            if not kind.archived:
+                self.kind.addItem(kind.name, kind.id)
+        labels = tag_labels(self.snapshot)
+        definitions = [("kind", kind, kind.name) for kind in self.snapshot.kinds]
+        definitions += [("tag", tag, labels[tag.id]) for tag in self.snapshot.tags]
+        for type_, item, label in sorted(definitions, key=lambda item: (item[0], item[2].casefold())):
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            cell = QTableWidgetItem(("Kind: " if type_ == "kind" else "") + label)
+            cell.setData(Qt.UserRole, (type_, item.id))
+            cell.setToolTip(cell.text())
+            self.table.setItem(row, 0, cell)
+            self.table.setItem(row, 1, QTableWidgetItem("Archived" if item.archived else "Active"))
+        self.table.blockSignals(False)
+
+    def _new(self, type_):
+        self.table.clearSelection()
+        self._editing = (type_, None)
+        self.type_label.setText("New kind" if type_ == "kind" else "New tag")
+        self.name.setMaxLength(80 if type_ == "kind" else 120)
+        self.name.clear()
+        self.archived.setChecked(False)
+        self.kind.setEnabled(type_ == "tag")
+        self.move.setEnabled(False)
+        self.status.setText("Names must be unique within their kind; kind names must be unique in the profile.")
+        self.name.setFocus()
+
+    def _selected(self):
+        cells = self.table.selectedItems()
+        if not cells:
+            return
+        type_, identifier = self.table.item(cells[0].row(), 0).data(Qt.UserRole)
+        self._editing = (type_, identifier)
+        item = next(
+            item for item in (self.snapshot.kinds if type_ == "kind" else self.snapshot.tags) if item.id == identifier
+        )
+        self.type_label.setText("Saved kind" if type_ == "kind" else "Saved tag")
+        self.name.setMaxLength(80 if type_ == "kind" else 120)
+        self.name.setText(item.name)
+        self.archived.setChecked(item.archived)
+        self.kind.setEnabled(type_ == "tag")
+        if type_ == "tag":
+            index = self.kind.findData(item.kind_id)
+            if index < 0:
+                kind = next(k for k in self.snapshot.kinds if k.id == item.kind_id)
+                self.kind.addItem(kind.name + " (archived)", kind.id)
+                index = self.kind.count() - 1
+            self.kind.setCurrentIndex(index)
+        self.move.setEnabled(type_ == "tag")
+        self.status.setText(
+            "Renaming or archiving preserves all saved assignments. Use Move to kind for a separate historical-filter preview."
+        )
+
+    def _saved(self, result):
+        self.snapshot = result.snapshot
+        self.changed = True
+        self._populate()
+        self._new("tag")
+        self.status.setText("Definition saved. Saved transaction memberships are retained.")
+
+    def _save(self):
+        type_, identifier = self._editing
+        if not self.name.text().strip():
+            self.status.setText("Enter a name before saving.")
+            self.name.setFocus()
+            return
+        if type_ == "tag" and identifier is not None:
+            original = next(tag for tag in self.snapshot.tags if tag.id == identifier)
+            if original.kind_id != self.kind.currentData():
+                self.status.setText(
+                    "Use Move to kind… to preview how historical kind filters will change. Rename and archive are saved separately."
+                )
+                return
+        kwargs = {
+            "archived": self.archived.isChecked(),
+            "expected_basis_sha256": self.snapshot.basis_sha256,
+            "request_id": uuid4().hex,
+        }
+        args = (
+            (identifier, self.name.text())
+            if type_ == "kind"
+            else (identifier, self.kind.currentData(), self.name.text())
+        )
+        try:
+            self._saved(
+                self.request("save_tag_kind" if type_ == "kind" else "save_transaction_tag", args, kwargs, write=True)
+            )
+        except Exception as exc:
+            self._error(exc)
+
+    def _move(self):
+        type_, identifier = self._editing
+        if type_ != "tag" or identifier is None:
+            return
+        try:
+            preview = self.request(
+                "preview_tag_kind_move",
+                (identifier, self.kind.currentData()),
+                {"expected_basis_sha256": self.snapshot.basis_sha256},
+            )
+            kinds = {kind.id: kind.name for kind in self.snapshot.kinds}
+            label = tag_labels(self.snapshot)[identifier]
+            text = (
+                f"Move {label} to kind {kinds[preview.to_kind_id]}?\n\n"
+                f"{preview.affected_transaction_count} assigned transactions, including {preview.posted_transaction_count} posted transactions, keep the same tag. "
+                f"Reports that filter by either kind ({kinds[preview.from_kind_id]} or {kinds[preview.to_kind_id]}) will change, including historical 'No tag of kind' filters. Financial entries do not change."
+            )
+            if (
+                QMessageBox.question(
+                    self, "Move tag to another kind?", text, QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Cancel
+                )
+                != QMessageBox.Save
+            ):
+                return
+            self._saved(self.request("move_transaction_tag", (preview,), {"request_id": uuid4().hex}, write=True))
+        except Exception as exc:
+            self._error(exc)
+
+    def _reload(self):
+        try:
+            self.snapshot = self.request("tag_snapshot")
+            self.current_available = True
+            self.table.setEnabled(True)
+            self.save.setEnabled(True)
+            self.new_kind.setEnabled(True)
+            self.new_tag.setEnabled(True)
+            self._populate()
+            self._new("tag")
+            self.status.setText("Current tags loaded. Select a definition to edit it.")
+        except Exception as exc:
+            self._error(exc)
+
+
+class V2EditTransactionTags(_TagRequestDialog):
+    def __init__(
+        self, profile, snapshot, transaction_ids, parent=None, *, preferences_path=None, selection_labels=None
+    ):
+        super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
+        self.transaction_ids = tuple(sorted(set(transaction_ids)))
+        self.setWindowTitle("Edit transaction tags")
+        self.resize(760, 580)
+        layout = QVBoxLayout(self)
+        self.scope = _label(f"{len(self.transaction_ids)} explicitly selected transactions · tag metadata only")
+        self.scope.setStyleSheet("font-weight: 600; font-size: 15px")
+        layout.addWidget(self.scope)
+        self.member_toggle = QPushButton(f"Selected transactions ({len(self.transaction_ids)})")
+        self.member_toggle.setCheckable(True)
+        self.members = QPlainTextEdit()
+        self.members.setReadOnly(True)
+        self.members.setTabChangesFocus(True)
+        self.members.setAccessibleName("Exact transactions receiving tag changes")
+        self.members.setMaximumHeight(130)
+        self.members.setPlainText(
+            "\n\n".join(
+                (selection_labels or {}).get(row.transaction_id, "Selected transaction")
+                + f"\nTransaction reference: {row.transaction_id}; source row: {row.row_id}"
+                for row in snapshot.transactions
+                if row.transaction_id in self.transaction_ids
+            )
+        )
+        self.members.hide()
+        self.member_toggle.toggled.connect(self.members.setVisible)
+        layout.addWidget(self.member_toggle)
+        layout.addWidget(self.members)
+        layout.addWidget(
+            _label(
+                "Choose Add or Remove for each tag. Keep preserves it. Other tags, financial choices and notes remain unchanged. Pending tags do not contribute posted money."
+            )
+        )
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search kinds or tags")
+        self.search.setAccessibleName("Search tags to add or remove")
+        layout.addWidget(self.search)
+        self.table = _table(("Kind / Tag", "Selected coverage", "Change"))
+        self.table.setAccessibleName("Tag changes for exact selected transactions")
+        layout.addWidget(self.table, 1)
+        self.choices = {}
+        self.status = _label("Choose tag changes, then Save tags to review the exact result.")
+        layout.addWidget(self.status)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.save = buttons.addButton("Save tags", QDialogButtonBox.AcceptRole)
+        self.save.clicked.connect(self._save)
+        self.manage = buttons.addButton("Create / manage tags…", QDialogButtonBox.ActionRole)
+        self.manage.clicked.connect(self._manage)
+        self.reload_button = buttons.addButton("Reload tags", QDialogButtonBox.ActionRole)
+        self.reload_button.clicked.connect(self._reload)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.search.textChanged.connect(self._search)
+        self._populate()
+        self.search.setFocus()
+
+    def _populate(self):
+        operations = {i: choice.currentData() for i, choice in self.choices.items()}
+        self.choices = {}
+        self.table.setRowCount(0)
+        coverage = Counter(
+            tag_id
+            for row in self.snapshot.transactions
+            if row.transaction_id in self.transaction_ids
+            for tag_id in row.tag_ids
+        )
+        kinds = {kind.id: kind for kind in self.snapshot.kinds}
+        labels = tag_labels(self.snapshot)
+        for tag in sorted(self.snapshot.tags, key=lambda tag: labels[tag.id].casefold()):
+            archived = tag.archived or kinds[tag.kind_id].archived
+            if archived and not coverage[tag.id] and operations.get(tag.id) != "remove":
+                continue
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            label = QTableWidgetItem(labels[tag.id])
+            label.setToolTip(labels[tag.id])
+            self.table.setItem(row, 0, label)
+            item = QTableWidgetItem(f"{coverage[tag.id]} of {len(self.transaction_ids)}")
+            item.setData(Qt.UserRole, coverage[tag.id])
+            self.table.setItem(row, 1, item)
+            choice = QComboBox()
+            choice.setAccessibleName(f"Change {labels[tag.id]}")
+            choice.addItem("Keep", "keep")
+            if not archived:
+                choice.addItem("Add", "add")
+            choice.addItem("Remove", "remove")
+            choice.setCurrentIndex(max(0, choice.findData(operations.get(tag.id, "keep"))))
+            self.table.setCellWidget(row, 2, choice)
+            self.choices[tag.id] = choice
+        if not self.table.rowCount():
+            self.status.setText("No assignable tags yet. Create a tag to begin.")
+        self._search(self.search.text())
+
+    def _search(self, text):
+        for row in range(self.table.rowCount()):
+            self.table.setRowHidden(row, text.casefold() not in self.table.item(row, 0).text().casefold())
+
+    def _manage(self):
+        dialog = V2TagManager(self.profile, self.snapshot, self, preferences_path=self.preferences_path)
+        try:
+            dialog.exec()
+            self.changed |= dialog.changed
+            if dialog.current_available:
+                self.snapshot = dialog.snapshot
+                self._populate()
+            else:
+                self.current_available = False
+                self._error(_SavedTagsUnavailable())
+        finally:
+            dialog.deleteLater()
+
+    def _reload(self):
+        try:
+            self.snapshot = self.request("tag_snapshot")
+            self.current_available = True
+            self.table.setEnabled(True)
+            self.save.setEnabled(True)
+            self.manage.setEnabled(True)
+            self._populate()
+            self.status.setText(
+                "Current coverage loaded. Your Add / Remove choices are retained; review them before saving again."
+            )
+        except Exception as exc:
+            self._error(exc)
+
+    def _save(self):
+        add = tuple(i for i, choice in self.choices.items() if choice.currentData() == "add")
+        remove = tuple(i for i, choice in self.choices.items() if choice.currentData() == "remove")
+        if not add and not remove:
+            self.status.setText("Choose Add or Remove for at least one tag.")
+            return
+        try:
+            preview = self.request(
+                "preview_transaction_tags",
+                (self.transaction_ids,),
+                {"add_tag_ids": add, "remove_tag_ids": remove, "expected_basis_sha256": self.snapshot.basis_sha256},
+            )
+            labels = tag_labels(self.snapshot)
+            text = (
+                f"Save tags for exactly {len(preview.transaction_ids)} selected transactions?\n\n"
+                + ("Add: " + ", ".join(labels[i] for i in add) + "\n" if add else "")
+                + ("Remove: " + ", ".join(labels[i] for i in remove) + "\n" if remove else "")
+                + f"\n{preview.changed_transaction_count} transactions change; {len(preview.transaction_ids) - preview.changed_transaction_count} already match. "
+                f"{preview.added_count} memberships added; {preview.removed_count} removed. Other memberships and financial entries are preserved."
+            )
+            if (
+                QMessageBox.question(
+                    self, "Save transaction tags?", text, QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Cancel
+                )
+                != QMessageBox.Save
+            ):
+                self.status.setText("Tag save canceled. Your choices remain available.")
+                return
+            result = self.request("apply_transaction_tags", (preview,), {"request_id": uuid4().hex}, write=True)
+            self.snapshot = result.snapshot
+            self.changed = True
+            self.status.setText(f"Tags saved for {len(result.changed_transaction_ids)} changed transactions.")
+            self.accept()
+        except Exception as exc:
+            self._error(exc)
+
+
+class TagReviewBar(QWidget):
+    """An independently owned metadata read leaves financial review drafts alone."""
+
+    filter_changed = Signal()
+    metadata_changed = Signal()
+    snapshot_loaded = Signal()
+
+    def __init__(self, parent, profile, *, preferences_path=None, source_sha256=None):
+        super().__init__(parent)
+        self.profile, self.preferences_path = profile, preferences_path
+        self.source_sha256 = source_sha256
+        self.snapshot = None
+        self.predicate = TagFilter()
+        self.selected_row_ids = ()
+        self._selection_labels = {}
+        self._by_row = {}
+        self._generation = 0
+        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs.completed.connect(self._loaded)
+        self.jobs.failed.connect(self._failed)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.edit = QPushButton("Edit tags…")
+        self.edit.clicked.connect(self._edit)
+        self.edit.setEnabled(False)
+        layout.addWidget(self.edit)
+        self.filters = QPushButton("Tags…")
+        self.filters.clicked.connect(self._filter)
+        self.filters.setEnabled(False)
+        layout.addWidget(self.filters)
+        self.context = _label("Loading tags…")
+        self.context.setAccessibleName("Selected transaction tags and tag filter scope")
+        layout.addWidget(self.context, 1)
+        self.reload()
+
+    def reload(self, *_args):
+        self._generation += 1
+        self.jobs.submit(self._generation, StoreCommand("tag_snapshot", kwargs={"source_sha256": self.source_sha256}))
+
+    def _loaded(self, key, snapshot):
+        if key != self._generation:
+            return
+        self.set_snapshot(snapshot)
+
+    def set_snapshot(self, snapshot):
+        self.snapshot = snapshot
+        self._by_row = {row.row_id: row for row in snapshot.transactions}
+        self._projection_predicate = None
+        self.filters.setEnabled(True)
+        self.selection(self.selected_row_ids)
+        self.snapshot_loaded.emit()
+        if self.predicate != TagFilter():
+            self.filter_changed.emit()
+
+    def _failed(self, key, exc):
+        if key != self._generation:
+            clear_exception_tracebacks(exc)
+            return
+        self.snapshot = None
+        self._by_row = {}
+        self.context.setText(
+            f"Tags unavailable: {exc}. Tag filters are temporarily unavailable; all financial rows are retained. Reload the review to retry."
+        )
+        self.edit.setEnabled(False)
+        self.filters.setEnabled(False)
+        self.filter_changed.emit()
+        clear_exception_tracebacks(exc)
+
+    def selection(self, row_ids, labels=None):
+        self.selected_row_ids = tuple(row_ids)
+        self._selection_labels = (
+            labels
+            if labels is not None
+            else {row_id: self._selection_labels[row_id] for row_id in row_ids if row_id in self._selection_labels}
+        )
+        ids = [self._by_row[row_id] for row_id in row_ids if row_id in self._by_row]
+        self.edit.setEnabled(bool(ids) and len(ids) == len(row_ids) and self.snapshot is not None)
+        if self.snapshot is None:
+            return
+        coverage = Counter(tag_id for row in ids for tag_id in row.tag_ids)
+        labels = tag_labels(self.snapshot)
+        lines = [f"{labels[tag_id]} ({count}/{len(ids)})" for tag_id, count in sorted(coverage.items())]
+        selected = "; ".join(lines) if lines else "Untagged" if ids else "Select transactions to edit tags"
+        scope = filter_summary(self.snapshot, self.predicate)
+        self.context.setText(selected + (" · " + scope if self.predicate != TagFilter() else ""))
+        self.context.setToolTip(selected + "\n" + scope)
+        self.filters.setText("Tags (filtered)…" if self.predicate != TagFilter() else "Tags…")
+
+    def accepts(self, row_id):
+        if self.snapshot is None or self.predicate == TagFilter():
+            return True
+        if self._projection_predicate != self.predicate:
+            predicate = self.predicate
+            included = set(predicate.include_tag_ids)
+            excluded_kinds = set(predicate.exclude_kind_ids)
+            excluded_tags = set(predicate.exclude_tag_ids) | {
+                tag.id for tag in self.snapshot.tags if tag.kind_id in excluded_kinds
+            }
+            self._matching_row_ids = set()
+            for row in self.snapshot.transactions:
+                assigned = set(row.tag_ids)
+                if predicate.untagged and assigned or assigned & excluded_tags:
+                    continue
+                if included and not (included <= assigned if predicate.include_mode == "all" else included & assigned):
+                    continue
+                self._matching_row_ids.add(row.row_id)
+            self._projection_predicate = predicate
+        return row_id in self._matching_row_ids
+
+    def _filter(self):
+        if self.snapshot is None:
+            return
+        dialog = V2TagFilterDialog(self.snapshot, self.predicate, self)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self.predicate = dialog.predicate
+                self.selection(self.selected_row_ids)
+                self.filter_changed.emit()
+        finally:
+            dialog.deleteLater()
+
+    def _edit(self):
+        ids = tuple(self._by_row[i].transaction_id for i in self.selected_row_ids if i in self._by_row)
+        if not ids or len(ids) != len(self.selected_row_ids):
+            return
+        labels = {
+            self._by_row[row_id].transaction_id: label
+            for row_id, label in self._selection_labels.items()
+            if row_id in self._by_row
+        }
+        dialog = V2EditTransactionTags(
+            self.profile, self.snapshot, ids, self, preferences_path=self.preferences_path, selection_labels=labels
+        )
+        try:
+            dialog.exec()
+            if dialog.changed:
+                if dialog.current_available:
+                    self.set_snapshot(dialog.snapshot)
+                else:
+                    self.snapshot = None
+                    self._by_row = {}
+                    self.edit.setEnabled(False)
+                    self.filters.setEnabled(False)
+                    self.context.setText(
+                        "Tags were saved. Tag filters are temporarily unavailable; all financial rows are retained while current tags load…"
+                    )
+                    self.filter_changed.emit()
+                    self.reload()
+                self.metadata_changed.emit()
+        finally:
+            dialog.deleteLater()
+
+    def shutdown(self):
+        return self.jobs.close()

@@ -75,6 +75,7 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
 from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
+from parsetrail.gui.v2_transaction_tags import TagReviewBar
 
 _CHOICE_GUIDANCE = "Select rows, choose a type and destination, then stage them. Review the complete set before saving."
 _STAGED_CHOICE_GUIDANCE = "Already staged. To replace: choose type and destination, then Stage selected."
@@ -694,6 +695,10 @@ class V2GlobalReview(QWidget):
         self.selection_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.selection_status.setAccessibleName("Selected transaction kind and review status")
         layout.addWidget(self.selection_status)
+        self.tag_bar = TagReviewBar(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self.tag_bar.filter_changed.connect(self._filter)
+        self.table.selectionModel().selectionChanged.connect(self._tag_selection)
+        layout.addWidget(self.tag_bar)
         actions = QHBoxLayout()
         actions.addWidget(QLabel("Action"))
         self.action = QComboBox()
@@ -855,6 +860,7 @@ class V2GlobalReview(QWidget):
             self._dirty = False
             result = snapshot
             self.snapshot = result
+            self.tag_bar.reload()
             existing_assets = {asset.id for asset in getattr(result, "assets", ())}
             self.asset_drafts = {key: name for key, name in self.asset_drafts.items() if key not in existing_assets}
             self._capabilities = {capability.row_id: capability for capability in result.capabilities}
@@ -1291,6 +1297,7 @@ class V2GlobalReview(QWidget):
             item
             for item in self.snapshot.rows
             if item.row_id not in self._saved_rows
+            if self.tag_bar.accepts(item.row_id)
             if (account is None or item.financial_account_id == account)
             and (state == "all" or self._needs_review(item) == (state == "pending"))
             and (kind is None or item.kind == kind)
@@ -1445,6 +1452,16 @@ class V2GlobalReview(QWidget):
             self._update_group_actions()
         else:
             self._selected()
+
+    def _tag_selection(self, *_args):
+        rows = self.selected_items()
+        self.tag_bar.selection(
+            tuple(item.row_id for item in rows),
+            {
+                item.row_id: f"{_date(item)} · {_description(item)} · Source amount {_money(item.amount_minor)} · {item.financial_account or 'Account not established'}"
+                for item in rows
+            },
+        )
 
     def _selected(self, *_args, preserve_note=False):
         self._invalidate_selection()
@@ -2072,4 +2089,5 @@ class V2GlobalReview(QWidget):
         if not self.jobs.close():
             return False
         self.cluster_jobs.close()
+        self.tag_bar.shutdown()
         return True
