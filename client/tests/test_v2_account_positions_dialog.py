@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences, save_preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
@@ -101,7 +102,11 @@ def test_positions_pending_and_unbound_scope_is_independent_of_period_range(tmp_
         add_test_financial_account(store, FinancialAccount("cash", "Checking", "asset", "synthetic"))
         store.add_category_account("expense:food", "Food", "expense")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Coffee")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "expense:food",
+            reason="Coffee",
+        )
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     dialog = _dialog(profile)
     wait_for_reports(dialog)
@@ -157,7 +162,10 @@ def test_positions_opening_cutoff_live_check_corrections_and_stale_state(tmp_pat
     evidence = statement_profile(profile)
     with V2ProfileStore.open(profile) as store:
         _review_and_post(store, evidence)
-        original = f"review:cash:expense:{evidence.payload.accounts[0].rows[1].row_id}"
+        reference = source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id)
+        original = next(
+            row.entry_key for row in store.cash_activity_review_rows(evidence.source_sha256) if row.row_id == reference
+        )
         store.correct_reviewed_cash_category(original, "expense:travel", reason="Reviewed category correction")
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     dialog = _dialog(profile)

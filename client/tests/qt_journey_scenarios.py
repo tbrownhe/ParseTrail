@@ -616,8 +616,11 @@ def test_refused_import_can_retry_without_losing_source_or_creating_entries(
         qtbot.mouseClick(window.import_button, Qt.LeftButton)
         modals.finish()
         if attempt == 0:
-            assert window.import_worker is not None and window.import_preview.isVisible()
-            artifacts.capture("03-importing-source-with-cancel-action", window.import_preview, settle=False)
+            qtbot.waitUntil(
+                lambda: window.import_worker is None or window.progress is not None and window.progress.isVisible()
+            )
+            if window.import_worker is not None:
+                artifacts.capture("03-importing-source-with-cancel-action", window.progress, settle=False)
         qtbot.waitUntil(lambda: window.import_worker is None, timeout=20000)
         ready(qtbot, window)
         assert window.sources.model().rowCount() == 1

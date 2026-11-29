@@ -38,6 +38,7 @@ from parsetrail.core.v2_transfer_planning import (
 from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.v2_settlement_review import (
@@ -746,7 +747,7 @@ class V2TransferReview(QDialog):
         self._event_actions()
 
     def _new_settlement(self):
-        V2SettlementReview(self.workspace, parent=self).exec()
+        exec_disposable(V2SettlementReview(self.workspace, parent=self))
         self.refresh()
 
     def _open_settlement(self):
@@ -754,7 +755,7 @@ class V2TransferReview(QDialog):
         if event is not None:
             if self._capture_review_context("Selected transfer is unavailable") is None:
                 return
-            V2SettlementReview(self.workspace, event_id=event.event_id, parent=self).exec()
+            exec_disposable(V2SettlementReview(self.workspace, event_id=event.event_id, parent=self))
             self.refresh()
 
     def _event_actions(self, *_args):
@@ -1413,11 +1414,11 @@ class V2TransferReview(QDialog):
 
     def done(self, result):
         if self._worker is not None and self._worker.kind == "write":
-            self._worker.requestInterruption()
+            cancellation_requested = self._worker.requestInterruption()
             self.status.setText(
                 "Cancellation requested; waiting for the saved outcome. A committed batch is retained."
-                if self._cancellable_write
-                else "Finishing the confirmed action; waiting for its saved outcome."
+                if cancellation_requested
+                else "Waiting for the confirmed save to finish. Its outcome will be shown."
             )
             self.event_status.setText(self.status.text())
             self.plan_page.status.setText(self.status.text())

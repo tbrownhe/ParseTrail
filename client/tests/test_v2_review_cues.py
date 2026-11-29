@@ -14,7 +14,7 @@ from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
 from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
 
 from .ordinary_staging_helpers import choose_review_menu, review_reason
 from .qt_journey_helpers import (
@@ -51,33 +51,22 @@ def open_review(qtbot, workspace, *, size=(1050, 700)):
 
 
 def confirm(qtbot, modals, view, *, accept=True):
-    if view._current().entry_key is None:
-        qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
 
-        def staged_decision(dialog):
-            text = dialog.findChild(QPlainTextEdit).toPlainText()
-            assert view._current().description in text
-            assert view.batch.note() in text
-            buttons = dialog.findChild(QDialogButtonBox)
-            button = (
-                next(button for button in buttons.buttons() if button.text().startswith("Confirm and post"))
-                if accept
-                else buttons.button(QDialogButtonBox.Cancel)
-            )
-            qtbot.mouseClick(button, Qt.LeftButton)
+    def staged_decision(dialog):
+        text = dialog.findChild(QPlainTextEdit).toPlainText()
+        assert view._current().description in text
+        assert view.batch.note() in text
+        buttons = dialog.findChild(QDialogButtonBox)
+        button = (
+            next(button for button in buttons.buttons() if button.text() == "Confirm and save set")
+            if accept
+            else buttons.button(QDialogButtonBox.Cancel)
+        )
+        qtbot.mouseClick(button, Qt.LeftButton)
 
-        modals.arm((QDialog, staged_decision))
-        qtbot.mouseClick(view.batch.preview_button, Qt.LeftButton)
-        modals.finish()
-        qtbot.waitUntil(lambda: not view.review_pending, timeout=15000)
-        return
-
-    def decide(dialog):
-        assert "$4.00" in dialog.text() or "$10.00" in dialog.text()
-        qtbot.mouseClick(dialog.button(QMessageBox.Yes if accept else QMessageBox.No), Qt.LeftButton)
-
-    modals.arm((QMessageBox, decide))
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
+    modals.arm((QDialog, staged_decision))
+    qtbot.mouseClick(view.batch.preview_button, Qt.LeftButton)
     modals.finish()
     qtbot.waitUntil(lambda: not view.review_pending, timeout=15000)
 
@@ -93,14 +82,14 @@ def test_cash_required_ready_saved_correction_and_staged_are_distinct(qtbot, qap
     window, view = open_review(qtbot, workspace, size=size)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     modals = ModalSteps(qtbot)
-    assert view.decision_group.title() == "Selected transaction"
+    assert view.decision_group.title() == "Change 1 selected transaction"
     assert not view.decision_group.isAncestorOf(view.batch)
     assert [field.property("formState") for field in (view.purpose, view.category, review_reason(view))] == [
         "required",
         "required",
         "ready",
     ]
-    assert "Required:" in view.status.text() and not view.action_button.isEnabled()
+    assert "Cannot stage" in view.status.text() and not view.action_button.isEnabled()
     assert view.table.viewport().height() >= 4 * view.table.verticalHeader().defaultSectionSize()
     artifacts.capture("01-cash-required-fields", window)
     choose_combo(qtbot, view.purpose, "expense")
@@ -110,14 +99,14 @@ def test_cash_required_ready_saved_correction_and_staged_are_distinct(qtbot, qap
     assert review_reason(view).text() == "Initial Review"
     enter_text(qtbot, review_reason(view), "Reviewed the original source")
     assert view.status.property("formState") == "ready"
-    assert "before posting" in view.status.text()
+    assert "complete exact set" in view.status.text()
     assert "not saved" in view.category.accessibleDescription()
     artifacts.capture("02-cash-valid-choices-not-saved", window)
     confirm(qtbot, modals, view, accept=False)
     assert review_reason(view).text() == "Reviewed the original source"
     assert view.status.property("formState") == "ready"
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    assert len(view.batch.staged) == 1 and "not posted" in view.batch.title()
+    assert len(view.batch.staged) == 1 and "not saved" in view.batch.title()
     artifacts.capture("03-staged-is-separate-and-not-saved", window)
     choose_review_menu(qtbot, view.batch.options_button, view.batch.options_menu, view.batch.clear_action)
     enter_text(qtbot, review_reason(view), "Confirm reviewed source purchase")
@@ -126,20 +115,19 @@ def test_cash_required_ready_saved_correction_and_staged_are_distinct(qtbot, qap
     qtbot.mouseClick(view.navigation.search, Qt.LeftButton)
     choose_combo(qtbot, view.navigation.status_filter, "all")
     click_table_text(qtbot, view.table, "Coffee")
-    assert view.decision_group.title() == "Correct saved review"
+    assert view.decision_group.title() == "Change 1 selected transaction"
     assert view.purpose.property("formState") == view.category.property("formState") == "saved"
     assert review_reason(view).property("formState") == "optional"
-    assert "for changes" in view.form.labelForField(review_reason(view)).text()
-    assert "Reason for correction" in view.form.labelForField(review_reason(view)).text()
+    assert "Shared reason" in view.batch.reason_label.text()
     assert view.saved_review_note.isReadOnly()
     assert view.saved_review_note.toPlainText() == "Confirm reviewed source purchase"
     assert not review_reason(view).text() and not view.withdraw_button.isEnabled()
     assert view.status.property("formState") == "saved" and not view.action_button.isEnabled()
     artifacts.capture("04-saved-review-is-neutral", window)
+    assert view.status.geometry().top() > view.saved_review_note.geometry().bottom()
     choose_combo(qtbot, view.category, "expense:travel")
     assert view.category.property("formState") == "ready"
     assert review_reason(view).property("formState") == "required"
-    assert "*" in view.form.labelForField(review_reason(view)).text()
     choose_combo(qtbot, view.category, "expense:food")
     assert view.category.property("formState") == "saved" and review_reason(view).property("formState") == "optional"
     assert view.status.property("formState") == "saved"
@@ -183,7 +171,7 @@ def test_assumed_card_date_is_required_until_decided_and_invalid_edits_are_red(
     assert view.accounting_date.text() == "2026-03-16"
     assert view.accounting_date.property("formState") == "required"
     assert view.category.property("formState") == review_reason(view).property("formState") == "ready"
-    assert view.status.property("formState") == "blocked" and "nothing can post" in view.status.text()
+    assert view.status.property("formState") == "blocked" and "Enable best guess posting dates" in view.status.text()
     assert not view.action_button.isEnabled()
     artifacts.capture("01-estimated-date-decision-blocks-posting", window)
     assert view.table.viewport().height() >= 3 * view.table.verticalHeader().defaultSectionSize()
@@ -240,7 +228,7 @@ def test_register_source_fixed_date_and_repayment_route_never_look_like_category
     choose_combo(qtbot, view.purpose, "transfer")
     assert view.batch.stage_button.isEnabled()
     assert not view.category.isVisible() and not view.action_button.isVisible()
-    assert "Transfers" in view.status.text() and "clearing" in view.status.text()
+    assert "Transfers" in view.status.text() and "without posting money" in view.status.text()
     artifacts.capture("02-repayment-staging-defers-matching", window)
     with V2ProfileStore.open(path, read_only=True) as store:
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)

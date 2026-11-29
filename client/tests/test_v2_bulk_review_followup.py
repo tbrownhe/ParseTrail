@@ -3,8 +3,7 @@
 from threading import Event
 
 import pytest
-from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection
-from parsetrail.core.v2_profile_review import ProfileReviewGroup
+from parsetrail.core.v2_ordinary_changes import OrdinaryChangeSelection
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_document_browser import DocumentInventoryWorker, profile_revision
@@ -101,14 +100,14 @@ def test_new_category_is_available_before_full_refresh_and_filters_precede_tabs(
     staged = dict(view.staged)
     selected = {item.row_id for item in view.selected_items()}
     entered, release = Event(), Event()
-    original = V2ProfileStore.profile_review_snapshot
+    original = V2ProfileStore.ordinary_change_snapshot
 
     def held(store, *args, **kwargs):
         entered.set()
         assert release.wait(10)
         return original(store, *args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", held)
+    monkeypatch.setattr(V2ProfileStore, "ordinary_change_snapshot", held)
     modals = ModalSteps(qtbot)
 
     def add(dialog):
@@ -336,7 +335,7 @@ def test_committed_rows_leave_pending_while_the_verified_refresh_is_delayed(qtbo
     stage_cafe(view)
     committed_ids = frozenset(view.staged)
     entered, release = Event(), Event()
-    original = V2ProfileStore.profile_review_snapshot
+    original = V2ProfileStore.ordinary_change_snapshot
     reads = []
 
     def delayed(store, *args, **kwargs):
@@ -346,8 +345,8 @@ def test_committed_rows_leave_pending_while_the_verified_refresh_is_delayed(qtbo
         assert release.wait(10)
         return result
 
-    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", delayed)
-    monkeypatch.setattr("parsetrail.gui.v2_global_review.exec_disposable", accept_dialog)
+    monkeypatch.setattr(V2ProfileStore, "ordinary_change_snapshot", delayed)
+    monkeypatch.setattr("parsetrail.gui.v2_ordinary_change_presentation.exec_disposable", accept_dialog)
     try:
         view._preview()
         qtbot.waitUntil(entered.is_set, timeout=10000)
@@ -373,7 +372,7 @@ def test_precommit_snapshot_cannot_render_after_an_external_commit(qtbot, tmp_pa
         item for item in view.snapshot.rows if item.description == "Harbor Cafe" and item.amount_minor == -400
     )
     entered = Event()
-    original_snapshot = V2ProfileStore.profile_review_snapshot
+    original_snapshot = V2ProfileStore.ordinary_change_snapshot
     original_delivery = view._completed
     reads, rendered, held = [], [], []
 
@@ -391,26 +390,21 @@ def test_precommit_snapshot_cannot_render_after_an_external_commit(qtbot, tmp_pa
             return
         original_delivery(key, result)
 
-    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", snapshot)
+    monkeypatch.setattr(V2ProfileStore, "ordinary_change_snapshot", snapshot)
     view.jobs.completed.disconnect(view._completed)
     view.jobs.completed.connect(delayed_delivery)
     view.model.modelReset.connect(lambda: rendered.append(view.snapshot.basis_sha256))
     view.refresh()
     qtbot.waitUntil(entered.is_set)
     with V2ProfileStore.open(workspace.profile_path) as store:
-        group = ProfileReviewGroup(
-            target.source_sha256,
-            target.kind,
-            (OrdinaryCategorySelection(target.row_id, "expense:food", "expense"),),
-        )
-        preview = store.preview_profile_review_batch(
-            (group,),
+        preview = store.preview_ordinary_changes(
+            (OrdinaryChangeSelection(target.row_id, "classify", "expense", "expense:food"),),
             reason="External confirmed review",
             expected_basis_sha256=old_basis,
             expected_profile_sha256=view.snapshot.profile_sha256,
             preferences=workspace.preferences(),
         )
-        store.post_profile_review_batch(preview)
+        store.post_ordinary_changes(preview)
     original_delivery(*held[0])
     wait_for_jobs(view)
     assert len(reads) == 2 and reads[0] == old_basis and reads[1] != old_basis
@@ -429,7 +423,7 @@ def test_late_inventory_cannot_regress_revision_or_restart_a_current_queue_read(
     wait_for_jobs(view)
     entered = Event()
     original_inventory = DocumentInventoryWorker._completed
-    original_snapshot = V2ProfileStore.profile_review_snapshot
+    original_snapshot = V2ProfileStore.ordinary_change_snapshot
     starts, reads, held = [], [], []
 
     def inventory(worker, key, result):
@@ -448,7 +442,7 @@ def test_late_inventory_cannot_regress_revision_or_restart_a_current_queue_read(
         return result
 
     monkeypatch.setattr(DocumentInventoryWorker, "_completed", inventory)
-    monkeypatch.setattr(V2ProfileStore, "profile_review_snapshot", snapshot)
+    monkeypatch.setattr(V2ProfileStore, "ordinary_change_snapshot", snapshot)
     window.refresh()
     qtbot.waitUntil(entered.is_set)
     with V2ProfileStore.open(workspace.profile_path) as store:

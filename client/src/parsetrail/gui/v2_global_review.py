@@ -1774,6 +1774,7 @@ class V2GlobalReview(QWidget):
         kind = PURPOSE_KINDS.get(self.purpose.currentData())
         if kind is not None:
             dialog.add_kind.setCurrentIndex(dialog.add_kind.findData(kind))
+            dialog.begin_add()
         try:
             dialog.exec()
             # Consume the dialog's already-read category data before GUI-thread

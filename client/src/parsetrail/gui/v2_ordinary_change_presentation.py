@@ -4,6 +4,7 @@ These local proposals grant no write authority. The service validates the entire
 set, dates, preimages and exact effects again for preview and confirmation.
 """
 
+from dataclasses import dataclass
 from datetime import date
 from weakref import ref
 
@@ -25,12 +26,21 @@ from PySide6.QtWidgets import (
 from parsetrail.core.v2_builtin_categories import category_labels
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.gui.v2_evidence_preview import _money
-from parsetrail.gui.v2_form_state import set_field_state
+from parsetrail.gui.v2_form_state import set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 
 KEEP_SAVED_TYPE = "keep_saved_type"
 INITIAL_REASON = "Initial Review"
 TARGET_ORDER = ("expense", "expense_refund", "income", "income_adjustment", "transfer")
+
+
+@dataclass(frozen=True)
+class _Proposal:
+    action: str = "classify"
+    purpose: str | None = None
+    category: str | None = None
+    raw_date: str | None = None
+    reason: str = INITIAL_REASON
 
 
 def workflow_label(route):
@@ -120,6 +130,12 @@ def propose_changes(rows, capabilities, action, purpose, category, *, pending_da
             detail = capability.reason if capability is not None else "Reload the current transaction state."
             if detail == "cash_category_requires_bound_posted_movement":
                 detail = "Assign a financial account to this source row before reviewing it."
+            elif (
+                getattr(item, "kind", None) == "register"
+                and "requires_" in (detail or "")
+                and not item.row.allowed_purposes
+            ):
+                detail = item.row.status
             route = capability.owning_workflow if capability is not None else None
             blockers.append(
                 f"{label}: {detail or 'This action is unavailable.'}"
@@ -144,11 +160,14 @@ def propose_changes(rows, capabilities, action, purpose, category, *, pending_da
         accounting_date = None
         if capability.state == "pending":
             accounting_date = pending_dates.get(item.row_id)
-            if accounting_date is None and item.row_id in staged:
+            if item.row_id not in pending_dates and item.row_id in staged:
                 accounting_date = staged[item.row_id].accounting_date
             if isinstance(accounting_date, str):
                 try:
-                    accounting_date = date.fromisoformat(accounting_date)
+                    raw_date = accounting_date
+                    accounting_date = date.fromisoformat(raw_date)
+                    if accounting_date.isoformat() != raw_date:
+                        raise ValueError("noncanonical date")
                 except ValueError:
                     blockers.append(f"{label}: enter a pending accounting date as YYYY-MM-DD.")
                     continue
@@ -283,6 +302,12 @@ class OrdinaryBatchPanel(QGroupBox):
         self.staged, self._staged_reason = {}, ""
         self._updating = False
         self._selection_ids = ()
+        # Raw text (including an explicit blank) belongs to its row, while the
+        # common classification is an independent proposal. Neither is staged
+        # until the user presses Stage/Update.
+        self._row_forms = {}
+        self._common_form = None
+        self._common_ids = ()
         self._pending_date_default = ""
         self.action = QComboBox()
         self.action.addItem("Set type / category", "classify")
@@ -290,7 +315,8 @@ class OrdinaryBatchPanel(QGroupBox):
         self.action.setAccessibleName("Action for selected transactions")
         self.action.currentIndexChanged.connect(self.purpose_changed)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 3, 8, 3)
+        layout.setContentsMargins(8, 0, 8, 0)
+        layout.setSpacing(1)
         self.reason_label = QLabel("Shared reason for every staged transaction")
         self.reason = QLineEdit(INITIAL_REASON, self)
         self.reason.setMaxLength(410)
@@ -367,15 +393,124 @@ class OrdinaryBatchPanel(QGroupBox):
             if row.row_id in self.review._change_items
         )
 
+    def _form(self):
+        review = self.review
+        return _Proposal(
+            self.action.currentData(),
+            review.purpose.currentData(),
+            review.category.currentData(),
+            review.accounting_date.text() if hasattr(review, "accounting_date") else None,
+            self.reason.text(),
+        )
+
+    def remember_form(self):
+        if len(self._selection_ids) == 1:
+            row_id = self._selection_ids[0]
+            item = self.review._change_items.get(row_id)
+            if item is not None:
+                form = self._form()
+                dirty = (
+                    draft_changed(
+                        (item,), self.review._change_capabilities, form.action, form.purpose, form.category, form.reason
+                    )
+                    or form.raw_date is not None
+                    and form.raw_date != self._source_date(item)
+                )
+                self._row_forms[row_id] = (self.review._row_review_key(item.row), form, dirty)
+        elif len(self._selection_ids) > 1:
+            self._common_form = self._form()
+            self._common_ids = self._selection_ids
+
+    def reconcile_forms(self, rows):
+        identities = {row.row_id: self.review._row_review_key(row) for row in rows}
+        self._row_forms = {
+            row_id: draft
+            for row_id, draft in self._row_forms.items()
+            if row_id in identities and draft[0] == identities[row_id]
+        }
+
+    def consume_forms(self, consumed):
+        self.remember_form()
+        self._row_forms = {row_id: draft for row_id, draft in self._row_forms.items() if row_id not in consumed}
+        if self._common_ids and set(self._common_ids) <= consumed:
+            self._common_form, self._common_ids = None, ()
+        else:
+            self._common_ids = tuple(row_id for row_id in self._common_ids if row_id not in consumed)
+        if self._selection_ids and set(self._selection_ids) <= consumed:
+            self._selection_ids = ()
+
+    @property
+    def has_drafts(self):
+        self.remember_form()
+        if self._common_form is not None:
+            form = self._common_form
+            if (
+                form.action != "classify"
+                or form.purpose is not None
+                or form.category is not None
+                or form.reason.strip() not in {"", INITIAL_REASON}
+            ):
+                return True
+        # A failed read removes the admitted baseline, not the authored work.
+        # Only successful reconcile_forms may invalidate retained row drafts.
+        return any(draft[2] for draft in self._row_forms.values())
+
+    def _source_date(self, item):
+        capability = self.review._change_capabilities[item.row_id]
+        return (
+            str(capability.accounting_date)
+            if capability.accounting_date
+            else (self.review._posting_candidate(item.row) or "" if hasattr(self.review, "accounting_date") else "")
+        )
+
+    def raw_date(self, item):
+        if self._selection_ids == (item.row_id,) and hasattr(self.review, "accounting_date"):
+            return self.review.accounting_date.text().strip()
+        if item.row_id in self._row_forms:
+            return (self._row_forms[item.row_id][1].raw_date or "").strip()
+        previous = self.staged.get(item.row_id)
+        if previous is not None and previous.accounting_date is not None:
+            return previous.accounting_date.isoformat()
+        return self._source_date(item)
+
     def select_scope(self):
         review = self.review
         rows = self.selected_items()
         identifiers = tuple(item.row_id for item in rows)
-        review._in_multi = len(rows) > 1
         changed = identifiers != self._selection_ids
+        if not changed:
+            self.update_summary()
+            return
+        self.remember_form()
         self._selection_ids = identifiers
-        previous = review.purpose.currentData()
+        review._in_multi = len(rows) > 1
+        if not rows:
+            self.update_summary()
+            return
+        if len(rows) > 1:
+            proposal = self._common_form or _Proposal()
+        else:
+            item = rows[0]
+            capability = review._change_capabilities[item.row_id]
+            stored = self._row_forms.get(item.row_id)
+            proposal = (
+                stored[1]
+                if stored is not None and stored[0] == review._row_review_key(item.row)
+                else _Proposal(
+                    purpose=capability.purpose,
+                    category=capability.category_id,
+                    raw_date=(
+                        self.staged[item.row_id].accounting_date.isoformat()
+                        if item.row_id in self.staged and self.staged[item.row_id].accounting_date is not None
+                        else self._source_date(item)
+                    ),
+                    reason=INITIAL_REASON if capability.state == "pending" else "",
+                )
+            )
         targets, keep = shared_targets(rows, review._change_capabilities)
+        self.action.blockSignals(True)
+        self.action.setCurrentIndex(max(0, self.action.findData(proposal.action)))
+        self.action.blockSignals(False)
         review.purpose.blockSignals(True)
         review.purpose.clear()
         review.purpose.addItem("Choose type", None)
@@ -385,11 +520,10 @@ class OrdinaryBatchPanel(QGroupBox):
 
         for target in targets:
             review.purpose.addItem(PURPOSE_LABELS[target], target)
-        review.purpose.setCurrentIndex(
-            max(0, review.purpose.findData(previous if previous is not None else KEEP_SAVED_TYPE if keep else None))
-        )
+        review.purpose.setCurrentIndex(max(0, review.purpose.findData(proposal.purpose)))
         review.purpose.blockSignals(False)
         saved = any(review._change_capabilities[item.row_id].state != "pending" for item in rows)
+        self.reason.setText(proposal.reason)
         if saved and self.reason.text().strip().casefold() == INITIAL_REASON.casefold():
             self.reason.clear()
         self.reason.setPlaceholderText(
@@ -400,9 +534,10 @@ class OrdinaryBatchPanel(QGroupBox):
             self._pending_date_default = (
                 (getattr(pending[0].row, "posting_candidate", None) or "") if len(rows) == len(pending) == 1 else ""
             )
-            saved_date = review._change_capabilities[rows[0].row_id].accounting_date if len(rows) == 1 else None
-            review.accounting_date.setText(str(saved_date) if saved_date is not None else self._pending_date_default)
+            review.accounting_date.setText((proposal.raw_date or "") if len(rows) == 1 else "")
         self.purpose_changed()
+        review.category.setCurrentIndex(max(0, review.category.findData(proposal.category)))
+        self.update_summary()
 
     def purpose_changed(self, *_args):
         review = self.review
@@ -435,20 +570,44 @@ class OrdinaryBatchPanel(QGroupBox):
             return {}, ["Reload the current transaction capabilities before staging."]
         dates = {}
         review = self.review
-        if (
-            self.action.currentData() == "classify"
-            and purpose == "transfer"
-            and review.review_kind == "card"
-            and len(items) == 1
-            and review._change_capabilities[items[0].row_id].state == "pending"
-        ):
-            issue = review._transfer_date_issue(rows[0], designation=True)
-            if issue:
-                return {}, [issue]
-        if hasattr(review, "accounting_date") and review.accounting_date.isEnabled():
-            value = review.accounting_date.text().strip()
-            if value and value != self._pending_date_default:
-                dates = {item.row_id: value for item in items if item.kind == "card"}
+        date_issues = []
+        if self.action.currentData() == "classify":
+            for item in items:
+                if item.kind != "card" or review._change_capabilities[item.row_id].state != "pending":
+                    continue
+                value = self.raw_date(item)
+                source_date = self._source_date(item)
+                label = item.description or "Description not printed"
+                if value:
+                    try:
+                        if date.fromisoformat(value).isoformat() != value:
+                            raise ValueError("noncanonical date")
+                    except ValueError:
+                        date_issues.append(
+                            f"{label}: enter a pending accounting date as YYYY-MM-DD, or clear the override."
+                        )
+                        continue
+                if purpose == "transfer" and value and value != source_date:
+                    date_issues.append(
+                        f"{label}: Transfer uses the statement date. Review dates individually and use "
+                        "Use statement date for transfer to replace this override."
+                    )
+                elif (
+                    purpose != "transfer"
+                    and (not value or value == source_date)
+                    and (
+                        review._date_provenance(item.row) == "assumed"
+                        and not review.review_preferences.allow_assumed_posting_dates
+                    )
+                ):
+                    date_issues.append(
+                        f"{label}: Enable best guess posting dates or enter a different accounting date as YYYY-MM-DD."
+                    )
+                # Membership, rather than truthiness, preserves an explicit
+                # clear over a previous staged override.
+                dates[item.row_id] = value if value and value != source_date else None
+        if date_issues:
+            return {}, date_issues
         return propose_changes(
             items,
             review._change_capabilities,
@@ -563,12 +722,18 @@ class OrdinaryBatchPanel(QGroupBox):
         if saved_reason is not None:
             from parsetrail.gui.v2_review_notes import user_review_note
 
-            review.saved_review_note.setPlainText(user_review_note(saved_reason))
+            text = user_review_note(saved_reason)
+            if review.saved_review_note.toPlainText() != text:
+                review.saved_review_note.setPlainText(text)
             review.saved_review_note.setToolTip(saved_reason)
-            review.saved_review_note.setFixedHeight(2 * review.saved_review_note.fontMetrics().lineSpacing() + 12)
+            review.saved_review_note.setFixedHeight(2 * review.saved_review_note.fontMetrics().lineSpacing() + 6)
         self.show()
         self.reason.setEnabled(usable)
-        review.decision_group.setTitle(f"Change {len(rows)} selected transactions" if rows else "Selected transactions")
+        review.decision_group.setTitle(
+            f"Change {len(rows)} selected transaction{'s' if len(rows) != 1 else ''}"
+            if rows
+            else "Selected transactions"
+        )
         if hasattr(review, "accounting_date"):
             pending_cards = [
                 row
@@ -577,21 +742,33 @@ class OrdinaryBatchPanel(QGroupBox):
                 and review._change_capabilities[row.row_id].state == "pending"
                 and review.review_kind == "card"
             ]
+            if hasattr(review, "assumed_dates"):
+                review.assumed_dates.setVisible(bool(pending_cards) and not returning)
             review.form.setRowVisible(review.accounting_date, bool(rows))
             review.form.labelForField(review.accounting_date).setText(
-                "Pending card date override" if pending_cards else "Saved dates"
+                "Dates (per row)" if len(rows) > 1 else "Pending card date override" if pending_cards else "Saved dates"
             )
             review.accounting_date.setEnabled(
-                usable and bool(pending_cards) and not returning and review.purpose.currentData() != "transfer"
+                usable
+                and len(rows) == len(pending_cards) == 1
+                and not returning
+                and review.purpose.currentData() != "transfer"
             )
-            review.accounting_date.setReadOnly(not bool(pending_cards))
+            review.accounting_date.setReadOnly(len(rows) != 1 or not pending_cards)
             review.accounting_date.setPlaceholderText(
-                "Optional YYYY-MM-DD" if pending_cards else "Each saved accounting date is preserved"
+                "Each row keeps its own date"
+                if len(rows) > 1
+                else "Optional YYYY-MM-DD"
+                if pending_cards
+                else "Each saved accounting date is preserved"
             )
         proposed, blockers = self.propose(rows, review.purpose.currentData(), review.category.currentData())
         purpose = review.purpose.currentData()
+        review.form.setRowVisible(review.category_row, not returning and purpose != "transfer")
         review.transfer_source_date_button.setVisible(
-            purpose == "transfer" and any("Use statement date for transfer" in message for message in blockers)
+            len(rows) == 1
+            and purpose == "transfer"
+            and any("Use statement date for transfer" in message for message in blockers)
         )
         review.transfer_source_date_button.setEnabled(usable)
         if purpose in TARGET_ORDER and purpose != "transfer" and review.category.count() <= 1:
@@ -625,7 +802,8 @@ class OrdinaryBatchPanel(QGroupBox):
             for position in range(review.navigation.proxy.rowCount())
         }
         hidden = len(self.staged.keys() - shown)
-        self.setTitle(f"Statement review set · {len(self.staged)} staged · not saved")
+        self.setTitle(f"Statement review set · {len(self.staged)} staged · not saved" if self.staged else "")
+        self.summary.setVisible(bool(self.staged))
         self.summary.setText(
             f"ALL {len(self.staged)} staged transactions included · {hidden} hidden by filters."
             + (
@@ -635,21 +813,114 @@ class OrdinaryBatchPanel(QGroupBox):
             )
         )
         if blockers and rows:
-            review.status.setText(
-                f"Cannot stage {len(rows)} selected; none will be skipped. " + " · ".join(blockers[:2])
+            choice_needed = purpose is None and all(
+                capability is not None and capability.can_classify for capability in blocked
+            )
+            messages = blockers[:2]
+            if len(rows) == 1:
+                label = (rows[0].description or "Description not printed") + ": "
+                messages = [message.removeprefix(label) for message in messages]
+            set_status(
+                review.status,
+                "required" if choice_needed else "blocked",
+                (f"Cannot stage {len(rows)} selected; none will be skipped. " if len(rows) > 1 else "Cannot stage: ")
+                + " · ".join(messages),
             )
         elif issue and rows:
-            review.status.setText(issue)
+            set_status(review.status, "required", issue)
         else:
-            review.status.setText(
-                "Stage the selected changes, then review the complete exact set. Saved dates are preserved."
+            set_status(
+                review.status,
+                "ready" if rows else "neutral",
+                (
+                    "Stage this transfer designation without posting money; matching and posting take place in Transfers."
+                    if all(review._change_capabilities[row.row_id].state == "pending" for row in rows)
+                    else "Stage this transfer designation. Confirmation shows reversals of saved classifications; matching and posting take place in Transfers."
+                )
+                if purpose == "transfer" and rows
+                else "Stage the selected changes, then review the complete exact set. Saved dates are preserved.",
+            )
+        if hasattr(review, "accounting_date"):
+            date_problem = next((message for message in blockers if "YYYY-MM-DD" in message), None)
+            set_field_state(
+                review.accounting_date,
+                "required"
+                if date_problem and "Enable best guess" in date_problem and len(rows) == 1
+                else "invalid"
+                if date_problem and len(rows) == 1
+                else "saved"
+                if len(rows) == 1 and review._change_capabilities[rows[0].row_id].state == "reviewed"
+                else "readonly"
+                if not review.accounting_date.isEnabled()
+                else "ready",
+                date_problem or "Each row keeps its own date; review dates individually.",
+            )
+            if len(rows) > 1:
+                overrides = sum(
+                    bool(self.raw_date(item)) and self.raw_date(item) != self._source_date(item)
+                    for item in self.selected_items()
+                    if item.kind == "card"
+                )
+                review.status.setText(
+                    review.status.text()
+                    + f" Each row keeps its own date; {overrides} overrides retained. Review dates individually."
+                )
+        saved_unchanged = (
+            len(rows) == 1
+            and (capability := review._change_capabilities.get(rows[0].row_id)) is not None
+            and capability.state in {"reviewed", "reviewed_zero", "pending_transfer"}
+            and self.action.currentData() == "classify"
+            and purpose in {capability.purpose, KEEP_SAVED_TYPE}
+            and review.category.currentData() == capability.category_id
+        )
+        for field, valid in (
+            (review.purpose, purpose is not None),
+            (review.category, review.category.currentData() is not None),
+        ):
+            set_field_state(
+                field,
+                "readonly"
+                if returning or field is review.category and purpose == "transfer"
+                else "saved"
+                if saved_unchanged
+                else "ready"
+                if valid
+                else "required"
+                if rows
+                else "neutral",
             )
         for button in (self.stage_button, self.preview_button):
             set_field_state(button, "ready" if button.isEnabled() else "neutral")
         set_field_state(
-            self.reason, "ready" if self.reason.text().strip() and not issue else "required" if rows else "optional"
+            self.reason,
+            "ready"
+            if self.reason.text().strip() and not issue
+            else "optional"
+            if saved_unchanged and not self.reason.text().strip()
+            else "required"
+            if rows
+            else "optional",
         )
+        if saved_unchanged and not self.reason.text().strip():
+            set_status(review.status, "saved", "Saved review. Choose changes and enter a new reason before staging.")
+        if not usable:
+            loading = review.jobs.pending
+            for field in (review.purpose, review.category, self.reason):
+                set_field_state(field, "loading" if loading else "blocked")
+            set_status(
+                review.status,
+                "loading" if loading else "blocked",
+                "Loading saved review; draft choices are kept. Wait before staging."
+                if loading
+                else "Reload saved review to enable staging; draft choices are kept.",
+            )
         self._present_staged_rows()
+        # Membership and review-set visibility can change the available table
+        # space. Complete that layout before the next click is positioned.
+        review.layout().activate()
+        if review.window() is not review and review.window().layout() is not None:
+            review.window().layout().activate()
+            review.layout().activate()
 
     def stage_selected(self):
         if not self.stage_button.isEnabled():

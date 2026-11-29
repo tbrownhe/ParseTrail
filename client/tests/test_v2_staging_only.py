@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 import shiboken6
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
@@ -26,14 +27,16 @@ def journals(workspace):
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)])
-def test_shared_review_reason_survives_selection_and_is_independent_of_correction(
+def test_captured_shared_reason_survives_selection_and_unsaved_saved_row_edits(
     qtbot, qapp, tmp_path, journey_artifacts, size
 ):
     workspace, evidence, _ = workspace_rows(tmp_path)
     coffee = next(row for row in evidence.payload.rows if row.description.text == "Coffee")
     with V2ProfileStore.open(workspace.profile_path) as store:
         store.add_category_account("expense:travel", "Travel", "expense")
-        store.post_reviewed_cash_category(coffee.row_id, "expense:food", reason="Original Coffee note")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, coffee.row_id), "expense:food", reason="Original Coffee note"
+        )
     window, view = open_review(qtbot, workspace, size=size)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     select(qtbot, view, "Tea")
@@ -42,21 +45,23 @@ def test_shared_review_reason_survives_selection_and_is_independent_of_correctio
     enter_text(qtbot, view.batch.reason, "A: Shared acceptance reason")
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     staged = dict(view.batch.staged)
-    assert view.reason is not view.batch.reason and not view.reason.isVisible()
+    assert view.reason is view.batch.reason and view.reason.isVisible()
     choose_combo(qtbot, view.navigation.status_filter, "all")
     select(qtbot, view, "Coffee")
     assert view.saved_review_note.toPlainText() == "Original Coffee note"
-    assert not view.reason.text() and view.batch.reason.text() == "A: Shared acceptance reason"
+    assert view.reason.text() == ""
+    assert not view.batch.stage_button.isEnabled()
     choose_combo(qtbot, view.category, "expense:travel")
     enter_text(qtbot, view.reason, "B: Correct only Coffee")
     assert view.batch.note() == "A: Shared acceptance reason" and view.batch.staged == staged
     artifacts.capture("01-correction-reason-separate-from-shared-review-set", window)
     select(qtbot, view, "Tea")
-    assert view.batch.reason.text() == "A: Shared acceptance reason"
-    enter_text(qtbot, view.batch.reason, "C: Unstaged new shared reason")
+    assert view.reason.text() == "A: Shared acceptance reason"
+    assert view.category.currentData() == "expense:food"
+    enter_text(qtbot, view.batch.reason, "C: Unstaged Tea reason")
     select(qtbot, view, "Coffee")
     assert view.reason.text() == "B: Correct only Coffee"
-    assert view.batch.reason.text() == "C: Unstaged new shared reason"
+    assert view.category.currentData() == "expense:travel"
     modals = ModalSteps(qtbot)
 
     def cancel(dialog):
@@ -72,9 +77,14 @@ def test_shared_review_reason_survives_selection_and_is_independent_of_correctio
     modals.finish()
     qtbot.waitUntil(lambda: not view.review_pending)
     assert view.reason.text() == "B: Correct only Coffee"
-    assert view.batch.reason.text() == "C: Unstaged new shared reason"
+    assert view.category.currentData() == "expense:travel"
     assert view.batch.note() == "A: Shared acceptance reason" and view.batch.staged == staged
     assert journals(workspace) == 1
+    select(qtbot, view, "Tea")
+    assert view.reason.text() == "C: Unstaged Tea reason" and view.category.currentData() == "expense:food"
+    select(qtbot, view, "Coffee")
+    assert view.reason.text() == "B: Correct only Coffee" and view.category.currentData() == "expense:travel"
+    assert view.batch.note() == "A: Shared acceptance reason" and view.batch.staged == staged
     artifacts.capture("03-cancel-keeps-both-reason-scopes-and-prior-stages", window)
 
 
@@ -91,8 +101,8 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     transient_previews = []
     select(qtbot, view, "Coffee")
     choices(qtbot, view)
-    assert view.batch.reason is not view.reason
-    assert view.batch.reason.isVisible() and not view.reason.isVisible()
+    assert view.batch.reason is view.reason
+    assert view.batch.reason.isVisible() and view.reason.isVisible()
     assert view.batch.stage_button.isEnabled()
     assert not view.action_button.isVisible() and not view.action_button.isEnabled()
     assert view.table.horizontalHeader().visualIndex(view.model.columnCount() - 1) == 0
@@ -102,7 +112,7 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     view._update_review_actions()
     assert journals(workspace) == 0  # A stale direct handler cannot bypass staging.
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    assert marker(view, "Coffee") == "Staged · not saved"
+    assert marker(view, "Coffee") == "Expense · Food · staged"
     assert marker(view, "Tea") == "Not staged"
     coffee = next(row for row in view.model.rows if row.description == "Coffee")
     index = view.model.index(view.model.rows.index(coffee), view.model.columnCount() - 1)
@@ -118,8 +128,8 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     original_tea = next(value for value in view.batch.staged.values() if value.row_id != coffee.row_id)
     choose_combo(qtbot, view.category, "expense:travel")
     enter_text(qtbot, review_reason(view), "An edited note which is not staged")
-    assert marker(view, "Tea") == "Staged · changes not staged"
-    assert "Changes not staged" in view.status.text()
+    assert marker(view, "Tea") == "Expense · Food · staged"
+    assert "Reason changed; stage" in view.batch.summary.text() and view.batch.stage_button.isEnabled()
     assert view.batch.staged[original_tea.row_id].category_id == "expense:food"
     assert view.batch.note() == "Checked both purchases against original"
     artifacts.capture("02-current-edits-distinct-from-staged-proposals", window)
@@ -148,12 +158,12 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     assert marker(view, "Tea") == "Not staged"
     assert view.category.currentData() == "expense:travel"
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    assert marker(view, "Tea") == "Staged · not saved"
+    assert marker(view, "Tea") == "Expense · Travel · staged"
     assert len(view.batch.staged) == 2
     enter_text(qtbot, view.navigation.search, "Coffee")
     assert "1 hidden" in view.batch.summary.text()
     assert not view.navigation.next_button.isEnabled()  # Every visible row is already staged.
-    assert "all" in view.batch.summary.toolTip().lower()
+    assert "all" in view.batch.summary.text().lower()
     artifacts.capture("04-hidden-stage-still-in-confirmation-scope", window)
     qtbot.keyClick(view.navigation.search, Qt.Key_A, Qt.ControlModifier)
     qtbot.keyClick(view.navigation.search, Qt.Key_Backspace)
@@ -163,7 +173,7 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     choose_combo(qtbot, view.category, "expense:travel")
     enter_text(qtbot, review_reason(view), "Restaged chosen category")
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    assert marker(view, "Coffee") == "Staged · not saved"
+    assert marker(view, "Coffee") == "Expense · Travel · staged"
     select(qtbot, view, "Snack")
     choices(qtbot, view)
     note = review_reason(view).text()
@@ -180,9 +190,7 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
         details = dialog.findChild(QPlainTextEdit).toPlainText()
         assert "Snack" in details and "Coffee" not in details and "Tea" not in details
         button = next(
-            button
-            for button in dialog.findChild(QDialogButtonBox).buttons()
-            if button.text().startswith("Confirm and post")
+            button for button in dialog.findChild(QDialogButtonBox).buttons() if button.text() == "Confirm and save set"
         )
         qtbot.mouseClick(button, Qt.LeftButton)
 
@@ -205,7 +213,7 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     assert marker(view, "Coffee") == "Not staged"
     view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
     select(qtbot, view, "Snack")
-    assert view.action_button.isVisible() and not view.batch.stage_button.isVisible()
+    assert not view.action_button.isVisible() and view.batch.stage_button.isVisible()
     assert marker(view, "Snack").startswith("Reviewed")
     artifacts.capture("05-saved-review-separate-from-unstaged", window)
 
@@ -221,7 +229,7 @@ def test_common_staged_choices_restore_after_filter_preview_cancel_without_false
     choices(qtbot, view)
     note = review_reason(view).text()
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    assert marker(view, "Coffee") == marker(view, "Tea") == "Staged · not saved"
+    assert marker(view, "Coffee") == marker(view, "Tea") == "Expense · Food · staged"
     enter_text(qtbot, view.navigation.search, "Deposit")
     assert "2 hidden" in view.batch.summary.text()
     modals = ModalSteps(qtbot)
@@ -238,19 +246,30 @@ def test_common_staged_choices_restore_after_filter_preview_cancel_without_false
     qtbot.waitUntil(lambda: not view.review_pending)
     enter_text(qtbot, view.navigation.search, "Tea")
     select(qtbot, view, "Tea")
-    assert view.purpose.currentData() == "expense" and view.category.currentData() == "expense:food"
-    assert review_reason(view).text() == note
-    assert marker(view, "Coffee") == marker(view, "Tea") == "Staged · not saved"
+    # The common proposal stays captured; an untouched individual editor does
+    # not inherit its type/category or its authored note.
+    assert view.purpose.currentData() is None and view.category.currentData() is None
+    assert review_reason(view).text() == "Initial Review" and not view.batch.stage_button.isEnabled()
+    assert view.batch.note() == note
+    assert marker(view, "Coffee") == marker(view, "Tea") == "Expense · Food · staged"
     choose_review_menu(qtbot, view.batch.options_button, view.batch.options_menu, view.batch.remove_action)
-    assert marker(view, "Tea") == "Not staged" and marker(view, "Coffee") == "Staged · not saved"
+    assert marker(view, "Tea") == "Not staged" and marker(view, "Coffee") == "Expense · Food · staged"
     assert "2 staged" not in view.operation_status.text()
     assert journals(workspace) == 0
-    artifacts.capture("06-common-stage-filter-cancel-restores-captured-proposal", window)
+    artifacts.capture("06-common-stage-filter-cancel-keeps-individual-editor-neutral", window)
     enter_text(qtbot, view.navigation.search, "Coffee")
     select(qtbot, view, "Coffee")
-    assert "In review set" in view.status.text()
+    assert view.purpose.currentData() is None and view.category.currentData() is None
+    assert not view.batch.stage_button.isEnabled() and view.batch.note() == note
     choose_review_menu(qtbot, view.batch.options_button, view.batch.options_menu, view.batch.clear_action)
     assert not view.batch.staged and marker(view, "Coffee") == "Not staged"
-    assert view.status.text().startswith("Ready.")
     assert "2 staged" not in view.operation_status.text()
-    assert view.category.currentData() == "expense:food" and review_reason(view).text() == note
+    assert view.category.currentData() is None and review_reason(view).text() == "Initial Review"
+
+    enter_text(qtbot, view.navigation.search, "")
+    qtbot.keyClick(view.navigation.search, Qt.Key_Backspace)
+    select(qtbot, view, "Tea", Qt.ControlModifier)
+    assert len(view.navigation.selected()) == 2
+    assert view.purpose.currentData() == "expense" and view.category.currentData() == "expense:food"
+    assert review_reason(view).text() == note and view.batch.stage_button.isEnabled()
+    assert not view.batch.staged and journals(workspace) == 0

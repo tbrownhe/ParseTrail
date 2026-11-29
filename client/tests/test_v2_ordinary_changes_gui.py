@@ -10,7 +10,7 @@ from parsetrail.gui.v2_global_review import V2GlobalReview
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
 
-from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, enter_text
+from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, click_table_text, enter_text
 from .test_v2_multirow_review import workspace_rows
 from .v2_job_wait import wait_for_jobs
 
@@ -304,3 +304,34 @@ def test_statement_transient_reload_restores_exact_selection_focus_and_unstaged_
     assert view.batch.stage_button.isEnabled() and not view.batch.staged
     assert counts(workspace.profile_path) == (0, 0, 0)
     release_view(view)
+
+
+def test_failed_document_inventory_keeps_current_review_inspectable_and_retryable(qtbot, tmp_path, monkeypatch):
+    from .test_v2_review_cues import open_review
+
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    window, view = open_review(qtbot, workspace)
+    click_table_text(qtbot, view.table, "Coffee")
+    choose_combo(qtbot, view.purpose, "expense")
+    choose_combo(qtbot, view.category, "expense:food")
+    enter_text(qtbot, view.reason, "Keep this authored choice while document inventory retries")
+    original = V2ProfileStore.document_summaries
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("Synthetic document inventory failure")
+
+    monkeypatch.setattr(V2ProfileStore, "document_summaries", unavailable)
+    window.refresh(force=True, select_source=evidence.source_sha256)
+    qtbot.waitUntil(lambda: not window.inventory_pending and not view.review_pending, timeout=15000)
+    assert not window._document_summaries
+    assert "unavailable" in window.inventory_status.text()
+    assert view.isEnabled() and view.table.isEnabled() and view.has_unsaved_draft
+    click_table_text(qtbot, view.table, "Tea")
+    target = source_observation_reference(evidence, evidence.payload.rows[2].row_id)
+    assert view.navigation.current().row_id == target
+    monkeypatch.setattr(V2ProfileStore, "document_summaries", original)
+    window.refresh(force=True, select_source=evidence.source_sha256)
+    qtbot.waitUntil(lambda: not window.inventory_pending and not view.review_pending, timeout=15000)
+    assert window._document_summaries and view.isEnabled()
+    assert view.navigation.current().row_id == target and view.has_unsaved_draft
+    assert counts(workspace.profile_path) == (0, 0, 0)

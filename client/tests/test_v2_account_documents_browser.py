@@ -45,13 +45,16 @@ def test_documents_ready_original_and_filter_panel_fit_native(qtbot, qapp, tmp_p
     wait_for_inventory(window)
     browser = window.documents_browser
     loaded(qtbot, browser)
+    # Ready precedes the final compact-toolbar/PDF layout. Paint before
+    # inspecting the retained minimum reading area at the requested size.
+    browser._operation.viewer.pdf_view.viewport().repaint()
+    qapp.processEvents()
+    assert (window.width(), window.height()) == size
     assert browser.splitter.orientation() == Qt.Horizontal
+    qtbot.waitUntil(lambda: browser._operation.viewer.pdf_view.viewport().height() >= 160)
     assert browser._operation.viewer.pdf_view.viewport().height() >= 160
     assert not browser.table.horizontalScrollBar().maximum()
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
-    # Ready is emitted after load; render the actual page before inspection.
-    browser._operation.viewer.pdf_view.viewport().repaint()
-    qapp.processEvents()
     artifacts.capture("01-documents-ready-original", window)
     window.document_filters.toggle.click()
     qapp.processEvents()
@@ -305,7 +308,7 @@ def test_rapid_selection_page_switch_profile_change_and_close_release_originals(
     empty_path.mkdir()
     empty = _workspace(empty_path)
     entered, release = Event(), Event()
-    read = V2ProfileStore.load_import
+    read = V2ProfileStore.load_original
     delayed_sha = summaries[0].source_sha256
 
     def delayed(store, sha, **kwargs):
@@ -318,43 +321,51 @@ def test_rapid_selection_page_switch_profile_change_and_close_release_originals(
     qtbot.addWidget(window)
     window.show()
     wait_for_inventory(window)
-    monkeypatch.setattr(V2ProfileStore, "load_import", delayed)
     documents, accounts = window.documents_browser, window.account_documents_browser
+    # Initial inventory may already have loaded this source. Hide its preview
+    # before arming the real original-byte read, then request a fresh one.
+    documents.set_active(False)
+    qtbot.waitUntil(lambda: not window.profile_jobs.pending)
+    monkeypatch.setattr(V2ProfileStore, "load_original", delayed)
     window.sources.select_source(delayed_sha)
+    documents.set_active(True)
     documents.sync_selection()
-    qtbot.waitUntil(entered.is_set)
-    window.sources.select_source(summaries[1].source_sha256)
-    documents.sync_selection()
-    release.set()
-    loaded(qtbot, documents)
-    first_view = documents._operation.viewer
-    assert first_view._saved.evidence.source_sha256 == summaries[1].source_sha256
-    window.navigation.setCurrentRow(window.ACCOUNTS)
-    select_account(window, "occu-checking")
-    accounts.table.select_source(summaries[1].source_sha256)
-    accounts.sync_selection()
-    loaded(qtbot, accounts)
-    second_view = accounts._operation.viewer
-    assert documents._operation is None and accounts._active
-    window._select_workspace(empty)
-    release.set()
-    wait_for_inventory(window)
-    assert window.workspace is empty and window.accounts_list.count() == 0
-    assert documents._original_jobs is window.profile_jobs and accounts._original_jobs is window.profile_jobs
-    assert not documents._owns_original_jobs and not accounts._owns_original_jobs
-    assert documents._operation is None and accounts._operation is None
-    assert documents.table.model().rowCount() == 0 and accounts.table.model().rowCount() == 0
-    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-    gc.collect()
-    assert not isValid(first_view) and not isValid(second_view)
-    window._select_workspace(workspace)
-    wait_for_inventory(window)
-    assert documents._original_jobs is window.profile_jobs and accounts._original_jobs is window.profile_jobs
-    window.navigation.setCurrentRow(window.DOCUMENTS)
-    loaded(qtbot, documents)
-    third_view = documents._operation.viewer
-    close_window(window, qtbot)
-    assert not isValid(third_view)
+    try:
+        qtbot.waitUntil(entered.is_set)
+        window.sources.select_source(summaries[1].source_sha256)
+        documents.sync_selection()
+        release.set()
+        loaded(qtbot, documents)
+        first_view = documents._operation.viewer
+        assert first_view._saved.source_sha256 == summaries[1].source_sha256
+        window.navigation.setCurrentRow(window.ACCOUNTS)
+        select_account(window, "occu-checking")
+        accounts.table.select_source(summaries[1].source_sha256)
+        accounts.sync_selection()
+        loaded(qtbot, accounts)
+        second_view = accounts._operation.viewer
+        assert documents._operation is None and accounts._active
+        window._select_workspace(empty)
+        release.set()
+        wait_for_inventory(window)
+        assert window.workspace is empty and window.accounts_list.count() == 0
+        assert documents._original_jobs is window.profile_jobs and accounts._original_jobs is window.profile_jobs
+        assert not documents._owns_original_jobs and not accounts._owns_original_jobs
+        assert documents._operation is None and accounts._operation is None
+        assert documents.table.model().rowCount() == 0 and accounts.table.model().rowCount() == 0
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        gc.collect()
+        assert not isValid(first_view) and not isValid(second_view)
+        window._select_workspace(workspace)
+        wait_for_inventory(window)
+        assert documents._original_jobs is window.profile_jobs and accounts._original_jobs is window.profile_jobs
+        window.navigation.setCurrentRow(window.DOCUMENTS)
+        loaded(qtbot, documents)
+        third_view = documents._operation.viewer
+        close_window(window, qtbot)
+        assert not isValid(third_view)
+    finally:
+        release.set()
 
 
 def test_closed_window_browser_never_acquires_another_actor(qtbot, tmp_path):

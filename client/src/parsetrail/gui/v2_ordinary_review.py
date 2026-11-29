@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QLabel,
+    QLayout,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
@@ -22,7 +23,7 @@ from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
-from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel, draft_changed
+from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
 from parsetrail.gui.v2_review_notes import user_review_note
@@ -49,6 +50,7 @@ class OrdinaryReviewMixin:
     def _setup_jobs(self, profile, *, embedded=False, preferences_path=None):
         install_form_styles(self)
         self.decision_group.setProperty("formRole", "decision")
+        self.decision_group.layout().setSizeConstraint(QLayout.SetMinimumSize)
         self.embedded = embedded
         if embedded:
             self.setWindowFlags(Qt.Widget)
@@ -57,6 +59,8 @@ class OrdinaryReviewMixin:
         self._change_items = {}
         self._change_capabilities = {}
         self._change_restore = None
+        self._change_restore_identities = {}
+        self._change_restore_scope_only = False
         self._change_pending_ids = frozenset()
         self.pending_transfers = {}
         self.zero_reviews = {}
@@ -191,6 +195,17 @@ class OrdinaryReviewMixin:
             self.navigation.layout().addWidget(self.cancel_read_button)
 
     def _selection_membership_changed(self, *_args):
+        if self.jobs.pending and not self.jobs.writing and self._change_restore is not None:
+            identifiers = tuple(row.row_id for row in self.navigation.selected())
+            old_ids, _focus, *form = self._change_restore
+            if identifiers != old_ids:
+                # A read may finish after the user has navigated elsewhere.
+                # Restore their latest scope using that scope's own proposals,
+                # never the departing row's captured fields.
+                self.batch.remember_form()
+                current = self._current()
+                self._change_restore = (identifiers, current.row_id if current else None, *form)
+                self._change_restore_scope_only = True
         self._queue_selection_scope()
 
     def _queue_selection_scope(self, *_args):
@@ -226,6 +241,7 @@ class OrdinaryReviewMixin:
             if self._change_restore is not None:
                 _ids, _focus, *form = self._change_restore
                 self._change_restore = ((row_id,), row_id, *form)
+                self._change_restore_scope_only = True
             if self._restore_multi is not None:
                 _ids, proposal, drafts = self._restore_multi
                 # A report handoff replaces the restored selection, not the
@@ -1068,16 +1084,7 @@ class OrdinaryReviewMixin:
     @property
     def has_unsaved_draft(self):
         if hasattr(self, "batch"):
-            return bool(self.batch.staged) or draft_changed(
-                self.batch.selected_items(),
-                self._change_capabilities,
-                self.batch.action.currentData(),
-                self.purpose.currentData(),
-                self.category.currentData(),
-                self.reason.text(),
-                pending_date=self.accounting_date.text() if hasattr(self, "accounting_date") else "",
-                default_date=self.batch._pending_date_default,
-            )
+            return bool(self.batch.staged) or self.batch.has_drafts
         common = (
             (self.purpose.currentData(), self.category.currentData(), self.reason.text())
             if self._in_multi
@@ -1103,6 +1110,7 @@ class OrdinaryReviewMixin:
         if self.jobs.writing:
             return False
         if hasattr(self, "batch"):
+            self.batch.remember_form()
             self._change_restore = self._capture_change_form()
             self.refresh()
             return True
@@ -1201,6 +1209,8 @@ class OrdinaryReviewMixin:
         )
 
     def _capture_change_form(self):
+        self._change_restore_scope_only = False
+        self._change_restore_identities = {row.row_id: self._row_review_key(row) for row in self.navigation.selected()}
         current = self.navigation.proxy.mapToSource(self.table.currentIndex())
         focus = self.model.rows[current.row()].row_id if current.isValid() else None
         return (
@@ -1216,6 +1226,7 @@ class OrdinaryReviewMixin:
     def _restore_change_form(self):
         identifiers, focus, action, purpose, category, accounting_date, note = self._change_restore
         self._change_restore = None
+        scope_only, self._change_restore_scope_only = self._change_restore_scope_only, False
         self.navigation.select_ids(identifiers)
         for index, row in enumerate(self.model.rows):
             if row.row_id == focus:
@@ -1224,12 +1235,21 @@ class OrdinaryReviewMixin:
                     self.table.selectionModel().setCurrentIndex(target, QItemSelectionModel.NoUpdate)
                 break
         self.batch.select_scope()
+        if scope_only:
+            return
+        if len(identifiers) == 1 and (
+            identifiers[0] not in self._change_items
+            or self._change_restore_identities.get(identifiers[0])
+            != self._row_review_key(self._change_items[identifiers[0]].row)
+        ):
+            return
         self.batch.action.setCurrentIndex(max(0, self.batch.action.findData(action)))
         self.purpose.setCurrentIndex(max(0, self.purpose.findData(purpose)))
         self.category.setCurrentIndex(max(0, self.category.findData(category)))
         if accounting_date is not None and hasattr(self, "accounting_date"):
             self.accounting_date.setText(accounting_date)
         self.reason.setText(note)
+        self.batch.remember_form()
 
     def _queue_snapshot(self, selected_row_id=None):
         if not self._profile_matches():
@@ -1239,6 +1259,7 @@ class OrdinaryReviewMixin:
             return
         if self.jobs.writing:
             return
+        self.batch.remember_form()
         if self._change_snapshot is not None and not self._reset_form_after_write and self._change_restore is None:
             self._change_restore = self._capture_change_form()
         captured = (*self._capture_draft(), self._form_entry_key)
@@ -1300,6 +1321,8 @@ class OrdinaryReviewMixin:
         if key[0] == "snapshot":
             if result is None:
                 return
+            self.batch.remember_form()
+            self.batch._selection_ids = ()
             self._change_snapshot = result.changes
             self._change_items = {item.row_id: item for item in result.changes.rows}
             self._change_capabilities = {capability.row_id: capability for capability in result.changes.capabilities}
@@ -1313,6 +1336,7 @@ class OrdinaryReviewMixin:
             self.zero_reviews = {review.row_id: review for review in result.zero_reviews}
             self.transfer_eligible_row_ids = frozenset(result.transfer_eligible_row_ids)
             self.model.pending_transfers = self.pending_transfers
+            self.batch.reconcile_forms(result.rows)
             self._apply_snapshot(result, self._selected_after_read)
             active_entries = {row.row_id: self._row_review_key(row) for row in result.rows}
             self._row_drafts = {
@@ -1391,6 +1415,11 @@ class OrdinaryReviewMixin:
         elif key[0] == "write":
             consumed = set(result.row_ids) if key[1] == "batch" else {self._selected_after_read}
             retain_current = any(row.row_id not in consumed for row in self.navigation.selected())
+            self.batch.consume_forms(consumed)
+            # A different proposal may be hidden by a filter or zero selection.
+            retain_current = retain_current or self.batch.has_drafts
+            if not retain_current:
+                self.batch._selection_ids = ()
             self._row_drafts = {key: draft for key, draft in self._row_drafts.items() if key not in consumed}
             if not retain_current:
                 self.reason.clear()
@@ -1432,6 +1461,7 @@ class OrdinaryReviewMixin:
     def _job_failed(self, key, exc):
         self.operation_status.show()
         if key[0] == "snapshot":
+            self.batch.remember_form()
             self._change_snapshot = None
             self._change_capabilities = {}
             self._change_items = {}
@@ -1558,7 +1588,7 @@ class OrdinaryReviewMixin:
         elif owner.owner_kind == "settlement":
             from parsetrail.gui.v2_settlement_review import V2SettlementReview
 
-            V2SettlementReview(workspace, event_id=owner.event_id, parent=self).exec()
+            exec_disposable(V2SettlementReview(workspace, event_id=owner.event_id, parent=self))
         elif owner.owner_kind == "transfer":
             from parsetrail.gui.v2_transfer_review import V2TransferReview
 
@@ -1574,6 +1604,7 @@ class OrdinaryReviewMixin:
     def _change_manage_categories(self):
         if self.jobs.pending or self._change_snapshot is None:
             return
+        from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS
         from parsetrail.gui.v2_categories import V2CategoryDialog
 
         identifiers = tuple(row.row_id for row in self.navigation.selected())
@@ -1587,10 +1618,20 @@ class OrdinaryReviewMixin:
         old_ids = {category.id for category in self.categories}
         before = profile_revision(self.jobs.profile)
         dialog = V2CategoryDialog(self.jobs.profile, self, selected_category_id=category)
+        kind = PURPOSE_KINDS.get(purpose)
+        if kind is not None:
+            dialog.add_kind.setCurrentIndex(max(0, dialog.add_kind.findData(kind)))
+            dialog.begin_add()
         try:
             dialog.exec()
             selected = dialog.categories.currentItem() if dialog._readable else None
-            created = selected.data(Qt.UserRole) if selected is not None else None
+            created = getattr(dialog, "_new_category_id", None)
+            if created is None:
+                created = selected.data(Qt.UserRole) if selected is not None else None
+            if created is not None and not any(
+                item.id == created and item.kind == kind for item in dialog._category_accounts
+            ):
+                created = None
         finally:
             dialog.deleteLater()
         if profile_revision(self.jobs.profile) == before:

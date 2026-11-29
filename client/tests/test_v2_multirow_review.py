@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from threading import Event
 
 import pytest
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
@@ -90,7 +91,7 @@ def test_nonadjacent_selection_exact_preview_cancel_then_two_posts(
     select(qtbot, view, "Tea", Qt.ControlModifier)
     assert len(view.navigation.selected()) == 2
     assert "2 selected" in view.navigation.count.text()
-    assert view.decision_group.title() == "Review 2 selected transactions"
+    assert view.decision_group.title() == "Change 2 selected transactions"
     assert view.purpose.currentData() is None  # No inferred anchor purpose.
     choices(qtbot, view)
     shared_note = review_reason(view).text()
@@ -109,7 +110,7 @@ def test_nonadjacent_selection_exact_preview_cancel_then_two_posts(
     view._withdraw()
     artifacts.capture("01-two-nonadjacent-selected-common-draft", window)
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    assert len(view.batch.staged) == 2 and "2 staged" in view.batch.summary.text()
+    assert len(view.batch.staged) == 2 and "ALL 2 staged" in view.batch.summary.text()
     staged = dict(view.batch.staged)
 
     def preview(dialog, accept):
@@ -119,7 +120,7 @@ def test_nonadjacent_selection_exact_preview_cancel_then_two_posts(
         artifacts.capture("03-exact-confirmation" if accept else "02-cancel-exact-preview", dialog)
         box = dialog.findChild(QDialogButtonBox)
         button = (
-            next(b for b in box.buttons() if b.text().startswith("Confirm and post"))
+            next(b for b in box.buttons() if b.text().startswith("Confirm and save set"))
             if accept
             else box.button(QDialogButtonBox.Cancel)
         )
@@ -130,7 +131,7 @@ def test_nonadjacent_selection_exact_preview_cancel_then_two_posts(
     modals.finish()
     qtbot.waitUntil(lambda: not view.review_pending)
     assert view.batch.staged == staged
-    assert "Preparing" not in view.operation_status.text() and "nothing posted" in view.operation_status.text()
+    assert "Preparing" not in view.operation_status.text() and "nothing saved" in view.operation_status.text()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
     # Returning to one restores that row's independent proposal and review note.
@@ -165,10 +166,15 @@ def test_nonadjacent_selection_exact_preview_cancel_then_two_posts(
     choices(qtbot, view)
     assert not view.action_button.isEnabled() and not view.withdraw_button.isEnabled()
     monkeypatch.setattr(QMessageBox, "information", lambda *_: QMessageBox.Ok)
-    assert not view.batch.stage_button.isEnabled() and view.status.property("formState") == "blocked"
-    view.batch.stage_selected()
-    assert not view.batch.staged and "None of 2" in view.batch.summary.text()
-    artifacts.capture("05-saved-rows-cannot-bulk-correct", window)
+    enter_text(qtbot, review_reason(view), "Initial Review")
+    assert not view.batch.stage_button.isEnabled()
+    assert "new reason" in view.status.text()
+    enter_text(qtbot, review_reason(view), "Correct the saved purchase classifications")
+    assert view.batch.stage_button.isEnabled()
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    assert len(view.batch.staged) == 2
+    assert all(selection.accounting_date is None for selection in view.batch.staged.values())
+    artifacts.capture("05-saved-rows-explicit-bulk-correction", window)
 
 
 def test_shift_mixed_blocked_scope_is_all_or_none_and_filter_selects_visible_only(
@@ -193,8 +199,8 @@ def test_shift_mixed_blocked_scope_is_all_or_none_and_filter_selects_visible_onl
     assert len(view.navigation.selected()) == 4
     assert view.status.property("formState") == "blocked"
     view.batch.stage_selected()
-    assert view.batch.staged == prior and refusals
-    assert "None of 4" in view.batch.summary.text()
+    assert view.batch.staged == prior
+    assert "none will be skipped" in view.status.text()
     artifacts.capture("01-mixed-selection-none-added-prior-stage-kept", window)
     enter_text(qtbot, view.navigation.search, "Tea")
     activate(qtbot, view.table)
@@ -241,7 +247,7 @@ def test_card_multi_keeps_individually_staged_date_override(qtbot, qapp, tmp_pat
     )
     qtbot.keyClick(view.table, Qt.Key_A, Qt.ControlModifier)
     qtbot.waitUntil(lambda: view._in_multi)
-    assert view.status.property("formState") == "blocked"
+    assert view.status.property("formState") == "required"
     assert not view.accounting_date.isEnabled() and not view.accounting_date.text()
     before = dict(view.batch.staged)
     monkeypatch.setattr(QMessageBox, "information", lambda *_: QMessageBox.Ok)
@@ -254,9 +260,7 @@ def test_card_multi_keeps_individually_staged_date_override(qtbot, qapp, tmp_pat
     )
 
 
-def test_successful_card_multi_preserves_each_date_and_unstaged_override_refuses(
-    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts
-):
+def two_purchase_workspace(tmp_path, *, allow_assumed=True):
     from parsetrail.core.v2_card_lines import parse_card_lines
     from parsetrail.core.v2_card_source_output import from_card
     from parsetrail.core.v2_pdf_lines import page_lines
@@ -278,30 +282,51 @@ def test_successful_card_multi_preserves_each_date_and_unstaged_override_refuses
         section = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
         store.add_category_account("expense:food", "Food", "expense")
-    workspace.set_allow_assumed_posting_dates(True)
+    workspace.set_allow_assumed_posting_dates(allow_assumed)
+    return workspace, evidence
+
+
+def test_successful_card_multi_preserves_each_authored_date_without_individual_staging(
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts
+):
+    workspace, _evidence = two_purchase_workspace(tmp_path)
     window, view = open_review(qtbot, workspace)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
     select(qtbot, view, "PRIOR-DAY")
     choices(qtbot, view)
     enter_text(qtbot, view.accounting_date, "2026-03-17")
     first_id = view._current().row_id
-    select(qtbot, view, "SECOND", Qt.ControlModifier)
+    select(qtbot, view, "SECOND")
+    enter_text(qtbot, view.accounting_date, "2026-03-18")
+    select(qtbot, view, "PRIOR-DAY", Qt.ControlModifier)
     choices(qtbot, view)
     refused = []
     monkeypatch.setattr(QMessageBox, "information", lambda _p, _t, text: refused.append(text))
-    assert not view.batch.stage_button.isEnabled()
-    view.batch.stage_selected()
-    assert not view.batch.staged and "individually" in refused[-1]
+    assert view.batch.stage_button.isEnabled()
+    assert not view.accounting_date.isEnabled() and view.accounting_date.isReadOnly()
+    assert "2 overrides retained" in view.status.text()
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     select(qtbot, view, "PRIOR-DAY")
     assert view.accounting_date.text() == "2026-03-17"
-    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     select(qtbot, view, "SECOND", Qt.ControlModifier)
-    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     assert len(view.batch.staged) == 2
     assert view.batch.staged[first_id].accounting_date == date(2026, 3, 17)
-    assert next(s for key, s in view.batch.staged.items() if key != first_id).accounting_date is None
+    assert next(s for key, s in view.batch.staged.items() if key != first_id).accounting_date == date(2026, 3, 18)
     assert not view.accounting_date.isEnabled()
     artifacts.capture("01-card-two-staged-each-date-preserved", window)
+    modals = ModalSteps(qtbot)
+
+    def inspect(dialog):
+        text = dialog.findChild(QPlainTextEdit).toPlainText()
+        assert "Accounting date: 2026-03-17" in text and "Accounting date: 2026-03-18" in text
+        assert "PRIOR-DAY" in text and "SECOND" in text
+        qtbot.mouseClick(dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel), Qt.LeftButton)
+
+    modals.arm((QDialog, inspect))
+    qtbot.mouseClick(view.batch.preview_button, Qt.LeftButton)
+    modals.finish()
+    qtbot.waitUntil(lambda: not view.review_pending)
+    assert len(view.batch.staged) == 2
 
 
 def test_register_multiselect_keeps_fixed_dates_and_blocks_owner_actions(
@@ -461,7 +486,8 @@ def test_latent_unstaged_common_proposal_guards_document_close_and_restores(qtbo
     note = review_reason(view).text()
     select(qtbot, view, "Coffee", Qt.ControlModifier)
     select(qtbot, view, "Tea", Qt.ControlModifier)
-    assert not view.navigation.selected() and review_reason(view).text() == note and not view.batch.staged
+    assert not view.navigation.selected() and not view.batch.staged
+    assert view.batch._common_form.reason == note
     assert view.has_unsaved_draft
     modals = ModalSteps(qtbot)
 
@@ -483,7 +509,7 @@ def test_latent_unstaged_common_proposal_guards_document_close_and_restores(qtbo
     )
 
 
-@pytest.mark.parametrize("bad_date", ["", "20260317", "2026-99-09"], ids=["blank", "compact", "invalid"])
+@pytest.mark.parametrize("bad_date", ["20260317", "2026-W12-2", "2026-99-09"], ids=["compact", "week", "invalid"])
 def test_single_card_stage_rejects_noncanonical_dates_without_changing_prior_stage(
     qtbot, tmp_path, monkeypatch, bad_date
 ):
@@ -516,7 +542,8 @@ def test_single_card_stage_rejects_noncanonical_dates_without_changing_prior_sta
     refused = []
     monkeypatch.setattr(QMessageBox, "information", lambda _p, _t, text: refused.append(text))
     view.batch.stage_selected()
-    assert "YYYY-MM-DD" in refused[-1]
+    assert "YYYY-MM-DD" in view.status.text()
+    assert view.accounting_date.property("formState") == "invalid"
     assert view.batch.staged == staged and view.batch.note() == note
 
 
@@ -541,7 +568,7 @@ def test_posting_prior_batch_preserves_unrelated_current_common_proposal(qtbot, 
         text = dialog.findChild(QPlainTextEdit).toPlainText()
         assert "A: Income already staged" in text and "Keep these unstaged" not in text
         button = next(
-            b for b in dialog.findChild(QDialogButtonBox).buttons() if b.text().startswith("Confirm and post")
+            b for b in dialog.findChild(QDialogButtonBox).buttons() if b.text().startswith("Confirm and save set")
         )
         qtbot.mouseClick(button, Qt.LeftButton)
 
@@ -563,3 +590,202 @@ def test_posting_prior_batch_preserves_unrelated_current_common_proposal(qtbot, 
             store.reviewed_category_summary(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1)).total_minor
             == 0
         )
+
+
+@pytest.mark.parametrize("allow_assumed", [False, True])
+def test_explicit_blank_replaces_staged_date_only_on_update(qtbot, tmp_path, allow_assumed):
+    workspace, _evidence = two_purchase_workspace(tmp_path, allow_assumed=allow_assumed)
+    _window, view = open_review(qtbot, workspace)
+    select(qtbot, view, "PRIOR-DAY")
+    choices(qtbot, view)
+    enter_text(qtbot, view.accounting_date, "2026-03-17")
+    row_id = view._current().row_id
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    prior, reason = dict(view.batch.staged), view.batch.note()
+    view.accounting_date.clear()
+    select(qtbot, view, "SECOND")
+    select(qtbot, view, "PRIOR-DAY")
+    assert view.accounting_date.text() == ""
+    view.refresh_preserving_draft()
+    qtbot.waitUntil(lambda: not view.review_pending)
+    assert view.accounting_date.text() == ""
+    assert view.batch.staged == prior and view.batch.note() == reason
+    if allow_assumed:
+        assert view.batch.stage_button.isEnabled()
+        qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+        assert view.batch.staged[row_id].accounting_date is None
+    else:
+        assert not view.batch.stage_button.isEnabled()
+        assert "Enable best guess posting dates" in view.status.text()
+        view.batch.stage_selected()
+        assert view.batch.staged == prior and view.batch.note() == reason
+
+
+@pytest.mark.parametrize("invalid", ["20260318", "2026-W12-3", "2026-02-30"])
+def test_invalid_retained_member_blocks_entire_new_proposal(qtbot, tmp_path, invalid):
+    workspace, _evidence = two_purchase_workspace(tmp_path)
+    _window, view = open_review(qtbot, workspace)
+    select(qtbot, view, "PRIOR-DAY")
+    choices(qtbot, view)
+    enter_text(qtbot, view.accounting_date, "2026-03-17")
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    prior, reason = dict(view.batch.staged), view.batch.note()
+    select(qtbot, view, "SECOND")
+    enter_text(qtbot, view.accounting_date, invalid)
+    select(qtbot, view, "PRIOR-DAY", Qt.ControlModifier)
+    choices(qtbot, view)
+    assert not view.batch.stage_button.isEnabled()
+    assert "YYYY-MM-DD" in view.status.text()
+    view.batch.stage_selected()
+    assert view.batch.staged == prior and view.batch.note() == reason
+    view.refresh_preserving_draft()
+    qtbot.waitUntil(lambda: not view.review_pending)
+    select(qtbot, view, "SECOND")
+    assert view.accounting_date.text() == invalid
+    assert view.accounting_date.property("formState") == "invalid"
+    assert view.has_unsaved_draft
+
+
+def test_transfer_checks_all_retained_dates_then_designates_without_date_permission(qtbot, tmp_path, monkeypatch):
+    workspace, evidence = two_purchase_workspace(tmp_path, allow_assumed=False)
+    _window, view = open_review(qtbot, workspace)
+    select(qtbot, view, "PRIOR-DAY")
+    choices(qtbot, view)
+    enter_text(qtbot, view.accounting_date, "2026-03-17")
+    select(qtbot, view, "SECOND", Qt.ControlModifier)
+    choose_combo(qtbot, view.purpose, "transfer")
+    assert not view.batch.stage_button.isEnabled()
+    assert "Use statement date for transfer" in view.status.text()
+    assert "PRIOR-DAY" in view.status.text()
+    assert not view.transfer_source_date_button.isVisible()
+    select(qtbot, view, "PRIOR-DAY")
+    assert view.accounting_date.text() == "2026-03-17"
+    choose_combo(qtbot, view.purpose, "transfer")
+    assert view.transfer_source_date_button.isVisible()
+    qtbot.mouseClick(view.transfer_source_date_button, Qt.LeftButton)
+    select(qtbot, view, "SECOND", Qt.ControlModifier)
+    assert view.purpose.currentData() == "transfer"
+    assert view.batch.stage_button.isEnabled()
+    assert not workspace.preferences().allow_assumed_posting_dates
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    previews = []
+    monkeypatch.setattr(
+        "parsetrail.gui.v2_ordinary_change_presentation.confirm_changes",
+        lambda _owner, preview, *_args, **_kwargs: previews.append(preview) or True,
+    )
+    qtbot.mouseClick(view.batch.preview_button, Qt.LeftButton)
+    qtbot.waitUntil(lambda: not view.review_pending)
+    assert len(previews) == 1 and not any(effect.entries for effect in previews[0].effects)
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+        assert len(store.pending_transfer_snapshot().rows) == 2
+        assert store.load_import(evidence.source_sha256).source == b"%PDF-synthetic-two-purchases"
+
+
+def test_refresh_discards_only_draft_against_replaced_saved_interpretation(qtbot, tmp_path):
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        store.add_category_account("expense:travel", "Travel", "expense")
+        coffee = next(
+            row for row in store.cash_activity_review_rows(evidence.source_sha256) if row.description == "Coffee"
+        )
+        original = store.post_reviewed_cash_category(coffee.row_id, "expense:food", reason="Saved source review")
+    _window, view = open_review(qtbot, workspace)
+    choose_combo(qtbot, view.navigation.status_filter, "all")
+    select(qtbot, view, "Coffee")
+    choose_combo(qtbot, view.category, "expense:travel")
+    enter_text(qtbot, review_reason(view), "Stale unsaved correction")
+    select(qtbot, view, "Tea")
+    choices(qtbot, view)
+    tea_note = review_reason(view).text()
+    select(qtbot, view, "Coffee")
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        store.correct_reviewed_cash_category(original, "expense:travel", reason="External saved correction")
+    view.refresh_preserving_draft()
+    qtbot.waitUntil(lambda: not view.review_pending)
+    assert view.category.currentData() == "expense:travel"
+    assert review_reason(view).text() == ""
+    assert view.saved_review_note.toPlainText() == "External saved correction"
+    assert coffee.row_id not in view.batch._row_forms or view.batch._row_forms[coffee.row_id][1].reason == ""
+    select(qtbot, view, "Tea")
+    assert view.category.currentData() == "expense:food" and review_reason(view).text() == tea_note
+    assert view.has_unsaved_draft
+
+
+def test_failed_refresh_keeps_single_row_draft_guard_and_reloads_exact_edits(qtbot, tmp_path, monkeypatch):
+    workspace, _evidence = two_purchase_workspace(tmp_path)
+    window, view = open_review(qtbot, workspace)
+    select(qtbot, view, "PRIOR-DAY")
+    assert not view.has_unsaved_draft
+    choices(qtbot, view)
+    enter_text(qtbot, view.accounting_date, "2026-03-17")
+    enter_text(qtbot, view.reason, "Authored review must survive unavailable saved facts")
+    row_id = view._current().row_id
+    original = V2ProfileStore.source_interpretation_snapshot
+
+    def fail_read(*_args, **_kwargs):
+        raise OSError("Synthetic read failure")
+
+    monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", fail_read)
+    view.refresh_preserving_draft()
+    qtbot.waitUntil(lambda: not view.review_pending)
+    assert not view._change_items and not view.batch.staged
+    assert view.has_unsaved_draft
+    assert "draft has been kept" in view.operation_status.text()
+    modals = ModalSteps(qtbot)
+    modals.arm((QMessageBox, lambda dialog: qtbot.mouseClick(dialog.button(QMessageBox.No), Qt.LeftButton)))
+    window.close()
+    modals.finish()
+    assert window.isVisible() and not view.jobs._closed
+    monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", original)
+    view.refresh()
+    qtbot.waitUntil(lambda: not view.review_pending)
+    assert view._current().row_id == row_id
+    assert view.purpose.currentData() == "expense" and view.category.currentData() == "expense:food"
+    assert view.accounting_date.text() == "2026-03-17"
+    assert view.reason.text() == "Authored review must survive unavailable saved facts"
+    assert view.has_unsaved_draft and not view.batch.staged
+
+
+def test_pending_refresh_keeps_latest_selection_and_its_own_draft(qtbot, tmp_path, monkeypatch):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    _window, view = open_review(qtbot, workspace)
+    select(qtbot, view, "Tea")
+    choices(qtbot, view)
+    enter_text(qtbot, view.reason, "Tea independently authored draft")
+    tea_id = view._current().row_id
+    select(qtbot, view, "Coffee")
+    choices(qtbot, view)
+    enter_text(qtbot, view.reason, "Coffee departing draft")
+    original = V2ProfileStore.source_interpretation_snapshot
+    started, release = Event(), Event()
+
+    def paused_read(store, *args, **kwargs):
+        started.set()
+        assert release.wait(10), "Synthetic read gate was not released"
+        return original(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "source_interpretation_snapshot", paused_read)
+    try:
+        view.refresh_preserving_draft()
+        qtbot.waitUntil(started.is_set)
+        index = next(
+            view.navigation.proxy.mapFromSource(view.model.index(position, 0))
+            for position, row in enumerate(view.model.rows)
+            if row.row_id == tea_id
+        )
+        view.table.scrollTo(index)
+        qtbot.mouseClick(view.table.viewport(), Qt.LeftButton, pos=view.table.visualRect(index).center())
+        qtbot.waitUntil(lambda: view._current() is not None and view._current().row_id == tea_id)
+        qtbot.waitUntil(lambda: view.reason.text() == "Tea independently authored draft")
+        assert view.jobs.pending
+        release.set()
+        qtbot.waitUntil(lambda: not view.review_pending)
+        assert view._current().row_id == tea_id
+        assert view.reason.text() == "Tea independently authored draft"
+        assert view.category.currentData() == "expense:food"
+        select(qtbot, view, "Coffee")
+        assert view.reason.text() == "Coffee departing draft"
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: not view.review_pending)

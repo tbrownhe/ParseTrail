@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.gui.v2_categories import V2CategoryDialog
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
@@ -49,14 +50,16 @@ def test_printed_payment_requires_explicit_designation_and_defers_matching(tmp_p
         wait_for_jobs(view)
         assert view.purpose.currentData() == "transfer"
         assert review_action(view).isEnabled()
-        assert not view.category.isVisible() and not view.manage_categories_button.isEnabled()
+        assert not view.category.isEnabled()
         assert "without posting money" in view.status.text()
         stage_and_confirm(view)
         wait_for_jobs(view)
         assert opened == []
         assert not view.reason.text()
         assert view.purpose.currentData() == "transfer"
-        assert view._current().row_id == evidence.payload.accounts[0].rows[1].row_id
+        assert view._current().row_id == source_observation_reference(
+            evidence, evidence.payload.accounts[0].rows[1].row_id
+        )
         with V2ProfileStore.open(path, read_only=True) as store:
             assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
             assert store.pending_transfer_snapshot().rows[0].reason == "Keep this draft note"
@@ -83,7 +86,7 @@ def test_invalid_scope_or_unbound_payment_preserves_source_status(tmp_path, sour
         assert view.purpose.currentData() is None
         assert view.purpose.findData("repayment") == -1
         assert view._current().status in view.status.text()
-        assert not review_action(view).isEnabled()
+        assert not view.batch.stage_button.isEnabled()
     finally:
         view.close()
 
@@ -99,9 +102,11 @@ def test_manage_categories_creates_compatible_category_and_preserves_review_edit
     previous_date = view.accounting_date.text()
 
     def add_category(manager):
+        wait_for_jobs(manager)
         assert manager.add_kind.currentData() == "expense"
         manager.add_name.setText("Loan servicing costs")
         manager.add_button.click()
+        wait_for_jobs(manager)
         return QDialog.Rejected
 
     monkeypatch.setattr(V2CategoryDialog, "exec", add_category)
@@ -111,7 +116,9 @@ def test_manage_categories_creates_compatible_category_and_preserves_review_edit
         assert view.purpose.currentData() == "expense"
         assert review_reason(view).text() == "Authored interest review reason"
         assert view.accounting_date.text() == previous_date
-        assert view._current().row_id == evidence.payload.accounts[0].rows[0].row_id
+        assert view._current().row_id == source_observation_reference(
+            evidence, evidence.payload.accounts[0].rows[0].row_id
+        )
         assert "Loan servicing costs" in view.category.currentText()
         assert review_action(view).isEnabled()
         with V2ProfileStore.open(path, read_only=True) as store:
@@ -151,9 +158,11 @@ def test_incompatible_new_category_is_not_selected_for_expense(tmp_path, source,
     old_category = view.category.currentData()
 
     def add_income(manager):
+        wait_for_jobs(manager)
         manager.add_kind.setCurrentIndex(manager.add_kind.findData("income"))
         manager.add_name.setText("A separate income category")
         manager.add_button.click()
+        wait_for_jobs(manager)
         return QDialog.Rejected
 
     monkeypatch.setattr(V2CategoryDialog, "exec", add_income)
@@ -194,8 +203,10 @@ def test_shared_card_category_shortcut_preserves_explicit_corrected_date(tmp_pat
     wait_for_jobs(view)
 
     def add_category(manager):
+        wait_for_jobs(manager)
         manager.add_name.setText("Parking")
         manager.add_button.click()
+        wait_for_jobs(manager)
         return QDialog.Rejected
 
     monkeypatch.setattr(V2CategoryDialog, "exec", add_category)
@@ -223,16 +234,18 @@ def test_register_confirmation_keeps_reviewed_basis_when_nested_events_refresh_v
     form(view)
     warnings = []
 
-    def concurrent_refresh(*_args):
+    def concurrent_refresh(*_args, **_kwargs):
         with V2ProfileStore.open(path) as store:
             store.update_financial_account(
                 FinancialAccount("register", "Changed while confirming", "liability", "synthetic")
             )
-        view.refresh(selected_row_id=evidence.payload.accounts[0].rows[0].row_id)
+        view.refresh(
+            selected_row_id=source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id)
+        )
         wait_for_jobs(view)
-        return QMessageBox.Yes
+        return True
 
-    monkeypatch.setattr(QMessageBox, "question", concurrent_refresh)
+    monkeypatch.setattr("parsetrail.gui.v2_ordinary_change_presentation.confirm_changes", concurrent_refresh)
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
     try:
         stage_and_confirm(view)
@@ -252,7 +265,13 @@ def test_repayment_posted_elsewhere_shows_history_and_no_pending_category(tmp_pa
     path = tmp_path / "reviewed-elsewhere.db"
     evidence, bank = profile(path, source)
     ws = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
-    payment = evidence.payload.accounts[0].rows[1]
+    payment = (
+        evidence.payload.accounts[0]
+        .rows[1]
+        .model_copy(
+            update={"row_id": source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id)}
+        )
+    )
     with V2ProfileStore.open(path) as store:
         store.post_reviewed_transfer(
             bank, payment.row_id, preferences=ws.preferences(), reason="Confirmed whole-liability repayment"
@@ -273,10 +292,10 @@ def test_repayment_posted_elsewhere_shows_history_and_no_pending_category(tmp_pa
         view.table.selectRow(1)
         wait_for_jobs(view)
         assert view.model.data(view.model.index(1, 6), Qt.DisplayRole) == "Reviewed elsewhere"
-        assert view.purpose.currentData() == "external_history" and not view.purpose.isEnabled()
-        assert not view.category.isEnabled() and not view.manage_categories_button.isEnabled()
-        assert "no further categorization" in view.status.text()
-        assert review_action(view).text() == "View reviewed transfer" and review_action(view).isEnabled()
+        capability = view._change_capabilities[payment.row_id]
+        assert not capability.can_classify and capability.owning_workflow == "transfer"
+        assert not view.category.isEnabled() and not view.batch.stage_button.isEnabled()
+        assert review_action(view).text() == "Open transfer review" and review_action(view).isEnabled()
         before = path.read_bytes()
         view.action_button.click()
         wait_for_jobs(view)

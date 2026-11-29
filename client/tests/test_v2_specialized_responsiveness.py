@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_workspace import V2Workspace
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QDate, QEvent, Qt, QTimer
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication, QMessageBox
+from shiboken6 import isValid
 
 from .test_v2_cash_movement import _profile as cash_profile
 from .test_v2_loan_payments import _profile as loan_profile
@@ -36,6 +37,25 @@ def app(monkeypatch):
     app.setFont(previous)
 
 
+@pytest.fixture
+def own_dialog(app):
+    """Dispose each one-shot native hierarchy before a later worker can run GC."""
+    assert QApplication.instance() is app
+    dialogs = []
+
+    def own(dialog):
+        dialogs.append(dialog)
+        return dialog
+
+    yield own
+    for dialog in dialogs:
+        wait_for_jobs(dialog)
+        assert dialog.close()
+        dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert all(not isValid(dialog) for dialog in dialogs)
+
+
 def workspace(path):
     return V2Workspace.open(
         path,
@@ -54,7 +74,7 @@ def until(predicate, app):
 
 
 @pytest.mark.parametrize("kind", ["loan", "settlement", "coverage"])
-def test_shell_and_close_remain_responsive_during_snapshot(tmp_path, app, monkeypatch, kind):
+def test_shell_and_close_remain_responsive_during_snapshot(tmp_path, app, own_dialog, monkeypatch, kind):
     from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
     from parsetrail.gui.v2_settlement_review import V2SettlementReview
     from parsetrail.gui.v2_statement_coverage import V2StatementCoverageDialog
@@ -81,10 +101,10 @@ def test_shell_and_close_remain_responsive_during_snapshot(tmp_path, app, monkey
     constructors = {
         "loan": lambda: V2LoanPaymentReview(workspace(path)),
         "settlement": lambda: V2SettlementReview(workspace(path)),
-        "coverage": lambda: V2StatementCoverageDialog(path),
+        "coverage": lambda: V2StatementCoverageDialog(path, preferences_path=tmp_path / "prefs.json"),
     }
     start = time.monotonic()
-    view = constructors[kind]()
+    view = own_dialog(constructors[kind]())
     assert time.monotonic() - start < 0.5
     ticks = []
     timer = QTimer(view)
@@ -105,14 +125,14 @@ def test_shell_and_close_remain_responsive_during_snapshot(tmp_path, app, monkey
         view.close()
 
 
-def test_loan_stale_preview_is_discarded_and_confirmed_write_cannot_be_closed(tmp_path, app, monkeypatch):
+def test_loan_stale_preview_is_discarded_and_confirmed_write_cannot_be_closed(tmp_path, app, own_dialog, monkeypatch):
     from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
 
     path = tmp_path / "loan.db"
     bank, rows = loan_profile(path)
     work = workspace(path)
     work.set_allow_assumed_posting_dates(True)
-    view = V2LoanPaymentReview(work)
+    view = own_dialog(V2LoanPaymentReview(work))
     assert view.assumed_dates.isChecked()
     wait_for_jobs(view)
     original = V2ProfileStore.loan_payment_preview
@@ -170,21 +190,22 @@ def test_loan_stale_preview_is_discarded_and_confirmed_write_cannot_be_closed(tm
         view.close()
 
 
-def test_cash_movement_date_edits_coalesce_to_latest_scope(tmp_path, app, monkeypatch):
+def test_cash_movement_date_edits_coalesce_to_latest_scope(tmp_path, app, own_dialog, monkeypatch):
+    from parsetrail.core import v2_cash_movement as service
     from parsetrail.gui import v2_cash_movement as module
 
     path = tmp_path / "cash.db"
     cash_profile(path)
-    view = module.V2CashMovementDialog(path)
+    view = own_dialog(module.V2CashMovementDialog(path, preferences_path=tmp_path / "prefs.json"))
     wait_for_jobs(view)
     requests = []
-    original = module.read_cash_movement
+    original = service.cash_movement_from_store
 
     def read(profile, accounts, **kwargs):
         requests.append((accounts, kwargs["start"], kwargs["end"], threading.get_ident()))
         return original(profile, accounts, **kwargs)
 
-    monkeypatch.setattr(module, "read_cash_movement", read)
+    monkeypatch.setattr(service, "cash_movement_from_store", read)
     try:
         app.processEvents()
         view.accounts.item(0).setCheckState(Qt.Checked)
@@ -203,7 +224,7 @@ def test_cash_movement_date_edits_coalesce_to_latest_scope(tmp_path, app, monkey
         view.close()
 
 
-def test_working_font_layouts_and_discoverable_coverage_details(tmp_path, app):
+def test_working_font_layouts_and_discoverable_coverage_details(tmp_path, app, own_dialog):
     from parsetrail.gui.v2_cash_movement import V2CashMovementDialog
     from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
     from parsetrail.gui.v2_settlement_review import V2SettlementReview
@@ -231,10 +252,10 @@ def test_working_font_layouts_and_discoverable_coverage_details(tmp_path, app):
                 ),
             )
     views = [
-        V2LoanPaymentReview(workspace(paths["loan"])),
-        V2SettlementReview(workspace(paths["settlement"])),
-        V2StatementCoverageDialog(paths["coverage"]),
-        V2CashMovementDialog(paths["cash"]),
+        own_dialog(V2LoanPaymentReview(workspace(paths["loan"]))),
+        own_dialog(V2SettlementReview(workspace(paths["settlement"]))),
+        own_dialog(V2StatementCoverageDialog(paths["coverage"], preferences_path=tmp_path / "prefs.json")),
+        own_dialog(V2CashMovementDialog(paths["cash"], preferences_path=tmp_path / "prefs.json")),
     ]
     try:
         for view in views:

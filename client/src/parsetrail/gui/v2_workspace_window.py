@@ -396,6 +396,8 @@ class V2WorkspaceWindow(QMainWindow):
         layout.addLayout(body, 1)
         documents = QWidget()
         document_layout = QVBoxLayout(documents)
+        document_layout.setContentsMargins(0, 0, 0, 0)
+        document_layout.setSpacing(3)
         document_heading = QLabel("Statements")
         document_heading.setStyleSheet("font-size: 16px; font-weight: 600")
         document_layout.addWidget(document_heading)
@@ -1446,7 +1448,9 @@ class V2WorkspaceWindow(QMainWindow):
         view.jobs.busy_changed.connect(self._embedded_busy)
 
     def _document_review_failed(self, *_args):
-        self._review_dirty = True
+        # The child keeps its draft and exposes explicit recovery. Do not turn
+        # its failed read into another automatic read on every busy update.
+        self._review_dirty = False
         self._review_refresh_key = None
 
     def _refresh_document_review(self):
@@ -1870,7 +1874,14 @@ class V2WorkspaceWindow(QMainWindow):
             not self.inventory_pending and not self._write_in_progress() and not self._closing
         )
         if self._review_widget is not None:
-            self._review_widget.setEnabled(summary is not None and not self._closing)
+            # This view owns its selected-source snapshot and write guards.
+            # A temporarily empty/failed document inventory must not prevent
+            # inspection, changing selection, or retrying that existing view.
+            self._review_widget.setEnabled(
+                not self._closing
+                and self._review_source_id is not None
+                and self._review_widget.jobs.profile == self.workspace.profile_path.resolve()
+            )
         self.recover_source_action.setEnabled(available)
         self.preview_button.setEnabled(available)
         self.open_original_button.setEnabled(available)
@@ -2958,7 +2969,7 @@ class V2WorkspaceWindow(QMainWindow):
             return
         from parsetrail.gui.v2_settlement_review import V2SettlementReview
 
-        V2SettlementReview(self.workspace, parent=self).exec()
+        exec_disposable(V2SettlementReview(self.workspace, parent=self))
         self.assumed_posting_action.blockSignals(True)
         self.assumed_posting_action.setChecked(self.workspace.preferences().allow_assumed_posting_dates)
         self.assumed_posting_action.blockSignals(False)
@@ -2969,7 +2980,7 @@ class V2WorkspaceWindow(QMainWindow):
             return
         from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
 
-        V2LoanPaymentReview(self.workspace, parent=self).exec()
+        exec_disposable(V2LoanPaymentReview(self.workspace, parent=self))
         self.assumed_posting_action.blockSignals(True)
         self.assumed_posting_action.setChecked(self.workspace.preferences().allow_assumed_posting_dates)
         self.assumed_posting_action.blockSignals(False)
@@ -2990,7 +3001,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._ensure_report_view(self.REPORTS)
 
     def _open_statement_coverage(self) -> None:
-        V2StatementCoverageDialog(self.workspace.profile_path, self).exec()
+        exec_disposable(V2StatementCoverageDialog(self.workspace.profile_path, self))
 
     def _review_account(self) -> None:
         source_id = self._selected_source()
