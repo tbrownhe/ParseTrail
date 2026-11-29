@@ -255,6 +255,7 @@ def test_profile_bar_save_preserves_explicit_selection_financial_drafts_and_grou
 
     def edit(dialog):
         assert len(dialog.transaction_ids) == len(selected)
+        dialog.member_toggle.setChecked(True)
         assert "Coffee" in dialog.members.toPlainText() and "Everyday checking" in dialog.members.toPlainText()
         choose_combo(qtbot, dialog.choices[japan], "add")
         confirm_save(qtbot, modals_inner, dialog)
@@ -363,6 +364,7 @@ def test_statement_tag_save_keeps_staged_choice_note_selection_and_visible_place
     confirmation = ModalSteps(qtbot)
 
     def edit(dialog):
+        dialog.member_toggle.setChecked(True)
         assert "Coffee" in dialog.members.toPlainText() and "Everyday checking" in dialog.members.toPlainText()
         choose_combo(qtbot, dialog.choices[japan], "add")
         confirm_save(qtbot, confirmation, dialog)
@@ -388,7 +390,17 @@ def test_tagged_drilldown_sorts_money_numerically_and_keeps_explicit_scope(qtbot
     with V2ProfileStore.open(profile) as store:
         report = store.tagged_category_report(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1))
     rows = tuple(
-        replace(report.rows[0], amount_minor=amount, description=f"Amount {amount}") for amount in (900, 10000, -300, 0)
+        replace(
+            report.rows[0],
+            amount_minor=amount,
+            description=f"Amount {amount}",
+            accounting_date=date(2026, 10, day),
+            tag_ids=tag_ids,
+            entry_key=f"public-sort-{index}",
+        )
+        for index, (amount, day, tag_ids) in enumerate(
+            zip((900, 10000, -300, 0), (3, 1, 4, 2), ((japan,), (_aiku,), (), (japan,)), strict=True)
+        )
     )
     report = replace(report, rows=rows, total_minor=sum(row.amount_minor for row in rows))
     dialog = V2TaggedReportDrilldown(profile, report, preferences_path=tmp_path / "prefs.json")
@@ -396,6 +408,16 @@ def test_tagged_drilldown_sorts_money_numerically_and_keeps_explicit_scope(qtbot
     dialog.show()
     dialog.table.sortByColumn(3, Qt.AscendingOrder)
     assert [dialog.proxy.index(i, 3).data(Qt.UserRole) for i in range(4)] == [-300, 0, 900, 10000]
+    for order, days in ((Qt.AscendingOrder, (1, 2, 3, 4)), (Qt.DescendingOrder, (4, 3, 2, 1))):
+        dialog.table.sortByColumn(0, order)
+        assert [dialog.proxy.index(i, 0).data() for i in range(4)] == [f"2026-10-{day:02d}" for day in days]
+        first = dialog.proxy.index(0, 0)
+        expected = next(row for row in rows if row.accounting_date.day == days[0])
+        assert dialog._original(first).entry_id == expected.entry_key
+    for order, reverse in ((Qt.AscendingOrder, False), (Qt.DescendingOrder, True)):
+        dialog.table.sortByColumn(4, order)
+        labels = [dialog.proxy.index(i, 4).data() for i in range(4)]
+        assert labels == sorted(labels, key=str.casefold, reverse=reverse)
     assert dialog.category_id is None
     dialog.reject()
     finish_profile_jobs()

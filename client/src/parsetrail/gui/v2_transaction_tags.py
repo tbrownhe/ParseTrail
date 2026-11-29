@@ -489,6 +489,12 @@ class V2EditTransactionTags(_TagRequestDialog):
     ):
         super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
         self.transaction_ids = tuple(sorted(set(transaction_ids)))
+        self._transaction_id_set = frozenset(self.transaction_ids)
+        self._member_rows = tuple(
+            row for row in snapshot.transactions if row.transaction_id in self._transaction_id_set
+        )
+        self._selection_labels = dict(selection_labels or {})
+        self._members_prepared = False
         self.setWindowTitle("Edit transaction tags")
         self.resize(760, 580)
         layout = QVBoxLayout(self)
@@ -502,16 +508,8 @@ class V2EditTransactionTags(_TagRequestDialog):
         self.members.setTabChangesFocus(True)
         self.members.setAccessibleName("Exact transactions receiving tag changes")
         self.members.setMaximumHeight(130)
-        self.members.setPlainText(
-            "\n\n".join(
-                (selection_labels or {}).get(row.transaction_id, "Selected transaction")
-                + f"\nTransaction reference: {row.transaction_id}; source row: {row.row_id}"
-                for row in snapshot.transactions
-                if row.transaction_id in self.transaction_ids
-            )
-        )
         self.members.hide()
-        self.member_toggle.toggled.connect(self.members.setVisible)
+        self.member_toggle.toggled.connect(self._show_members)
         layout.addWidget(self.member_toggle)
         layout.addWidget(self.members)
         layout.addWidget(
@@ -542,6 +540,18 @@ class V2EditTransactionTags(_TagRequestDialog):
         self._populate()
         self.search.setFocus()
 
+    def _show_members(self, visible):
+        if visible and not self._members_prepared:
+            self.members.setPlainText(
+                "\n\n".join(
+                    self._selection_labels.get(row.transaction_id, "Selected transaction")
+                    + f"\nTransaction reference: {row.transaction_id}; source row: {row.row_id}"
+                    for row in self._member_rows
+                )
+            )
+            self._members_prepared = True
+        self.members.setVisible(visible)
+
     def _populate(self):
         operations = {i: choice.currentData() for i, choice in self.choices.items()}
         self.choices = {}
@@ -549,7 +559,7 @@ class V2EditTransactionTags(_TagRequestDialog):
         coverage = Counter(
             tag_id
             for row in self.snapshot.transactions
-            if row.transaction_id in self.transaction_ids
+            if row.transaction_id in self._transaction_id_set
             for tag_id in row.tag_ids
         )
         kinds = {kind.id: kind for kind in self.snapshot.kinds}

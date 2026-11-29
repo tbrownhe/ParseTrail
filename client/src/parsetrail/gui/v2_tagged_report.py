@@ -36,11 +36,11 @@ class _TaggedPostingModel(QAbstractTableModel):
         row = self.report.rows[index.row()]
         if role == Qt.UserRole:
             return (
-                row.accounting_date,
+                row.accounting_date.isoformat(),
                 row.description.casefold(),
                 row.category_name.casefold(),
                 row.amount_minor,
-                row.tag_ids,
+                ("; ".join(self.labels[i] for i in row.tag_ids) or "Untagged").casefold(),
             )[index.column()]
         if role == Qt.TextAlignmentRole and index.column() == 3:
             return int(Qt.AlignRight | Qt.AlignVCenter)
