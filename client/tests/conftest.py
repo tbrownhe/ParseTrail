@@ -14,6 +14,10 @@ import pytest
 _TEST_PROFILE = tempfile.TemporaryDirectory(prefix="parsetrail-pytest-")
 os.environ["HOME"] = _TEST_PROFILE.name
 os.environ["USERPROFILE"] = _TEST_PROFILE.name
+for _name, _relative in (("APPDATA", "AppData/Roaming"), ("LOCALAPPDATA", "AppData/Local")):
+    _appdata = Path(_TEST_PROFILE.name) / _relative
+    _appdata.mkdir(parents=True, exist_ok=True)
+    os.environ[_name] = str(_appdata)
 os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
 
 
