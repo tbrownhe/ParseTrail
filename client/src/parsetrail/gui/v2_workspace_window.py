@@ -196,6 +196,7 @@ class V2WorkspaceWindow(QMainWindow):
         self._transfer_return_row = None
         self._transfer_return_context = None
         self._report_review_target = None
+        self._pending_report_source = None
         self._report_return_destination = self.REPORTS
         self._last_report_tab = 0
         self._document_report_context = None
@@ -838,6 +839,9 @@ class V2WorkspaceWindow(QMainWindow):
         self.refresh()
 
     def _navigation_changed(self, page):
+        if self._pending_report_source is not None and page != self._pending_report_source[2]:
+            self._pending_report_source = None
+            self.status.setText("Source navigation canceled. Your current page is retained.")
         from_document = self.pages.currentWidget() in (
             self._page_widgets[self.DOCUMENTS],
             self._page_widgets[self.REVIEW],
@@ -1283,6 +1287,41 @@ class V2WorkspaceWindow(QMainWindow):
             self._transfer_return_context = self._transfers_view.capture_return_context()
             current = self._transfers_view._current()
             self._transfer_return_row = current.row_ids[0] if current is not None else row_id
+        self._pending_report_source = None
+        if self.inventory_pending and source_id not in self._document_summaries:
+            self._pending_report_source = (
+                self.workspace.profile_path,
+                self._inventory_generation,
+                origin,
+                source_id,
+                row_id,
+                self._transfer_return_context,
+                self._transfer_return_row,
+            )
+            self.status.setText("Preparing the selected source for Review. Your current choices are retained…")
+            return
+        self._open_report_source(source_id, row_id, origin)
+
+    def _resume_report_source(self):
+        pending = self._pending_report_source
+        if pending is None:
+            return
+        profile, generation, origin, source_id, row_id, transfer_context, transfer_row = pending
+        if (
+            self._closing
+            or profile != self.workspace.profile_path
+            or generation != self._inventory_generation
+            or origin != self.navigation.currentRow()
+        ):
+            self._pending_report_source = None
+            return
+        if self.inventory_pending:
+            return
+        self._pending_report_source = None
+        self._transfer_return_context, self._transfer_return_row = transfer_context, transfer_row
+        self._open_report_source(source_id, row_id, origin)
+
+    def _open_report_source(self, source_id, row_id, origin):
         if not self._select_review_source(source_id):
             self.status.setText(
                 "The source review was not opened. Keep your current choices, or reload documents and try again."
@@ -1584,6 +1623,7 @@ class V2WorkspaceWindow(QMainWindow):
                 view.deleteLater()
                 setattr(self, attribute, None)
         self._report_review_target = None
+        self._pending_report_source = None
         self._review_source_override = None
         self._account_browser_review = False
         self.back_to_account_documents.hide()
@@ -1731,7 +1771,11 @@ class V2WorkspaceWindow(QMainWindow):
             self._inventory_profile = self.workspace.profile_path
         self._inventory_generation += 1
         self._inventory_requested = True
-        self._document_summaries = {}
+        # Source identity, kind and provenance remain valid navigation hints in
+        # this same profile. Inventory-dependent actions stay disabled above;
+        # a newly opened source view revalidates facts on its service worker.
+        if profile_changed:
+            self._document_summaries = {}
         self.inventory_status.setText("Loading saved documents…")
         self.status.clear()
         self._update_controls()
@@ -1767,6 +1811,11 @@ class V2WorkspaceWindow(QMainWindow):
                 return
             if worker.error is not None:
                 self._initial_post_pending = None
+                if self._pending_report_source is not None:
+                    self._pending_report_source = None
+                    self.status.setText(
+                        "The selected source could not be loaded. Reload Documents and try Review source again."
+                    )
                 if self._pending_loan_task_source is not None:
                     self._pending_loan_task_source = None
                     self.status.setText(
@@ -1822,6 +1871,8 @@ class V2WorkspaceWindow(QMainWindow):
                     QTimer.singleShot(0, self, self._open_loan_task_source)
                 if self._initial_post_pending is not None:
                     QTimer.singleShot(0, self, self._advance_after_initial_post)
+                if self._pending_report_source is not None:
+                    QTimer.singleShot(0, self, self._resume_report_source)
         if self._inventory_requested:
             QTimer.singleShot(0, self, self._start_inventory)
 

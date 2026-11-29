@@ -205,6 +205,7 @@ class OrdinaryReviewMixin:
         self.tag_bar.filter_changed.connect(self.navigation._filter)
         self.table.selectionModel().selectionChanged.connect(self._tag_selection)
         self.navigation.selection_restored.connect(self._tag_selection)
+        self.navigation.scope_changed.connect(self._tag_selection)
         self.tag_bar.snapshot_loaded.connect(self._tag_selection)
         self.tag_bar.selection_requested.connect(self._tag_selection)
         self.model.modelReset.connect(self.tag_bar.reload)

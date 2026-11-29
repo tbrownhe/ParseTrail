@@ -606,6 +606,25 @@ def test_statement_four_member_tag_coverage_tracks_restored_selection_and_stays_
     qtbot.mouseClick(view.tag_bar.edit, Qt.LeftButton)
     modals.finish()
     assert set(view.tag_bar.selected_row_ids) == set(selected)
+    # Filtering can retain only part of an existing selection without emitting
+    # a useful native selection delta. Context must follow the final projection.
+    view.navigation.search.setText("Tea")
+    assert len(view.navigation.selected()) == 1
+    assert set(view.tag_bar.selected_row_ids) == {row.row_id for row in view.navigation.selected()}
+    assert "(1/1)" in view.tag_bar.context.toolTip()
+    artifacts.capture("tag-coverage-after-description-filter", window)
+    view.navigation.search.clear()
+    assert len(view.navigation.selected()) == 1  # Hidden members are not reselected.
+    view.navigation.select_ids(selected)
+    travel_kind = next(tag.kind_id for tag in view.tag_bar.snapshot.tags if tag.id == japan)
+    view.tag_bar.predicate = TagFilter(exclude_kind_ids=(travel_kind,))
+    view.tag_bar.filter_changed.emit()
+    assert not view.navigation.selected() and not view.tag_bar.selected_row_ids
+    assert "(4/4)" not in view.tag_bar.context.toolTip()
+    view.tag_bar.predicate = TagFilter()
+    view.tag_bar.filter_changed.emit()
+    assert not view.navigation.selected()
+    view.navigation.select_ids(selected)
     bar = view.tag_bar
     long_tags = tuple(replace(tag, name=tag.name + " very long contextual tag" * 8) for tag in bar.snapshot.tags)
     long_snapshot = replace(

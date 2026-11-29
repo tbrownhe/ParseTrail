@@ -1,5 +1,6 @@
 """Funding and signed card transfers join the separate relationship workflow."""
 
+import pytest
 from parsetrail.core.v2_preferences import save_preferences
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_workspace import V2Workspace
@@ -56,8 +57,9 @@ def test_negative_card_transfer_is_selectable_and_saves_intent_without_posting(
     view.close()
 
 
+@pytest.mark.parametrize("empty_inventory", [False, True], ids=["retained-inventory", "loading-empty-inventory"])
 def test_funding_expectation_matches_actual_receipt_and_returns_to_source(
-    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, empty_inventory
 ):
     path = tmp_path / "funding.db"
     _bank, row = origination_profile(path)
@@ -115,7 +117,24 @@ def test_funding_expectation_matches_actual_receipt_and_returns_to_source(
         view.focus_row(row)
         assert view._current().kind == "origination" and view.counterpart_source.isEnabled()
         JourneyArtifacts(journey_artifacts, qapp, (1280, 800)).capture("financing-matched", window)
-        view.source_button.click()
+        # Match completion may finish its transfer read before the workspace
+        # inventory. Retain same-profile read navigation, and exercise recovery
+        # with no verified map as on first load, without losing the click.
+        wait_for_inventory(window)
+        with monkeypatch.context() as held_inventory:
+            held_inventory.setattr(window, "_start_inventory", lambda: None)
+            window.refresh()
+            wait_for_jobs(view)
+            assert view.source_button.isEnabled()
+            assert window.inventory_pending and event.source_sha256 in window._document_summaries
+            if empty_inventory:
+                window._document_summaries.clear()
+            view.source_button.click()
+            if empty_inventory:
+                assert window._pending_report_source is not None
+                assert "Preparing the selected source" in window.status.text()
+        window._start_inventory()
+        qtbot.waitUntil(lambda: window._review_widget is not None, timeout=15000)
         wait_for_jobs(window._review_widget)
         assert window.navigation.currentRow() == window.REVIEW
         assert window._review_source_id == event.source_sha256
@@ -124,5 +143,42 @@ def test_funding_expectation_matches_actual_receipt_and_returns_to_source(
         wait_for_jobs(view)
         assert window.navigation.currentRow() == window.TRANSFERS
         assert view._current().id == event.event_id and view.filter.currentData() == "matched"
+    finally:
+        cleanup(window)
+
+
+@pytest.mark.parametrize("cancel", ["navigation", "profile", "generation", "missing-source"])
+def test_loading_source_handoff_rejects_changed_scope_or_unknown_source(qtbot, tmp_path, monkeypatch, cancel):
+    path = tmp_path / "guarded-funding.db"
+    _bank, row = origination_profile(path)
+    with V2ProfileStore.open(path) as store:
+        event = store.post_loan_origination(funding(store, row, destination_account_id="bank"))
+    workspace = workspace_for(path, tmp_path)
+    window = V2WorkspaceWindow(workspace)
+    try:
+        wait_for_inventory(window)
+        window._open_transfers(row)
+        wait_for_jobs(window._transfers_view)
+        window.refresh()
+        window._document_summaries.clear()
+        source_id = "f" * 64 if cancel == "missing-source" else event.source_sha256
+        window._review_report_source(source_id, row)
+        assert window._pending_report_source is not None and window._review_widget is None
+        if cancel == "navigation":
+            window.navigation.setCurrentRow(window.DOCUMENTS)
+        elif cancel == "profile":
+            with monkeypatch.context() as changed:
+                changed.setattr(workspace, "profile_path", tmp_path / "different-profile.db")
+                window._resume_report_source()
+        elif cancel == "generation":
+            window.refresh()
+            window._resume_report_source()
+        wait_for_inventory(window)
+        qtbot.waitUntil(lambda: window._pending_report_source is None, timeout=15000)
+        assert window._review_widget is None
+        assert window.navigation.currentRow() == (window.DOCUMENTS if cancel == "navigation" else window.TRANSFERS)
+        assert not (tmp_path / "different-profile.db").exists()
+        if cancel == "missing-source":
+            assert "source review was not opened" in window.status.text()
     finally:
         cleanup(window)
