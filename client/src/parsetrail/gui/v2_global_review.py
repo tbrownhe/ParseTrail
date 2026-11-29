@@ -63,7 +63,9 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
     draft_changed,
     propose_changes,
     reason_issue,
+    review_note_issue,
     shared_targets,
+    stage_guidance,
     staged_choice,
     workflow_label,
 )
@@ -495,6 +497,7 @@ class V2GlobalReview(QWidget):
         self._restoring_selection = False
         self._selection_items = None
         self._date_selection = ()
+        self._note_selection = ()
         self._queue = "outlays"
         self._queue_drafts = {}
         self._restore_queue_draft = None
@@ -721,6 +724,10 @@ class V2GlobalReview(QWidget):
         self.stage_button.clicked.connect(self._stage)
         editor.addWidget(self.stage_button)
         layout.addLayout(editor)
+        self.stage_status = QLabel()
+        self.stage_status.setWordWrap(True)
+        self.stage_status.setAccessibleName("Stage availability")
+        layout.addWidget(self.stage_status)
         footer = QHBoxLayout()
         self.summary = QLabel("0 staged · not saved")
         footer.addWidget(self.summary, 1)
@@ -1203,8 +1210,11 @@ class V2GlobalReview(QWidget):
         selected = {item.row_id for item in self.selected_items()}
         previous_purpose, previous_category = self.purpose.currentData(), self.category.currentData()
         previous_date = self.accounting_date.text()
+        restored_note = None
         if self._restore_queue_draft is not None:
-            selected, previous_purpose, previous_category, previous_date, scroll = self._restore_queue_draft
+            selected, previous_purpose, previous_category, previous_date, scroll, restored_note = (
+                self._restore_queue_draft
+            )
             self._restore_queue_draft = None
         else:
             scroll = self.table.verticalScrollBar().value()
@@ -1303,7 +1313,9 @@ class V2GlobalReview(QWidget):
                 + " Updating the remaining current queue…"
                 + (f" · {scope_summary}" if scope_summary else "")
             )
-        self._selected()
+        if restored_note is not None:
+            self.reason.setText(restored_note)
+        self._selected(preserve_note=restored_note is not None)
         self._update_group_actions()
 
     def _queue_changed(self, index):
@@ -1315,9 +1327,12 @@ class V2GlobalReview(QWidget):
             self.category.currentData(),
             self.accounting_date.text(),
             self.table.verticalScrollBar().value(),
+            self.reason.text(),
         )
         self._queue = self._queue_keys[index]
-        self._restore_queue_draft = self._queue_drafts.get(self._queue, (set(), None, None, "", 0))
+        self._restore_queue_draft = self._queue_drafts.get(
+            self._queue, (set(), None, None, "", 0, self.reason.text() or INITIAL_REASON)
+        )
         self._filter()
 
     def _sort(self, column, order):
@@ -1397,12 +1412,19 @@ class V2GlobalReview(QWidget):
         else:
             self._selected()
 
-    def _selected(self, *_args):
+    def _selected(self, *_args, preserve_note=False):
         self._invalidate_selection()
         if self._restoring_selection or self._selecting_group:
             return
         rows = self.selected_items()
         selection = tuple(sorted(item.row_id for item in rows))
+        note_selection = tuple(
+            (row_id, capability.state, capability.entry_key)
+            for row_id in selection
+            if (capability := self._capabilities.get(row_id)) is not None
+        )
+        note_context_changed = note_selection != self._note_selection
+        self._note_selection = note_selection
         self.model.set_selected_ids(selection)
         selection_changed = selection != self._date_selection
         if selection_changed:
@@ -1413,10 +1435,16 @@ class V2GlobalReview(QWidget):
         if any(
             self._capabilities.get(item.row_id) and self._capabilities[item.row_id].state != "pending" for item in rows
         ):
-            if self.reason.text().strip().casefold() == INITIAL_REASON.casefold():
+            if (
+                note_context_changed
+                and not preserve_note
+                and self.reason.text().strip().casefold() == INITIAL_REASON.casefold()
+            ):
                 self.reason.clear()
             self.reason.setPlaceholderText("Enter a new shared reason for changing saved reviews")
         else:
+            if note_context_changed and rows and not preserve_note and not self.reason.text().strip():
+                self.reason.setText(INITIAL_REASON)
             self.reason.setPlaceholderText("Shared note for every staged transaction")
         self.purpose.blockSignals(True)
         self.purpose.clear()
@@ -1553,19 +1581,19 @@ class V2GlobalReview(QWidget):
                 return "Posting date needs a decision. For card categorization enter a supported accounting date; to accept guessed dates use Settings or Statement review. Transfers keep their qualified source dates."
         return None
 
-    def _proposed(self):
+    def _proposal_result(self):
         purpose, category = self.purpose.currentData(), self.category.currentData()
         returning = self.action.currentData() == "needs_review"
-        if not returning and (purpose is None or (purpose != "transfer" and category is None)):
-            return {}
-        if not returning and self._date_issue():
-            return {}
+        if not returning and purpose is None:
+            return {}, ["Choose a type for the selected transactions."]
+        if not returning and (issue := self._date_issue()):
+            return {}, [issue]
         override = (
             date.fromisoformat(self.accounting_date.text().strip())
             if self.accounting_date.isEnabled() and self.accounting_date.text().strip()
             else None
         )
-        proposed, blockers = propose_changes(
+        return propose_changes(
             self.selected_items(),
             self._capabilities,
             self.action.currentData(),
@@ -1577,6 +1605,9 @@ class V2GlobalReview(QWidget):
             staged=self.staged,
             asset_drafts=self.asset_drafts,
         )
+
+    def _proposed(self):
+        proposed, blockers = self._proposal_result()
         if blockers or reason_issue(self.reason.text(), proposed.values(), self._capabilities):
             return {}
         return proposed
@@ -1638,14 +1669,35 @@ class V2GlobalReview(QWidget):
             else "neutral",
             choice_guidance,
         )
-        proposed = self._proposed() if not busy and current else {}
+        proposed, proposal_blockers = self._proposal_result() if not busy and current else ({}, [])
+        note_issue = review_note_issue(
+            self.reason.text(),
+            correction=returning
+            or any(
+                self._capabilities.get(item.row_id) and self._capabilities[item.row_id].state != "pending"
+                for item in selected
+            ),
+        )
+        changed = any(self.staged.get(key) != value for key, value in proposed.items()) or (
+            self.reason.text().strip() != self._staged_reason
+        )
         self.stage_button.setEnabled(
-            bool(
-                proposed
-                and not busy
-                and current
-                and any(self.staged.get(key) != value for key, value in proposed.items())
-            )
+            bool(proposed and not busy and current and not proposal_blockers and not note_issue and changed)
+        )
+        guidance = stage_guidance(
+            selected=bool(selected),
+            busy=busy,
+            current=current,
+            blockers=([_STAGED_CHOICE_GUIDANCE] if viewing_staged else proposal_blockers[:2]),
+            note_issue=note_issue,
+            unchanged=not changed,
+        )
+        self.stage_status.setText(guidance)
+        self.stage_button.setToolTip(guidance)
+        set_field_state(
+            self.reason,
+            "ready" if self.reason.text().strip() else "required",
+            note_issue or "This note is applied to all rows only when you stage the choice.",
         )
         set_field_state(self.stage_button, "ready" if self.stage_button.isEnabled() else "neutral")
         self.preview_button.setEnabled(bool(self.staged and self._staged_reason and not busy and current))

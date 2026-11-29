@@ -4,7 +4,7 @@ These local proposals grant no write authority. The service validates the entire
 set, dates, preimages and exact effects again for preview and confirmation.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from weakref import ref
 
@@ -59,6 +59,7 @@ class _Proposal:
     category: str | None = None
     raw_date: str | None = None
     reason: str = INITIAL_REASON
+    reason_edited: bool = False
 
 
 def workflow_label(route):
@@ -123,11 +124,31 @@ def needs_new_reason(selections, capabilities):
 
 
 def reason_issue(reason, selections, capabilities):
+    return review_note_issue(reason, correction=needs_new_reason(selections, capabilities))
+
+
+def review_note_issue(reason, *, correction):
     if not reason.strip():
         return "Enter a shared reason before staging or confirming."
-    if needs_new_reason(selections, capabilities) and reason.strip().casefold() == INITIAL_REASON.casefold():
+    if correction and reason.strip().casefold() == INITIAL_REASON.casefold():
         return "Enter a new reason for changing saved reviews; Initial Review does not authorize a correction."
     return None
+
+
+def stage_guidance(*, selected, busy, current, blockers=(), note_issue=None, unchanged=False):
+    if busy:
+        return "Stage unavailable while saved review is loading or saving. Your choices are retained."
+    if not current:
+        return "Reload saved review before staging. Your choices are retained."
+    if not selected:
+        return "Select transactions to stage a review choice."
+    if blockers:
+        return "Cannot stage: " + " · ".join(dict.fromkeys(blockers))
+    if note_issue:
+        return "Cannot stage: " + note_issue
+    if unchanged:
+        return "These choices and review note are already staged. Review the staged set to inspect and confirm."
+    return "Ready to stage the selected choices and review note."
 
 
 def propose_changes(
@@ -374,6 +395,7 @@ class OrdinaryBatchPanel(QGroupBox):
         self._row_forms = {}
         self._common_form = None
         self._common_ids = ()
+        self._reason_edited = False
         self._pending_date_default = ""
         self.view_asset_button = QPushButton("Value / annual change…", review)
         self.view_asset_button.clicked.connect(self.view_asset)
@@ -392,10 +414,15 @@ class OrdinaryBatchPanel(QGroupBox):
         self.reason.setMaxLength(410)
         self.reason.setAccessibleName("Shared transaction change reason")
         self.reason_label.setBuddy(self.reason)
+        self.reason.textEdited.connect(self._note_edited)
         note = QHBoxLayout()
         note.addWidget(self.reason_label)
         note.addWidget(self.reason, 1)
         layout.addLayout(note)
+        self.stage_status = QLabel(self)
+        self.stage_status.setWordWrap(True)
+        self.stage_status.setAccessibleName("Stage availability")
+        layout.addWidget(self.stage_status)
         controls = QHBoxLayout()
         self.stage_button = QPushButton("Stage selected")
         self.stage_button.clicked.connect(self.stage_selected)
@@ -429,6 +456,9 @@ class OrdinaryBatchPanel(QGroupBox):
         if review is None:
             raise ReferenceError("The owning review has been released")
         return review
+
+    def _note_edited(self, _text):
+        self._reason_edited = True
 
     @property
     def reason_is_dirty(self):
@@ -513,6 +543,7 @@ class OrdinaryBatchPanel(QGroupBox):
             review.category.currentData(),
             review.accounting_date.text() if hasattr(review, "accounting_date") else None,
             self.reason.text(),
+            self._reason_edited,
         )
 
     def remember_form(self):
@@ -601,6 +632,12 @@ class OrdinaryBatchPanel(QGroupBox):
             return
         if len(rows) > 1:
             proposal = self._common_form or _Proposal()
+            if (
+                not proposal.reason.strip()
+                and not proposal.reason_edited
+                and all(review._change_capabilities[item.row_id].state == "pending" for item in rows)
+            ):
+                proposal = replace(proposal, reason=INITIAL_REASON)
         else:
             item = rows[0]
             capability = review._change_capabilities[item.row_id]
@@ -636,8 +673,10 @@ class OrdinaryBatchPanel(QGroupBox):
         review.purpose.blockSignals(False)
         saved = any(review._change_capabilities[item.row_id].state != "pending" for item in rows)
         self.reason.setText(proposal.reason)
+        self._reason_edited = proposal.reason_edited
         if saved and self.reason.text().strip().casefold() == INITIAL_REASON.casefold():
             self.reason.clear()
+            self._reason_edited = False
         self.reason.setPlaceholderText(
             "Enter a new reason for changing saved reviews" if saved else "Shared note for this exact set"
         )
@@ -935,12 +974,25 @@ class OrdinaryBatchPanel(QGroupBox):
                 else message
                 for message in blockers
             ]
-        issue = reason_issue(self.reason.text(), proposed.values(), review._change_capabilities)
+        issue = review_note_issue(
+            self.reason.text(),
+            correction=returning or any(capability and capability.state != "pending" for capability in blocked),
+        )
         changed = (
             any(self.staged.get(key) != value for key, value in proposed.items())
             or self.reason.text().strip() != self._staged_reason
         )
         self.stage_button.setEnabled(bool(usable and rows and proposed and not blockers and not issue and changed))
+        guidance = stage_guidance(
+            selected=bool(rows),
+            busy=review.jobs.pending,
+            current=usable or review.jobs.pending,
+            blockers=blockers[:2],
+            note_issue=issue,
+            unchanged=not changed,
+        )
+        self.stage_status.setText(guidance)
+        self.stage_button.setToolTip(guidance)
         self.stage_button.setText(
             "Update staged" if rows and all(row.row_id in self.staged for row in rows) else "Stage selected"
         )
@@ -1048,19 +1100,14 @@ class OrdinaryBatchPanel(QGroupBox):
             set_field_state(button, "ready" if button.isEnabled() else "neutral")
         set_field_state(
             self.reason,
-            "ready"
-            if self.reason.text().strip() and not issue
-            else "optional"
-            if saved_unchanged and not self.reason.text().strip()
-            else "required"
-            if rows
-            else "optional",
+            "ready" if self.reason.text().strip() else "required",
+            issue or "This note is applied to all rows only when you stage the choice.",
         )
         if saved_unchanged and not self.reason.text().strip():
             set_status(review.status, "saved", "Saved review. Choose changes and enter a new reason before staging.")
         if not usable:
             loading = review.jobs.pending
-            for field in (review.purpose, review.category, self.reason):
+            for field in (review.purpose, review.category):
                 set_field_state(field, "loading" if loading else "blocked")
             set_status(
                 review.status,
