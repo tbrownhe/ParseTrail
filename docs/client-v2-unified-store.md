@@ -1454,6 +1454,27 @@ does not reparse, post, move the original or change the profile. Publication is
 atomic and refuses existing/racing destinations; failures remove the temporary
 copy. Recovered documents are ordinary unencrypted local financial files.
 
+### Selected transaction navigation to originals
+
+`transaction_original_targets` is a read-only, bounded selected-provenance query.
+Fully qualified source/extraction/node references retain historical identity;
+journal requests follow actual allocations, loan component links and typed
+origination event links. Source facts and ordered `SourceFactLocations` supply
+context without reading original/definition blobs, journal payloads or complete
+evidence graphs. Only opening the selected source reads and verifies its bytes.
+The query uses one read snapshot; it grants no write authority.
+
+Distinct rows and locations are retained for an explicit source chooser. Missing
+or invalid locators yield qualified whole-document targets. Manual entries and
+source-derived openings lacking a retained link are explicitly unavailable;
+account/date/description guesses are forbidden. Corrections/reversals identify
+supporting evidence without treating authored posting values as printed facts.
+Requests are capped at 128 and targets at 1,024, with explicit refusal and no
+partial navigation. The GUI directs a smaller selection when these limits apply.
+Session-owned original windows reject stale intents and mismatched profile/file
+tokens; normal financial revisions do not discard a verified immutable original.
+This adds no tables, schema revision or financial writes.
+
 ## Historical design
 
 <a id="collision-to-remove"></a>

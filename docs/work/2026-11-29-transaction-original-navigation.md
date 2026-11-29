@@ -1,8 +1,9 @@
 # Transaction navigation to original documents
 
 Date: 2026-11-29. Scope: V2 source inspection and desktop interaction.
-Status: approved implementation; design/source inventory complete. Owner
-acceptance and release authorization are not claimed.
+Status: implemented; focused and integrated source checks pass. Fresh native
+discovery and runtime handoff are pending. Owner acceptance and release
+authorization are not claimed.
 
 ## Outcome and authorization
 
@@ -88,7 +89,77 @@ Scripted/offscreen, fresh agent discovery and owner acceptance stay distinct.
 
 ## Current evidence and limits
 
-Design/source review finds existing PDF initial-page support but no CSV initial
-record API. Existing opener/viewer close with their origin and viewer is modal.
-Report source deduplication loses multiple row locations per document. These are
-implementation targets, not completed behavior. No owner/runtime changes yet.
+The resolver reads selected SQL facts/locations and actual journal/loan links in
+one snapshot. A selected-row read uses six SQL statements including transaction
+and profile identity guards, at both one and 128 requests; it reads no original,
+definition, journal payload or loan manifest. Source opening journals without a
+retained source reference remain explicitly unavailable. No reconstruction from
+account, date or description is attempted. No stored data/schema changes.
+
+The shared context action is installed on statement/profile review, transfer
+workspace/prepared/history/plans/settlements, loan components/bank/funding/setup,
+report/account/cash-movement drilldowns, acquisition history, evidence/account
+binding/summary transactions and selected-file import previews. Synthetic summary
+lines do not acquire invented locations. The import-account preview inherits its
+shared action rather than installing a duplicate.
+
+Original windows are session-owned and modeless, with native transient ancestry
+to an active modal origin but no QObject ownership by that disposable dialog.
+Four different originals may remain open. Same-source reuse preserves zoom and
+unlocked PDF state. Navigation generations reject old resolver/read/search work;
+profile UUID/file/session changes retire old readers and source choices. Normal
+financial revisions do not invalidate an immutable original. Bounds direct a
+single transaction/smaller selection with no partial locations opened.
+Late chooser acceptance also checks the captured intent generation and active
+membership, so a dismissed/superseded choice cannot replace the newest target.
+
+Independent review found and resolved derived loan allocation mapping, selected
+settlement entry provenance, financed acquisition journal fallbacks, multi-source
+transfer expected-source mismatches, stale direct intents, profile-token checks,
+unsupported-format notices and request-limit recovery. Corrections/derived
+postings identify support without claiming their authored values were printed.
+
+Verification so far (Windows, locked Python 3.13.15 / Qt 6.11.2):
+
+- Resolver and related persistence/loan/parser checks: 220 passed, raw exit 0.
+  Root command-registry read-only/cancellation checks: 2 passed, exit 0.
+- Adapter final suite: 39 passed; related functional groups 174, then 85 after
+  provenance fixes, plus 38 global/import/ordinary regressions passed, raw exits 0.
+- Viewer combined checks: 100 passed; final core/UI navigation 35 passed after
+  bounded-error presentation fix, raw exits 0.
+- Root integrated 13-module run: **179 passed in 60.27 seconds**, raw exit 0,
+  including originals/access/lifetime/actor, adapters, workspace and review.
+  Log: `scratch/original-navigation-integrated-gate.log`.
+- Native adapter repeat at 900×672 and 1280×800: 2 passed, exit 0; inspected
+  `scratch/original-adapters-native-final/`. Viewer PDF/CSV/chooser screenshots
+  inspected at 1050×700 and 1280×800 in `.tmp/original-navigation-ui/`.
+  Native modal-origin input, encrypted reuse, cancellation, repeated cleanup,
+  GUI-thread deletion and normal GC have passing process checks.
+- Independent public SQL probes preserve same-logical-row source identity,
+  historical/invalid locators, missing/mismatched references, query-only access
+  and cancellation. Actual same-path replacement while ProfileService holds its
+  SQLite connection is denied by Windows; original hash stayed exact and the
+  actor closed normally. Same-path re-admission UI tokens are simulated logic
+  evidence, not a claim that live replacement occurred.
+- Actual workspace/profile-service switching between separate public profiles
+  closes the cached original and manager and observes the new profile UUID.
+  Final shared navigation suite including late chooser callbacks: 26 passed,
+  raw exit 0; native switch/superseded/retired chooser follow-up: 3 passed,
+  raw exit 0. Independent no-input probes recheck superseded, retired and duplicate
+  acceptance successfully; no remaining actionable integrity finding.
+
+Public fixture `scratch/original-navigation-practice-i7oq9adm` has a five-page PDF
+with real row locations on pages 2 and 5, a CSV whose record 2 contains a quoted
+newline, one explicitly seeded grocery journal and two pending card-payment
+intentions. It contains no owner inputs and has isolated HOME/preferences/catalog.
+Fresh uncoached interaction and final commits/handoff will be recorded here.
+
+Implementation commits after focused gates: `55ef675` (selected SQL resolver/read
+command), `7f09b14` (independent viewer/session and target lifecycle), `4bd89bc`
+(17 transaction caller modules and adapters). Hooks pass; adapter test line endings
+were normalized by the hook before the successful commit. Fresh practice runtime
+is pinned to `4bd89bcd7a03d8102f0ddd14dbe87fbc9d346c78` rather than mutable source.
+
+Limits: PDF page navigation does not infer highlight regions; XLSX has an explicit
+unsupported-viewer notice; CSV bounds remain visible. macOS, other scaling and
+owner acceptance remain untested. No owner/runtime changes for this task yet.

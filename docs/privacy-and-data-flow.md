@@ -55,6 +55,15 @@ decoding and display-limit failures/qualifications. Closing releases the viewer'
 source buffer, rendered document and copied page text; ordinary OS memory,
 swap and crash-dump policies still apply.
 
+**See in original document** resolves only selected retained SQL provenance before
+reading an original. It does not reparse source evidence or read all profile
+documents. Its separate read-only windows belong to the profile session, not the
+originating transaction dialog. The same source reuses one window, with at most
+four open documents; profile changes and shutdown cancel pending reads and close
+them. Explicit source choices preserve multiple supporting rows/locations.
+Pre-import navigation verifies the selected file against its captured digest.
+No financial decision, journal, filesystem original or profile schema is changed.
+
 The same memory-only component can appear beside new-account import setup, using
 verified selected bytes before import. The default-on original preference affects
 only that presentation. File switches detach old PDF/search consumers before

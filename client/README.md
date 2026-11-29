@@ -579,6 +579,21 @@ external application is required. **Save selected source original** remains
 available for a deliberate permanent copy. See the
 [local preview lifecycle](../docs/privacy-and-data-flow.md#v2-retained-original-preview).
 
+Right-click a transaction and choose **See in original document** (or use the
+keyboard Menu key / Shift+F10) to inspect its retained PDF page or CSV record in
+a separate window. The clicked row is inspected without changing the selected
+or staged batch. Groups and entries supported by several locations offer an
+explicit source choice. The window stays usable while its originating dialog is
+open and after that dialog closes. Reopening the same document reuses its window;
+up to four documents can remain open within a profile session.
+
+CSV record numbers include the header and respect quoted multiline records.
+Missing locations show a qualified whole-document view; entries without retained
+source links explain why navigation is unavailable. Supporting originals for
+corrections and derived entries remain distinct from their reviewed amounts.
+PDF navigation targets pages; region highlighting is not inferred. Unsupported
+formats receive an explicit notice. Profile changes close these source windows.
+
 Document inventories and selected report tabs load through background read-only
 connections. Loading/error states replace outdated results, and superseded
 profile/date requests cannot publish totals. Account positions defaults to a
