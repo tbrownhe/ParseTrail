@@ -6,6 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[See in original document](docs/work/2026-11-29-transaction-original-navigation.md)
+is approved and active: shared row context/keyboard navigation to retained PDF/CSV
+locations and independent modeless originals across V2 transaction views. Preserve
+selection/staging, explicit source choices and profile boundaries.
+
 [Annual change in purchase-created assets](docs/work/2026-11-28-import-followup-loan-setup.md#annual-change-available-during-asset-purchase-creation)
 is implemented/tested: optional independent dated value/rate in staged creation,
 draft re-edit, saved rate visibility and atomic confirmation with historical receipt
