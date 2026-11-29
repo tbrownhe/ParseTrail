@@ -19,12 +19,14 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_loan_automation import AUTOMATIC_REASON
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_loan_payment_review import REASONS, V2LoanPaymentReview
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -109,6 +111,7 @@ class V2LoanDocumentReview(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        install_original_navigation(self.table, self, self._original_request, profile=workspace.profile_path)
         self.table.itemSelectionChanged.connect(self._selected)
         layout.addWidget(self.table, 1)
         self.empty_space = QWidget()
@@ -141,6 +144,10 @@ class V2LoanDocumentReview(QWidget):
         actions.addStretch()
         layout.addLayout(actions)
         self.refresh()
+
+    def _original_request(self, index):
+        row = self.rows[index.row()]
+        return OriginalRowRequest(row.row_id, row.source_sha256, str(row.description or "Source transaction"))
 
     @property
     def review_pending(self):

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_statement_value_automation import AUTOMATIC_REASON
 from parsetrail.gui.v2_account_anchors import V2AccountAnchors
@@ -28,6 +29,7 @@ from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
@@ -111,6 +113,7 @@ class V2StatementSummaryReview(QWidget):
         )
         layout.addWidget(self.explanation)
         self.table = QTableWidget(0, 2)
+        install_original_navigation(self.table, self, self._original_request, profile=workspace.profile_path)
         self.table.setHorizontalHeaderLabels(("Statement summary", "Amount"))
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -466,6 +469,11 @@ class V2StatementSummaryReview(QWidget):
         self._notice = ""
         self._awaiting_completion = not snapshot.complete
         self.jobs.submit("save", write, write=True)
+
+    def _original_request(self, index):
+        item = self.table.item(index.row(), 0)
+        row_id = item.data(Qt.UserRole) if item is not None else None
+        return OriginalRowRequest(row_id, self.source_sha256, item.text()) if row_id else None
 
     def _select_row(self, row_id):
         for index in range(self.table.rowCount()):

@@ -15,9 +15,11 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from parsetrail.core.v2_original_navigation import OriginalDocumentRequest, OriginalJournalRequest, OriginalRowRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -37,6 +39,9 @@ class V2AssetAcquisitionHistory(QDialog):
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.table = QTableWidget(0, 6, self)
+        install_original_navigation(
+            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+        )
         self.table.setHorizontalHeaderLabels(
             ("Accounting date", "Asset", "Funding account", "Recorded cost change", "Interpretation", "State")
         )
@@ -147,6 +152,18 @@ class V2AssetAcquisitionHistory(QDialog):
         )
         opening = self.original_open is not None and isValid(self.original_open) and self.original_open.pending
         self.original_button.setEnabled(self._source(acquisition) is not None and not self.jobs.pending and not opening)
+
+    def _original_request(self, index):
+        item = self.selected[index.row()]
+        if item.source_row_id:
+            return OriginalRowRequest(item.source_row_id, item.source_sha256, item.asset_name)
+        if item.entry_key:
+            return OriginalJournalRequest(item.entry_key, item.asset_name + "; Financing evidence")
+        if item.source_sha256:
+            return OriginalDocumentRequest(
+                item.source_sha256, item.asset_name + "; Financing evidence; transaction location unknown"
+            )
+        return None
 
     @staticmethod
     def _source(acquisition):

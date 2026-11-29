@@ -19,11 +19,13 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
 from parsetrail.gui.v2_review_notes import user_review_note
@@ -99,6 +101,9 @@ class OrdinaryReviewMixin:
         set_field_state(self.saved_review_note, "readonly")
         self.setTabOrder(getattr(self, "accounting_date", self.manage_categories_button), self.saved_review_note)
         self.setTabOrder(self.saved_review_note, self.reason)
+        install_original_navigation(
+            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+        )
         self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
@@ -197,6 +202,13 @@ class OrdinaryReviewMixin:
             self.overlap_note.hide()
             self.layout().removeWidget(self.cancel_read_button)
             self.navigation.layout().addWidget(self.cancel_read_button)
+
+    def _original_request(self, index):
+        source = self.navigation.proxy.mapToSource(index)
+        if not source.isValid():
+            return None
+        row = self.model.rows[source.row()]
+        return OriginalRowRequest(row.row_id, self.source_sha256, str(row.description or "Source transaction"))
 
     def _selection_membership_changed(self, *_args):
         if self.jobs.pending and not self.jobs.writing and self._change_restore is not None:

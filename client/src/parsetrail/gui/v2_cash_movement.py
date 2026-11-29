@@ -32,12 +32,14 @@ from PySide6.QtWidgets import (
 
 from parsetrail.core.v2_builtin_categories import category_labels
 from parsetrail.core.v2_cash_movement import MOVEMENT_LABELS
+from parsetrail.core.v2_original_navigation import OriginalJournalRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
 from parsetrail.gui.v2_form_state import install_initial_focus
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_profile_request import run_profile_request
 from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown, _entry_title, _relationship_map
@@ -136,6 +138,9 @@ class V2CashMovementDialog(QDialog):
         self.entries = _table(
             ("Accounting date", "Reviewed purpose", "Net selected scope", "Description", "Selected accounts")
         )
+        install_original_navigation(
+            self.entries, self, self._original_request, profile=profile, preferences_path=preferences_path
+        )
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         splitter = QSplitter(Qt.Vertical)
@@ -166,6 +171,12 @@ class V2CashMovementDialog(QDialog):
         self.end.dateChanged.connect(self._scope_changed)
         self.entries.itemSelectionChanged.connect(self._selected)
         self._reload_accounts()
+
+    def _original_request(self, index):
+        if self.report is None:
+            return None
+        entry = self.report.rows[index.row()].entry
+        return OriginalJournalRequest(entry.key, entry.description)
 
     def _selected_ids(self):
         return tuple(

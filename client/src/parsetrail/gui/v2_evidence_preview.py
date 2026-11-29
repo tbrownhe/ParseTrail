@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
@@ -20,10 +21,12 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from parsetrail.core.source_evidence import ObservationEvidence, SourceDisposition, StatementPayload
+from parsetrail.core.v2_original_navigation import original_document_targets
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import SavedImport
 from parsetrail.core.v2_review_dates import posting_date_candidate
 from parsetrail.gui.v2_original_document import open_saved_original
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_request import run_profile_request
 
 
@@ -258,6 +261,7 @@ class V2EvidencePreview(QDialog):
         for title, model in models:
             view = QTableView()
             view.setModel(model)
+            install_original_navigation(view, self, self._original_targets, saved=lambda: self.saved)
             view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             view.selectionModel().currentRowChanged.connect(self._source_row_selected)
@@ -286,6 +290,30 @@ class V2EvidencePreview(QDialog):
         self.original_status = QLabel()
         self.original_status.setWordWrap(True)
         layout.addWidget(self.original_status)
+
+    def _original_targets(self, index):
+        model = index.model()
+        if isinstance(model, _RowsModel):
+            row = model.rows[index.row()]
+            locations = tuple(fragment.location for fragment in row.fragments) + tuple(
+                location
+                for value in (row.date, row.transaction_date, row.description, row.amount, row.running_balance)
+                if value is not None
+                for location in value.locations
+            )
+            context = row.description.text or "Source transaction"
+        else:
+            item = model.dispositions[index.row()]
+            locations = (item.location, *item.supporting_locations)
+            context = item.code.replace("_", " ")
+        targets = original_document_targets(
+            self.saved.evidence.source_sha256, self.saved.suffix, locations, context=context
+        )
+        return (
+            tuple(replace(target, row_id=row.row_id) for target in targets)
+            if isinstance(model, _RowsModel)
+            else targets
+        )
 
     def _source_row_selected(self, current: QModelIndex, _previous: QModelIndex) -> None:
         model = current.model()

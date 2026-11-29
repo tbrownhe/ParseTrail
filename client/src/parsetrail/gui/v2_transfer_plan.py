@@ -21,9 +21,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_transfer_planning import pair_key
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_settlement_review import reviewed_identity
 
 PLAN_REASON = "Confirmed selected transfer plan"
@@ -72,6 +74,17 @@ def presentation_rows(plan):
             rows.append(PlanRow(pair, status, why, explanation, component, key in selectable, included))
     order = {"Ready": 0, "Suggested": 1, "Needs review": 2, "Alternative": 3}
     return tuple(sorted(rows, key=lambda row: (order[row.status], pair_key(row.pair))))
+
+
+def pair_original_requests(pair):
+    if pair is None:
+        return ()
+    return tuple(
+        OriginalRowRequest(
+            movement.row_id, movement.source_sha256, f"{side}: {movement.account_name}; {movement.description}"
+        )
+        for side, movement in (("From", pair.outgoing), ("To", pair.incoming))
+    )
 
 
 def _table(headers):
@@ -153,6 +166,7 @@ class V2TransferPlanPage(QWidget):
         self.review.clicked.connect(self.review_requested)
         actions.addWidget(self.review)
         layout.addLayout(actions)
+        install_original_navigation(self.table, self, lambda index: pair_original_requests(self.rows[index.row()].pair))
         self.clear("Finding transfers across the full profile…")
 
     def clear(self, message):
@@ -326,6 +340,7 @@ class V2TransferManualReview(QDialog):
         self.table = _table(("Sent", "From", "Sent description", "Received", "To", "Received description", "Amount"))
         for column in (1, 2, 4, 5):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
+        install_original_navigation(self.table, self, lambda index: pair_original_requests(self.pairs[index.row()]))
         self.table.setRowCount(len(self.pairs))
         selected_index = 0
         for index, pair in enumerate(self.pairs):
@@ -422,6 +437,8 @@ class V2TransferSelectionManifest(QDialog):
         self.table = _table(("Status", "Sent", "From", "Received", "To", "Amount", "Why"))
         for column in (2, 4, 6):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
+        pairs = tuple(selection.pairs)
+        install_original_navigation(self.table, self, lambda index: pair_original_requests(pairs[index.row()]))
         self.table.setRowCount(len(selection.pairs))
         for index, p in enumerate(selection.pairs):
             row = rows[pair_key(p)]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -19,10 +21,12 @@ from shiboken6 import isValid
 
 from parsetrail.core.v2_import_warnings import ImportWarning
 from parsetrail.core.v2_institutions import institution_label
+from parsetrail.core.v2_original_navigation import original_document_targets
 from parsetrail.gui.v2_evidence_preview import _location, _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_import_rows import ImportRowsModel, _date
 from parsetrail.gui.v2_original_document import open_selected_original
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 
 
 class _FormatChoice(QComboBox):
@@ -135,6 +139,13 @@ class V2CsvImportPreview(QDialog):
         self.rows = QTableView(self)
         self.rows_model = ImportRowsModel(self.rows)
         self.rows.setModel(self.rows_model)
+        install_original_navigation(
+            self.rows,
+            self,
+            self._original_targets,
+            selected_path=lambda: self.request.path if self.request is not None else None,
+            expected_sha256=lambda: self.request.recognition.source_sha256 if self.request is not None else None,
+        )
         self.rows.setAccessibleName("Recognized source activity preview")
         self.rows.horizontalHeader().setResizeContentsPrecision(100)
         self.rows.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -209,6 +220,18 @@ class V2CsvImportPreview(QDialog):
         self._selected()
         self.show()
         (self.import_button if self.import_button.isEnabled() else self.skip_button).setFocus()
+
+    def _original_targets(self, index):
+        if self.request is None or self.request.decided.is_set():
+            return None
+        row = self.rows_model.entries[index.row()]
+        targets = original_document_targets(
+            self.request.recognition.source_sha256,
+            self.request.path.suffix.lower(),
+            row.locations,
+            context=row.description or "Source transaction",
+        )
+        return tuple(replace(target, row_id=row.row_id) for target in targets)
 
     def _view_original(self):
         if self.request is None:

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import TransferCandidate
 from parsetrail.core.v2_transfer_planning import (
@@ -39,6 +40,7 @@ from parsetrail.core.v2_workspace import V2Workspace
 from parsetrail.gui.v2_cash_activity_review import _money
 from parsetrail.gui.v2_form_state import install_initial_focus
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.v2_settlement_review import (
@@ -52,6 +54,7 @@ from parsetrail.gui.v2_transfer_plan import (
     V2TransferManualReview,
     V2TransferPlanPage,
     V2TransferSelectionManifest,
+    pair_original_requests,
 )
 
 _TRANSFER_WORKERS: set[QObject] = set()
@@ -262,6 +265,12 @@ class V2TransferReview(QDialog):
         suggestions = self.matches_page = QWidget()
         suggestions_layout = QVBoxLayout(suggestions)
         self.table = QTableWidget(0, len(self.HEADERS))
+        install_original_navigation(
+            self.table,
+            self,
+            lambda index: pair_original_requests(self.candidates[index.row()]),
+            profile=workspace.profile_path,
+        )
         self.table.setHorizontalHeaderLabels(self.HEADERS)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -318,6 +327,16 @@ class V2TransferReview(QDialog):
         layout.addWidget(buttons)
         self.refresh()
 
+    def _event_original_requests(self, index):
+        event = self.events[index.row()]
+        if event.settlement is not None:
+            movements = (event.settlement.outgoing, *event.settlement.incoming)
+            return tuple(OriginalRowRequest(row.row_id, row.source_sha256, row.account_name) for row in movements)
+        return pair_original_requests(event.pair)
+
+    def _review_original_requests(self, index):
+        return pair_original_requests(self.pair_reviews[index.row()].pair)
+
     def _build_history_tabs(self):
         confirmed = self.events_page = QWidget()
         layout = QVBoxLayout(confirmed)
@@ -329,6 +348,9 @@ class V2TransferReview(QDialog):
         layout.addWidget(instructions)
         self.event_table = _history_table(
             ("State", "Type", "Sent", "From", "Received", "To", "Amount", "Legs", "Reason")
+        )
+        install_original_navigation(
+            self.event_table, self, self._event_original_requests, profile=self.workspace.profile_path
         )
         self.event_table.itemSelectionChanged.connect(self._event_selected)
         layout.addWidget(self.event_table, 1)
@@ -391,6 +413,9 @@ class V2TransferReview(QDialog):
         layout.addWidget(scope)
         self.review_table = _history_table(
             ("Decision", "Sent / from", "Received / to", "Amount", "Context", "Saved at (UTC)", "Reason")
+        )
+        install_original_navigation(
+            self.review_table, self, self._review_original_requests, profile=self.workspace.profile_path
         )
         self.review_table.itemSelectionChanged.connect(self._review_selected)
         layout.addWidget(self.review_table)
@@ -1367,6 +1392,14 @@ class V2TransferReview(QDialog):
                 )
                 for p in plan.pairs
             ),
+        )
+        pairs = tuple(plan.pairs)
+        install_original_navigation(
+            table,
+            review,
+            lambda index: pair_original_requests(pairs[index.row()]),
+            profile=profile,
+            preferences_path=self.workspace.preferences_path,
         )
         layout.addWidget(table, 1)
         details = QPlainTextEdit("Select a pair to inspect both source descriptions and retained identifiers.")

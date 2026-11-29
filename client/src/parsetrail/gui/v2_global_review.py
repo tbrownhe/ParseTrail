@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from parsetrail.core.v2_builtin_categories import category_labels
 from parsetrail.core.v2_ordinary_batch import OrdinaryTransferSelection
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_asset_purchase_choice import (
@@ -69,6 +70,7 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
     staged_choice,
     workflow_label,
 )
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
 
@@ -662,7 +664,13 @@ class V2GlobalReview(QWidget):
         )
         self.deselect_transaction.triggered.connect(self._deselect_transaction)
         self.table.addAction(self.deselect_transaction)
-        self.table.setContextMenuPolicy(Qt.ActionsContextMenu)
+        install_original_navigation(
+            self.table,
+            self,
+            self._original_requests,
+            profile=workspace.profile_path,
+            extra_actions=self._original_context_actions,
+        )
         layout.addWidget(self.table, 1)
         details = QHBoxLayout()
         self.selection_label = QLabel("Select transactions or a description group.")
@@ -1195,6 +1203,28 @@ class V2GlobalReview(QWidget):
                 index = self.model.index(position, 0)
                 restored.select(index, index)
         selection.select(restored, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+
+    def _original_requests(self, index):
+        node = index.internalPointer()
+        members = node.rows if isinstance(node, _Group) else (node,)
+        return tuple(
+            OriginalRowRequest(item.row_id, item.source_sha256, f"{_date(item)}; {_description(item)}")
+            for item in members
+        )
+
+    def _original_context_actions(self, menu, index):
+        node = index.internalPointer()
+        if isinstance(node, _Group):
+            return
+        row_id = node.row_id
+        menu.addSeparator()
+        action = menu.addAction("Deselect transaction")
+        action.setEnabled(row_id in {item.row_id for item in self.selected_items()})
+        action.triggered.connect(lambda: self._deselect_original_row(row_id))
+
+    def _deselect_original_row(self, row_id):
+        self._select_ids({row.row_id for row in self.selected_items()} - {row_id})
+        self._selected()
 
     def _deselect_transaction(self):
         index = self.table.currentIndex()
@@ -1834,7 +1864,7 @@ class V2GlobalReview(QWidget):
                 if item.financial_account_id
             }
         )
-        labels["internal:transfer-clearing:USD"] = "Transfer clearing ? counterpart unresolved"
+        labels["internal:transfer-clearing:USD"] = "Transfer clearing; counterpart unresolved"
         if not confirm_changes(self, preview, self._items, labels, PURPOSE_LABELS, title="Review transaction set"):
             count = len(self.staged)
             self.status.setText(

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_builtin_categories import category_labels
+from parsetrail.core.v2_original_navigation import OriginalJournalRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_report_drilldown import ReviewedEntryDrilldown
@@ -32,6 +33,7 @@ from parsetrail.gui.v2_document_browser import document_period, document_title
 from parsetrail.gui.v2_evidence_preview import V2EvidencePreview, _money
 from parsetrail.gui.v2_form_state import install_initial_focus
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_profile_request import run_profile_request
 
@@ -156,6 +158,9 @@ class V2ReviewedEntryDrilldown(QDialog):
         self.table = QTableView()
         self.table.setTabKeyNavigation(False)
         self.table.setModel(self.model)
+        install_original_navigation(
+            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+        )
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -406,6 +411,12 @@ class V2ReviewedEntryDrilldown(QDialog):
     def _update_review_target(self, *_args):
         if hasattr(self, "review_source_button"):
             self.review_source_button.setEnabled(self.source.currentData() in self._review_targets)
+
+    def _original_request(self, index):
+        if self.model.result is None:
+            return None
+        entry = self.model.result.entries[index.row()]
+        return OriginalJournalRequest(entry.key, entry.description)
 
     def _review_source(self):
         source_id = self.source.currentData()

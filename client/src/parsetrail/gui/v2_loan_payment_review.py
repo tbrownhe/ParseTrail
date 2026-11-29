@@ -32,7 +32,8 @@ from PySide6.QtWidgets import (
 from parsetrail.core.source_evidence import SourceLocation
 from parsetrail.core.v2_cash_movement import cash_account_labels
 from parsetrail.core.v2_loan_automation import AUTOMATIC_REASON
-from parsetrail.core.v2_loan_payments import CLEARING, INTEREST
+from parsetrail.core.v2_loan_payments import CLEARING, INTEREST, component_entry
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.gui.v2_cash_activity_review import _money
@@ -40,6 +41,7 @@ from parsetrail.gui.v2_details_disclosure import DetailsDisclosure
 from parsetrail.gui.v2_evidence_preview import _location, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
@@ -256,6 +258,9 @@ class V2LoanPaymentReview(QDialog):
         self.entry_table = _table(
             ("Accounting date / role", "Ledger account", "Debit (+) / credit (-)", "Financial allocation")
         )
+        install_original_navigation(
+            self.entry_table, self, self._preview_original_requests, profile=workspace.profile_path
+        )
         self.entry_table.setColumnHidden(3, True)
         self.entry_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.entry_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -281,6 +286,9 @@ class V2LoanPaymentReview(QDialog):
         history_sources = QHBoxLayout()
         self.history_source = QComboBox()
         history_sources.addWidget(self.history_source, 1)
+        install_original_navigation(
+            self.history_source.view(), self, self._history_original_requests, profile=workspace.profile_path
+        )
         self.open_history_source = QPushButton("Open selected historical source")
         self.open_history_source.clicked.connect(
             lambda: self._open_source(self.history_source.currentData()) if self.history_source.currentData() else None
@@ -319,6 +327,50 @@ class V2LoanPaymentReview(QDialog):
         layout.addWidget(buttons)
         self.refresh()
 
+    def _bank_original_request(self, index):
+        row = self.banks.get(self.bank.itemData(index.row()))
+        return OriginalRowRequest(row.row_id, row.source_sha256, row.description) if row is not None else None
+
+    def _history_original_requests(self, index):
+        event = self.selected_event
+        if event is None:
+            return None
+        source = self.history_source.itemData(index.row())
+        rows = (*event.manifest.components, *((event.manifest.bank,) if event.manifest.bank else ()))
+        return tuple(
+            OriginalRowRequest(row.row_id, row.source_sha256, "Historical payment source")
+            for row in rows
+            if row.source_sha256 == source
+        )
+
+    def _component_original_request(self, index):
+        row = self.rows[index.row()]
+        return OriginalRowRequest(row.row_id, row.source_sha256, row.description or "Loan payment component")
+
+    def _preview_original_requests(self, index):
+        if self.preview is None:
+            return None
+        postings = tuple((entry, posting) for entry in self.preview.entries for posting in entry.postings)
+        entry, posting = postings[index.row()]
+        manifest = self.preview.manifest
+        # Match the service's exact component journal identity. Principal source
+        # allocations are derived identities; interest/clearing have no separate
+        # allocation. All three remain supported by this one printed component.
+        components = tuple(
+            proof
+            for proof in manifest.components
+            if component_entry(proof, entry.event_id, entry.reason).key == entry.key
+        )
+        if components:
+            return tuple(
+                OriginalRowRequest(proof.row_id, proof.source_sha256, "Supporting loan component")
+                for proof in components
+            )
+        allocations = posting.allocations or tuple(item for part in entry.postings for item in part.allocations)
+        return tuple(
+            OriginalRowRequest(item.observation_id, context="Bank journal source allocation") for item in allocations
+        )
+
     def _build_sources(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
@@ -329,6 +381,9 @@ class V2LoanPaymentReview(QDialog):
         self.bank.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.bank.currentIndexChanged.connect(self._draft_changed)
         bank_row.addWidget(self.bank, 1)
+        install_original_navigation(
+            self.bank.view(), self, self._bank_original_request, profile=self.workspace.profile_path
+        )
         self.open_bank = QPushButton("Open bank evidence")
         self.open_bank.clicked.connect(self._preview_bank)
         bank_row.addWidget(self.open_bank)
@@ -357,6 +412,9 @@ class V2LoanPaymentReview(QDialog):
             self.components.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         for column in (3, 7):
             self.components.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
+        install_original_navigation(
+            self.components, self, self._component_original_request, profile=self.workspace.profile_path
+        )
         self.components.setMinimumHeight(70)
         self.components.setColumnHidden(8, True)
         self.components.itemChanged.connect(self._draft_changed)

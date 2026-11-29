@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
 from parsetrail.gui.v2_evidence_preview import _money
@@ -31,6 +32,7 @@ from parsetrail.gui.v2_form_state import (
     set_field_state,
 )
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_notes import user_review_note
 
@@ -115,6 +117,9 @@ class V2TransferWorkspace(QWidget):
             )
         )
         self.ready_table = QTableWidget(0, 5)
+        install_original_navigation(
+            self.ready_table, self, self._prepared_original_requests, profile=workspace.profile_path
+        )
         install_table_selection(self.ready_table)
         self.ready_table.setHorizontalHeaderLabels(("Include", "From", "To", "Amount", "Effect"))
         self.ready_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -157,6 +162,7 @@ class V2TransferWorkspace(QWidget):
         toolbar.addWidget(manual)
         layout.addLayout(toolbar)
         self.table = QTableWidget(0, 5)
+        install_original_navigation(self.table, self, self._original_requests, profile=workspace.profile_path)
         install_table_selection(self.table)
         self.table.setHorizontalHeaderLabels(("Account", "Date", "Amount", "Direction", "State"))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -475,6 +481,23 @@ class V2TransferWorkspace(QWidget):
                 self.counterpart.setCurrentIndex(choice)
             if previous_identity == self._draft_identity:
                 self.correction_reason.setText(previous_correction)
+
+    @staticmethod
+    def _side_original_requests(side):
+        # A combined lender side may contain components from different originals.
+        # Each qualified row already carries its exact source/extraction identity.
+        return tuple(OriginalRowRequest(row_id, context=side.account_name) for row_id in side.row_ids)
+
+    def _original_requests(self, index):
+        return self._side_original_requests(self._visible[index.row()])
+
+    def _prepared_original_requests(self, index):
+        pair = self._prepared_rows[index.row()]
+        return tuple(
+            request
+            for item_id in (pair.outgoing_id, pair.incoming_id)
+            for request in self._side_original_requests(self._items[item_id])
+        )
 
     def _current(self):
         index = self.table.currentRow()

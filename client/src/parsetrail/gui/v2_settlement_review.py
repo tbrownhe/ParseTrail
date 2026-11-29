@@ -31,12 +31,14 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import ProfileFormatError
 from parsetrail.core.v2_settlements import ExpectedOwnedDestination, SettlementFee
 from parsetrail.gui.v2_cash_activity_review import _category_labels, _money
 from parsetrail.gui.v2_evidence_preview import preview_saved_source
 from parsetrail.gui.v2_form_state import install_initial_focus
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_preferences_request import update_preference
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
@@ -238,6 +240,9 @@ class V2SettlementReview(QDialog):
         self.receipts = _table(
             ("Use", "Posting date / role", "Financial account", "Source allocation", "Description", "Source")
         )
+        install_original_navigation(
+            self.receipts, self, self._receipt_original_request, profile=self.workspace.profile_path
+        )
         for column, width in enumerate((45, 170, 250, 125, 300, 150)):
             self.receipts.setColumnWidth(column, width)
         self.receipts.itemChanged.connect(self._draft_changed)
@@ -333,6 +338,9 @@ class V2SettlementReview(QDialog):
         actions.addWidget(self.remove_fee)
         layout.addLayout(actions)
         self.fee_table = _table(("Source leg / date", "Fee amount", "Expense category", "Reference", "Reason"))
+        install_original_navigation(
+            self.fee_table, self, self._fee_original_request, profile=self.workspace.profile_path
+        )
         self.fee_table.itemSelectionChanged.connect(self._fee_actions)
         for column, width in enumerate((300, 110, 220, 250, 250)):
             self.fee_table.setColumnWidth(column, width)
@@ -349,6 +357,9 @@ class V2SettlementReview(QDialog):
         self.entry_table = _table(("Accounting date", "Ledger account", "Debit (+) / credit (-)", "Source allocation"))
         for column, width in enumerate((140, 420, 170, 300)):
             self.entry_table.setColumnWidth(column, width)
+        install_original_navigation(
+            self.entry_table, self, self._preview_original_requests, profile=self.workspace.profile_path
+        )
         preview_splitter = QSplitter(Qt.Vertical)
         preview_splitter.addWidget(self.entry_table)
         self.preview_details = QPlainTextEdit()
@@ -357,6 +368,25 @@ class V2SettlementReview(QDialog):
         preview_splitter.setSizes([270, 110])
         layout.addWidget(preview_splitter, 1)
         self.tabs.addTab(panel, "Exact journal preview")
+
+    def _receipt_original_request(self, index):
+        item = self.receipts.item(index.row(), 0)
+        row = self.movements[item.data(Qt.UserRole)]
+        return OriginalRowRequest(row.row_id, row.source_sha256, row.description)
+
+    def _fee_original_request(self, index):
+        row = self.movements[self.fees[index.row()].source_row_id]
+        return OriginalRowRequest(row.row_id, row.source_sha256, row.description)
+
+    def _preview_original_requests(self, index):
+        if self.preview is None:
+            return None
+        postings = tuple((entry, posting) for entry in self.preview.entries for posting in entry.postings)
+        entry, posting = postings[index.row()]
+        allocations = posting.allocations or tuple(item for part in entry.postings for item in part.allocations)
+        return tuple(
+            OriginalRowRequest(item.observation_id, context="Journal source allocation") for item in allocations
+        )
 
     def _caption(self, movement):
         return (

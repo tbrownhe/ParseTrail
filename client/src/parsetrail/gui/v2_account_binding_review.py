@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from parsetrail.core.source_evidence import ObservationEvidence
 from parsetrail.core.v2_account_creation import suggest_account_from_facts
 from parsetrail.core.v2_cash_movement import cash_account_labels
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.v2_profile_store import (
     AccountBinding,
@@ -36,6 +37,7 @@ from parsetrail.gui.v2_evidence_preview import _location, _money
 from parsetrail.gui.v2_financial_account import create_financial_account
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -157,6 +159,9 @@ class V2AccountBindingReview(QDialog):
         self.model = _BindingsModel(self)
         self.table = QTableView()
         self.table.setModel(self.model)
+        install_original_navigation(
+            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+        )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -300,6 +305,10 @@ class V2AccountBindingReview(QDialog):
             action = self.assign_rows_button if selected_rows else self.file_button
             (action if action.isEnabled() else self.table).setFocus()
             self._focus_assignment_after_load = False
+
+    def _original_request(self, index):
+        row = self.model.rows[index.row()]
+        return OriginalRowRequest(row.row_id, self.source_sha256, row.description.text or "Source transaction")
 
     def _selected_row_ids(self) -> tuple[str, ...]:
         return tuple(self.model.rows[index.row()].row_id for index in self.table.selectionModel().selectedRows())

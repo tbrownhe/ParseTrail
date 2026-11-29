@@ -1,0 +1,503 @@
+"""Every transaction surface captures exact row provenance without changing a draft."""
+
+from datetime import date
+from types import SimpleNamespace as NS
+
+import pytest
+from parsetrail.core.source_evidence import CsvCell, CsvRow
+from parsetrail.core.v2_original_navigation import OriginalDocumentRequest, OriginalJournalRequest
+from parsetrail.core.v2_profile_store import SavedImport, V2ProfileStore
+from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.gui.v2_account_binding_review import V2AccountBindingReview
+from parsetrail.gui.v2_asset_acquisition_history import V2AssetAcquisitionHistory
+from parsetrail.gui.v2_card_purchase_review import V2CardPurchaseReview
+from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
+from parsetrail.gui.v2_cash_movement import V2CashMovementDialog
+from parsetrail.gui.v2_csv_import_preview import V2CsvImportPreview
+from parsetrail.gui.v2_evidence_preview import V2EvidencePreview
+from parsetrail.gui.v2_global_review import V2GlobalReview, _Group
+from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
+from parsetrail.gui.v2_loan_document_review import V2LoanDocumentReview
+from parsetrail.gui.v2_loan_funding_review import V2LoanFundingReview
+from parsetrail.gui.v2_loan_origination_review import V2LoanOriginationReview
+from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
+from parsetrail.gui.v2_ordinary_review import OrdinaryReviewMixin
+from parsetrail.gui.v2_original_navigation import _OriginalContextMenu
+from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
+from parsetrail.gui.v2_settlement_review import V2SettlementReview
+from parsetrail.gui.v2_statement_summary_review import V2StatementSummaryReview
+from parsetrail.gui.v2_transfer_plan import (
+    V2TransferManualReview,
+    V2TransferPlanPage,
+    V2TransferSelectionManifest,
+    pair_original_requests,
+)
+from parsetrail.gui.v2_transfer_review import V2TransferReview
+from parsetrail.gui.v2_transfer_workspace import V2TransferWorkspace
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+
+from .test_v2_multirow_review import workspace_rows
+from .test_v2_ordinary_review_async import DEFINITION
+from .v2_job_wait import wait_for_jobs
+
+
+def movement(row_id, source="a" * 64):
+    return NS(
+        row_id=row_id, source_sha256=source, account_name="Long synthetic checking account", description="Printed row"
+    )
+
+
+@pytest.mark.parametrize(
+    "surface, expected",
+    [
+        ("cash", 1),
+        ("card", 1),
+        ("register", 1),
+        ("global", 1),
+        ("transfer_workspace", 2),
+        ("transfer_review", 4),
+        ("transfer_plan", 1),
+        ("settlement", 3),
+        ("loan_payment", 4),
+        ("loan_document", 1),
+        ("loan_funding", 1),
+        ("loan_origination", 1),
+        ("acquisition", 1),
+        ("summary", 1),
+        ("binding", 1),
+        ("report", 1),
+        ("cash_report", 1),
+        ("csv", 1),
+        ("import_accounts", 1),
+        ("evidence", 2),
+    ],
+)
+def test_all_transaction_surfaces_install_shared_action(qtbot, tmp_path, monkeypatch, surface, expected):
+    workspace, evidence, raw = workspace_rows(tmp_path)
+    monkeypatch.setattr(ProfileJobs, "submit", lambda *_args, **_kwargs: None)
+    # Construction coverage cannot trigger retained reads, writes or the owner's profile.
+    source = evidence.source_sha256
+    constructors = {
+        "cash": lambda: V2CashActivityReview(
+            workspace.profile_path, source, workspace=workspace, preferences_path=workspace.preferences_path
+        ),
+        "card": lambda: V2CardPurchaseReview(workspace, source),
+        "register": lambda: V2CardPurchaseReview(workspace, source, register_mode=True),
+        "global": lambda: V2GlobalReview(workspace),
+        "transfer_workspace": lambda: V2TransferWorkspace(workspace),
+        "transfer_review": lambda: V2TransferReview(workspace),
+        "transfer_plan": lambda: V2TransferPlanPage(date_label=str, pair_details=str),
+        "settlement": lambda: V2SettlementReview(workspace),
+        "loan_payment": lambda: V2LoanPaymentReview(workspace),
+        "loan_document": lambda: V2LoanDocumentReview(workspace, source),
+        "loan_funding": lambda: V2LoanFundingReview(workspace, "synthetic-setup"),
+        "loan_origination": lambda: V2LoanOriginationReview(workspace),
+        "acquisition": lambda: V2AssetAcquisitionHistory(
+            workspace.profile_path, preferences_path=workspace.preferences_path
+        ),
+        "summary": lambda: V2StatementSummaryReview(workspace, source),
+        "binding": lambda: V2AccountBindingReview(
+            workspace.profile_path, source, workspace=workspace, preferences_path=workspace.preferences_path
+        ),
+        "report": lambda: V2ReviewedEntryDrilldown(
+            workspace.profile_path,
+            "cash",
+            start=date(2026, 10, 1),
+            end=date(2026, 11, 1),
+            preferences_path=workspace.preferences_path,
+        ),
+        "cash_report": lambda: V2CashMovementDialog(
+            workspace.profile_path, preferences_path=workspace.preferences_path
+        ),
+        "csv": V2CsvImportPreview,
+        "import_accounts": V2ImportAccountReview,
+        "evidence": lambda: V2EvidencePreview(SavedImport(raw, DEFINITION, evidence, ".csv")),
+    }
+    view = constructors[surface]()
+    qtbot.addWidget(view)
+    adapters = view.findChildren(_OriginalContextMenu)
+    assert len(adapters) == expected
+    assert all(adapter.table.contextMenuPolicy() == Qt.CustomContextMenu for adapter in adapters)
+
+
+def test_ordinary_proxy_targets_clicked_row_without_changing_batch():
+    source = QStandardItemModel()
+    for label in ("Zulu", "Alpha", "Middle"):
+        source.appendRow(QStandardItem(label))
+    from PySide6.QtCore import QSortFilterProxyModel
+
+    proxy = QSortFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.sort(0)
+    owner = NS(
+        navigation=NS(proxy=proxy), model=NS(rows=tuple(movement(str(i)) for i in range(3))), source_sha256="b" * 64
+    )
+    assert OrdinaryReviewMixin._original_request(owner, proxy.index(0, 0)).row_id == "1"
+    assert OrdinaryReviewMixin._original_request(owner, proxy.index(2, 0)).row_id == "0"
+
+
+def test_transfer_resolution_preserves_all_facts_and_all_settlement_receipts():
+    left = NS(row_ids=("raw-1", "raw-2"), source_sha256="a" * 64, account_name="From")
+    right = NS(row_ids=("raw-3",), source_sha256="b" * 64, account_name="To")
+    assert [request.row_id for request in V2TransferWorkspace._side_original_requests(left)] == ["raw-1", "raw-2"]
+    owner = NS(
+        _prepared_rows=(NS(outgoing_id="left", incoming_id="right"),),
+        _items={"left": left, "right": right},
+        _side_original_requests=V2TransferWorkspace._side_original_requests,
+    )
+    index = NS(row=lambda: 0)
+    assert [r.row_id for r in V2TransferWorkspace._prepared_original_requests(owner, index)] == [
+        "raw-1",
+        "raw-2",
+        "raw-3",
+    ]
+    event = NS(settlement=NS(outgoing=movement("out"), incoming=(movement("in-1"), movement("in-2"))))
+    assert [r.row_id for r in V2TransferReview._event_original_requests(NS(events=(event,)), index)] == [
+        "out",
+        "in-1",
+        "in-2",
+    ]
+    pair = NS(outgoing=movement("out"), incoming=movement("in"))
+    assert [r.row_id for r in pair_original_requests(pair)] == ["out", "in"]
+
+
+def test_group_explicit_members_never_representative_or_current_selection():
+    items = tuple(
+        NS(
+            row_id=str(i),
+            source_sha256="a" * 64,
+            row=NS(entry_key=None),
+            description=f"Printed {i}",
+            posting_date="2026-10-01",
+            source_date=None,
+        )
+        for i in range(140)
+    )
+    index = NS(internalPointer=lambda: _Group("Many members", items))
+    requests = V2GlobalReview._original_requests(NS(), index)
+    assert len(requests) == 140  # Shared chooser selects a member before the bounded store request.
+    assert [r.row_id for r in requests] == [str(i) for i in range(140)]
+
+
+def test_reports_use_journal_identity_including_derived_loan_links():
+    entry = NS(key="entry-with-many-allocations-and-loan-links", description="Reviewed correction")
+    index = NS(row=lambda: 0)
+    first = V2ReviewedEntryDrilldown._original_request(NS(model=NS(result=NS(entries=(entry,)))), index)
+    second = V2CashMovementDialog._original_request(NS(report=NS(rows=(NS(entry=entry),))), index)
+    assert first == second == OriginalJournalRequest(entry.key, entry.description)
+
+
+@pytest.mark.parametrize("include_bank", [False, True])
+def test_real_loan_preview_principal_interest_and_clearing_map_exact_raw_proof(tmp_path, include_bank):
+    from .test_v2_loan_payments import PREFERENCES, _profile
+
+    path = tmp_path / "loan-preview.db"
+    bank, rows = _profile(path)
+    with V2ProfileStore.open(path) as store:
+        preview = store.loan_payment_preview(bank if include_bank else None, rows, preferences=PREFERENCES)
+        position = 0
+        for entry_index, entry in enumerate(preview.entries):
+            expected = bank if include_bank and entry_index == 0 else rows[entry_index - int(include_bank)]
+            for _posting in entry.postings:
+                requests = V2LoanPaymentReview._preview_original_requests(
+                    NS(preview=preview), NS(row=lambda position=position: position)
+                )
+                assert [request.row_id for request in requests] == [expected]
+                result = store.transaction_original_targets(requests)
+                assert result.targets and not result.unavailable
+                assert {target.row_id for target in result.targets} == {expected}
+                position += 1
+
+
+def test_multiple_component_preview_zero_principal_uses_only_its_own_proof(tmp_path):
+    from parsetrail.core.v2_wells_loan_lines import parse_wells_loan
+
+    from devtools.parser_engine_pilot import test_wells_loan_lines as wells
+
+    from .test_v2_loan_payments import PREFERENCES, _profile
+
+    path = tmp_path / "multiple-components.db"
+    evidence = parse_wells_loan(wells.DEFINITION, wells.lines())
+    _bank, rows = _profile(
+        path, amount=2100, evidence=evidence, definition=wells.DEFINITION, raw=b"%PDF-synthetic-loan"
+    )
+    with V2ProfileStore.open(path) as store:
+        preview = store.loan_payment_preview(None, rows, preferences=PREFERENCES)
+        assert len(preview.manifest.components) > 1
+        assert any(proof.principal_minor == 0 for proof in preview.manifest.components)
+        position = 0
+        for entry, proof in zip(preview.entries, preview.manifest.components, strict=True):
+            for _posting in entry.postings:
+                requests = V2LoanPaymentReview._preview_original_requests(
+                    NS(preview=preview), NS(row=lambda position=position: position)
+                )
+                assert [request.row_id for request in requests] == [proof.row_id]
+                targets = store.transaction_original_targets(requests)
+                assert targets.targets and not targets.unavailable
+                position += 1
+
+
+def test_real_settlement_preview_fee_and_clearing_keep_their_source_leg(tmp_path):
+    from .test_v2_settlements import PREFS, fee, profile
+
+    path = tmp_path / "settlement-preview.db"
+    _evidence, outgoing, incoming = profile(path, receipts=(("10/03/2026", "6000"), ("10/05/2026", "3000")))
+    with V2ProfileStore.open(path) as store:
+        snapshot = store.settlement_review_snapshot(preferences=PREFS)
+        preview = store.preview_reviewed_settlement(
+            outgoing,
+            incoming,
+            fees=(fee(outgoing, 1000),),
+            preferences=PREFS,
+            expected_basis_sha256=snapshot.basis_sha256,
+        )
+        position = 0
+        for entry, expected in zip(preview.entries, (outgoing, *incoming), strict=True):
+            for _posting in entry.postings:
+                requests = V2SettlementReview._preview_original_requests(
+                    NS(preview=preview), NS(row=lambda position=position: position)
+                )
+                assert [request.row_id for request in requests] == [expected]
+                result = store.transaction_original_targets(requests)
+                assert result.targets and not result.unavailable
+                position += 1
+
+
+@pytest.mark.parametrize("include_downpayment", [False, True])
+def test_financed_acquisition_uses_retained_journal_sources(tmp_path, include_downpayment):
+    from .test_v2_origination import origination_profile, preview
+
+    path = tmp_path / "financed.db"
+    bank, row = origination_profile(path)
+    with V2ProfileStore.open(path) as store:
+        snapshot = store.origination_snapshot()
+        owner = NS(rows={item.row_id: item for item in snapshot.rows}, source_row=NS(itemData=lambda _index: row))
+        request = V2LoanOriginationReview._original_request(owner, NS(row=lambda: 0))
+        original = store.transaction_original_targets((request,))
+        assert original.targets and not original.unavailable
+        store.post_loan_origination(
+            preview(
+                store, row, bank if include_downpayment else None, value=1500000 if include_downpayment else 1000000
+            )
+        )
+        acquisition = store.acquisition_snapshot().acquisitions[0]
+        assert acquisition.source_row_id is None
+        request = V2AssetAcquisitionHistory._original_request(NS(selected=(acquisition,)), NS(row=lambda: 0))
+        assert isinstance(request, OriginalJournalRequest)
+        result = store.transaction_original_targets((request,))
+        assert not result.unavailable
+        assert {target.row_id for target in result.targets} == ({row, bank} if include_downpayment else {row})
+
+
+def test_loans_use_raw_component_bank_funding_and_historical_members():
+    row = movement("component")
+    bank = movement("bank")
+    index = NS(row=lambda: 0)
+    assert V2LoanPaymentReview._component_original_request(NS(rows=(row,)), index).row_id == "component"
+    assert V2LoanDocumentReview._original_request(NS(rows=(row,)), index).row_id == "component"
+    assert V2LoanFundingReview._original_request(NS(receipts=(NS(movement=bank),)), index).row_id == "bank"
+    owner = NS(
+        selected_event=NS(manifest=NS(components=(row, movement("second")), bank=bank)),
+        history_source=NS(itemData=lambda _i: "a" * 64),
+    )
+    assert [r.row_id for r in V2LoanPaymentReview._history_original_requests(owner, index)] == [
+        "component",
+        "second",
+        "bank",
+    ]
+
+
+def test_summary_synthetic_and_financed_asset_missing_locator_remain_explicit(qtbot):
+    table = QTableWidget(2, 1)
+    qtbot.addWidget(table)
+    for i, row_id in enumerate((None, "actual-summary-row")):
+        item = QTableWidgetItem("Opening" if i == 0 else "Printed change")
+        item.setData(Qt.UserRole, row_id)
+        table.setItem(i, 0, item)
+    owner = NS(table=table, source_sha256="a" * 64)
+    assert V2StatementSummaryReview._original_request(owner, table.model().index(0, 0)) is None
+    assert V2StatementSummaryReview._original_request(owner, table.model().index(1, 0)).row_id == "actual-summary-row"
+    item = NS(source_row_id=None, entry_key=None, source_sha256="a" * 64, asset_name="Financed vehicle")
+    request = V2AssetAcquisitionHistory._original_request(NS(selected=(item,)), NS(row=lambda: 0))
+    assert isinstance(request, OriginalDocumentRequest) and "location unknown" in request.context
+    item.entry_key = "retained-financing-entry"
+    request = V2AssetAcquisitionHistory._original_request(NS(selected=(item,)), NS(row=lambda: 0))
+    assert request == OriginalJournalRequest(item.entry_key, "Financed vehicle; Financing evidence")
+
+
+def test_csv_preimport_exact_record_cells_dynamic_request_and_cancel(qtbot, tmp_path):
+    preview = V2CsvImportPreview()
+    qtbot.addWidget(preview)
+    locations = (CsvRow(kind="csv_row", row=4), CsvCell(kind="csv_cell", row=4, column=3))
+    row = NS(
+        locations=locations,
+        description="Quoted multiline record",
+        row_id="test-row",
+        source_account=None,
+        date=NS(iso="2026-10-01", raw="10/01/2026", provenance="observed"),
+        amount=NS(minor=-400, raw="-$4.00", provenance="observed"),
+        running_balance=None,
+    )
+    preview.rows_model.replace((row,))
+    request = NS(
+        path=tmp_path / "selected.csv", recognition=NS(source_sha256="a" * 64), decided=NS(is_set=lambda: False)
+    )
+    preview.request = request
+    targets = preview._original_targets(preview.rows_model.index(0, 0))
+    assert tuple(t.location for t in targets) == locations
+    adapter = preview.findChild(_OriginalContextMenu)
+    assert adapter.selected_path() == request.path and adapter.expected_sha256() == "a" * 64
+    request.decided = NS(is_set=lambda: True)
+    assert preview._original_targets(preview.rows_model.index(0, 0)) is None
+    preview.request = None  # Teardown cannot finish a fake import request.
+
+
+def test_evidence_retains_distinct_locations_in_one_document(qtbot):
+    raw = b"Date,Account,Description,Amount,ReportedBalance\n10/01/2026,Checking A,Coffee,-$4.00,$996.00\n"
+    evidence = build_source_evidence(raw, DEFINITION, suffix=".csv")
+    view = V2EvidencePreview(SavedImport(raw, DEFINITION, evidence, ".csv"))
+    qtbot.addWidget(view)
+    targets = view._original_targets(view.rows_model.index(0, 0))
+    assert len(targets) > 1
+    assert all(target.source_sha256 == evidence.source_sha256 for target in targets)
+    assert len({target.location.model_dump_json() for target in targets}) == len(targets)
+
+
+def test_global_context_menu_deselects_clicked_not_focused(qtbot, tmp_path, monkeypatch):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    monkeypatch.setattr(ProfileJobs, "submit", lambda *_args, **_kwargs: None)
+    view = V2GlobalReview(workspace)
+    qtbot.addWidget(view)
+    items = tuple(NS(row_id=str(i)) for i in range(3))
+    view.selected_items = lambda: items
+    captured = []
+    view._select_ids = lambda ids: captured.append(ids)
+    view._selected = lambda: None
+    from PySide6.QtWidgets import QMenu
+
+    menu = QMenu(view)
+    view._original_context_actions(menu, NS(internalPointer=lambda: items[1]))
+    action = next(action for action in menu.actions() if action.text() == "Deselect transaction")
+    action.trigger()
+    assert captured == [{"0", "2"}]
+
+
+def test_binding_and_statement_summary_runtime_ids_resolve_without_reparsing(qtbot, tmp_path):
+    from .test_v2_account_binding_review import DEFINITION as BINDING_DEFINITION
+    from .test_v2_account_binding_review import SOURCE as BINDING_SOURCE
+    from .test_v2_statement_summary_review import prepared
+
+    profile = tmp_path / "binding.db"
+    evidence = build_source_evidence(BINDING_SOURCE, BINDING_DEFINITION, suffix=".csv")
+    with V2ProfileStore.create(profile) as store:
+        store.import_source(BINDING_SOURCE, BINDING_DEFINITION, evidence, suffix=".csv")
+    binding = V2AccountBindingReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
+    qtbot.addWidget(binding)
+    wait_for_jobs(binding)
+    assert binding.model.rowCount()
+    request = binding._original_request(binding.model.index(0, 0))
+    with V2ProfileStore.open(profile) as store:
+        targets = store.transaction_original_targets((request,))
+        assert targets.targets and not targets.unavailable
+    summary_path = tmp_path / "summary.db"
+    evidence = prepared(summary_path)
+    with V2ProfileStore.open(summary_path) as store:
+        snapshot = store.statement_summary_snapshot(evidence.source_sha256)
+        row = snapshot.sections[0].rows[0]
+        table = QTableWidget(1, 1)
+        qtbot.addWidget(table)
+        item = QTableWidgetItem("Actual printed summary change")
+        item.setData(Qt.UserRole, row.row_id)
+        table.setItem(0, 0, item)
+        request = V2StatementSummaryReview._original_request(
+            NS(table=table, source_sha256=evidence.source_sha256), table.model().index(0, 0)
+        )
+        targets = store.transaction_original_targets((request,))
+        assert targets.targets and not targets.unavailable
+        assert all(target.location.page is not None for target in targets.targets)
+
+
+def test_manual_and_manifest_pair_tables_capture_constructor_pairs(qtbot):
+    from parsetrail.core.v2_transfer_planning import pair_key, plan_transfers, select_transfer_plan
+
+    from .test_v2_transfer_planning import _movement, _snapshot
+
+    snapshot = _snapshot((_movement("out", 0, "from", -100),), (_movement("in", 1, "to", 100),))
+    plan = plan_transfers(snapshot)
+    pair = plan.ready_pairs[0]
+    page = V2TransferPlanPage(date_label=str, pair_details=str)
+    qtbot.addWidget(page)
+    page.set_plan(plan, note_limit=100)
+    selection = select_transfer_plan(plan, (pair_key(pair),))
+    manifest = V2TransferSelectionManifest(
+        selection, page.row_lookup(), scope="Synthetic", reason="Review", date_label=str, pair_details=str
+    )
+    manual = V2TransferManualReview(
+        (pair,), pair_key(pair), scope="Synthetic", explanation="Both sources", date_label=str, pair_details=str
+    )
+    for dialog in (manifest, manual):
+        qtbot.addWidget(dialog)
+        adapter = dialog.findChild(_OriginalContextMenu)
+        requests = adapter.request_for_index(dialog.table.model().index(0, 0))
+        assert [request.row_id for request in requests] == [pair.outgoing.row_id, pair.incoming.row_id]
+        assert dialog.result() == 0  # Inspecting never confirms a pair.
+
+
+@pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
+def test_actual_review_proxy_context_and_keyboard_preserve_draft(
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size
+):
+    from parsetrail.gui import v2_original_navigation as navigation
+    from PySide6.QtTest import QTest
+
+    assert qapp is not None
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    view = V2CashActivityReview(
+        workspace.profile_path, evidence.source_sha256, workspace=workspace, preferences_path=workspace.preferences_path
+    )
+    qtbot.addWidget(view)
+    view.resize(*size)
+    view.show()
+    wait_for_jobs(view)
+    proxy = view.navigation.proxy
+    proxy.sort(2, Qt.DescendingOrder)
+    selected = view.table.selectionModel()
+    selected.setCurrentIndex(proxy.index(0, 0), QItemSelectionModel.NoUpdate)
+    for row in (0, 2):
+        selected.select(proxy.index(row, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    qtbot.wait(30)
+    before_ids = tuple(row.row_id for row in view.navigation.selected())
+    before_reason = view.reason.toPlainText() if hasattr(view.reason, "toPlainText") else view.reason.text()
+    clicked = proxy.index(1, 1)
+    expected = view.model.rows[proxy.mapToSource(clicked).row()].row_id
+    captured = []
+    monkeypatch.setattr(
+        navigation,
+        "navigation_manager",
+        lambda *_args, **_kwargs: NS(navigate=lambda _owner, requests, **_kw: captured.append(requests)),
+    )
+    adapter = view.table.findChild(_OriginalContextMenu)
+    point = view.table.visualRect(clicked).center()
+    QTest.mousePress(view.table.viewport(), Qt.RightButton, pos=point)
+    adapter.show_menu(point)
+    assert tuple(row.row_id for row in view.navigation.selected()) == before_ids
+    assert expected not in before_ids
+    view.grab().save(str(journey_artifacts / "ordinary-context-origin.png"))
+    adapter._menu.grab().save(str(journey_artifacts / "ordinary-row-menu.png"))
+    action = next(action for action in adapter._menu.actions() if action.text() == "See in original document")
+    action.trigger()
+    assert captured[-1].row_id == expected
+    adapter._menu.close()
+    qtbot.wait(20)
+    QTest.mouseRelease(view.table.viewport(), Qt.RightButton, pos=point)
+    QTest.keyClick(view.table, Qt.Key_Menu)
+    menu = adapter._menu
+    next(action for action in menu.actions() if action.text() == "See in original document").trigger()
+    current = view.model.rows[proxy.mapToSource(view.table.currentIndex()).row()].row_id
+    assert captured[-1].row_id == current
+    menu.close()
+    assert tuple(row.row_id for row in view.navigation.selected()) == before_ids
+    assert (view.reason.toPlainText() if hasattr(view.reason, "toPlainText") else view.reason.text()) == before_reason

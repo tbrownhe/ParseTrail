@@ -20,10 +20,12 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_loan_setup import funding_receipts_for_setup
+from parsetrail.core.v2_original_navigation import OriginalRowRequest
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.gui.v2_evidence_preview import _money, preview_saved_source
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
+from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 BLOCKERS = {
@@ -88,6 +90,7 @@ class V2LoanFundingReview(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        install_original_navigation(self.table, self, self._original_request, profile=workspace.profile_path)
         self.table.itemSelectionChanged.connect(self._draft_changed)
         layout.addWidget(self.table, 1)
         self.empty = QLabel(
@@ -139,6 +142,11 @@ class V2LoanFundingReview(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.refresh()
+
+    def _original_request(self, index):
+        row = self.receipts[index.row()]
+        row = row.movement
+        return OriginalRowRequest(row.row_id, row.source_sha256, str(row.description or "Source transaction"))
 
     def refresh(self):
         read = StoreCommand("loan_setup_funding_snapshot", (), {})
