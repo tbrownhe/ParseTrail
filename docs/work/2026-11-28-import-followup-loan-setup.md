@@ -9,7 +9,8 @@ complete. Following direct owner authorization, the existing profile is migrated
 to 35 and its pinned runtime updated with every original row and all Originals,
 catalog and settings preserved. Verification details follow below.
 The November 29 annual-change follow-up is implemented/tested below; fresh
-discovery is blocked on desktop availability and its runtime update is unapplied.
+discovery has resumed after desktop unlock, and a first-review note cue/default
+fix is being verified. Their runtime update remains unapplied.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -917,3 +918,39 @@ any successful automated input. Relaunch its same synthetic profile from a pinne
 committed public runtime so the fresh annual walkthrough can proceed independently
 of the note-fix edits. Recheck note defaults/cues separately in the final integrated
 build, preserving both original tasks.
+
+The note fix is committed as `e477efe`: profile pending/saved/pending transitions
+seed the first-review default without erasing authored blanks/custom drafts;
+statement groups distinguish an authored blank from an auto-cleared correction
+note. Note colors and visible Stage explanations cover missing choices, blank
+notes, loading, stale state and unchanged staged choices. Final focused 34 checks
+pass in 28.14 seconds, final native eight in 12.02 seconds, and the broader
+76-case UI packet in 71.12 seconds, all raw exits zero. Native screens at both
+sizes are readable; primary inspects the blank pale-red field and visible reason.
+
+Fresh annual discovery completes on the pinned `3463944` public runtime after
+the old idle process exits zero and the owner unlocks the desktop. Creation with
+independent $4,000/date/−10% is discovered without control coaching. Cancelling a
+−20% draft edit retains the original proposal; accepting −12.5% updates the staged
+asset. Frozen confirmation clearly separates $5,000 purchase/budget cost from the
+$4,000 estimate, and one confirmed set saves it. Existing-rate editing loads the
+original date/value/note; changing only rate to zero saves a flat estimate with
+cost and entered value unchanged. The main process exits zero. No owner app is
+operated. Tool activation/coordinate issues are recovered on the correct practice
+window; source inspection is not used.
+
+A remaining navigation finding is actionable: finding the saved rate requires
+Accounts → More → Tangible assets after wrong turns into Edit account and generic
+Balances/history → Review source values. The generic Dated values tab says no
+current dated value even though the separate tangible estimate exists. The facts
+are separate correctly, but the unqualified wording can imply a lost estimate.
+Before handoff, desktop owns a bounded UI-only integration fix: visible contextual
+value/annual-change action for a selected tangible account, preserved exact ID;
+explicit statement/manual observation wording and tangible-editor action in the
+generic values tab. Existing observations remain untouched and unmerged. The
+manager gains an explicit profile-path entry for standalone anchors without parent
+widget traversal; existing workspace callers and last-saved/preseed identity
+semantics remain. Ownership: workspace window, account anchors, tangible manager
+and focused navigation/lifetime tests. No core or schema change. Recheck this
+finding and note behavior in the final integrated native build before runtime-only
+handoff. Commit this scope before those edits.
