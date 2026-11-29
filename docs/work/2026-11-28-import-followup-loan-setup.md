@@ -5,9 +5,9 @@ Implementation: progress/loan performance fixes implemented, independently
 reviewed, committed and verified in the pinned same-profile runtime. Account
 portability and asset purchases/returns are implemented on November 29 with
 forward migration 35. Fresh native discovery/recheck and independent reviews are
-complete. The same-profile handoff is prepared but unapplied: automatic approval
-review requires direct owner authorization for the live database/runtime change.
-Verification details follow below.
+complete. Following direct owner authorization, the existing profile is migrated
+to 35 and its pinned runtime updated with every original row and all Originals,
+catalog and settings preserved. Verification details follow below.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -717,3 +717,44 @@ recheck stopped state, reviewed helper SHA, final committed source and current
 profile before any approved apply. The selected TODO remains pending that action.
 Agent verification is complete within these limits; owner acceptance, power-loss
 durability and release authorization remain separate.
+
+### Authorized same-profile update completed
+
+The owner explicitly states: “You are authorized to run the db and runtime
+update.” The original reviewed command is then run directly, with the same
+helper SHA and locked interpreter; no workaround for the earlier rejection is
+used. It completes with raw exit zero and status
+`schema35-runtime-activated-existing-profile-preserved-not-launched`.
+
+Installed source is `4103a28a57e27d8fc634d5221090943f04d634c7` with 402 public
+runtime files plus three verified launcher controls. The existing profile is
+upgraded in place from 34 to 35 with its identity and every protected old
+table/column value preserved. Its current 946 sources, 1,668 journals and 34
+accounts remain unchanged; one derived financed-acquisition link is backfilled,
+without a new journal. The owner's categorization has advanced since the earlier
+31-journal disposable baseline; that old snapshot is never used as a data source
+for this handoff. Originals, installed signed catalog and independent settings
+match their pre-upgrade digests.
+
+The verified original database and launcher/manifest controls are retained under
+`offline-backups/format34-before-assets35-20261129T104807Z-1a5c95d2` in the existing
+owner workspace.
+The completion report records original/new hashes and preservation results. The
+manifest is activated last, and `Open-ParseTrail.cmd` remains the normal entry.
+The app is not automatically launched. Independent post-update verification
+passes with raw exit zero, using immutable/read-only/query-only connections to
+both owner and backup databases. All 75 original tables' columns and row digests
+match the backup and pre-upgrade report; UUID and all 1,668 journals are unchanged.
+The one derived acquisition matches its pre-existing financing event/journal and
+record hash. All 405 installed file hashes/sizes match the manifest and clean
+`4103a28` source; strict-35 launcher, public trust and signed catalog are verified.
+Originals/catalog/settings match preserved digests, database/report hashes remain
+stable, sidecars are absent and host owner-process checks are clear before and
+after verification. The aggregate evidence stays in ignored scratch storage;
+private values are not published. No further live mutation is planned.
+
+Implementation, native discovery/recheck, independent integrity/recovery and the
+explicitly authorized same-profile handoff are complete. Clear only this task's
+selected TODO entry. The owner can continue through the unchanged launcher path.
+Owner UI acceptance, other-platform checks, power-loss durability and release
+authorization remain separate; the recorded native/tooling/layout limits persist.

@@ -48,8 +48,9 @@ and opt-in **Asset purchase / return** review are implemented with the additive
 format-35 migration in that record. Asset purchases count in their own planning
 group toward total budget usage while remaining outside expense totals. Fresh
 native discovery/recheck, core/desktop checks and independent reviews pass with
-recorded tooling/layout limits. The prepared same-profile runtime handoff awaits
-direct owner authorization after automatic approval review rejects live mutation.
+recorded tooling/layout limits. After direct owner authorization, the same-profile
+34→35 migration and pinned runtime update preserve all current sources, journals,
+accounts, Originals, catalog and settings, with a verified offline backup.
 
 The [compact-identity implementation](docs/work/2026-11-28-compact-profile-identities.md)
 is complete: integer relational keys, separate content/logical identities, complete
