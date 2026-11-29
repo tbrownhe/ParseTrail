@@ -24,7 +24,7 @@ from parsetrail.core.v2_profile_commands import CompoundCommand, StoreCommand
 from parsetrail.gui.v2_document_browser import profile_revision
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
-from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel
+from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel, change_refusal_guidance
 from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
@@ -722,7 +722,8 @@ class OrdinaryReviewMixin:
             self.assumed_dates.setEnabled(False)
         missing = []
         rows = self.navigation.selected()
-        _proposal, blockers = self.batch.propose(rows, self.purpose.currentData(), self.category.currentData())
+        plan = self.batch.propose(rows, self.purpose.currentData(), self.category.currentData())
+        blockers = list(plan.blockers)
         if self.purpose.count() == 1:
             blockers.insert(
                 0, "These rows have no common review purpose. Select compatible pending rows or review individually."
@@ -1503,13 +1504,16 @@ class OrdinaryReviewMixin:
             self.operation_status.setToolTip(str(exc))
         else:
             title = "Review was not saved" if key[0] == "write" else "Staged review unavailable"
+            recovery = change_refusal_guidance(exc)
             QMessageBox.warning(
                 self,
                 title,
-                f"Saved facts may have changed. Reload and inspect the selected rows before trying again.\n\n{exc}",
+                (recovery or "Saved facts may have changed. Reload and inspect the selected rows before trying again.")
+                + f"\n\n{exc}",
             )
             self.operation_status.setText(
-                "No new review result was displayed. Your staged choices are kept; reload to inspect current facts."
+                recovery
+                or "No new review result was displayed. Your staged choices are kept; reload to inspect current facts."
             )
             if key[0] == "write":
                 self._completion_message = (

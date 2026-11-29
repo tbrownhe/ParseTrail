@@ -60,11 +60,13 @@ from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_ordinary_change_presentation import (
     INITIAL_REASON,
     KEEP_SAVED_TYPE,
+    OrdinaryChangePlan,
+    automatic_plan_reason,
+    change_refusal_guidance,
     confirm_changes,
     draft_changed,
     propose_changes,
     reason_issue,
-    review_note_issue,
     shared_targets,
     stage_guidance,
     staged_choice,
@@ -752,6 +754,8 @@ class V2GlobalReview(QWidget):
         reason_line = QHBoxLayout()
         reason_line.addWidget(QLabel("Review note"))
         self.reason = QLineEdit("Initial Review")
+        self._reason_edited = False
+        self.reason.textEdited.connect(self._note_edited)
         self.reason.setMaxLength(410)
         self.reason.setAccessibleName("Review set note")
         self.reason.textChanged.connect(self._update_actions)
@@ -1454,6 +1458,8 @@ class V2GlobalReview(QWidget):
             if (capability := self._capabilities.get(row_id)) is not None
         )
         note_context_changed = note_selection != self._note_selection
+        if note_context_changed and not preserve_note:
+            self._reason_edited = False
         self._note_selection = note_selection
         self.model.set_selected_ids(selection)
         selection_changed = selection != self._date_selection
@@ -1592,7 +1598,8 @@ class V2GlobalReview(QWidget):
         override = self.accounting_date.text().strip()
         if override and self.accounting_date.isEnabled():
             try:
-                date.fromisoformat(override)
+                if date.fromisoformat(override).isoformat() != override:
+                    raise ValueError("noncanonical date")
             except ValueError:
                 return "Enter a valid card accounting date as YYYY-MM-DD, or clear the override to retain source dates."
         for item in rows:
@@ -1615,9 +1622,9 @@ class V2GlobalReview(QWidget):
         purpose, category = self.purpose.currentData(), self.category.currentData()
         returning = self.action.currentData() == "needs_review"
         if not returning and purpose is None:
-            return {}, ["Choose a type for the selected transactions."]
+            return OrdinaryChangePlan(blockers=("Choose a type for the selected transactions.",))
         if not returning and (issue := self._date_issue()):
-            return {}, [issue]
+            return OrdinaryChangePlan(blockers=(issue,))
         override = (
             date.fromisoformat(self.accounting_date.text().strip())
             if self.accounting_date.isEnabled() and self.accounting_date.text().strip()
@@ -1636,11 +1643,8 @@ class V2GlobalReview(QWidget):
             asset_drafts=self.asset_drafts,
         )
 
-    def _proposed(self):
-        proposed, blockers = self._proposal_result()
-        if blockers or reason_issue(self.reason.text(), proposed.values(), self._capabilities):
-            return {}
-        return proposed
+    def _note_edited(self, _text):
+        self._reason_edited = True
 
     def _viewing_staged_choice(self, selected):
         return (
@@ -1699,20 +1703,32 @@ class V2GlobalReview(QWidget):
             else "neutral",
             choice_guidance,
         )
-        proposed, proposal_blockers = self._proposal_result() if not busy and current else ({}, [])
-        note_issue = review_note_issue(
+        plan = self._proposal_result() if not busy and current else OrdinaryChangePlan()
+        proposed, proposal_blockers = plan.changed_selections, plan.blockers
+        automatic_reason = automatic_plan_reason(
+            plan,
+            self._capabilities,
             self.reason.text(),
-            correction=returning
-            or any(
-                self._capabilities.get(item.row_id) and self._capabilities[item.row_id].state != "pending"
-                for item in selected
-            ),
+            edited=self._reason_edited,
+            staged=self.staged,
+            staged_reason=self._staged_reason,
         )
-        changed = any(self.staged.get(key) != value for key, value in proposed.items()) or (
-            self.reason.text().strip() != self._staged_reason
+        if automatic_reason != self.reason.text():
+            self.reason.setText(automatic_reason)
+        note_issue = (
+            reason_issue(self.reason.text(), plan.resulting_selections(self.staged).values(), self._capabilities)
+            if proposed
+            else None
         )
+        removals = plan.staged_removals(self.staged)
+        changed = plan.changes_staging(self.staged, self.reason.text(), self._staged_reason)
         self.stage_button.setEnabled(
-            bool(proposed and not busy and current and not proposal_blockers and not note_issue and changed)
+            bool(not busy and current and not proposal_blockers and not note_issue and changed)
+        )
+        self.stage_button.setText(
+            f"Remove {len(removals)} staged {'choice' if len(removals) == 1 else 'choices'}"
+            if removals and not proposed
+            else "Stage selected"
         )
         guidance = stage_guidance(
             selected=bool(selected),
@@ -1721,13 +1737,16 @@ class V2GlobalReview(QWidget):
             blockers=([_STAGED_CHOICE_GUIDANCE] if viewing_staged else proposal_blockers[:2]),
             note_issue=note_issue,
             unchanged=not changed,
+            plan=plan,
+            removal_count=len(removals),
         )
         self.stage_status.setText(guidance)
         self.stage_button.setToolTip(guidance)
         set_field_state(
             self.reason,
-            "ready" if self.reason.text().strip() else "required",
-            note_issue or "This note is applied to all rows only when you stage the choice.",
+            "ready" if self.reason.text().strip() else "required" if proposed or proposal_blockers else "neutral",
+            note_issue
+            or "Saved notes are kept for already-matching reviews; this note applies only to staged changes.",
         )
         set_field_state(self.stage_button, "ready" if self.stage_button.isEnabled() else "neutral")
         self.preview_button.setEnabled(bool(self.staged and self._staged_reason and not busy and current))
@@ -1764,10 +1783,8 @@ class V2GlobalReview(QWidget):
             selected
             and not busy
             and self.reason.text().strip().casefold() == INITIAL_REASON.casefold()
-            and any(
-                self._capabilities.get(item.row_id) and self._capabilities[item.row_id].state != "pending"
-                for item in selected
-            )
+            and proposed
+            and reason_issue(self.reason.text(), plan.resulting_selections(self.staged).values(), self._capabilities)
         ):
             self.status.setText("Enter a new shared reason before staging changes to saved reviews.")
         issue = (
@@ -1795,16 +1812,25 @@ class V2GlobalReview(QWidget):
     def _stage(self):
         if not self.stage_button.isEnabled():
             return
-        proposed = self._proposed()
-        if len(self.staged.keys() | proposed.keys()) > 2000:
-            self.status.setText(
-                "A review set can contain up to 2,000 transactions. Save this set before staging more; nothing was dropped."
-            )
+        plan = self._proposal_result()
+        proposed = plan.changed_selections
+        if plan.blockers or (
+            proposed
+            and reason_issue(self.reason.text(), plan.resulting_selections(self.staged).values(), self._capabilities)
+        ):
             return
+        removed = plan.staged_removals(self.staged)
+        for identifier in removed:
+            del self.staged[identifier]
         self.staged.update(proposed)
-        self._staged_reason = self.reason.text().strip()
+        if proposed:
+            self._staged_reason = self.reason.text().strip()
         self._update_staging()
-        self.status.setText(_STAGE_GUIDANCE)
+        self.status.setText(
+            _STAGE_GUIDANCE
+            if proposed
+            else f"Removed {len(removed)} staged choices. Saved reviews and notes kept. Nothing saved."
+        )
 
     def _unstage(self):
         previous = len(self.staged)
@@ -2022,7 +2048,11 @@ class V2GlobalReview(QWidget):
         self._outcome_notice = (
             self._saved_notice + " The updated queue is unavailable; reload to continue. "
             if self._saved_notice
-            else "Review could not be confirmed. Saved work is retained. Reload and retry. "
+            else (
+                change_refusal_guidance(error)
+                or "Review could not be confirmed. Saved work is retained. Reload and retry."
+            )
+            + " "
         ) + str(error)
         self.status.setText(self._outcome_notice)
         self._update_actions()

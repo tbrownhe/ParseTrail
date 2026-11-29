@@ -117,7 +117,11 @@ def test_pending_correction_pending_note_defaults_clear_color_and_staged_note(
     assert panel.reason.text() == "" and selection(view) == {tea}
 
     select(view, coffee)
-    assert panel.reason.text() == "" and panel.reason.property("formState") == "required"
+    assert panel.reason.text() == ""
+    # Statement selection restores the saved destination, so it is already a
+    # complete matching proposal and needs no new note. Profile review starts
+    # with an unchosen destination.
+    assert panel.reason.property("formState") == ("neutral" if scope == "statement" else "required")
     choose_combo(qtbot, view.purpose, "expense")
     choose_combo(qtbot, view.category, "expense:other")
     enter_text(qtbot, panel.reason, "Initial Review")

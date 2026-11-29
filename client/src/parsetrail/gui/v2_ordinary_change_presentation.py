@@ -4,8 +4,12 @@ These local proposals grant no write authority. The service validates the entire
 set, dates, preimages and exact effects again for preview and confirmation.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import date
+from typing import TYPE_CHECKING
 from weakref import ref
 
 from PySide6.QtWidgets import (
@@ -39,6 +43,9 @@ from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 
+if TYPE_CHECKING:
+    from parsetrail.core.v2_ordinary_changes import OrdinaryChangeSelection
+
 KEEP_SAVED_TYPE = "keep_saved_type"
 INITIAL_REASON = "Initial Review"
 TARGET_ORDER = (
@@ -60,6 +67,62 @@ class _Proposal:
     raw_date: str | None = None
     reason: str = INITIAL_REASON
     reason_edited: bool = False
+
+
+@dataclass(frozen=True)
+class OrdinaryChangePlan:
+    """A validated local staging proposal, with saved matches kept separate."""
+
+    changed_selections: dict[str, OrdinaryChangeSelection] = dataclass_field(default_factory=dict)
+    already_matching_ids: tuple[str, ...] = ()
+    blockers: tuple[str, ...] = ()
+
+    def staged_removals(self, staged):
+        return tuple(identifier for identifier in self.already_matching_ids if identifier in staged)
+
+    def resulting_selections(self, staged):
+        matching = frozenset(self.already_matching_ids)
+        return {
+            **{key: value for key, value in staged.items() if key not in matching},
+            **self.changed_selections,
+        }
+
+    def changes_staging(self, staged, reason, staged_reason):
+        return bool(
+            self.staged_removals(staged)
+            or any(staged.get(key) != value for key, value in self.changed_selections.items())
+            or self.changed_selections
+            and reason.strip() != staged_reason
+        )
+
+
+def automatic_plan_reason(plan, capabilities, reason, *, edited, staged=None, staged_reason=""):
+    """Restore first-review defaults only for a complete, unedited proposal."""
+    if edited or plan.blockers or not plan.changed_selections:
+        return reason
+    selections = plan.resulting_selections(staged or {}).values()
+    if needs_new_reason(selections, capabilities):
+        if reason.strip().casefold() == INITIAL_REASON.casefold() or not reason.strip():
+            return (
+                staged_reason
+                if not needs_new_reason(plan.changed_selections.values(), capabilities)
+                and not reason_issue(staged_reason, selections, capabilities)
+                else ""
+            )
+        return reason
+    return reason if reason.strip() else INITIAL_REASON
+
+
+def change_refusal_guidance(error):
+    if any(
+        code in str(error) for code in ("ordinary_change_no_change", "ordinary_change_entry_changed_since_selection")
+    ):
+        return (
+            "Saved review and staged choices differ. Remove choices that already match, or reload, "
+            "select the affected rows and re-stage the intended changes before confirming. "
+            "Your staged choices are retained."
+        )
+    return None
 
 
 def workflow_label(route):
@@ -135,7 +198,9 @@ def review_note_issue(reason, *, correction):
     return None
 
 
-def stage_guidance(*, selected, busy, current, blockers=(), note_issue=None, unchanged=False):
+def stage_guidance(
+    *, selected, busy, current, blockers=(), note_issue=None, unchanged=False, plan=None, removal_count=0
+):
     if busy:
         return "Stage unavailable while saved review is loading or saving. Your choices are retained."
     if not current:
@@ -144,24 +209,36 @@ def stage_guidance(*, selected, busy, current, blockers=(), note_issue=None, unc
         return "Select transactions to stage a review choice."
     if blockers:
         return "Cannot stage: " + " · ".join(dict.fromkeys(blockers))
+    summary = ""
+    if plan is not None and plan.already_matching_ids:
+        matching = len(plan.already_matching_ids)
+        saved = f"{matching} already {'matches' if matching == 1 else 'match'} the saved review. Saved notes kept."
+        count = len(plan.changed_selections)
+        if not count:
+            return (
+                f"Remove {removal_count} staged {'choice' if removal_count == 1 else 'choices'}; " + saved
+                if removal_count
+                else "Nothing to stage; " + saved
+            )
+        summary = f"{count} {'change' if count == 1 else 'changes'} will be staged; " + saved + " "
     if note_issue:
-        return "Cannot stage: " + note_issue
+        return summary + "Cannot stage: " + note_issue
     if unchanged:
-        return "These choices and review note are already staged. Review the staged set to inspect and confirm."
-    return "Ready to stage the selected choices and review note."
+        return (
+            summary + "These choices and review note are already staged. Review the staged set to inspect and confirm."
+        )
+    return summary or "Ready to stage the selected choices and review note."
 
 
 def propose_changes(
     rows, capabilities, action, purpose, category, *, pending_dates=None, staged=None, asset_drafts=None
 ):
     if not rows:
-        return {}, []
+        return OrdinaryChangePlan()
     from parsetrail.core.v2_ordinary_changes import OrdinaryChangeSelection
 
     pending_dates, staged = pending_dates or {}, staged or {}
     proposed, blockers = {}, []
-    if len(staged.keys() | {item.row_id for item in rows}) > 2000:
-        return {}, ["A review set supports at most 2,000 transactions. Prior staged choices are retained."]
     for item in rows:
         capability = capabilities.get(item.row_id)
         label = item.description or "Description not printed"
@@ -196,7 +273,8 @@ def propose_changes(
         if not keep and purpose not in capability.allowed_purposes:
             blockers.append(f"{label}: choose a compatible type for every selected transaction.")
             continue
-        if purpose != "transfer" and category is None:
+        resolved_purpose = capability.purpose if keep else purpose
+        if resolved_purpose != "transfer" and category is None:
             blockers.append(
                 "Choose an asset for the complete selected set."
                 if purpose == "asset_purchase"
@@ -223,12 +301,45 @@ def propose_changes(
             item.row_id,
             action,
             None if keep else purpose,
-            None if purpose == "transfer" or purpose in ASSET_PURPOSES else category,
+            None if resolved_purpose == "transfer" or resolved_purpose in ASSET_PURPOSES else category,
             capability.entry_key,
             accounting_date,
-            **destination_fields(purpose, category, asset_drafts or {}),
+            **destination_fields(resolved_purpose, category, asset_drafts or {}),
         )
-    return ({} if blockers else proposed), list(dict.fromkeys(blockers))
+    # Validate the complete selection before partitioning: no incompatible row
+    # may disappear behind an already-matching saved choice.
+    if blockers:
+        return OrdinaryChangePlan(blockers=tuple(dict.fromkeys(blockers)))
+    matching = []
+    for identifier, selection in tuple(proposed.items()):
+        capability = capabilities[identifier]
+        resolved_purpose = selection.purpose or capability.purpose
+        asset_id = (
+            selection.asset_account_id or capability.asset_account_id if resolved_purpose in ASSET_PURPOSES else None
+        )
+        if (
+            selection.action == "classify"
+            and capability.state != "pending"
+            and (
+                resolved_purpose,
+                selection.category_id,
+                asset_id,
+                selection.return_acquisition_id,
+            )
+            == (
+                capability.purpose,
+                capability.category_id,
+                capability.asset_account_id,
+                capability.return_acquisition_id,
+            )
+        ):
+            matching.append(identifier)
+            del proposed[identifier]
+    if len((staged.keys() - set(matching)) | proposed.keys()) > 2000:
+        return OrdinaryChangePlan(
+            blockers=("A review set supports at most 2,000 transactions. Prior staged choices are retained.",)
+        )
+    return OrdinaryChangePlan(proposed, tuple(matching))
 
 
 def staged_choice(selection, labels, purpose_labels):
@@ -741,7 +852,7 @@ class OrdinaryBatchPanel(QGroupBox):
     def propose(self, rows, purpose, category):
         items = tuple(self.review._change_items[row.row_id] for row in rows if row.row_id in self.review._change_items)
         if len(items) != len(rows):
-            return {}, ["Reload the current transaction capabilities before staging."]
+            return OrdinaryChangePlan(blockers=("Reload the current transaction capabilities before staging.",))
         dates = {}
         review = self.review
         date_issues = []
@@ -785,7 +896,7 @@ class OrdinaryBatchPanel(QGroupBox):
                 # clear over a previous staged override.
                 dates[item.row_id] = value if value and value != source_date else None
         if date_issues:
-            return {}, date_issues
+            return OrdinaryChangePlan(blockers=tuple(date_issues))
         return propose_changes(
             items,
             review._change_capabilities,
@@ -798,12 +909,8 @@ class OrdinaryBatchPanel(QGroupBox):
         )
 
     def selection_changed(self, rows):
-        proposed, blockers = self.propose(rows, self.review.purpose.currentData(), self.review.category.currentData())
-        return bool(
-            blockers
-            or any(self.staged.get(key) != value for key, value in proposed.items())
-            or self.reason.text().strip() != self._staged_reason
-        )
+        plan = self.propose(rows, self.review.purpose.currentData(), self.review.category.currentData())
+        return bool(plan.blockers or plan.changes_staging(self.staged, self.reason.text(), self._staged_reason))
 
     def update_stage_action(self):
         self.update_summary()
@@ -956,7 +1063,8 @@ class OrdinaryBatchPanel(QGroupBox):
                 if pending_cards
                 else "Each saved accounting date is preserved"
             )
-        proposed, blockers = self.propose(rows, review.purpose.currentData(), review.category.currentData())
+        plan = self.propose(rows, review.purpose.currentData(), review.category.currentData())
+        proposed, blockers = plan.changed_selections, list(plan.blockers)
         purpose = review.purpose.currentData()
         review.form.setRowVisible(review.category_row, not returning and purpose != "transfer")
         review.transfer_source_date_button.setVisible(
@@ -974,15 +1082,26 @@ class OrdinaryBatchPanel(QGroupBox):
                 else message
                 for message in blockers
             ]
-        issue = review_note_issue(
+        automatic_reason = automatic_plan_reason(
+            plan,
+            review._change_capabilities,
             self.reason.text(),
-            correction=returning or any(capability and capability.state != "pending" for capability in blocked),
+            edited=self._reason_edited,
+            staged=self.staged,
+            staged_reason=self._staged_reason,
         )
-        changed = (
-            any(self.staged.get(key) != value for key, value in proposed.items())
-            or self.reason.text().strip() != self._staged_reason
+        if automatic_reason != self.reason.text():
+            self.reason.setText(automatic_reason)
+        issue = (
+            reason_issue(
+                self.reason.text(), plan.resulting_selections(self.staged).values(), review._change_capabilities
+            )
+            if proposed
+            else None
         )
-        self.stage_button.setEnabled(bool(usable and rows and proposed and not blockers and not issue and changed))
+        removals = plan.staged_removals(self.staged)
+        changed = plan.changes_staging(self.staged, self.reason.text(), self._staged_reason)
+        self.stage_button.setEnabled(bool(usable and rows and not blockers and not issue and changed))
         guidance = stage_guidance(
             selected=bool(rows),
             busy=review.jobs.pending,
@@ -990,11 +1109,17 @@ class OrdinaryBatchPanel(QGroupBox):
             blockers=blockers[:2],
             note_issue=issue,
             unchanged=not changed,
+            plan=plan,
+            removal_count=len(removals),
         )
         self.stage_status.setText(guidance)
         self.stage_button.setToolTip(guidance)
         self.stage_button.setText(
-            "Update staged" if rows and all(row.row_id in self.staged for row in rows) else "Stage selected"
+            f"Remove {len(removals)} staged {'choice' if len(removals) == 1 else 'choices'}"
+            if removals and not proposed
+            else "Update staged"
+            if rows and all(row.row_id in self.staged for row in rows)
+            else "Stage selected"
         )
         self.preview_button.setEnabled(bool(usable and self.staged and self._staged_reason))
         self.remove_button.setEnabled(usable and any(row.row_id in self.staged for row in rows))
@@ -1015,7 +1140,7 @@ class OrdinaryBatchPanel(QGroupBox):
             f"ALL {len(self.staged)} staged transactions included · {hidden} hidden by filters."
             + (
                 " Reason changed; stage to apply it to ALL rows."
-                if self.staged and self.reason.text().strip() != self._staged_reason
+                if proposed and self.staged and self.reason.text().strip() != self._staged_reason
                 else ""
             )
         )
@@ -1076,9 +1201,7 @@ class OrdinaryBatchPanel(QGroupBox):
             len(rows) == 1
             and (capability := review._change_capabilities.get(rows[0].row_id)) is not None
             and capability.state in {"reviewed", "reviewed_zero", "pending_transfer"}
-            and self.action.currentData() == "classify"
-            and purpose in {capability.purpose, KEEP_SAVED_TYPE}
-            and review.category.currentData() == saved_destination(capability)
+            and rows[0].row_id in plan.already_matching_ids
         )
         for field, valid in (
             (review.purpose, purpose is not None),
@@ -1100,11 +1223,11 @@ class OrdinaryBatchPanel(QGroupBox):
             set_field_state(button, "ready" if button.isEnabled() else "neutral")
         set_field_state(
             self.reason,
-            "ready" if self.reason.text().strip() else "required",
-            issue or "This note is applied to all rows only when you stage the choice.",
+            "ready" if self.reason.text().strip() else "required" if proposed or blockers else "neutral",
+            issue or "Saved notes are kept for already-matching reviews; this note applies only to staged changes.",
         )
-        if saved_unchanged and not self.reason.text().strip():
-            set_status(review.status, "saved", "Saved review. Choose changes and enter a new reason before staging.")
+        if plan.already_matching_ids and not blockers:
+            set_status(review.status, "required" if issue else "ready" if changed else "saved", guidance)
         if not usable:
             loading = review.jobs.pending
             for field in (review.purpose, review.category):
@@ -1127,13 +1250,22 @@ class OrdinaryBatchPanel(QGroupBox):
     def stage_selected(self):
         if not self.stage_button.isEnabled():
             return
-        proposed, blockers = self.propose(
+        plan = self.propose(
             self.review.navigation.selected(), self.review.purpose.currentData(), self.review.category.currentData()
         )
-        if blockers or reason_issue(self.reason.text(), proposed.values(), self.review._change_capabilities):
+        proposed = plan.changed_selections
+        if plan.blockers or (
+            proposed
+            and reason_issue(
+                self.reason.text(), plan.resulting_selections(self.staged).values(), self.review._change_capabilities
+            )
+        ):
             return
+        for identifier in plan.staged_removals(self.staged):
+            del self.staged[identifier]
         self.staged.update(proposed)
-        self._staged_reason = self.reason.text().strip()
+        if proposed:
+            self._staged_reason = self.reason.text().strip()
         self.update_summary()
 
     def preview(self):

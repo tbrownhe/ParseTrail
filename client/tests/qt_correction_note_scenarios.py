@@ -121,7 +121,7 @@ def focus_with_tabs(qtbot, target, *, limit=30):
     pytest.fail(f"Keyboard traversal did not reach {target.accessibleName()}")
 
 
-def assert_idle(view, note):
+def assert_idle(view, note, *, staged_removal=False):
     assert "1 selected transaction" in view.decision_group.title()
     assert view.saved_review_note.isVisible() and view.saved_review_note.isReadOnly()
     assert view.saved_review_note.toPlainText() == note
@@ -129,10 +129,14 @@ def assert_idle(view, note):
     assert view.saved_review_note.property("formState") == "readonly"
     assert view.reason is view.batch.reason and view.reason.text() == ""
     assert "new reason" in view.reason.placeholderText()
-    assert not view.batch.stage_button.isEnabled()
+    assert view.batch.stage_button.isEnabled() == staged_removal
+    if staged_removal:
+        assert view.batch.stage_button.text() == "Remove 1 staged choice"
     assert not view.action_button.isEnabled() and not view.withdraw_button.isEnabled()
-    assert view.status.property("formState") == "saved"
-    assert "Saved review" in view.status.text() and "new reason" in view.status.text()
+    assert view.status.property("formState") == ("ready" if staged_removal else "saved")
+    assert ("Remove 1 staged choice" if staged_removal else "Nothing to stage") in view.status.text()
+    assert "Saved notes kept" in view.status.text()
+    assert view.reason.property("formState") == "neutral"
 
 
 def decision(
@@ -389,7 +393,7 @@ def test_stale_replacement_drops_only_the_old_entry_draft(qtbot, qapp, tmp_path,
     view.refresh_preserving_draft()
     settled(qtbot, window, view)
     assert view._current().entry_key != old_key
-    assert_idle(view, "External replacement saved note")
+    assert_idle(view, "External replacement saved note", staged_removal=True)
     assert view.category.currentData() == "expense:travel"
     clear_staged(qtbot, view)
     pick(qtbot, view, "Tea")

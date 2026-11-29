@@ -75,6 +75,8 @@ def test_nonadjacent_selection_exact_preview_cancel_then_two_posts(
     qtbot, qapp, tmp_path, journey_artifacts, size, monkeypatch
 ):
     workspace, evidence, raw = workspace_rows(tmp_path)
+    with V2ProfileStore.open(workspace.profile_path) as store:
+        store.add_category_account("expense:travel", "Travel", "expense")
     window, view = open_review(qtbot, workspace, size=size)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     modals = ModalSteps(qtbot)
@@ -168,7 +170,9 @@ def test_nonadjacent_selection_exact_preview_cancel_then_two_posts(
     monkeypatch.setattr(QMessageBox, "information", lambda *_: QMessageBox.Ok)
     enter_text(qtbot, review_reason(view), "Initial Review")
     assert not view.batch.stage_button.isEnabled()
-    assert "new reason" in view.status.text()
+    assert "Nothing to stage" in view.status.text() and "Saved notes kept" in view.status.text()
+    choose_combo(qtbot, view.category, "expense:travel")
+    assert not view.batch.stage_button.isEnabled() and "new reason" in view.status.text()
     enter_text(qtbot, review_reason(view), "Correct the saved purchase classifications")
     assert view.batch.stage_button.isEnabled()
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
@@ -426,7 +430,7 @@ def test_multi_category_creation_and_cancel_keep_selection_proposal_and_staged(
     assert "ALL" in view.batch.reason_scope.text() and "hidden" in view.batch.reason_scope.text()
     assert view.batch.propose(
         tuple(replace(view.model.rows[0], row_id=f"synthetic-{i}") for i in range(2001)), "expense", category
-    )[1]
+    ).blockers
     assert view.batch.staged == staged
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
         "01-category-setup-returned-two-selected-staged-draft", window

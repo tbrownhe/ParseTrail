@@ -62,7 +62,8 @@ def test_mixed_selection_uses_core_declared_targets_and_never_infers_from_amount
     }
     targets, keep = shared_targets(rows, caps)
     assert targets == ("expense_refund",) and not keep
-    proposed, blockers = propose_changes(rows, caps, "classify", "expense_refund", "expense:travel")
+    plan = propose_changes(rows, caps, "classify", "expense_refund", "expense:travel")
+    proposed, blockers = plan.changed_selections, plan.blockers
     assert not blockers and set(proposed) == {"pending", "saved"}
     assert proposed["saved"].expected_entry_key == "saved:saved"
     assert proposed["pending"].expected_entry_key is None
@@ -73,7 +74,7 @@ def test_keep_each_saved_type_preserves_exact_preimages_and_excludes_date_overri
     caps = {row.row_id: capability(row.row_id, saved=True) for row in rows}
     caps["second"] = replace(caps["second"], purpose="expense_refund")
     assert shared_targets(rows, caps)[1]
-    proposed, blockers = propose_changes(
+    plan = propose_changes(
         rows,
         caps,
         "classify",
@@ -81,6 +82,7 @@ def test_keep_each_saved_type_preserves_exact_preimages_and_excludes_date_overri
         "expense:travel",
         pending_dates={"first": date(2026, 2, 1), "second": date(2026, 2, 2)},
     )
+    proposed, blockers = plan.changed_selections, plan.blockers
     assert not blockers
     assert all(selection.purpose is None and selection.accounting_date is None for selection in proposed.values())
     assert {selection.expected_entry_key for selection in proposed.values()} == {"saved:first", "saved:second"}
@@ -94,7 +96,7 @@ def test_keep_each_saved_type_preserves_exact_preimages_and_excludes_date_overri
 def test_saved_nonposting_decisions_never_receive_pending_date_override(state):
     row = item("saved-nonposting")
     cap = replace(capability(row.row_id), state=state, can_return_to_review=True)
-    proposal, blockers = propose_changes(
+    plan = propose_changes(
         (row,),
         {row.row_id: cap},
         "classify",
@@ -107,9 +109,10 @@ def test_saved_nonposting_decisions_never_receive_pending_date_override(state):
             )
         },
     )
+    proposed, blockers = plan.changed_selections, plan.blockers
     assert not blockers
-    assert proposal[row.row_id].accounting_date is None
-    assert reason_issue("Initial Review", proposal.values(), {row.row_id: cap})
+    assert proposed[row.row_id].accounting_date is None
+    assert reason_issue("Initial Review", proposed.values(), {row.row_id: cap})
 
 
 def test_unsupported_or_already_pending_member_refuses_entire_proposed_selection_with_route():
@@ -125,11 +128,107 @@ def test_unsupported_or_already_pending_member_refuses_entire_proposed_selection
             owning_workflow="loan",
         ),
     }
-    proposed, blockers = propose_changes(rows, caps, "classify", "expense", "expense:travel")
-    assert proposed == {} and "Open loan payment review" in blockers[0]
+    plan = propose_changes(rows, caps, "classify", "expense", "expense:travel")
+    assert not plan.changed_selections and "Open loan payment review" in plan.blockers[0]
     caps["owned"] = capability("owned")
-    proposed, blockers = propose_changes(rows, caps, "needs_review", None, None)
-    assert proposed == {} and blockers
+    plan = propose_changes(rows, caps, "needs_review", None, None)
+    assert not plan.changed_selections and plan.blockers
+
+
+def test_mixed_business_plan_partitions_only_after_full_validation():
+    rows = (item("matching", saved=True), item("changing", saved=True), item("pending"))
+    caps = {row.row_id: capability(row.row_id, saved=row.row_id != "pending") for row in rows}
+    caps["matching"] = replace(caps["matching"], category_id="expense:business")
+    plan = propose_changes(rows, caps, "classify", "expense", "expense:business")
+    assert not plan.blockers and plan.already_matching_ids == ("matching",)
+    assert set(plan.changed_selections) == {"changing", "pending"}
+    assert reason_issue("Initial Review", plan.changed_selections.values(), caps)
+    pending_only = propose_changes((rows[0], rows[2]), caps, "classify", "expense", "expense:business")
+    assert not reason_issue("Initial Review", pending_only.changed_selections.values(), caps)
+
+    for blocked in (
+        replace(caps["matching"], can_classify=False, reason="Unavailable"),
+        replace(caps["matching"], allowed_purposes=("transfer",)),
+    ):
+        refused = propose_changes(rows, {**caps, "matching": blocked}, "classify", "expense", "expense:business")
+        assert refused.blockers and not refused.changed_selections and not refused.already_matching_ids
+    refused = propose_changes(
+        rows, caps, "classify", "expense", "expense:business", pending_dates={"pending": "2026-1-2"}
+    )
+    assert refused.blockers and not refused.already_matching_ids
+    assert not refused.changed_selections
+
+
+@pytest.mark.parametrize(
+    ("purpose", "destination", "fields", "state"),
+    [
+        ("expense", "expense:food", {}, "reviewed"),
+        ("expense_refund", "expense:food", {}, "reviewed_zero"),
+        ("transfer", None, {}, "pending_transfer"),
+        ("asset_purchase", "asset:camera", {"asset_account_id": "asset:camera"}, "reviewed"),
+        (
+            "asset_purchase_return",
+            "purchase:camera",
+            {"asset_account_id": "asset:camera", "return_acquisition_id": "purchase:camera"},
+            "reviewed",
+        ),
+    ],
+)
+def test_matching_uses_normalized_type_category_asset_and_return(purpose, destination, fields, state):
+    row = item("saved", saved=True)
+    cap = replace(
+        capability("saved", saved=True, targets=(purpose,)),
+        state=state,
+        purpose=purpose,
+        category_id=destination if purpose in {"expense", "expense_refund"} else None,
+        **fields,
+    )
+    caps = {"saved": cap}
+    plan = propose_changes((row,), caps, "classify", purpose, destination)
+    assert not plan.blockers and plan.already_matching_ids == ("saved",) and not plan.changed_selections
+    if state in {"reviewed", "reviewed_zero"}:
+        keep = propose_changes((row,), caps, "classify", KEEP_SAVED_TYPE, destination)
+        assert not keep.blockers and keep.already_matching_ids == ("saved",)
+    if destination:
+        changed = propose_changes((row,), caps, "classify", purpose, "different:destination")
+        assert not changed.blockers and set(changed.changed_selections) == {"saved"}
+    returned = propose_changes((row,), caps, "needs_review", None, None)
+    assert not returned.blockers and set(returned.changed_selections) == {"saved"}
+
+
+def test_category_match_does_not_hide_changed_type_or_pending_date_decision():
+    row = item("saved", saved=True)
+    caps = {"saved": capability("saved", saved=True, targets=("expense", "expense_refund"))}
+    plan = propose_changes((row,), caps, "classify", "expense_refund", "expense:food")
+    assert not plan.blockers and set(plan.changed_selections) == {"saved"} and not plan.already_matching_ids
+    matching = propose_changes(
+        (row,), caps, "classify", KEEP_SAVED_TYPE, "expense:food", pending_dates={"saved": "invalid"}
+    )
+    assert matching.already_matching_ids == ("saved",)  # Saved dates are preserved, never edited here.
+
+
+def test_review_limit_applies_after_explicit_matching_removals_and_preserves_all_blockers():
+    staged = {
+        f"saved-{i}": OrdinaryChangeSelection(f"saved-{i}", "classify", "expense", "expense:travel", f"saved:saved-{i}")
+        for i in range(2000)
+    }
+    rows = tuple(item(f"saved-{i}", saved=True) for i in range(500)) + tuple(item(f"new-{i}") for i in range(500))
+    caps = {row.row_id: capability(row.row_id, saved=row.row_id.startswith("saved-")) for row in rows}
+    plan = propose_changes(rows, caps, "classify", "expense", "expense:food", staged=staged)
+    assert not plan.blockers and len(plan.already_matching_ids) == len(plan.changed_selections) == 500
+    assert len(plan.resulting_selections(staged)) == 2000
+    extra = item("one-too-many")
+    refused = propose_changes(
+        (*rows, extra),
+        {**caps, extra.row_id: capability(extra.row_id)},
+        "classify",
+        "expense",
+        "expense:food",
+        staged=staged,
+    )
+    assert refused.blockers and "2,000" in refused.blockers[0]
+    assert not refused.changed_selections and not refused.already_matching_ids
+    assert len(staged) == 2000
 
 
 def test_valid_reviewed_change_and_return_presentation_distinguish_stale_preimage(qapp):
