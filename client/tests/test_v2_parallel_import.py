@@ -194,14 +194,18 @@ def test_source_only_parallel_results_match_single_source_evidence_and_retry(tmp
         digest: build_source_evidence(path.read_bytes(), DEFINITION, suffix=".csv")
         for path, digest in zip(paths, source_hashes, strict=True)
     }
-    result = workspace.import_files(paths + (paths[0],), preparation_workers=workers)
+    duplicate = tmp_path / "duplicate.csv"
+    duplicate.write_bytes(paths[0].read_bytes())
+    result = workspace.import_files(paths + (duplicate,), preparation_workers=workers)
     assert [item.status for item in result.files] == ["imported"] * 6 + ["already_imported"]
     assert tuple(item.source_sha256 for item in result.files[:-1]) == source_hashes
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store.source_ids()) == 6
-        for path, digest in zip(paths, source_hashes, strict=True):
+        for outcome, digest in zip(result.files[:-1], source_hashes, strict=True):
             saved = store.load_import(digest)
-            assert saved.source == path.read_bytes() and saved.evidence.source_sha256 == digest
+            assert (
+                saved.source == outcome.organization.destination.read_bytes() and saved.evidence.source_sha256 == digest
+            )
             assert saved.evidence == expected[digest]
             assert saved.evidence.payload.rows[0].amount.minor == -400
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
@@ -300,7 +304,8 @@ def test_prefetched_failure_is_retried_if_source_changed_before_its_turn(tmp_pat
     assert [item.status for item in result.files] == ["imported", "imported"] and seen == [first, second]
     saved = workspace.saved_import(result.files[1].source_sha256)
     assert (
-        saved.source == second.read_bytes() and saved.evidence.payload.rows[0].description.text == "Updated before turn"
+        saved.source == result.files[1].organization.destination.read_bytes()
+        and saved.evidence.payload.rows[0].description.text == "Updated before turn"
     )
 
 
@@ -354,7 +359,10 @@ def test_stale_successful_preparation_releases_old_slot_before_repreparing(tmp_p
     assert [item.status for item in result.files] == ["imported"] * 4
     assert not live and peak <= 4
     assert prepared_count > 4
-    assert all(workspace.saved_import(item.source_sha256).source == item.path.read_bytes() for item in result.files)
+    assert all(
+        workspace.saved_import(item.source_sha256).source == item.organization.destination.read_bytes()
+        for item in result.files
+    )
     if drift == "catalog":
         assert reviews[1][0] == first and reviews[1][1].recovery_notice
 
@@ -363,14 +371,16 @@ def test_known_source_retry_skips_preparation_and_invalid_worker_count_does_no_w
     workspace = _workspace(tmp_path)
     path = tmp_path / "already.csv"
     path.write_bytes(SOURCE)
-    workspace.import_file(path)
+    imported = workspace.import_file(path)
+    managed = imported.organization.destination
+    path.write_bytes(SOURCE)
     before = workspace.profile_path.read_bytes()
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("saved source must not be decoded again")
 
     monkeypatch.setattr(PreparedImportSession, "__init__", forbidden)
-    result = workspace.import_files((path, path), preparation_workers=4)
+    result = workspace.import_files((managed, path), preparation_workers=4)
     assert [item.status for item in result.files] == ["already_imported", "already_imported"]
     with pytest.raises(ValueError, match="import_preparation_workers_invalid"):
         workspace.import_files((path,), preparation_workers=9)

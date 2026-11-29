@@ -78,6 +78,7 @@ def test_four_preparations_keep_one_first_use_review_and_learn_both_accounts(
     qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size
 ):
     workspace, paths = occu_workspace(tmp_path, count=4, inactive_savings=True, active_savings_indexes=(2,))
+    source_hashes = tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in paths)
     four_workers(monkeypatch, workspace)
     gates = PreparationGates(monkeypatch, paths)
     window, reports = start_window(qtbot, workspace, monkeypatch, size)
@@ -119,8 +120,7 @@ def test_four_preparations_keep_one_first_use_review_and_learn_both_accounts(
             assert set(accounts) == {"savings", "checking"} and len(store.source_ids()) == 4
             for outcome in reports[0]:
                 assert "failed" not in outcome
-            for path in paths:
-                source = hashlib.sha256(path.read_bytes()).hexdigest()
+            for source in source_hashes:
                 assert {
                     binding.source_identity: binding.ledger_account_id
                     for binding in store.source_account_bindings(source)
@@ -145,13 +145,13 @@ def test_four_preparations_keep_one_first_use_review_and_learn_both_accounts(
 def test_cancel_or_close_joins_ahead_preparation_and_preserves_only_confirmed_import(
     qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, close, confirmed
 ):
-    from parsetrail.core import v2_workspace
+    from parsetrail.core import v2_profile_imports
 
     workspace, paths = occu_workspace(tmp_path, count=4)
     four_workers(monkeypatch, workspace)
     gates = PreparationGates(monkeypatch, paths)
     saved, deliver = Event(), Event()
-    original = v2_workspace.commit_import_accounts
+    original = v2_profile_imports.commit_import_accounts
 
     def commit(*args, **kwargs):
         result = original(*args, **kwargs)
@@ -159,7 +159,7 @@ def test_cancel_or_close_joins_ahead_preparation_and_preserves_only_confirmed_im
         assert deliver.wait(15), "Timed out delivering a confirmed write"
         return result
 
-    monkeypatch.setattr(v2_workspace, "commit_import_accounts", commit)
+    monkeypatch.setattr(v2_profile_imports, "commit_import_accounts", commit)
     window, reports = start_window(qtbot, workspace, monkeypatch)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
     try:

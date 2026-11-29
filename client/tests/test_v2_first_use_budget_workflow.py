@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_categories import V2CategoryDialog
@@ -19,7 +20,7 @@ def prepare(qtbot, tmp_path):
     workspace = _populated_workspace(tmp_path)
     with V2ProfileStore.open(workspace.profile_path) as store:
         source = store.load_import(store.source_ids()[0])
-        row_id = source.evidence.payload.rows[0].row_id
+        row_id = source_observation_reference(source.evidence, source.evidence.payload.rows[0].row_id)
         store.add_category_account("expense:food", "Food", "expense")
         store.set_category_budget_rate("expense:food", date(2026, 10, 1), 1000)
         store.post_reviewed_cash_category(row_id, "expense:food", purpose="expense", reason="Verified food")
@@ -32,7 +33,7 @@ def prepare(qtbot, tmp_path):
 
 def test_document_budget_keeps_month_and_exact_origin_after_source_review(qtbot, tmp_path, qapp, journey_artifacts):
     window, workspace, row_id = prepare(qtbot, tmp_path)
-    window.navigation.setCurrentRow(window.REVIEW)
+    window.review_document_button.click()
     wait_for_jobs(window._review_widget)
     window.document_spending_button.click()
     view = window._reports_view
@@ -80,7 +81,9 @@ def test_budget_return_does_not_reseed_from_a_different_source_month(qtbot, tmp_
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
     window.refresh()
     wait_for_inventory(window)
-    window._review_report_source(evidence.source_sha256, evidence.payload.rows[0].row_id)
+    window._review_report_source(
+        evidence.source_sha256, source_observation_reference(evidence, evidence.payload.rows[0].row_id)
+    )
     wait_for_jobs(window._review_widget)
     window.back_to_report_button.click()
     wait_for_reports(view)
@@ -103,11 +106,15 @@ def test_budget_edit_opens_selected_month_category_and_refreshes_without_posting
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
 
     def edit(dialog):
+        wait_for_jobs(dialog)
         assert dialog.budget_month.date() == QDate(2026, 10, 1)
         assert dialog.categories.currentItem().data(Qt.UserRole) == "expense:food"
         assert not dialog.add_panel.isVisible()
         enter_text(qtbot, dialog.budget_amount, "20.00")
+        assert dialog.budget_save.isEnabled()
         qtbot.mouseClick(dialog.budget_save, Qt.LeftButton)
+        wait_for_jobs(dialog)
+        assert "Budget saved" in dialog.status.text()
         assert not dialog.add_choice_status.isVisible()
         artifacts.capture("02-budget-edit-saved-no-unrelated-error", dialog)
         close_dialog(qtbot, dialog)

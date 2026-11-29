@@ -157,7 +157,7 @@ def test_import_caller_cancels_optional_validation_between_policy_checkpoints(tm
                     "SELECT sum(n) FROM work"
                 )
                 if validation == "update":
-                    query = "UPDATE Accounts SET name=(" + query + ") WHERE id='expense:cancelled'"
+                    query = "UPDATE Accounts SET name=(" + query + ") WHERE key='expense:cancelled'"
                 store.connection.execute(query).fetchone()
             except sqlite3.OperationalError as error:
                 assert "interrupted" in str(error)

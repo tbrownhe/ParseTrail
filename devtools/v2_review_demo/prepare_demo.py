@@ -80,11 +80,11 @@ def inherit_public_catalog_access(root):
 
 
 def prepare(destination: Path | None = None):
-    import hashlib
 
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from parsetrail.core.v2_data_catalog import key_id_for_public_key
+    from parsetrail.core.v2_extraction_canonical import source_observation_reference
     from parsetrail.core.v2_institutions import Institution
     from parsetrail.core.v2_preferences import V2Preferences, save_preferences
     from parsetrail.core.v2_profile_store import SCHEMA_VERSION, FinancialAccount, V2ProfileStore
@@ -180,7 +180,11 @@ def prepare(destination: Path | None = None):
             (cash_result.evidence.payload.rows[0], "expense:food"),
             (cash_result.evidence.payload.rows[1], "income:deposit"),
         ):
-            store.post_reviewed_cash_category(row.row_id, category, reason="Seeded explicit synthetic review")
+            store.post_reviewed_cash_category(
+                source_observation_reference(cash_result.evidence, row.row_id),
+                category,
+                reason="Seeded explicit synthetic review",
+            )
         store.record_statement_source_review(
             "hsa",
             hsa_result.source_sha256,
@@ -195,11 +199,14 @@ def prepare(destination: Path | None = None):
         hsa_rows = hsa_result.evidence.payload.accounts[0].rows
         for row in (hsa_rows[0], hsa_rows[2]):
             store.post_reviewed_cash_category(
-                row.row_id, "income:hsa", purpose="income", reason="Reviewed synthetic HSA receipt purpose"
+                source_observation_reference(hsa_result.evidence, row.row_id),
+                "income:hsa",
+                purpose="income",
+                reason="Reviewed synthetic HSA receipt purpose",
             )
         frame = store.settlement_review_snapshot(preferences=V2Preferences())
         store.post_reviewed_settlement(
-            hsa_rows[1].row_id,
+            source_observation_reference(hsa_result.evidence, hsa_rows[1].row_id),
             (),
             preferences=V2Preferences(),
             expected_basis_sha256=frame.basis_sha256,
@@ -252,7 +259,7 @@ def prepare(destination: Path | None = None):
     )
     with (root / "WALKTHROUGH.txt").open("a", encoding="utf-8") as walkthrough:
         walkthrough.write(
-            "\n9. Review > Evidenced loan principal and interest: inspect the active Capital event history. It contains the January 14 bank outflow $220 and January 15 lender event: $200 principal plus $20 Loan interest. Original lender activity date remains observed; accounting date is explicitly assumed, not a source posting guess. The fixture author opted in for that review only; saved Settings remain default off. Current Demo Capital principal is $9500 owed from an independent authored $9700 opening; its PDF has no printed opening. Select its source closing point to inspect the separate nonposting proof.\n10. Select Yamaha-February.pdf and Review > Review selected liability register. Whole liability opening $1000 owed is source-backed at January 31. Transaction February 5 posts February 7: $10 Vehicle charge. Transaction February 9 posts February 10: $20 owned repayment from Demo payment checking; no principal/interest split or second expense. Register now $990 owed; its separate source closing agrees. Inspect history/correction without changing source dates.\n11. Reviewed reports: January expense is only $20 Loan interest; February expense is only $10 Vehicle charge, whose February budget is $50/$10/$40. Account positions: payment checking $760, Capital principal $9500 owed (principal component), Yamaha whole register $990 owed. Through January 14, $220 is in clearing until lender January 15; through February 9, $20 clears only at lender February 10. The later HSA $100 expected receipt remains unresolved.\n12. Open Reports > Cash movement by reviewed purpose. In the account CHECKBOX list at the top left, uncheck every account except Demo payment checking (synthetic, asset); highlighting an account or choosing Inspect account entries does not set report scope. Set From (inclusive) to 2026-01-01 and To (exclusive) to 2026-02-01. The MIDDLE record table shows exactly one row: 2026-01-14, Reviewed loan payment cash outflow, -$220.00. Select that row: the LOWER details show -$200.00 loan principal and -$20.00 cash expense; the upper purpose table has those two totals, not two bank payments. Then set From to 2026-02-01 and To to 2026-03-01. The middle table shows exactly one row: 2026-02-09, Transfer sent, -$20.00, with purpose Reviewed card or loan-register repayment and no principal/interest split. January offers bank and Capital source previews; February offers the bank preview, with the Yamaha counterpart date 2026-02-10 in the lower details. Source previews show the WHOLE original statement, including rows outside the report dates; they are not filtered cash records.\n13. Back up and restore into a new file, reopen, and recover Capital/Yamaha originals to new paths. All six embedded originals and complete loan/register histories survive. The runtime is pinned to schema22 for this demo; no old-profile migration or release is performed.\n"
+            "\n9. Review > Evidenced loan principal and interest: inspect the active Capital event history. It contains the January 14 bank outflow $220 and January 15 lender event: $200 principal plus $20 Loan interest. Original lender activity date remains observed; accounting date is explicitly assumed, not a source posting guess. The fixture author opted in for that review only; saved Settings remain default off. Current Demo Capital principal is $9500 owed from an independent authored $9700 opening; its PDF has no printed opening. Select its source closing point to inspect the separate nonposting proof.\n10. Select Yamaha-February.pdf and Review > Review selected liability register. Whole liability opening $1000 owed is source-backed at January 31. Transaction February 5 posts February 7: $10 Vehicle charge. Transaction February 9 posts February 10: $20 owned repayment from Demo payment checking; no principal/interest split or second expense. Register now $990 owed; its separate source closing agrees. Inspect history/correction without changing source dates.\n11. Reviewed reports: January expense is only $20 Loan interest; February expense is only $10 Vehicle charge, whose February budget is $50/$10/$40. Account positions: payment checking $760, Capital principal $9500 owed (principal component), Yamaha whole register $990 owed. Through January 14, $220 is in clearing until lender January 15; through February 9, $20 clears only at lender February 10. The later HSA $100 expected receipt remains unresolved.\n12. Open Reports > Cash movement by reviewed purpose. In the account CHECKBOX list at the top left, uncheck every account except Demo payment checking (synthetic, asset); highlighting an account or choosing Inspect account entries does not set report scope. Set From (inclusive) to 2026-01-01 and To (exclusive) to 2026-02-01. The MIDDLE record table shows exactly one row: 2026-01-14, Reviewed loan payment cash outflow, -$220.00. Select that row: the LOWER details show -$200.00 loan principal and -$20.00 cash expense; the upper purpose table has those two totals, not two bank payments. Then set From to 2026-02-01 and To to 2026-03-01. The middle table shows exactly one row: 2026-02-09, Transfer sent, -$20.00, with purpose Reviewed card or loan-register repayment and no principal/interest split. January offers bank and Capital source previews; February offers the bank preview, with the Yamaha counterpart date 2026-02-10 in the lower details. Source previews show the WHOLE original statement, including rows outside the report dates; they are not filtered cash records.\n13. Back up and restore into a new file, reopen, and recover Capital/Yamaha originals to new paths. All six embedded originals and complete loan/register histories survive. The runtime is pinned to schema34 for this demo; no old-profile migration or release is performed.\n"
         )
     guide = [
         "Use Documents to find the named account and period; search filters the saved document labels. "
@@ -270,6 +277,14 @@ def prepare(destination: Path | None = None):
         "Capital-January.pdf": "Demo Capital principal · January 2026",
         "Yamaha-February.pdf": "Demo Yamaha whole register · February 2026",
     }
+    source_results = {
+        "Checking-October.csv": cash_result,
+        "HSA-August.pdf": hsa_result,
+        "Card-January.pdf": card_result,
+        "Payments-January-February.csv": loan_sources["bank"],
+        "Capital-January.pdf": loan_sources["capital"],
+        "Yamaha-February.pdf": loan_sources["yamaha"],
+    }
     for name in (
         "Checking-October.csv",
         "HSA-August.pdf",
@@ -278,9 +293,7 @@ def prepare(destination: Path | None = None):
         "Capital-January.pdf",
         "Yamaha-February.pdf",
     ):
-        guide.append(
-            f"  {name}: {account_labels[name]} · source {hashlib.sha256((sources / name).read_bytes()).hexdigest()[:16]}"
-        )
+        guide.append(f"  {name}: {account_labels[name]} · source {source_results[name].source_sha256[:16]}")
     guide.append("Before step 6 select the HSA source; before step 10 select the Yamaha source.")
     walkthrough = root / "WALKTHROUGH.txt"
     walkthrough.write_text("\n".join(guide) + "\n\n" + walkthrough.read_text(encoding="utf-8"), encoding="utf-8")
@@ -311,6 +324,7 @@ def add_loan_sources(workspace, sources, cases):
 
 def seed_loan_reviews(store, sources):
     """Seed explicit fixture-author decisions; do not change saved global preferences."""
+    from parsetrail.core.v2_extraction_canonical import source_observation_reference
     from parsetrail.core.v2_institutions import Institution
     from parsetrail.core.v2_preferences import V2Preferences
     from parsetrail.core.v2_profile_store import FinancialAccount
@@ -368,8 +382,8 @@ def seed_loan_reviews(store, sources):
     permission = V2Preferences(False, True)
     basis = store.loan_review_snapshot(permission).basis_sha256
     event = store.post_reviewed_loan_payment(
-        bank_rows[0].row_id,
-        tuple(row.row_id for row in capital_rows),
+        source_observation_reference(sources["bank"].evidence, bank_rows[0].row_id),
+        tuple(source_observation_reference(sources["capital"].evidence, row.row_id) for row in capital_rows),
         expected_basis_sha256=basis,
         preferences=permission,
         reference="Public synthetic Capital printed principal/interest and actual owned bank outflow",
@@ -379,15 +393,15 @@ def seed_loan_reviews(store, sources):
     yamaha_rows = sources["yamaha"].evidence.payload.accounts[0].rows
     frame = store.source_interpretation_snapshot(sources["yamaha"].source_sha256, kind="register")
     store.post_reviewed_register_category(
-        yamaha_rows[0].row_id,
+        source_observation_reference(sources["yamaha"].evidence, yamaha_rows[0].row_id),
         "expense:vehicle-charge",
         purpose="expense",
         reason="Explicit synthetic whole-register vehicle charge, no inferred interest",
         expected_basis_sha256=frame.basis_sha256,
     )
     store.post_reviewed_transfer(
-        bank_rows[1].row_id,
-        yamaha_rows[1].row_id,
+        source_observation_reference(sources["bank"].evidence, bank_rows[1].row_id),
+        source_observation_reference(sources["yamaha"].evidence, yamaha_rows[1].row_id),
         preferences=V2Preferences(),
         reason="Explicit synthetic owned whole-liability repayment; no principal/interest split",
     )
@@ -420,7 +434,20 @@ def verify(root):
     workspace = workspace_at(root)
     assert workspace.preferences() == V2Preferences()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-        assert SCHEMA_VERSION == 22
+        assert SCHEMA_VERSION == 34
+        assert store.connection.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name='EvidenceSnapshots'"
+        ).fetchone() == (0,)
+        for table in ("Sources", "Definitions"):
+            assert store.connection.execute(
+                f"SELECT count(*) FROM {table} WHERE typeof(id)<>'integer' OR typeof(sha256)<>'blob' OR length(sha256)<>32"
+            ).fetchone() == (0,)
+        assert store.connection.execute(
+            "SELECT count(*) FROM SourceExtractions WHERE typeof(id)<>'integer' OR typeof(source_id)<>'integer' OR typeof(definition_id)<>'integer' OR typeof(canonical_sha256)<>'blob' OR length(canonical_sha256)<>32"
+        ).fetchone() == (0,)
+        assert store.connection.execute(
+            "SELECT count(*) FROM JournalPostings WHERE typeof(entry_id)<>'integer' OR typeof(account_id)<>'integer'"
+        ).fetchone() == (0,)
         spending = store.reviewed_category_summary(
             kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1)
         ).total_minor
@@ -477,7 +504,7 @@ def verify(root):
         assert all(not row.components for row in register.rows)
         assert store.opening_decision("yamaha-register").origin == "source"
         assert store.connection.execute(
-            "SELECT count(*) FROM Accounts WHERE id='builtin:loan-interest'"
+            "SELECT count(*) FROM Accounts WHERE key='builtin:loan-interest'"
         ).fetchone() == (1,)
         for day, register_position, clearing in (
             (date(2026, 2, 7), -101000, 0),

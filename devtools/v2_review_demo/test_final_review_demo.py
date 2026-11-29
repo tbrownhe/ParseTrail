@@ -35,7 +35,7 @@ def prepared(tmp_path_factory):
 def test_prepare_exact_books_sources_and_pinned_reopen(prepared):
     destination, result = prepared
     expected = result["verification"]
-    assert expected["schema"] == 22 and expected["source_count"] == 6
+    assert expected["schema"] == 34 and expected["source_count"] == 6
     assert expected["october_spending_minor"] == 400 and expected["october_income_minor"] == 1000
     assert expected["checking_position_minor"] == 100600 and expected["transfer_clearing_minor"] == 10000
     assert expected["payment_checking_position_minor"] == 76000
@@ -43,10 +43,22 @@ def test_prepare_exact_books_sources_and_pinned_reopen(prepared):
     assert expected["january_loan_interest_minor"] == 2000 and expected["february_vehicle_charge_minor"] == 1000
     assert expected["saved_assumed_date_preference"] is False
     walkthrough = (destination / "WALKTHROUGH.txt").read_text(encoding="utf-8")
-    for source in (destination / "sources").iterdir():
-        if source.name != "Import-this-next.csv":
-            label = next(line for line in walkthrough.splitlines() if line.startswith(f"  {source.name}:"))
-            assert "Demo " in label and hashlib.sha256(source.read_bytes()).hexdigest()[:16] in label
+    from parsetrail.core.v2_profile_store import V2ProfileStore
+
+    guide_digests = set()
+    for name in (
+        "Checking-October.csv",
+        "HSA-August.pdf",
+        "Card-January.pdf",
+        "Payments-January-February.csv",
+        "Capital-January.pdf",
+        "Yamaha-February.pdf",
+    ):
+        label = next(line for line in walkthrough.splitlines() if line.startswith(f"  {name}:"))
+        assert "Demo " in label
+        guide_digests.add(label.rsplit("source ", 1)[1])
+    with V2ProfileStore.open(destination / "review.db", read_only=True) as store:
+        assert guide_digests == {source[:16] for source in store.source_ids()}
     before = hashlib.sha256((destination / "review.db").read_bytes()).hexdigest()
     for helper in (TOOL, destination / "runtime/devtools/v2_review_demo/prepare_demo.py"):
         checked = subprocess.run(
@@ -59,7 +71,7 @@ def test_prepare_exact_books_sources_and_pinned_reopen(prepared):
         )
         assert json.loads(checked.stdout) == expected
     manifest = json.loads((destination / "runtime-manifest.json").read_text())
-    assert manifest["schema_version"] == 22
+    assert manifest["schema_version"] == 34
     assert all(
         hashlib.sha256((destination / "runtime" / row["path"]).read_bytes()).hexdigest() == row["sha256"]
         for row in manifest["files"]
@@ -84,7 +96,7 @@ tool=importlib.util.module_from_spec(spec);spec.loader.exec_module(tool);tool.is
 from PySide6.QtCore import QDate,Qt
 from PySide6.QtWidgets import QApplication
 from parsetrail.gui.v2_cash_movement import V2CashMovementDialog
-app=QApplication([]);dialog=V2CashMovementDialog(root/'review.db')
+app=QApplication([]);dialog=V2CashMovementDialog(root/'review.db',preferences_path=root/'preferences.json')
 def settle():
  deadline=time.monotonic()+15
  while dialog.jobs.pending and time.monotonic()<deadline:
@@ -198,7 +210,7 @@ QMessageBox.warning=warning
 workspace=tool.workspace_at(root)
 with V2ProfileStore.open(workspace.profile_path,read_only=True) as store:
  event=store.loan_history()[0];source=next(s for s in store.source_ids() if store.load_import(s).evidence.parser_id=='pdf_yamahafin_202306')
-views=[V2LoanPaymentReview(workspace,event_id=event.event_id),V2LiabilityRegisterReview(workspace,source),V2ReviewedReportsDialog(workspace.profile_path)]
+views=[V2LoanPaymentReview(workspace,event_id=event.event_id),V2LiabilityRegisterReview(workspace,source),V2ReviewedReportsDialog(workspace.profile_path,preferences_path=workspace.preferences_path)]
 assert all(not view.isVisible() for view in views)
 for view in views:view.close()
 app.processEvents()

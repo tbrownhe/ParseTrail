@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QAbstractItemView
 from shiboken6 import isValid
 
 from .qt_journey_helpers import JourneyArtifacts, activate, choose_combo, enter_text
+from .test_v2_import_account_review import assert_task_focus
 from .test_v2_occu_batch_import import occu_workspace
 
 
@@ -43,7 +44,7 @@ def test_embedded_original_no_focus_steal_group_drafts_and_batch_reset(qtbot, qa
     assert isinstance(content, V2DocumentView) and content.ready
     assert content.pdf_view.pageMode() == QPdfView.PageMode.MultiPage
     assert content.pdf_view.pageSpacing() > 0
-    assert view.name.hasFocus()
+    assert_task_focus(qtbot, view, view.name)
     assert view.width() == size[0] and view.height() == size[1]
     qtbot.wait(150)  # Native PDF rasterization follows the document Ready signal.
     artifacts.capture(f"original-pane-{size[0]}", view)
@@ -177,7 +178,8 @@ def test_both_steps_keep_original_and_unclipped_account_context(qtbot, qapp, tmp
     qtbot.mouseClick(view.next_button, Qt.LeftButton)
     assert view.pages.currentIndex() == 1 and view.original_pane.isVisible()
     assert view._original_open.viewer is content and content.find_text.text() == "Balance"
-    assert view.import_button.hasFocus() and view.import_button.isEnabled()
+    assert_task_focus(qtbot, view, view.import_button)
+    assert view.import_button.isEnabled()
     assert "automation" in view.scope.text()
     assert (
         view.preview.rows.model().rowCount() > 0
@@ -197,7 +199,8 @@ def test_both_steps_keep_original_and_unclipped_account_context(qtbot, qapp, tmp
     alternate = (1280, 800) if size[0] < 1180 else (1050, 700)
     view.resize(*alternate)
     qtbot.waitUntil(lambda: not view._split_layout_timer.isActive())
-    assert view.original_pane.isVisible() and view.preview.isVisible() and view.import_button.hasFocus()
+    assert view.original_pane.isVisible() and view.preview.isVisible()
+    assert_task_focus(qtbot, view, view.import_button)
     assert view._original_open.viewer is content and content.find_text.text() == "Balance"
     qtbot.mouseClick(view.hide_original_button, Qt.LeftButton)
     qtbot.mouseClick(view.back_button, Qt.LeftButton)
@@ -227,7 +230,9 @@ def test_geometry_maximize_and_splitter_state_survive_new_dialog(qtbot, tmp_path
     assert restored._split_ratios == {Qt.Horizontal: 6200, Qt.Vertical: 5700}
     restored.showNormal()
     qtbot.waitUntil(lambda: not restored.isMaximized())
-    assert restored.width() == 1100 and restored.height() == 740
+    available = restored.screen().availableGeometry()
+    assert restored.width() == min(1100, available.width())
+    assert restored.height() == min(740, available.height())
     restored.finish_queue()
 
 

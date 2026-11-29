@@ -181,7 +181,10 @@ def test_capital_import_prepares_once_then_commits_and_reads_without_decoding(tm
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         assert store.loan_review_snapshot(preferences=workspace.preferences()).components
         assert store.document_summaries()
-    assert workspace.import_file(source, review_import=no_more_parsing).status == "already_imported"
+    assert (
+        workspace.import_file(result.organization.destination, review_import=no_more_parsing).status
+        == "already_imported"
+    )
 
 
 @pytest.mark.parametrize(

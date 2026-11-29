@@ -19,7 +19,7 @@ def test_navigation_embeds_working_views_and_keeps_report_period(tmp_path):
     window = V2WorkspaceWindow(_populated_workspace(tmp_path))
     try:
         wait_for_inventory(window)
-        window.navigation.setCurrentRow(window.REVIEW)
+        window.review_document_button.click()
         review = window._review_widget
         wait_for_jobs(review)
         assert review.embedded and review.model.rowCount() == 1
@@ -54,7 +54,7 @@ def test_changing_document_preserves_draft_until_explicit_discard(tmp_path, monk
     window = V2WorkspaceWindow(workspace)
     try:
         wait_for_inventory(window)
-        window.navigation.setCurrentRow(window.REVIEW)
+        window.review_document_button.click()
         wait_for_jobs(window._review_widget)
         source = window._selected_source()
         view = window._review_widget

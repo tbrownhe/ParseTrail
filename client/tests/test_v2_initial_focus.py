@@ -62,27 +62,33 @@ def test_categories_open_at_first_choice_and_budget_is_discoverable(qtbot, qapp,
     profile = tmp_path / "synthetic.db"
     with V2ProfileStore.create(profile):
         pass
-    dialog = V2CategoryDialog(profile)
+    from .v2_job_wait import wait_for_jobs
+
+    dialog = V2CategoryDialog(profile, preferences_path=tmp_path / "preferences.json")
     qtbot.addWidget(dialog)
     dialog.show()
     dialog.activateWindow()
+    wait_for_jobs(dialog)
     qtbot.waitUntil(lambda: qapp.focusWidget() is dialog.add_name)
     assert any(group.title() == "Monthly budget" for group in dialog.findChildren(QGroupBox))
     assert dialog.budget_save.text() == "Save monthly budget"
     assert dialog.budget_clear.text() == "Remove budget from month"
-    assert "monthly budget" in dialog.budget_current.text()
+    assert "No budget set for" in dialog.budget_current.text()
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (700, 800))
     artifacts.capture("01-categories-budget-empty-first-choice", dialog)
     qtbot.keyClicks(qapp.focusWidget(), "Food")
     assert dialog.add_name.text() == "Food"
     qtbot.mouseClick(dialog.add_button, Qt.LeftButton)
+    wait_for_jobs(dialog)
     dialog.budget_amount.setFocus()
     qtbot.keyClicks(qapp.focusWidget(), "250.00")
     qtbot.mouseClick(dialog.budget_save, Qt.LeftButton)
+    wait_for_jobs(dialog)
     assert "Budget saved" in dialog.status.text()
     artifacts.capture("02-budget-saved", dialog)
     qtbot.mouseClick(dialog.options_button, Qt.LeftButton)
     qtbot.mouseClick(dialog.budget_clear, Qt.LeftButton)
+    wait_for_jobs(dialog)
     assert "Budget removed" in dialog.status.text()
     assert "No budget" in dialog.budget_current.text()
 

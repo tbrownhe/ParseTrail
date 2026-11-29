@@ -33,10 +33,16 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "client/src"))
 
+from parsetrail.core import v2_extraction_storage  # noqa: E402
 from parsetrail.core.source_evidence import SourceEvidence  # noqa: E402
+from parsetrail.core.v2_evidence_reference import ExtractionNodeRef, encode_source_allocation  # noqa: E402
+from parsetrail.core.v2_extraction_canonical import extraction_fingerprint  # noqa: E402
 from parsetrail.core.v2_institutions import Institution  # noqa: E402
 from parsetrail.core.v2_ordinary_batch import OrdinaryCategorySelection, OrdinaryTransferSelection  # noqa: E402
-from parsetrail.core.v2_preferences import V2Preferences  # noqa: E402
+from parsetrail.core.v2_preferences import (  # noqa: E402
+    V2Preferences,
+    save_preferences,
+)
 from parsetrail.core.v2_profile_commands import StoreCommand, profile_operations  # noqa: E402
 from parsetrail.core.v2_profile_review import ProfileReviewGroup  # noqa: E402
 from parsetrail.core.v2_profile_service import ProfileOperation, ProfileService  # noqa: E402
@@ -77,6 +83,7 @@ class Meter:
         self.commit_seconds = 0.0
         self.sql = defaultdict(lambda: [0, 0.0])
         self.decodes = 0
+        self.extraction_reconstructions = 0
         self.archive_reads = 0
         self.journal_payload_reads = 0
         self.handler_seconds = 0.0
@@ -115,6 +122,7 @@ class Meter:
             # queue delivery and the caller's immutable argument copy.
             "service_delivery_seconds": max(0.0, wall - self.handler_seconds - self.commit_seconds),
             "evidence_decodes": self.decodes,
+            "extraction_reconstructions": self.extraction_reconstructions,
             "archive_read_authorizations": self.archive_reads,
             "journal_payload_read_authorizations": self.journal_payload_reads,
             "top_sql": [
@@ -251,7 +259,7 @@ class TimedConnection(sqlite3.Connection):
     def set_authorizer(self, callback):
         def authorize(action, table, column, database, trigger):
             if action == sqlite3.SQLITE_READ:
-                if table in {"Sources", "Definitions", "EvidenceSnapshots"} and column == "content":
+                if table in {"SourceOriginals", "Definitions"} and column == "content":
                     METER.archive_reads += 1
                     if METER.stage.startswith("normal."):
                         raise AssertionError("normal_archive_read")
@@ -269,6 +277,7 @@ def instrumentation():
     connect = sqlite3.connect
     validate = SourceEvidence.model_validate.__func__
     validate_json = SourceEvidence.model_validate_json.__func__
+    assemble = v2_extraction_storage._assemble_evidence
 
     def timed_connect(*args, **kwargs):
         kwargs.setdefault("factory", TimedConnection)
@@ -285,7 +294,14 @@ def instrumentation():
 
         return checked
 
+    def reconstruction(*args, **kwargs):
+        METER.extraction_reconstructions += 1
+        if METER.stage.startswith("normal."):
+            raise AssertionError("normal_extraction_reconstruction")
+        return assemble(*args, **kwargs)
+
     with (
+        patch.object(v2_extraction_storage, "_assemble_evidence", reconstruction),
         patch.object(sqlite3, "connect", timed_connect),
         # A recording Mock would retain every complete audit input for the
         # entire run and measure the spy's growth instead of the application.
@@ -369,13 +385,15 @@ def prepare(path, shape):
             with phase("account_binding"):
                 for account in sorted({account for _number, _role, account in roles}):
                     store.bind_source_account(evidence.source_sha256, account, "opaque", account)
+            fingerprint = extraction_fingerprint(evidence).hex()
             for row, (number, role, _account) in zip(evidence.payload.rows, roles, strict=True):
+                reference = encode_source_allocation(ExtractionNodeRef(evidence.source_sha256, fingerprint, row.row_id))
                 if number < shape.baseline_entries:
-                    baseline.append((evidence.source_sha256, row.row_id))
+                    baseline.append((evidence.source_sha256, reference))
                     if role == "transfer":
-                        transfer_ids.add(row.row_id)
+                        transfer_ids.add(reference)
                 elif number < shape.baseline_entries + shape.new_entries:
-                    selected.append((evidence.source_sha256, row.row_id))
+                    selected.append((evidence.source_sha256, reference))
             if (source_number + 1) % 100 == 0:
                 print(f"generated {source_number + 1}/{shape.sources} synthetic sources", flush=True, file=sys.stderr)
         baseline_entry_count = 0
@@ -449,7 +467,7 @@ def instrument_operations():
 
 
 def _archive_probe(store, _arguments, _cancelled):
-    return store.connection.execute("SELECT content FROM Sources LIMIT 1").fetchone()
+    return store.connection.execute("SELECT content FROM SourceOriginals LIMIT 1").fetchone()
 
 
 def _journal_probe(store, _arguments, _cancelled):
@@ -483,7 +501,12 @@ def call(service, stage, method, args=(), kwargs=None, *, write=False, expected=
     assert outcome.current and outcome.publication_error is None
     assert not any(
         measurement[key]
-        for key in ("evidence_decodes", "archive_read_authorizations", "journal_payload_read_authorizations")
+        for key in (
+            "evidence_decodes",
+            "extraction_reconstructions",
+            "archive_read_authorizations",
+            "journal_payload_read_authorizations",
+        )
     )
     print(
         f"{stage}: {measurement['wall_seconds']:.3f}s, {measurement['sql_count']} SQL calls",
@@ -532,7 +555,9 @@ def run(shape, *, repeats=5, read_repeats=5):
             METER.reset("admission")
             admission_memory = process_memory()
             started = time.perf_counter()
-            service = ProfileService(path, instrument_operations())
+            preferences_path = root / f"repeat-{repeat}-preferences.json"
+            save_preferences(preferences_path, V2Preferences())
+            service = ProfileService(path, instrument_operations(), preferences_path=preferences_path)
             try:
                 service.ready.result(3600)
                 admission_seconds = time.perf_counter() - started
@@ -541,13 +566,18 @@ def run(shape, *, repeats=5, read_repeats=5):
                     {
                         "seconds": admission_seconds,
                         "evidence_decodes": METER.decodes,
+                        "extraction_reconstructions": METER.extraction_reconstructions,
                         "archive_read_authorizations": METER.archive_reads,
                         "journal_payload_read_authorizations": METER.journal_payload_reads,
                         "memory_before": admission_memory,
                         "memory_after": process_memory(),
                     }
                 )
-                assert METER.decodes >= shape.sources and METER.archive_reads > 0 and METER.journal_payload_reads > 0
+                assert (
+                    METER.extraction_reconstructions >= shape.sources
+                    and METER.archive_reads > 0
+                    and METER.journal_payload_reads > 0
+                )
                 guard_probes(service)
                 for _ in range(read_repeats):
                     frame, metric = call(
@@ -683,14 +713,14 @@ def run(shape, *, repeats=5, read_repeats=5):
                 )
                 assert (
                     verified.connection.execute(
-                        "SELECT sum(amount_minor) FROM JournalPostings WHERE account_id='expense:benchmark'"
+                        "SELECT sum(p.amount_minor) FROM JournalPostings p JOIN Accounts a ON a.id=p.account_id WHERE a.key='expense:benchmark'"
                     ).fetchone()[0]
                     == expense_baseline + expense_added
                 )
                 clearing = verified.connection.execute(
-                    "SELECT count(*),count(DISTINCT entry_key),coalesce(sum(amount_minor),0),"
-                    "coalesce(sum(abs(amount_minor)),0) FROM JournalPostings "
-                    "WHERE account_id='internal:transfer-clearing:USD'"
+                    "SELECT count(*),count(DISTINCT p.entry_id),coalesce(sum(p.amount_minor),0),"
+                    "coalesce(sum(abs(p.amount_minor)),0) FROM JournalPostings p JOIN Accounts a ON a.id=p.account_id "
+                    "WHERE a.key='internal:transfer-clearing:USD'"
                 ).fetchone()
                 assert clearing == (
                     shape.transfer_pairs * 2,
@@ -700,7 +730,7 @@ def run(shape, *, repeats=5, read_repeats=5):
                 )
                 if shape.transfer_pairs:
                     assert verified.connection.execute(
-                        "SELECT 1 FROM Accounts WHERE id='internal:transfer-clearing:USD'"
+                        "SELECT 1 FROM Accounts WHERE key='internal:transfer-clearing:USD'"
                     ).fetchone() == (1,)
                 assert verified.connection.execute("SELECT count(*) FROM UnresolvedTransferLegs").fetchone()[0] == (
                     shape.transfer_pairs * 2
@@ -750,6 +780,7 @@ def run(shape, *, repeats=5, read_repeats=5):
                 "Warm reads include the first read after full admission; no discarded slow samples.",
                 "SQL elapsed includes execute/fetch and row materialization; instrumentation adds overhead.",
                 "SQL counts are driver execute/executemany calls; trigger work is timed inside each write call.",
+                "Extraction reconstructions count full evidence assembly from SQL; evidence_decodes counts explicit model validation calls.",
                 "Memory uses current-process Windows OS counters at boundaries outside timed intervals; peaks cover process lifetime.",
                 f"Cash CSV sources, two synthetic financial accounts, {shape.transfer_pairs} distinct-amount transfer pairs.",
                 "All observations have explicit account bindings; unselected observations remain unposted.",

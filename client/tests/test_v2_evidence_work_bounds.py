@@ -37,7 +37,8 @@ def test_citi_parent_matching_cancellation_preserves_empty_profile(tmp_path, mon
                 ),
             )
         assert store.source_ids() == ()
-        assert store.connection.execute("SELECT count(*) FROM EvidenceSnapshots").fetchone() == (0,)
+        for table in ("SourceOriginals", "SourceExtractions", "SourceFacts", "SourceObservations"):
+            assert store.connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
 
 
 def test_parent_work_budget_refusal_has_safe_explicit_reason_and_no_import(tmp_path, monkeypatch):

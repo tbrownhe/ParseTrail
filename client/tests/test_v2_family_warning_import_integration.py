@@ -64,7 +64,13 @@ def test_real_origination_auto_import_keeps_financial_review_and_saved_evidence(
         pytest.fail("Saved source retry must not decode, reparse or create a financial event")
 
     monkeypatch.setattr(pipeline, "build_source_evidence", forbidden)
-    assert workspace.import_file(path, review_import=forbidden).status == "already_imported"
+    assert result.organization is not None and result.organization.destination is not None
+    managed = result.organization.destination
+    assert managed.is_relative_to(workspace.managed_originals_path()) and managed.read_bytes() == source
+    assert workspace.import_file(managed, review_import=forbidden).status == "already_imported"
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert not store.loan_history() and not store.origination_snapshot().events
+        assert not store._active_consumed() and not store._active_journal_entries()
 
 
 @pytest.mark.parametrize("closure", ["11/30/26)", "02/30/26)"])

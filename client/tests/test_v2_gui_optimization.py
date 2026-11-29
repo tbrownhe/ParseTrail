@@ -146,6 +146,7 @@ def test_transfer_prepared_union_is_built_once_and_manual_change_keeps_focus(qtb
         _limit_reason=lambda: None,
         ready_table=QTableWidget(0, 5, owner),
         _update_batch_actions=lambda: None,
+        _update_prepared_counts=lambda: None,
         _ready_selected=lambda: None,
     )
     V2TransferWorkspace._render_prepared(context)

@@ -108,9 +108,10 @@ def phases():
     from parsetrail.core import (
         v2_bounded_pdf_text,
         v2_import_accounts,
+        v2_loan_automation,
         v2_prepared_import,
+        v2_profile_imports,
         v2_profile_store,
-        v2_workspace,
     )
 
     totals, calls = defaultdict(float), defaultdict(int)
@@ -136,8 +137,8 @@ def phases():
             (v2_import_accounts, "_basis", "account_basis"),
             (v2_import_accounts, "build_import_account_review", "account_review"),
             (v2_prepared_import, "build_import_account_review", "account_review"),
-            (v2_workspace, "commit_import_accounts", "commit"),
-            (v2_workspace, "post_imported_loan_payment", "loan_automation"),
+            (v2_profile_imports, "commit_import_accounts", "commit"),
+            (v2_loan_automation, "post_imported_loan_payment", "loan_automation"),
             (v2_profile_store.V2ProfileStore, "_loan_component_rows", "loan_components"),
             (v2_profile_store.V2ProfileStore, "_source_overlap_index", "overlap_index"),
         ):
@@ -150,36 +151,47 @@ def phases():
 
 
 def parity(profile_path):
+    from parsetrail.core.v2_financial_bindings import source_bindings
     from parsetrail.core.v2_profile_store import V2ProfileStore
+    from parsetrail.core.v2_source_facts import TABLES
+    from parsetrail.core.v2_storage_journals import read_source_uses
+    from parsetrail.core.v2_transactions import transaction_scope
 
-    with V2ProfileStore.open(profile_path, read_only=True) as store:
-        values = {}
-        for table, columns in (
-            ("EvidenceSnapshots", "source_sha256,content"),
-            ("SourceAccountBindings", "*"),
-            ("JournalEntries", "key,payload"),
-            ("JournalAllocations", "*"),
-            ("LoanEvents", "event_id,manifest,entry_versions,reference,reason"),
-            ("LoanSourceUses", "*"),
-        ):
-            values[table] = sorted(store.connection.execute(f"SELECT {columns} FROM {table}").fetchall())
-        evidence_metadata = {}
-        payloads = []
-        for source, content in values["EvidenceSnapshots"]:
-            evidence = json.loads(content)
-            evidence_metadata[source] = {key: evidence[key] for key in ("engine_version", "extractor_version")}
-            payloads.append((source, evidence["definition_sha256"], evidence["parser_id"], evidence["payload"]))
-        values["EvidenceSnapshots"] = payloads
-        values["consumed"] = sorted(store._active_consumed().items())
+    with V2ProfileStore.open(profile_path, read_only=True) as store, transaction_scope(store):
+        extractions = store.connection.execute(
+            "SELECT lower(hex(s.sha256)),lower(hex(x.canonical_sha256)),x.canonical_version,"
+            "lower(hex(d.sha256)),x.parser_id,x.definition_revision,x.engine_version,x.extractor_version "
+            "FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id JOIN Definitions d ON d.id=x.definition_id "
+            "ORDER BY s.sha256,x.canonical_sha256"
+        ).fetchall()
+        values = {
+            "extractions": extractions,
+            "source_bindings": source_bindings(store.connection),
+            "journals": store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key").fetchall(),
+            "allocations": sorted(read_source_uses(store.connection, "JournalAllocations")),
+            "loan_events": store.connection.execute(
+                "SELECT key,manifest,entry_versions,reference,reason FROM LoanEvents ORDER BY key"
+            ).fetchall(),
+            "loan_source_uses": sorted(read_source_uses(store.connection, "LoanSourceUses")),
+            "consumed": sorted(store._active_consumed().items()),
+        }
+        source_fact_rows = {
+            table: store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in TABLES
+        }
+        original_count, original_bytes = store.connection.execute(
+            "SELECT count(*),coalesce(sum(length(content)),0) FROM SourceOriginals"
+        ).fetchone()
         store._validate_common_journal_read()
     return {
         "sha256": hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest(),
-        "sources": len(values["EvidenceSnapshots"]),
-        "journals": len(values["JournalEntries"]),
-        "loan_events": len(values["LoanEvents"]),
-        "evidence_versions": sorted(
-            {(item["engine_version"], item["extractor_version"]) for item in evidence_metadata.values()}
-        ),
+        "sources": original_count,
+        "original_bytes": original_bytes,
+        "extractions": len(extractions),
+        "source_fact_rows": source_fact_rows,
+        "journals": len(values["journals"]),
+        "loan_events": len(values["loan_events"]),
+        "evidence_versions": sorted({(row[6], row[7]) for row in extractions}),
+        "canonical_versions": sorted({row[2] for row in extractions}),
     }
 
 
@@ -243,6 +255,7 @@ def main(argv=None):
         )
 
     progress = []
+    source_bytes = sum(path.stat().st_size for path in paths)
     last = perf_counter()
     with phases() as (totals, calls):
 
@@ -279,7 +292,7 @@ def main(argv=None):
         "phase_calls": dict(calls),
         "progress": progress,
         "review_requests": reviews,
-        "source_bytes": sum(path.stat().st_size for path in paths),
+        "source_bytes": source_bytes,
         "parity": parity(current.profile_path),
         "failures": sum(item.status != "imported" for item in result.files),
     }

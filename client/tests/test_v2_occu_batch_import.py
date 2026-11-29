@@ -118,7 +118,9 @@ def test_two_file_first_use_batch_creates_two_accounts_and_reuses_both(tmp_path,
             assert lock.institution_key == "occu" and lock.product_type == account.product_type
             assert account.full_account_number is None
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
-    retry = workspace.import_files(paths, review_import=lambda *_args: pytest.fail("Exact retry needs no review"))
+    managed = tuple(item.organization.destination for item in result.files)
+    assert all(path.is_file() for path in managed) and all(not path.exists() for path in paths)
+    retry = workspace.import_files(managed, review_import=lambda *_args: pytest.fail("Exact retry needs no review"))
     assert [item.status for item in retry.files] == ["already_imported"] * count
 
 
@@ -135,7 +137,10 @@ def test_zero_activity_section_origin_rejects_unrelated_account(tmp_path):
         with pytest.raises(ProfileFormatError, match="account_identity_origin_requires_bound_pdf"):
             with store._atomic_write("nonexistent_section"):
                 store.connection.execute(
-                    "INSERT INTO SourceAccountBindings VALUES (?,?,?,?)", (source, "9999", "last_four", "unrelated")
+                    "INSERT INTO SourceAccountBindings VALUES ("
+                    "(SELECT h.extraction_id FROM CurrentExtractions h JOIN Sources s ON s.id=h.source_id WHERE s.sha256=?),"
+                    "?,?,(SELECT id FROM Accounts WHERE key=?))",
+                    (bytes.fromhex(source), "9999", "last_four", "unrelated"),
                 )
                 store.lock_pdf_import_account("unrelated", source)
         account = next(account for account in store.financial_accounts() if account.id == "occu-savings")
@@ -180,7 +185,7 @@ def test_cancel_after_confirmation_finishes_whole_source_and_stops_remaining_the
         assert store.connection.execute("SELECT count(*) FROM AccountImportOrigins").fetchone() == (2,)
         assert store.connection.execute("SELECT count(*) FROM SourceAccountBindings").fetchone() == (2,)
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
-    retry = workspace.import_files(paths, review_import=choose_occu)
+    retry = workspace.import_files((result.files[0].organization.destination, paths[1]), review_import=choose_occu)
     assert [item.status for item in retry.files] == ["already_imported", "imported"]
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store.source_ids()) == 2 and len(store.financial_accounts()) == 2

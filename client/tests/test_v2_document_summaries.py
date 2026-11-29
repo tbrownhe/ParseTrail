@@ -3,6 +3,7 @@
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, ProfileFormatError, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 
@@ -104,16 +105,16 @@ def test_accountless_file_and_row_assignments_do_not_invent_unconfirmed_identiti
 
     path = tmp_path / "accountless.db"
     evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
-    first, second = (row.row_id for row in evidence.payload.rows)
+    first, second = (source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows)
     with V2ProfileStore.create(path) as store:
         store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         store.add_financial_account(FinancialAccount("loan", "Loan", "liability", "mohela"))
         unassigned = store.document_summaries()[0]
         assert unassigned.unassigned_source_accounts == 0 and unassigned.unassigned_activity_rows == 2
-        store.assign_row_account(first, "loan")
+        store.assign_rows_account(evidence.source_sha256, (first,), "loan")
         partial = store.document_summaries()[0]
         assert partial.unassigned_source_accounts == 0 and partial.unassigned_activity_rows == 1
-        store.assign_row_account(second, "loan")
+        store.assign_rows_account(evidence.source_sha256, (second,), "loan")
         assert store.document_summaries()[0].unassigned_activity_rows == 0
         store.clear_row_account_assignment(first)
         store.clear_row_account_assignment(second)
@@ -209,11 +210,11 @@ def test_unbound_archive_sources_are_verified_once(archive, monkeypatch, operati
     verified = []
     original = V2ProfileStore._verified_saved_import
 
-    def record(source, row, observations):
+    def record(current, source, row, *args, **kwargs):
         verified.append(source)
-        return original(source, row, observations)
+        return original(current, source, row, *args, **kwargs)
 
-    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", staticmethod(record))
+    monkeypatch.setattr(V2ProfileStore, "_verified_saved_import", record)
     before = path.read_bytes()
     with V2ProfileStore.open(path, read_only=True) as store:
         if operation == "positions":
@@ -230,29 +231,36 @@ def test_unbound_archive_sources_are_verified_once(archive, monkeypatch, operati
     "table,statement,parameters,error",
     [
         (
-            "Sources",
-            "UPDATE Sources SET content=? WHERE sha256=?",
-            lambda source: (b"bad", source),
+            "SourceOriginals",
+            "UPDATE SourceOriginals SET content=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+            lambda source: (b"bad", bytes.fromhex(source)),
             "saved_snapshot_integrity",
         ),
-        ("Definitions", "UPDATE Definitions SET content=?", lambda _source: (b"bad",), "saved_snapshot_integrity"),
         (
-            "EvidenceSnapshots",
-            "UPDATE EvidenceSnapshots SET content=? WHERE source_sha256=?",
-            lambda source: (b"{}", source),
+            "Definitions",
+            "UPDATE Definitions SET content=?,size=?",
+            lambda _source: (b"bad", 3),
             "saved_snapshot_integrity",
+        ),
+        (
+            "SourceExtractions",
+            "UPDATE SourceExtractions SET canonical_sha256=? WHERE source_id=(SELECT id FROM Sources WHERE sha256=?)",
+            lambda source: (b"\0" * 32, bytes.fromhex(source)),
+            "source_fact_canonical_mismatch",
         ),
         (
             "SourceObservations",
-            "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE source_sha256=?",
-            lambda source: (source,),
-            "observation_inventory_mismatch",
+            "UPDATE SourceObservations SET amount_minor=amount_minor+1 WHERE extraction_id IN "
+            "(SELECT x.id FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?)",
+            lambda source: (bytes.fromhex(source),),
+            "source_fact_canonical_mismatch",
         ),
         (
-            "EvidenceSnapshots",
-            "DELETE FROM EvidenceSnapshots WHERE source_sha256=?",
-            lambda source: (source,),
-            "profile_integrity",
+            "SourceFacts",
+            "DELETE FROM SourceFacts WHERE extraction_id IN "
+            "(SELECT x.id FROM SourceExtractions x JOIN Sources s ON s.id=x.source_id WHERE s.sha256=?)",
+            lambda source: (bytes.fromhex(source),),
+            "source_fact_extraction_inventory",
         ),
     ],
 )

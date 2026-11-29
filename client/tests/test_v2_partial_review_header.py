@@ -35,7 +35,7 @@ def test_partial_assignment_notice_preserves_four_rows_and_eligible_review(
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     staged = dict(view.batch.staged)
     staged_note = view.batch.note()
-    assert view.batch.stage_button.isEnabled()
+    assert not view.batch.stage_button.isEnabled() and view.batch.preview_button.isEnabled()
     assert not view.action_button.isVisible()
     qtbot.wait(20)
     row_height = view.table.verticalHeader().defaultSectionSize()

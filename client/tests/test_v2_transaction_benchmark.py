@@ -56,7 +56,7 @@ def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits(mon
         "posting_date": "2026-10-01",
     }
     assert len(report["admissions"]) == 1
-    assert report["admissions"][0]["evidence_decodes"] >= 4
+    assert report["admissions"][0]["extraction_reconstructions"] >= 4
     assert report["admissions"][0]["journal_payload_read_authorizations"] > 0
     assert all(report["guards"].values())
     assert report["summary"]["normal.review"]["samples"] == 2
@@ -71,5 +71,6 @@ def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits(mon
         assert sample["sql_count"] > 0
         assert sample["wall_seconds"] >= sample["sql_seconds"]
         assert sample["evidence_decodes"] == 0
+        assert sample["extraction_reconstructions"] == 0
         assert sample["archive_read_authorizations"] == 0
         assert sample["journal_payload_read_authorizations"] == 0

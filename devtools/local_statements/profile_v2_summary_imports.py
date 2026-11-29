@@ -30,8 +30,10 @@ from parsetrail.core.v2_pdf_lines import page_lines
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore, _transfer_record_digest
 from parsetrail.core.v2_single_column_summary import parse_plan_label_summary, parse_single_column_summary
+from parsetrail.core.v2_source_facts import read_source_facts, read_source_sections
 from parsetrail.core.v2_source_values import make_source_value_proof, proof_payload
 from parsetrail.core.v2_statement_value_automation import record_imported_statement_value
+from parsetrail.core.v2_transactions import transaction_scope
 
 from devtools.parser_engine_pilot import test_investment_summary_lines as hsa
 from devtools.parser_engine_pilot import test_plan_label_summary as fid
@@ -115,48 +117,54 @@ def seed(path, count, *, padding_kib=64):
             FinancialAccount("sav", "Public Savings", "asset", "occu", product_type="savings"),
         ):
             s.add_financial_account(a)
-        s.connection.execute("BEGIN IMMEDIATE")
-        for i in range(count):
-            kind = ("van", "van", "fid", "fid", "hsa", "bank", "bank")[i % 7]
-            j = indices[kind]
-            indices[kind] += 1
-            raw, d, e = sample(kind, j, padding_kib=padding_kib)
-            s.import_source(raw, d, e, suffix=".pdf")
-            for section in e.payload.accounts:
-                s.bind_source_account(
-                    e.source_sha256,
-                    section.source_identity,
-                    section.source_identity_form,
-                    kind if kind != "bank" or section.source_identity == "5678" else "sav",
+        with transaction_scope(s, write=True):
+            account_ids = dict(s.connection.execute("SELECT key,id FROM Accounts"))
+            for i in range(count):
+                kind = ("van", "van", "fid", "fid", "hsa", "bank", "bank")[i % 7]
+                j = indices[kind]
+                indices[kind] += 1
+                raw, d, e = sample(kind, j, padding_kib=padding_kib)
+                s.import_source(raw, d, e, suffix=".pdf")
+                for section in e.payload.accounts:
+                    s.bind_source_account(
+                        e.source_sha256,
+                        section.source_identity,
+                        section.source_identity_form,
+                        kind if kind != "bank" or section.source_identity == "5678" else "sav",
+                    )
+                if kind != "bank":
+                    pending.append((kind, e))
+            created = "2026-11-23T00:00:00.000Z"
+            for number, (account, e) in enumerate(pending, 1):
+                facts = read_source_facts(s.connection, e.source_sha256)
+                (section,) = read_source_sections(s.connection, e.source_sha256)
+                p = make_source_value_proof(facts, section, financial_kind="asset", tracking_scope="account_total")
+                rawproof = proof_payload(p)
+                fields = (
+                    number,
+                    account,
+                    p.value_date.iso,
+                    p.amount_minor,
+                    "account_total",
+                    "Public synthetic seed",
+                    "Public synthetic seed",
+                    None,
+                    _transfer_record_digest("synthetic-seed", e.source_sha256),
                 )
-            if kind != "bank":
-                pending.append((kind, e))
-        created = "2026-11-23T00:00:00.000Z"
-        for number, (account, e) in enumerate(pending, 1):
-            digest = s.connection.execute(
-                "SELECT sha256 FROM EvidenceSnapshots WHERE source_sha256=?", (e.source_sha256,)
-            ).fetchone()[0]
-            p = make_source_value_proof(
-                e, e.payload.accounts[0], financial_kind="asset", tracking_scope="account_total", evidence_sha256=digest
-            )
-            rawproof = proof_payload(p)
-            fields = (
-                number,
-                account,
-                p.value_date.iso,
-                p.amount_minor,
-                "account_total",
-                "Public synthetic seed",
-                "Public synthetic seed",
-                None,
-                _transfer_record_digest("synthetic-seed", e.source_sha256),
-            )
-            checksum = _transfer_record_digest(*fields, created, "source", rawproof, 0)
-            s.connection.execute(
-                "INSERT INTO AccountDatedValues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (*fields, checksum, created, "source", rawproof, 0),
-            )
-        s.connection.execute("COMMIT")
+                checksum = _transfer_record_digest(*fields, created, "source", rawproof, 0)
+                s.connection.execute(
+                    "INSERT INTO AccountDatedValues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        fields[0],
+                        account_ids[account],
+                        *fields[2:],
+                        bytes.fromhex(checksum),
+                        created,
+                        "source",
+                        rawproof,
+                        0,
+                    ),
+                )
     print("seed", count, len(pending), "seconds", round(time.perf_counter() - started, 3), flush=True)
     return dict(indices)
 
@@ -210,12 +218,13 @@ def wrap(name, original):
 preferences = V2Preferences(auto_record_statement_values=True)
 
 
-def consume(path, index):
+def consume(path, index, *, store=None):
     raw, d, e = sample("van", index)
     t = time.perf_counter()
     stats.clear()
     calls.clear()
-    with V2ProfileStore.open(path) as s:
+    with ExitStack() as stack:
+        s = store if store is not None else stack.enter_context(V2ProfileStore.open(path))
         if s.source_imported(raw):
             return {"status": "already_imported", "seconds": time.perf_counter() - t, "rss": rss()}
         s.import_source(raw, d, e, suffix=".pdf")
@@ -313,7 +322,7 @@ def main(argv=None):
         "prefix": args.prefix,
         "padding_kib": args.padding_kib,
         "platform": platform.platform(),
-        "measurement": "inclusive timings; seeded prefix excludes decoding; worker check includes real bounded PDF pipeline",
+        "measurement": "inclusive timings; seeded prefix excludes decoding; continuous retains one admitted store; restart includes per-import admission; worker includes bounded PDF pipeline",
         "runs": [],
     }
     base = root / "prefix.db"
@@ -337,19 +346,17 @@ def main(argv=None):
             results, duplicates = [], []
             if mode == "restart":
                 for offset in range(args.futures):
-                    with V2ProfileStore.import_batch_session(target):
-                        results.append(consume(target, first + offset))
+                    results.append(consume(target, first + offset))
             else:
-                with V2ProfileStore.import_batch_session(target):
+                with V2ProfileStore.open(target) as store:
                     for _ in range(args.prefix):
-                        with V2ProfileStore.open(target, read_only=True) as store:
-                            store.source_ids()
+                        store.source_ids()
                     for offset in range(args.futures):
                         if mode == "collect":
                             gc.collect()
-                        results.append(consume(target, first + offset))
+                        results.append(consume(target, first + offset, store=store))
                     if mode == "continuous":
-                        duplicates = [consume(target, first + offset) for offset in range(args.futures)]
+                        duplicates = [consume(target, first + offset, store=store) for offset in range(args.futures)]
             run = {"mode": mode, "results": results, "duplicates": duplicates}
             report["runs"].append(run)
             print(json.dumps(run), flush=True)
