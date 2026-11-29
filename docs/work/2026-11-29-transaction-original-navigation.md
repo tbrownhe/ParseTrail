@@ -307,3 +307,52 @@ The updater did not open the normal app. The existing launcher is ready for the
 owner to reopen; installed interactive behavior and owner acceptance are not
 claimed from synthetic walkthroughs or file verification. No financial edits,
 database migration/reset, parser changes, signing or publication occurred.
+
+## Transaction-page preference and description highlighting follow-up
+
+The owner reports an unnecessary choice between page 1 and the transaction page,
+and requests direct transaction-page navigation plus description highlighting.
+Investigation confirms that a row's date derivation can legitimately reference
+statement header/balance lines as well as the transaction itself. The selected
+location query flattened those supporting fields with actual row fragments, so
+the chooser treated header support as another transaction location.
+
+Concrete implementation plan, committed before follow-up source edits:
+
+1. Evidence owns `core/v2_original_navigation.py` and its focused tests. Retain
+   all source targets, but add an explicit primary locator per exact transaction
+   row, preferring the first usable recorded row fragment in persisted order.
+   Description field locations may refine only when they agree with the actual
+   fragment; scalar/header provenance never outranks a valid transaction fragment.
+   Component nodes retain their own identity/location. Preserve one snapshot,
+   six selected-row SQL statements, bounds, historical references and zero BLOB
+   reads/writes. Expose the same pure anchor selection to pre-import callers.
+2. Desktop owns the shared manager/viewer and their UI tests. Within one exact
+   row/source, open its primary directly, including a row that continues across
+   pages; the complete original remains navigable. Do not choose the lowest page
+   number. Different row identities, real group members and different sources
+   remain explicit choices. The root owns small evidence/import preview adapters
+   and their focused regressions, contracts and integration.
+3. After reaching the recorded transaction page, try a full-description text
+   match on that page. A unique match may be highlighted/revealed using Qt's
+   PDF search geometry and labelled as a description match, without asserting
+   that reviewed values were printed. Repeated/absent/unsearchable descriptions
+   keep the recorded page and show a concise reason for no exact highlight.
+   Whitespace/line-break equivalence is allowed; fuzzy/token matching, OCR and
+   document-wide automatic page guessing are not. Manual Find remains available.
+   Explicit user search/navigation or a newer target supersedes automatic work;
+   stale search completions cannot move the page or restore an old highlight.
+4. Independent review checks anchor provenance, ambiguous search/fallbacks and
+   native lifetime. Focused synthetic regressions cover header page 1 versus
+   transaction page, continuation/historical/component identities, repeated text,
+   absent/scanned text, manual override, rapid target reuse and normal shutdown.
+   Inspect the actual native result and obtain a fresh screenshot-based journey
+   check. Commit logical hunks after their focused gates. No database/schema,
+   parser, source evidence or financial changes are needed.
+
+The agent design review agrees with direct transaction-fragment navigation and
+page-constrained, qualified highlighting. The integrator adopts the owner's
+simplification for continuation pages as well: use the first recorded transaction
+fragment rather than prompting for different pages of the same exact row. Actual
+row/source ambiguity still receives a choice. Runtime handoff remains subject to
+the normal app being stopped, using the existing reviewed runtime-only updater.
