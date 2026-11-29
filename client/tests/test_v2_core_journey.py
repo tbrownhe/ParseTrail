@@ -4,12 +4,14 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import QCoreApplication, QDate, QEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from .ordinary_staging_helpers import stage_and_confirm
 from .test_v2_document_browser import _populated_workspace, wait_for_inventory
 from .test_v2_reports_responsiveness import wait_for_reports
 from .test_v2_workspace_window import DEFINITION, SOURCE
@@ -19,16 +21,24 @@ pytestmark = pytest.mark.usefixtures("qapp")
 
 
 def cleanup(window):
-    if window._review_widget is not None and hasattr(window._review_widget, "batch"):
-        window._review_widget.reason.clear()
-        window._review_widget.batch.clear()
-    window.close()
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+    from shiboken6 import isValid
+
+    wait_for_inventory(window)
+    if window._review_widget is not None:
+        wait_for_jobs(window._review_widget)
+    # Discard only in test teardown, after the journey's recovery assertions.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+        assert window.close()
+    finish_profile_jobs()
     QApplication.processEvents()
     # These functional checks own their windows without qtbot.addWidget.
     # Dispose on the GUI thread instead of leaving parent/slot cycles for GC
     # during a later test's asynchronous profile read.
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not isValid(window)
 
 
 def test_document_dates_handoff_and_back_keep_report_period(tmp_path):
@@ -36,7 +46,7 @@ def test_document_dates_handoff_and_back_keep_report_period(tmp_path):
     window = V2WorkspaceWindow(_populated_workspace(tmp_path))
     try:
         wait_for_inventory(window)
-        window.navigation.setCurrentRow(window.REVIEW)
+        window._review_document()
         wait_for_jobs(window._review_widget)
         window.document_spending_button.click()
         reports = window._reports_view
@@ -72,6 +82,8 @@ def test_next_attention_skips_allocated_and_selector_keeps_draft(tmp_path, monke
     window = V2WorkspaceWindow(workspace)
     try:
         wait_for_inventory(window)
+        window._review_document()
+        wait_for_jobs(window._review_widget)
         first = window._selected_source()
         summary = window._document_summaries[first]
         window._document_summaries[first] = replace(summary, pending_activity_rows=0)
@@ -100,7 +112,7 @@ def test_report_route_decline_preserves_unrelated_document_and_saved_entries(tmp
     window = V2WorkspaceWindow(workspace)
     try:
         wait_for_inventory(window)
-        window.navigation.setCurrentRow(window.REVIEW)
+        window._review_document()
         review = window._review_widget
         wait_for_jobs(review)
         current = window._selected_source()
@@ -123,7 +135,7 @@ def test_report_source_route_reveals_exact_reviewed_row_and_preserves_correction
     QApplication.instance() or QApplication([])
     workspace = _populated_workspace(tmp_path)
     evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
-    row_id = evidence.payload.rows[0].row_id
+    row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     with V2ProfileStore.open(workspace.profile_path) as store:
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:travel", "Travel", "expense")
@@ -145,18 +157,18 @@ def test_report_source_route_reveals_exact_reviewed_row_and_preserves_correction
         assert review.saved_review_note.isReadOnly()
         assert review.saved_review_note.toPlainText() == "Synthetic review"
         assert not review.reason.text() and not review.has_unsaved_draft
-        assert not review.action_button.isEnabled() and not review.withdraw_button.isEnabled()
+        assert not review.batch.stage_button.isEnabled() and not review.withdraw_button.isEnabled()
         assert "unsaved" not in review.status.text().lower()
         review.category.setCurrentIndex(review.category.findData("expense:travel"))
-        assert not review.action_button.isEnabled()  # Saved context cannot authorize a new correction.
+        assert not review.batch.stage_button.isEnabled()  # Saved context cannot authorize a new correction.
         review.reason.setText("Correct synthetic category")
-        assert review.action_button.isEnabled(), review.status.text()
-        review.action_button.click()
+        assert review.batch.stage_button.isEnabled(), review.status.text()
+        stage_and_confirm(review)
         wait_for_jobs(review)
         wait_for_inventory(window)
         assert review.saved_review_note.toPlainText() == "Correct synthetic category"
         assert not review.reason.text() and not review.has_unsaved_draft
-        assert not review.action_button.isEnabled() and not review.withdraw_button.isEnabled()
+        assert not review.batch.stage_button.isEnabled() and not review.withdraw_button.isEnabled()
         with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
             assert store.connection.execute("SELECT COUNT(*) FROM JournalCorrections").fetchone() == (1,)
         window._back_to_report()

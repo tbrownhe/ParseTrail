@@ -5,6 +5,7 @@ from datetime import date
 from openpyxl import load_workbook
 from parsetrail.core.v2_builtin_categories import BUILTIN_CATEGORIES, builtin_category
 from parsetrail.core.v2_cash_movement import read_cash_movement
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_report_drilldown import read_reviewed_entry_drilldown
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
@@ -45,7 +46,10 @@ def _profile(path):
         categories = ("expense:food", "expense:food", "income:pay", "income:pay")
         originals = [
             store.post_reviewed_cash_category(
-                row.row_id, category, purpose=purpose, reason=f"Explicit reviewed {purpose}"
+                source_observation_reference(evidence, row.row_id),
+                category,
+                purpose=purpose,
+                reason=f"Explicit reviewed {purpose}",
             )
             for row, category, purpose in zip(evidence.payload.rows[:4], categories, purposes, strict=True)
         ]
@@ -79,7 +83,9 @@ def test_refunds_and_income_adjustments_agree_across_cash_budget_history_export_
         assert position.position_debit_minor is None and position.opening_status == "missing"
         assert journal.activity_rows_without_full_allocation == position.pending_activity_rows == 1
         assert store.load_import(evidence.source_sha256).evidence == evidence
-        assert store._active_consumed() == {row.row_id: row.amount.minor for row in evidence.payload.rows[:4]}
+        assert store._active_consumed() == {
+            source_observation_reference(evidence, row.row_id): row.amount.minor for row in evidence.payload.rows[:4]
+        }
     cash = read_cash_movement(profile, ("cash",), start=START, end=END)
     assert cash.total_minor == 400
     assert {row.classification: row.amount_minor for row in cash.rows} == {
@@ -140,7 +146,7 @@ def test_first_seeded_builtin_post_uses_selected_source_basis_without_extra_cate
         selected = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash")
         assert [category.id for category in store.category_accounts()] == ["builtin:loan-interest"]
         key = store.post_reviewed_cash_category(
-            evidence.payload.rows[0].row_id,
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
             "builtin:loan-interest",
             purpose="expense",
             reason="Explicitly reviewed ordinary interest expense",
@@ -215,7 +221,7 @@ def test_card_correction_can_atomically_select_unmaterialized_builtin(tmp_path):
     with V2ProfileStore.open(profile) as store:
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
         original = store.post_reviewed_card_purchase(
-            account.rows[0].row_id,
+            source_observation_reference(evidence, account.rows[0].row_id),
             "expense:food",
             reason="Reviewed ordinary charge",
             preferences=V2Preferences(False, True),
@@ -255,7 +261,12 @@ def test_builtin_and_custom_same_name_remain_distinct_in_reports_and_selected_dr
             ("expense", "expense_refund"),
             strict=True,
         ):
-            store.post_reviewed_cash_category(row.row_id, category_id, purpose=purpose, reason="Explicit category")
+            store.post_reviewed_cash_category(
+                source_observation_reference(evidence, row.row_id),
+                category_id,
+                purpose=purpose,
+                reason="Explicit category",
+            )
             store.set_category_budget_rate(category_id, START, 1000)
     reports = v2_reviewed_reports.V2ReviewedReportsDialog(
         profile, preferences_path=profile.with_suffix(".preferences.json")

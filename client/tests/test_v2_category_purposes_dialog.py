@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import sqlite3
 from datetime import date
@@ -24,6 +25,29 @@ from .qt_journey_helpers import JourneyArtifacts
 from .test_v2_cash_activity_review import DEFINITION, SOURCE
 from .v2_institution_helpers import add_test_financial_account
 from .v2_job_wait import wait_for_jobs
+
+
+def _dispose(dialog, app):
+    """Keep fixture ownership until actual GUI-thread native destruction."""
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread
+    from shiboken6 import isValid
+
+    wait_for_jobs(dialog)
+    assert gc.isenabled() and QThread.currentThread() == app.thread()
+    children = tuple(dialog.findChildren(QObject))
+    destroyed_on = []
+    dialog.destroyed.connect(lambda *_args: destroyed_on.append(QThread.currentThread()), Qt.DirectConnection)
+    if hasattr(dialog, "batch"):
+        dialog.batch.staged.clear()
+        dialog.reason.clear()
+    dialog.close()
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    app.processEvents()
+    assert destroyed_on == [app.thread()]
+    assert not isValid(dialog) and all(not isValid(child) for child in children)
+    gc.collect()
+    assert gc.isenabled()
 
 
 def _preferences(profile, *, assumed=False):
@@ -141,25 +165,34 @@ def test_explicit_purpose_and_category_cancel_post_correct_class_and_exact_effec
         posted = dialog.model.rows[row_index]
         assert posted.purpose == purpose and posted.entry_key is not None
         assert purpose.replace("_", " ").capitalize() in questions[0]
-        assert f"reviewed {category_kind} change:" in questions[0]
-        assert "Shared reason for all 1 row:" in questions[0] and "Replacement entry effects" not in questions[0]
-        assert not dialog.purpose.isEnabled() and dialog.purpose.currentData() == purpose
+        assert "Saved: Needs review" in questions[0] and "Proposed:" in questions[0]
+        assert "Shared reason for all 1 rows:" in questions[0]
+        assert f"{category_kind.title()} a" in questions[0] and "debit signed" in questions[0]
+        assert dialog.purpose.isEnabled() and dialog.purpose.findData(purpose) >= 0
         if kind == "card":
             dialog.workspace.set_allow_assumed_posting_dates(False)
             dialog.refresh(selected_row_id=posted.row_id)
             wait_for_jobs(dialog)
             assert not dialog.assumed_dates.isChecked()
-        dialog.category.setCurrentIndex(dialog.category.findData(f"{category_kind}:b"))
+        dialog.table.selectRow(row_index)
         wait_for_jobs(dialog)
+        _choose(dialog, purpose, f"{category_kind}:b")
         review_reason(dialog).setText("Correct category while retaining purpose and class")
         wait_for_jobs(dialog)
-        dialog.action_button.click()
+        before_correction = hashlib.sha256(profile.read_bytes()).hexdigest()
+        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
+        stage_and_confirm(dialog)
+        assert dialog.batch.staged and hashlib.sha256(profile.read_bytes()).hexdigest() == before_correction
+        assert dialog.model.rows[row_index].category_id == f"{category_kind}:a"
+        monkeypatch.setattr(QMessageBox, "question", accept)
+        stage_and_confirm(dialog)
         wait_for_jobs(dialog)
-        assert "Replacement entry effects only:" in questions[1]
-        assert "previous entry is reversed at its original accounting date" in questions[1]
-        assert "category-only correction adds $0.00 net account movement" in questions[1]
-        assert f"total reviewed {category_kind} unchanged" in questions[1]
-        assert "no second money movement" in questions[1]
+        assert "1 reversals" in questions[1] and "1 new entries" in questions[1]
+        assert "Saved:" in questions[1] and "Proposed:" in questions[1]
+        assert f"{category_kind.title()} a" in questions[1] and f"{category_kind.title()} b" in questions[1]
+        assert "saved date preserved" in questions[1]
+        assert "Net entries by account (debit signed):" in questions[1]
+        assert "Reviewed account $0.00" in questions[1]
         assert dialog.model.rows[row_index].purpose == purpose
         assert dialog.model.rows[row_index].category_id == f"{category_kind}:b"
         with V2ProfileStore.open(profile, read_only=True) as store:
@@ -170,37 +203,72 @@ def test_explicit_purpose_and_category_cancel_post_correct_class_and_exact_effec
             assert store._active_consumed() == {posted.row_id: row.amount_minor}
             assert store.load_import(evidence.source_sha256).evidence == evidence
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 @pytest.mark.parametrize("kind", ["cash", "card"])
-def test_purpose_change_requires_withdrawal_then_fresh_explicit_review(tmp_path, app, kind):
+def test_atomic_purpose_change_then_explicit_return_and_fresh_review(tmp_path, app, monkeypatch, kind):
+    """Saved purpose changes have exact reversal/replacement consent in one set."""
+    from PySide6.QtWidgets import QMessageBox
+
     profile = tmp_path / "change-purpose.db"
     evidence = _profile(profile, kind)
     dialog = _dialog(profile, evidence, kind)
-    wait_for_jobs(dialog)
     try:
         dialog.table.selectRow(1)
         wait_for_jobs(dialog)
         _choose(dialog, "expense_refund", "expense:a")
         stage_and_confirm(dialog)
-        wait_for_jobs(dialog)
         original = dialog.model.rows[1].entry_key
-        assert not dialog.purpose.isEnabled() and dialog.purpose.findData("income") == -1
-        assert dialog.category.findData("income:a") == -1
-        review_reason(dialog).setText("Withdraw incorrect refund interpretation before reviewing income")
+        row = dialog.model.rows[1]
+        dialog.table.selectRow(1)
         wait_for_jobs(dialog)
-        dialog.withdraw_button.click()
-        wait_for_jobs(dialog)
-        assert dialog.model.rows[1].entry_key is None
-        assert dialog.purpose.currentData() is None and dialog.category.currentData() is None
-        assert not review_action(dialog).isEnabled()
+        assert dialog.purpose.isEnabled() and dialog.purpose.findData("income") >= 0
         _choose(dialog, "income", "income:a")
+        review_reason(dialog).setText("Reinterpret the inspected credit as income, with its saved date preserved")
+        before = hashlib.sha256(profile.read_bytes()).hexdigest()
+        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
         stage_and_confirm(dialog)
+        assert dialog.model.rows[1].entry_key == original and dialog.batch.staged
+        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        confirmations = []
+
+        def accept(_parent, _title, message):
+            confirmations.append(message)
+            return QMessageBox.Yes
+
+        monkeypatch.setattr(QMessageBox, "question", accept)
+        stage_and_confirm(dialog)
+        revised = dialog.model.rows[1]
+        assert revised.purpose == "income" and revised.category_id == "income:a"
+        assert revised.entry_key not in {None, original}
+        assert "Saved: Expense refund / Expense a" in confirmations[0]
+        assert "Proposed: Income / Income a" in confirmations[0]
+        assert "1 reversals" in confirmations[0] and "1 new entries" in confirmations[0]
+        assert "Reviewed account $0.00" in confirmations[0] and "saved date preserved" in confirmations[0]
+        with V2ProfileStore.open(profile, read_only=True) as store:
+            assert store._active_consumed() == {row.row_id: row.amount_minor}
+            assert len(store._active_journal_entries()) == 1
+            assert store.connection.execute(
+                "SELECT SUM(p.amount_minor) FROM JournalPostings p JOIN Accounts a ON a.id=p.account_id "
+                "WHERE a.key='financial'"
+            ).fetchone() == (row.amount_minor,)
+
+        # Returning to Needs review is another explicit supported choice; it
+        # withdraws the active interpretation and never changes source facts.
+        dialog.table.selectRow(1)
         wait_for_jobs(dialog)
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("needs_review"))
+        review_reason(dialog).setText("Return this income classification for another explicit review")
+        stage_and_confirm(dialog)
+        assert dialog.model.rows[1].entry_key is None
+        with V2ProfileStore.open(profile, read_only=True) as store:
+            assert store._active_consumed() == {} and store._active_journal_entries() == ()
+        dialog.batch.action.setCurrentIndex(dialog.batch.action.findData("classify"))
+        _choose(dialog, "income", "income:b")
+        stage_and_confirm(dialog)
         assert dialog.model.rows[1].purpose == "income"
-        assert dialog.model.rows[1].entry_key not in {None, original}
+        assert dialog.model.rows[1].entry_key not in {None, original, revised.entry_key}
         with V2ProfileStore.open(profile, read_only=True) as store:
             assert (
                 store.reviewed_category_summary(
@@ -212,11 +280,12 @@ def test_purpose_change_requires_withdrawal_then_fresh_explicit_review(tmp_path,
                 store.reviewed_category_summary(
                     kind="income", start=date(2026, 1, 1), end=date(2026, 12, 31)
                 ).total_minor
-                == dialog.model.rows[1].amount_minor
+                == row.amount_minor
             )
+            assert store._active_consumed() == {row.row_id: row.amount_minor}
+            assert store.load_import(evidence.source_sha256).evidence == evidence
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 @pytest.mark.parametrize("kind", ["cash", "card"])
@@ -250,8 +319,7 @@ def test_stale_purpose_form_refreshes_without_posting_and_retains_authored_choic
         assert "error" not in dialog.operation_status.text()
         assert dialog.purpose.currentData() == "expense_refund" and dialog.category.currentData() == "expense:a"
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 def test_seeded_builtin_is_fixed_and_custom_same_name_remains_distinct(tmp_path, app):
@@ -308,8 +376,7 @@ def test_seeded_builtin_is_fixed_and_custom_same_name_remains_distinct(tmp_path,
             ]
             assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 def test_only_builtin_category_is_never_selected_by_default_for_ordinary_spending(tmp_path, app):
@@ -333,8 +400,7 @@ def test_only_builtin_category_is_never_selected_by_default_for_ordinary_spendin
         assert not review_action(dialog).isEnabled()
         assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 @pytest.mark.parametrize("trigger", ["month", "save"])
@@ -364,7 +430,12 @@ def test_builtin_corruption_after_show_clears_budget_target_and_controls(tmp_pat
         assert dialog.budget_history.count() == 1 and "$25.00" in dialog.budget_current.text()
         dialog.budget_amount.setText("99.00")
         with sqlite3.connect(profile) as connection:
-            connection.execute("UPDATE Accounts SET name='Corrupted builtin name' WHERE id='builtin:loan-interest'")
+            assert (
+                connection.execute(
+                    "UPDATE Accounts SET name='Corrupted builtin name' WHERE key='builtin:loan-interest'"
+                ).rowcount
+                == 1
+            )
         if trigger == "month":
             dialog.budget_month.setDate(dialog.budget_month.date().addMonths(1))
         else:
@@ -381,8 +452,7 @@ def test_builtin_corruption_after_show_clears_budget_target_and_controls(tmp_pat
         assert not dialog.add_builtin_button.isEnabled() and not dialog._readable
         assert "could not be read" in dialog.status.text()
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 @pytest.mark.parametrize("failure", ["current-read", "before-save"])
@@ -450,8 +520,7 @@ def test_budget_failure_distinguishes_confirmed_save_and_retained_unsaved_draft(
             with V2ProfileStore.open(profile, read_only=True) as store:
                 assert store.category_budget_history("expense:food") == history
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 @pytest.mark.parametrize("failure", ["budget-only", "category-list"])
@@ -508,8 +577,7 @@ def test_retry_current_state_recovers_selected_category_and_unsaved_draft_withou
             assert not store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0]
         artifacts.capture(f"{failure}-draft-recovered-without-save", dialog)
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
 
 
 @pytest.mark.parametrize("trigger", ["retry", "category-switch"])
@@ -581,5 +649,4 @@ def test_repeated_slow_budget_failure_keeps_recovered_draft_disabled_until_succe
             assert not store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0]
     finally:
         release.set()
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)

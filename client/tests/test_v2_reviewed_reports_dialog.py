@@ -6,7 +6,9 @@ import hashlib
 import os
 from datetime import date
 from pathlib import Path
+from threading import get_ident
 
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
 
@@ -21,6 +23,23 @@ SOURCE = (
     b"10/01/2026,Checking A,Coffee,-$4.00,$996.00\n"
     b"10/02/2026,Checking A,Deposit,$10.00,$1006.00\n"
 )
+
+
+def _dispose(dialog, app):
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+    from PySide6.QtCore import QEvent
+    from shiboken6 import isValid
+
+    destroyed = []
+    gui_thread = get_ident()
+    model = dialog.model
+    dialog.destroyed.connect(lambda: destroyed.append(get_ident()))
+    assert dialog.close()
+    finish_profile_jobs()
+    dialog.deleteLater()
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not isValid(dialog) and not isValid(model)
+    assert destroyed == [gui_thread]
 
 
 def test_spending_dialog_reads_posted_totals_without_changing_profile(tmp_path: Path) -> None:
@@ -38,7 +57,11 @@ def test_spending_dialog_reads_posted_totals_without_changing_profile(tmp_path: 
         store.add_category_account("expense:food", "Food", "expense")
         store.set_category_budget_rate("expense:food", date(2026, 10, 1), 1_000)
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed coffee",
+        )
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     wait_for_reports(dialog)
@@ -79,8 +102,7 @@ def test_spending_dialog_reads_posted_totals_without_changing_profile(tmp_path: 
         assert "end date after" in dialog.total.text()
         assert not dialog.export_button.isEnabled()
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
 
 
@@ -99,7 +121,11 @@ def test_report_dialog_exports_reviewed_rows_without_changing_profile(tmp_path: 
         add_test_financial_account(store, FinancialAccount("cash", "Checking", "asset", "synthetic"))
         store.add_category_account("expense:food", "Food", "expense")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        store.post_reviewed_cash_category(evidence.payload.rows[0].row_id, "expense:food", reason="Reviewed coffee")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[0].row_id),
+            "expense:food",
+            reason="Reviewed coffee",
+        )
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     export_path = tmp_path / "reviewed.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(export_path), ""))
@@ -128,8 +154,7 @@ def test_report_dialog_exports_reviewed_rows_without_changing_profile(tmp_path: 
         finally:
             workbook.close()
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
 
 
@@ -147,7 +172,11 @@ def test_income_tab_shows_only_reviewed_income_and_coverage(tmp_path: Path) -> N
         add_test_financial_account(store, FinancialAccount("cash", "Checking", "asset", "synthetic"))
         store.add_category_account("income:pay", "Pay", "income")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-        store.post_reviewed_cash_category(evidence.payload.rows[1].row_id, "income:pay", reason="Confirmed income")
+        store.post_reviewed_cash_category(
+            source_observation_reference(evidence, evidence.payload.rows[1].row_id),
+            "income:pay",
+            reason="Confirmed income",
+        )
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     dialog = V2ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
     wait_for_reports(dialog)
@@ -170,6 +199,5 @@ def test_income_tab_shows_only_reviewed_income_and_coverage(tmp_path: Path) -> N
         wait_for_reports(dialog)
         assert dialog.income_model.data(dialog.income_model.index(0, 1)) == "$0.00"
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose(dialog, app)
     assert hashlib.sha256(profile.read_bytes()).hexdigest() == before

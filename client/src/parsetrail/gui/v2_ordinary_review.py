@@ -50,7 +50,11 @@ class OrdinaryReviewMixin:
     def _setup_jobs(self, profile, *, embedded=False, preferences_path=None):
         install_form_styles(self)
         self.decision_group.setProperty("formRole", "decision")
+        self.decision_group.setStyleSheet('QGroupBox[formRole="decision"] { padding-top: 2px; }')
         self.decision_group.layout().setSizeConstraint(QLayout.SetMinimumSize)
+        self.decision_group.layout().setContentsMargins(10, 0, 10, 0)
+        self.decision_group.layout().setSpacing(1)
+        self.status.setStyleSheet('QLabel[formRole="status"] { padding: 2px 6px; }')
         self.embedded = embedded
         if embedded:
             self.setWindowFlags(Qt.Widget)

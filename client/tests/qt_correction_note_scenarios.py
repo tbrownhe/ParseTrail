@@ -156,6 +156,9 @@ def decision(
         qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
     assert set(view.batch.staged) == selected
     assert view.batch.preview_button.isEnabled()
+    frozen_staged = dict(view.batch.staged)
+    commits_before = view.jobs.commit_count
+    profile_before = view.jobs.profile
     modals = ModalSteps(qtbot)
     observed = []
 
@@ -180,7 +183,23 @@ def decision(
         qtbot.mouseClick(button, Qt.LeftButton)
 
     def acknowledge_refusal(dialog):
-        assert "changed" in dialog.text().lower()
+        assert view.jobs.profile == profile_before and view._profile_matches()
+        if dialog.windowTitle() == "Review context changed":
+            # Native reactivation can detect the external commit and queue a
+            # fresh snapshot before this confirmed preview reaches the actor.
+            assert (
+                dialog.text() == "Wait for loading, or reopen this document in its current profile before confirming."
+            )
+        else:
+            assert dialog.windowTitle() == "Review was not saved"
+            assert "Saved facts may have changed" in dialog.text()
+            refusal = dialog.text().strip().splitlines()[-1].split(":", 1)[0]
+            assert refusal in {
+                "profile_command_stale",
+                "ordinary_change_profile_changed",
+                "ordinary_change_entry_changed_since_selection",
+                "source_interpretation_changed_since_selection",
+            }
         qtbot.mouseClick(dialog.button(QMessageBox.Ok), Qt.LeftButton)
 
     steps = [(QDialog, respond)]
@@ -191,6 +210,9 @@ def decision(
     modals.finish()
     settled(qtbot, window, view)
     assert observed
+    if refuse:
+        assert view.jobs.commit_count == commits_before
+        assert view.batch.staged == frozen_staged
     return observed[0]
 
 

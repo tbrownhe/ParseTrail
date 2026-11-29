@@ -81,7 +81,7 @@ def test_card_date_restating_keeps_out_of_period_correction_links_and_liability_
             evidence.source_sha256, source_account.source_identity, source_account.source_identity_form, "card"
         )
         original = store.post_reviewed_card_purchase(
-            source_account.rows[0].row_id,
+            source_observation_reference(evidence, source_account.rows[0].row_id),
             "expense:food",
             reason="Reviewed charge",
             preferences=V2Preferences(False, True),
@@ -113,7 +113,9 @@ def test_withdrawn_history_is_related_to_fresh_entry_without_reviving_old_money(
             old_tea, expected_basis_sha256=snapshot.basis_sha256, reason="Withdraw unsupported interpretation"
         )
         new = store.post_reviewed_cash_category(
-            evidence.payload.rows[1].row_id, "expense:food", reason="Fresh reviewed tea"
+            source_observation_reference(evidence, evidence.payload.rows[1].row_id),
+            "expense:food",
+            reason="Fresh reviewed tea",
         )
     report = read_reviewed_entry_drilldown(profile, "expense:food", start=START, end=END)
     assert report.total_minor == 300 and [entry.key for entry in report.entries] == [new]
@@ -130,7 +132,11 @@ def test_retained_repeat_entry_keeps_related_cross_source_retirement_links(tmp_p
     profile = tmp_path / "repaired.db"
     with V2ProfileStore.create(profile) as store:
         first, second, retained, redundant = _posted_pair(store)
-        _repair(store, first.payload.rows[0].row_id, second.payload.rows[0].row_id)
+        _repair(
+            store,
+            source_observation_reference(first, first.payload.rows[0].row_id),
+            source_observation_reference(second, second.payload.rows[0].row_id),
+        )
     before = profile.read_bytes()
     report = read_reviewed_entry_drilldown(profile, "expense:food", start=START, end=END)
     assert report.total_minor == 400 and [entry.key for entry in report.entries] == [retained]
@@ -176,6 +182,22 @@ def app(qapp):
     return qapp
 
 
+def dispose(dialog, app):
+    """The test caller owns these parentless dialogs through GUI destruction."""
+    from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+    from PySide6.QtCore import QCoreApplication, QEvent, QThread
+    from shiboken6 import isValid
+
+    destroyed = []
+    dialog.destroyed.connect(lambda: destroyed.append(QThread.currentThread() == app.thread()))
+    dialog.close()
+    finish_profile_jobs()
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    app.processEvents()
+    assert destroyed == [True] and not isValid(dialog)
+
+
 def test_dialog_preview_reads_saved_source_and_failed_refresh_clears_stale_values(tmp_path, app, monkeypatch):
     from parsetrail.gui.v2_report_drilldown import V2ReviewedEntryDrilldown
     from PySide6.QtWidgets import QDialog
@@ -217,8 +239,7 @@ def test_dialog_preview_reads_saved_source_and_failed_refresh_clears_stale_value
         assert dialog.model.rowCount() == 0 and dialog.total.text() == ""
         assert not dialog.preview.isEnabled() and dialog.source.count() == 0
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
     assert profile.read_bytes() == before
 
 
@@ -243,11 +264,12 @@ def test_correction_handoff_uses_exact_source_row_and_never_writes(tmp_path, app
         assert "2026-10" in dialog.source.currentText()
         assert dialog.review_source_button.isEnabled()
         dialog.review_source_button.click()
-        assert seen == [(evidence.source_sha256, evidence.payload.rows[1].row_id)]
+        assert seen == [
+            (evidence.source_sha256, source_observation_reference(evidence, evidence.payload.rows[1].row_id))
+        ]
         assert profile.read_bytes() == before
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_empty_drilldown_has_no_correction_target(tmp_path, app):
@@ -268,8 +290,7 @@ def test_empty_drilldown_has_no_correction_target(tmp_path, app):
         assert not dialog.preview.isEnabled()
         assert "not zero" in dialog.details.toPlainText()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_loan_interest_handoff_returns_raw_lender_row_not_derived_observation(tmp_path, app):
@@ -303,8 +324,7 @@ def test_loan_interest_handoff_returns_raw_lender_row_not_derived_observation(tm
         assert seen[0][1] != lender.derived_observation_id
         assert profile.read_bytes() == before
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_report_explicit_period_handoff_and_source_route(tmp_path, app, monkeypatch):
@@ -331,13 +351,14 @@ def test_report_explicit_period_handoff_and_source_route(tmp_path, app, monkeypa
         assert "whole profile" in dialog.scope.text()
         dialog.table.selectRow(next(i for i, row in enumerate(dialog.model.rows) if row.category_id == "expense:food"))
         dialog.inspect_button.click()
-        assert seen == [(evidence.source_sha256, evidence.payload.rows[1].row_id)]
+        assert seen == [
+            (evidence.source_sha256, source_observation_reference(evidence, evidence.payload.rows[1].row_id))
+        ]
         assert dialog.start.date().toPython() == START
         assert dialog.end.date().toPython() == END
         assert profile.read_bytes() == before
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_separate_wells_interest_entry_handoff_selects_its_own_raw_row(tmp_path, app):
@@ -375,8 +396,7 @@ def test_separate_wells_interest_entry_handoff_selects_its_own_raw_row(tmp_path,
         assert seen == [(evidence.source_sha256, interest.row_id)]
         assert profile.read_bytes() == before
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_same_document_transfer_handoff_selects_the_report_account_side(tmp_path, app):
@@ -405,8 +425,7 @@ def test_same_document_transfer_handoff_selects_the_report_account_side(tmp_path
         assert seen == [(evidence.source_sha256, incoming[0])]
         assert profile.read_bytes() == before
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
 
 
 def test_parent_inspection_uses_selected_category_account_and_budget_month(tmp_path, app, monkeypatch):
@@ -448,8 +467,7 @@ def test_parent_inspection_uses_selected_category_account_and_budget_month(tmp_p
         wait_for_reports(dialog)
         assert not dialog.inspect_button.isEnabled()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
     assert profile.read_bytes() == before
 
 
@@ -514,5 +532,4 @@ def test_malformed_journal_clears_parent_reports_and_can_refresh_after_valid_res
         assert dialog.positions_model.rowCount() == 1
         assert "$7.00" in dialog.total.text()
     finally:
-        dialog.close()
-        app.processEvents()
+        dispose(dialog, app)
