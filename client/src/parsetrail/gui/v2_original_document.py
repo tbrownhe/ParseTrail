@@ -13,7 +13,7 @@ from shiboken6 import isValid
 
 from parsetrail.core.v2_original_document import read_selected_original
 from parsetrail.core.v2_profile_commands import StoreCommand
-from parsetrail.gui.v2_document_viewer import V2DocumentView, show_saved_document
+from parsetrail.gui.v2_document_viewer import V2DocumentView, V2DocumentViewer, show_saved_document
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
@@ -70,6 +70,7 @@ class OriginalDocumentOpen(QObject):
 
     finished = Signal(bool)
     status_changed = Signal(str)
+    profile_read_scope = Signal(object)
 
     def __init__(
         self,
@@ -83,6 +84,8 @@ class OriginalDocumentOpen(QObject):
         context="",
         embedded_target=None,
         preferences_path=None,
+        independent=False,
+        navigation_target=None,
     ):
         super().__init__()
         self._parent = weakref.ref(parent) if parent is not None else lambda: None
@@ -102,6 +105,8 @@ class OriginalDocumentOpen(QObject):
             preferences_path = getattr(workspace, "preferences_path", None)
             current = current.parent()
         self._preferences_path = preferences_path
+        self.independent = independent
+        self.navigation_target = navigation_target
         if parent is not None:
             operation_ref = weakref.ref(self)
 
@@ -164,6 +169,7 @@ class OriginalDocumentOpen(QObject):
 
     @Slot(object, object)
     def _profile_read(self, _key, saved):
+        self.profile_read_scope.emit(self._jobs.token)
         self._accept_read(saved, None)
 
     @Slot(object, object)
@@ -233,7 +239,7 @@ class OriginalDocumentOpen(QObject):
                 else "Saved original could not be read. Retry or save a recovery copy from Profile."
             )
             self._finish(False)
-            if self._embedded_target is None:
+            if self._embedded_target is None and not self.independent:
                 QMessageBox.warning(
                     self._parent_widget(), "Original could not be read", f"{self.status}\n\nDetails: {self.error}"
                 )
@@ -250,6 +256,9 @@ class OriginalDocumentOpen(QObject):
                 )
                 target.layout().addWidget(self.viewer)
                 self.viewer.show()
+            elif self.independent:
+                self.viewer = V2DocumentViewer(saved, independent=True, navigation_target=self.navigation_target)
+                self.viewer.show()
             else:
                 self.viewer = show_saved_document(
                     saved, self._parent_widget(), initial_page=self.initial_page, context=self.context
@@ -257,6 +266,7 @@ class OriginalDocumentOpen(QObject):
             self.viewer.load_finished.connect(self._loaded)
             self.viewer.finished.connect(self._viewer_closed)
             self.viewer.destroyed.connect(self._viewer_closed)
+            self.status_changed.emit(self.status)
         except Exception as exc:
             clear_exception_tracebacks(exc)
             self.error = exc
@@ -293,6 +303,11 @@ class OriginalDocumentOpen(QObject):
             self._finish(False)
         else:
             self._release_operation()
+
+    def navigate_target(self, target):
+        self.navigation_target = target
+        if self.viewer is not None and isValid(self.viewer):
+            self.viewer.view.navigate_target(target)
 
 
 def open_original_document(

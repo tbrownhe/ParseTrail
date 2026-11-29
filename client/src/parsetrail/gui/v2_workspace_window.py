@@ -83,6 +83,7 @@ from parsetrail.gui.v2_managed_import import (
 )
 from parsetrail.gui.v2_opening_review import V2OpeningReview
 from parsetrail.gui.v2_original_document import open_original_document
+from parsetrail.gui.v2_original_navigation import close_original_navigation
 from parsetrail.gui.v2_path_notice import show_data_locations, show_path_notice
 from parsetrail.gui.v2_preferences_request import preference_snapshot, update_preference
 from parsetrail.gui.v2_profile_jobs import FileJobs, ProfileJobs, profile_write_pending, window_write_pending
@@ -151,6 +152,7 @@ class V2WorkspaceWindow(QMainWindow):
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
+        self._original_navigation_session_owner = True
         self.import_worker: V2ImportWorker | V2BatchImportWorker | None = None
         self.progress: V2ImportProgress | None = None
         self.import_preview = None
@@ -2395,6 +2397,7 @@ class V2WorkspaceWindow(QMainWindow):
                 self.status.setText("Finish the current confirmed operation before opening another profile.")
                 return
             self._profile_job_handlers.clear()
+            close_original_navigation(self)
             self.profile_jobs.deleteLater()
             self.profile_jobs = candidate
             installed = True
@@ -3547,6 +3550,7 @@ class V2WorkspaceWindow(QMainWindow):
             self.status.setText("Finishing the confirmed operation before closing…")
             return False
         self.import_settings_jobs.close()
+        close_original_navigation(self)
         self._profile_job_handlers.clear()
         if not self.isVisible() and self.import_worker is None:
             # Qt may skip closeEvent for an unseen window. Do not let its
@@ -3580,6 +3584,7 @@ class V2WorkspaceWindow(QMainWindow):
             event.ignore()
             return
         self.import_settings_jobs.close()
+        close_original_navigation(self)
         self._profile_job_handlers.clear()
         self._closing = True
         self._inventory_requested = False

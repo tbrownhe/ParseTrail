@@ -1,0 +1,617 @@
+"""Synthetic row actions, recorded locations, independent windows and shutdown."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import sys
+import textwrap
+import threading
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from parsetrail.core.source_evidence import CsvCell, PdfLine
+from parsetrail.core.v2_original_navigation import (
+    OriginalResolution,
+    OriginalRowRequest,
+    OriginalTarget,
+    original_document_targets,
+)
+from parsetrail.gui import v2_original_navigation as navigation
+from parsetrail.gui.v2_document_viewer import V2DocumentViewer
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QTableView
+from shiboken6 import delete, isValid
+
+from client.tests.test_v2_document_viewer import saved_original, synthetic_pdf, wait_until
+
+
+@pytest.fixture(autouse=True)
+def cleanup(qapp):
+    assert qapp is not None
+    yield
+    for manager in tuple(navigation._MANAGERS):
+        manager.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def target(source, location, context="Synthetic checking · Transaction B", suffix=".pdf"):
+    return OriginalTarget(hashlib.sha256(source).hexdigest(), suffix, location, context=context)
+
+
+def test_right_press_and_keyboard_capture_row_without_changing_selected_batch(qtbot):
+    owner = QDialog()
+    qtbot.addWidget(owner)
+    table = QTableView(owner)
+    model = QStandardItemModel(3, 1, table)
+    for row, name in enumerate(("A", "B", "C")):
+        model.setItem(row, 0, QStandardItem(name))
+    table.setModel(model)
+    table.setSelectionMode(QTableView.MultiSelection)
+    table.selectRow(0)
+    table.selectRow(2)
+    table.setCurrentIndex(model.index(0, 0))
+    # Setting the current index is distinct from the staged batch selection.
+    table.selectRow(2)
+    table.show()
+    owner.show()
+    captured = []
+
+    def request(index):
+        captured.append(index.row())
+        return OriginalRowRequest(str(index.row()), context=index.data())
+
+    helper = navigation.install_original_navigation(table, owner, request)
+    before = [(index.row(), index.column()) for index in table.selectedIndexes()]
+    point = table.visualRect(model.index(1, 0)).center()
+    QTest.mousePress(table.viewport(), Qt.RightButton, pos=point)
+    assert [(index.row(), index.column()) for index in table.selectedIndexes()] == before
+    helper.show_menu(point)
+    assert captured == [1]
+    assert "B" == helper._menu.actions()[0].text()
+    assert helper._menu.actions()[1].text() == "See in original document"
+    helper._menu.close()
+    qtbot.wait(50)
+    QTest.keyClick(table, Qt.Key_Menu)
+    assert captured[-1] == table.currentIndex().row()
+    helper._menu.close()
+    qtbot.wait(50)
+    owner.close()
+
+
+def test_pdf_target_missing_page_and_latest_navigation_supersedes_search(qtbot):
+    source = synthetic_pdf()
+    viewer = V2DocumentViewer(
+        saved_original(source),
+        independent=True,
+        navigation_target=target(source, PdfLine(kind="pdf_line", page=2, line=1)),
+    )
+    wait_until(lambda: not viewer.pending)
+    assert viewer.page.value() == 2
+    viewer.find_text.setText("statement")
+    viewer._search()
+    viewer.view.navigate_target(target(source, PdfLine(kind="pdf_line", page=2, line=1), "Latest target"))
+    qtbot.wait(250)
+    assert viewer.page.value() == 2 and viewer.heading.text() == "Latest target"
+    viewer.view.navigate_target(target(source, PdfLine(kind="pdf_line", page=99, line=1)))
+    assert "outside this PDF" in viewer.scope.text()
+    viewer.view.navigate_target(target(source, None))
+    assert "missing" in viewer.scope.text()
+    viewer.close()
+
+
+def test_csv_logical_record_multiline_cell_and_limit_fallback(monkeypatch):
+    from parsetrail.gui import v2_document_viewer as module
+
+    monkeypatch.setattr(module, "MAX_CSV_ROWS", 1)
+    source = b'Code,Description\n0001,"first\nsecond"\n0002,last\n'
+    viewer = V2DocumentViewer(
+        saved_original(source, ".csv"),
+        independent=True,
+        navigation_target=target(source, CsvCell(kind="csv_cell", row=2, column=2), suffix=".csv"),
+    )
+    wait_until(lambda: not viewer.pending)
+    assert viewer.csv_table.currentIndex().row() == 0
+    assert viewer.csv_model.headerData(0, Qt.Vertical) == "2"
+    assert viewer.csv_cell.toPlainText() == "first\nsecond"
+    assert "record 2, column 2" in viewer.scope.text() and "limit reached" in viewer.scope.text()
+    viewer.view.navigate_target(target(source, CsvCell(kind="csv_cell", row=3, column=2), suffix=".csv"))
+    assert not viewer.csv_table.currentIndex().isValid()
+    assert "location not selected" in viewer.scope.text()
+    viewer.close()
+
+
+def test_origin_close_pending_and_ready_reuse_zoom_and_separate_sources(tmp_path):
+    source = synthetic_pdf()
+    path = tmp_path / "public-synthetic.pdf"
+    path.write_bytes(source)
+    owner = QDialog()
+    owner.show()
+    manager = navigation.OriginalNavigationManager(None)
+    first = target(source, PdfLine(kind="pdf_line", page=1, line=1))
+    manager.navigate(owner, first, selected_path=path, expected_sha256=first.source_sha256)
+    operation = manager.operations[first.source_sha256]
+    owner.reject()
+    wait_until(lambda: not operation.pending)
+    viewer = operation.viewer
+    assert viewer.ready and viewer.isVisible() and viewer.parent() is None
+    viewer.zoom_in.click()
+    zoom = viewer.pdf_view.zoomFactor()
+    manager.navigate(
+        None,
+        target(source, PdfLine(kind="pdf_line", page=2, line=1)),
+        selected_path=path,
+        expected_sha256=first.source_sha256,
+    )
+    assert operation.viewer is viewer and viewer.page.value() == 2
+    assert viewer.pdf_view.zoomFactor() == zoom
+    second_source = b"Code,Amount\n0001,0.00\n"
+    second_path = tmp_path / "public-synthetic.csv"
+    second_path.write_bytes(second_source)
+    second = target(second_source, CsvCell(kind="csv_cell", row=2, column=1), suffix=".csv")
+    manager.navigate(None, second, selected_path=second_path, expected_sha256=second.source_sha256)
+    wait_until(lambda: manager.operations[second.source_sha256].viewer is not None)
+    assert len(manager.operations) == 2 and viewer.isVisible()
+    manager.close()
+    assert viewer._saved is None and viewer.pdf_document.pageCount() == 0
+
+
+def test_multiple_locations_and_group_members_require_explicit_choice():
+    source = synthetic_pdf()
+    manager = navigation.OriginalNavigationManager(None)
+    targets = (
+        target(source, PdfLine(kind="pdf_line", page=1, line=1)),
+        target(source, PdfLine(kind="pdf_line", page=2, line=1)),
+    )
+    manager.navigate(None, targets)
+    assert len(manager.choices) == 1 and not manager.operations
+    choice = next(iter(manager.choices))
+    assert choice.findChild(navigation.QListWidget).currentRow() == -1
+    choice.reject()
+
+
+def test_parser_row_multifield_pdf_locations_coalesce_only_same_page():
+    saved = saved_original()
+    row = saved.evidence.payload.accounts[0].rows[0]
+    locations = (
+        *row.date.locations,
+        *row.description.locations,
+        *row.amount.locations,
+        *(fragment.location for fragment in row.fragments),
+    )
+    assert len(locations) > 1
+    manager = navigation.OriginalNavigationManager(None)
+    results = []
+    targets = tuple(
+        OriginalTarget(saved.evidence.source_sha256, ".pdf", location, row_id=row.row_id, context="Parser transaction")
+        for location in locations
+    )
+    manager._choose(targets, results.append)
+    pages = {location.page for location in locations}
+    if len(pages) == 1:
+        assert len(results) == 1 and not manager.choices
+    else:
+        assert not results and len(manager.choices) == 1
+        listing = next(iter(manager.choices)).findChild(navigation.QListWidget)
+        assert listing.count() == len(pages)
+
+
+def test_distinct_row_identities_same_pdf_page_remain_explicit_choices():
+    source = synthetic_pdf()
+    manager = navigation.OriginalNavigationManager(None)
+    same_description = target(source, PdfLine(kind="pdf_line", page=1, line=8), "Repeated payment")
+    rows = (
+        replace(same_description, row_id="row-A"),
+        replace(same_description, row_id="row-B", location=PdfLine(kind="pdf_line", page=1, line=9)),
+    )
+    opened = []
+    manager._choose(rows, opened.append)
+    assert not opened
+    listing = next(iter(manager.choices)).findChild(navigation.QListWidget)
+    assert listing.count() == 2
+    assert "recorded line 8" in listing.item(0).text() and "recorded line 9" in listing.item(1).text()
+
+
+def test_close_session_during_pending_selected_read_drains_without_window(monkeypatch, tmp_path):
+    from parsetrail.gui import v2_original_document as opener
+
+    source = synthetic_pdf()
+    started, release = threading.Event(), threading.Event()
+    original = opener.read_selected_original
+
+    def delayed(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(opener, "read_selected_original", delayed)
+    path = tmp_path / "public-pending.pdf"
+    path.write_bytes(source)
+    manager = navigation.OriginalNavigationManager(None)
+    selected = target(source, PdfLine(kind="pdf_line", page=2, line=1))
+    manager.navigate(None, selected, selected_path=path, expected_sha256=selected.source_sha256)
+    operation = manager.operations[selected.source_sha256]
+    try:
+        wait_until(started.is_set)
+        manager.close()
+        release.set()
+        wait_until(lambda: not operation.pending)
+        assert operation.viewer is None and operation._reader is None
+    finally:
+        release.set()
+
+
+def test_close_and_immediate_reopen_keeps_new_operation_after_old_deletion(tmp_path):
+    source = synthetic_pdf()
+    path = tmp_path / "public-reopen.pdf"
+    path.write_bytes(source)
+    manager = navigation.OriginalNavigationManager(None)
+    selected = target(source, PdfLine(kind="pdf_line", page=2, line=1))
+    manager.navigate(None, selected, selected_path=path, expected_sha256=selected.source_sha256)
+    previous = manager.operations[selected.source_sha256]
+    wait_until(lambda: not previous.pending)
+    previous.viewer.close()
+    manager.navigate(None, selected, selected_path=path, expected_sha256=selected.source_sha256)
+    current = manager.operations[selected.source_sha256]
+    assert current is not previous
+    wait_until(lambda: not current.pending)
+    assert manager.operations[selected.source_sha256] is current and current.viewer.ready
+
+
+def test_direct_and_member_intents_supersede_old_resolver_completion(monkeypatch):
+    manager = navigation.OriginalNavigationManager(None)
+    submitted, opened = [], []
+    manager.jobs = SimpleNamespace(
+        cancel_reads=lambda: None, close=lambda: None, submit=lambda key, command: submitted.append((key, command))
+    )
+    monkeypatch.setattr(manager, "_open", lambda item, *_args: opened.append(item))
+    request = OriginalRowRequest("captured-row", context="Older request")
+    source = synthetic_pdf()
+    latest = target(source, PdfLine(kind="pdf_line", page=2, line=1), "Latest direct target")
+    old_result = OriginalResolution("synthetic-identity", (target(source, PdfLine(kind="pdf_line", page=1, line=1)),))
+    manager.navigate(None, request)
+    first_generation = submitted[-1][0]
+    manager.navigate(None, latest)
+    manager._resolved(first_generation, old_result)
+    assert opened == [latest]
+    manager.navigate(None, request)
+    second_generation = submitted[-1][0]
+    manager.navigate(
+        None,
+        tuple(
+            OriginalRowRequest(str(number), context=f"Member {number}") for number in range(navigation.MAX_REQUESTS + 1)
+        ),
+    )
+    manager._resolved(second_generation, old_result)
+    assert opened == [latest] and len(manager.choices) == 1
+
+
+def test_parser_csv_row_prefers_record_over_redundant_cells():
+    from parsetrail.core.v2_source_pipeline import build_source_evidence
+
+    from client.tests.test_v2_reviewed_journal import DEFINITION, SOURCE
+
+    evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
+    row = evidence.payload.rows[0]
+    locations = (
+        *row.date.locations,
+        *row.description.locations,
+        *row.amount.locations,
+        *(fragment.location for fragment in row.fragments),
+    )
+    assert any(location.kind == "csv_row" for location in locations)
+    assert any(location.kind == "csv_cell" for location in locations)
+    targets = original_document_targets(evidence.source_sha256, ".csv", tuple(locations), context="CSV transaction")
+    targets = tuple(replace(item, row_id=row.row_id) for item in targets)
+    manager = navigation.OriginalNavigationManager(None)
+    selected = []
+    manager._choose(targets, selected.append)
+    assert len(selected) == 1 and selected[0].location.kind == "csv_row"
+
+
+def test_reused_encrypted_original_retains_unlocked_state_and_latest_target(tmp_path):
+    source = synthetic_pdf(password="synthetic-password")
+    path = tmp_path / "public-encrypted.pdf"
+    path.write_bytes(source)
+    manager = navigation.OriginalNavigationManager(None)
+    selected = target(source, PdfLine(kind="pdf_line", page=1, line=1))
+    manager.navigate(None, selected, selected_path=path, expected_sha256=selected.source_sha256)
+    operation = manager.operations[selected.source_sha256]
+    wait_until(lambda: operation.viewer is not None and operation.viewer.needs_password)
+    viewer = operation.viewer
+    latest = target(source, PdfLine(kind="pdf_line", page=2, line=1), "Latest encrypted target")
+    manager.navigate(None, latest, selected_path=path, expected_sha256=selected.source_sha256)
+    viewer.password.setText("synthetic-password")
+    viewer.unlock.click()
+    wait_until(lambda: not operation.pending)
+    assert viewer.ready and viewer.page.value() == 2
+    manager.navigate(None, selected, selected_path=path, expected_sha256=selected.source_sha256)
+    assert operation.viewer is viewer and viewer.ready and not viewer.needs_password and viewer.page.value() == 1
+
+
+def test_window_resource_limit_is_explicit_and_does_not_evict_open_work(monkeypatch):
+    manager = navigation.OriginalNavigationManager(None)
+    source = synthetic_pdf()
+    selected = target(source, PdfLine(kind="pdf_line", page=1, line=1))
+    # Existing open slots need not load additional PDFs to prove admission behavior.
+    manager.operations = {f"slot-{number}": None for number in range(navigation.MAX_ORIGINAL_WINDOWS)}
+    messages = []
+    monkeypatch.setattr(manager, "_notice", messages.append)
+    manager._open(selected)
+    assert len(manager.operations) == navigation.MAX_ORIGINAL_WINDOWS
+    assert messages and "Close an original window" in messages[0]
+    manager.operations.clear()
+
+
+@pytest.mark.parametrize("session_host", [False, True])
+def test_origin_workspace_attribute_never_owns_navigation_session(session_host):
+    session = QDialog() if session_host else None
+    workspace = SimpleNamespace(profile_path=None, preferences_path=None)
+    if session is not None:
+        session._original_navigation_session_owner = True
+        session.workspace = workspace
+    origin = QDialog(session)
+    origin.workspace = workspace  # Ordinary review dialogs also expose this.
+    manager = navigation.navigation_manager(origin)
+    assert manager.parent() is not origin
+    if session is not None:
+        assert manager.parent() is session
+    saved = saved_original()
+    selected = target(saved.source, PdfLine(kind="pdf_line", page=2, line=1))
+    manager.navigate(origin, selected, saved=saved)
+    operation = manager.operations[selected.source_sha256]
+    wait_until(lambda: not operation.pending)
+    viewer = operation.viewer
+    delete(origin)
+    assert isValid(viewer) and viewer.ready and viewer.isVisible()
+    if session is not None:
+        another_origin = QDialog(session)
+        another_origin.workspace = workspace
+        assert navigation.navigation_manager(another_origin) is manager
+        navigation.close_original_navigation(session)
+        delete(session)
+    else:
+        manager.close()
+
+
+def test_profile_readmission_scope_retires_cached_originals_but_revision_does_not(monkeypatch):
+    from parsetrail.core.v2_profile_service import ProfileToken
+
+    saved = saved_original()
+    selected = target(saved.source, PdfLine(kind="pdf_line", page=2, line=1))
+    manager = navigation.OriginalNavigationManager(None)
+    manager.navigate(None, selected, saved=saved)
+    operation = manager.operations[selected.source_sha256]
+    wait_until(lambda: not operation.pending)
+    viewer = operation.viewer
+    token = ProfileToken("profile-A", (5, 101), "session", 1, 1, "prefs")
+    manager.jobs = SimpleNamespace(token=token, close=lambda: None)
+    monkeypatch.setattr(manager, "_choose", lambda *_args, **_kwargs: None)
+    manager._resolved(manager._navigation_generation, OriginalResolution("profile-A", (selected,)))
+    manager.jobs.token = replace(token, revision=2, generation=2)
+    manager._resolved(manager._navigation_generation, OriginalResolution("profile-A", (selected,)))
+    assert viewer.ready and manager.operations[selected.source_sha256] is operation
+    # Re-admission of a replacement at the same path delivers a new UUID/inode.
+    manager.jobs.token = replace(token, profile_id="profile-B", file_instance=(5, 202), generation=3)
+    manager._resolved(manager._navigation_generation, OriginalResolution("profile-B", (selected,)))
+    assert viewer._saved is None and not manager.operations
+    assert manager._profile_scope == ("profile-B", (5, 202), "session")
+
+
+def test_resolution_uuid_mismatch_is_refused_without_opening(monkeypatch):
+    from parsetrail.core.v2_profile_service import ProfileToken
+
+    manager = navigation.OriginalNavigationManager(None)
+    manager.jobs = SimpleNamespace(
+        token=ProfileToken("current", (5, 202), "session", 1, 1, "prefs"), close=lambda: None
+    )
+    opened, notices = [], []
+    monkeypatch.setattr(manager, "_open", opened.append)
+    monkeypatch.setattr(manager, "_notice", notices.append)
+    source = synthetic_pdf()
+    selected = target(source, PdfLine(kind="pdf_line", page=2, line=1))
+    manager._resolved(0, OriginalResolution("obsolete", (selected,)))
+    assert not opened and "no longer matches" in notices[0]
+
+
+def test_unsupported_original_format_refuses_before_reading(monkeypatch):
+    manager = navigation.OriginalNavigationManager(None)
+    notices = []
+    monkeypatch.setattr(manager, "_notice", notices.append)
+    monkeypatch.setattr(navigation, "OriginalDocumentOpen", lambda **_kwargs: pytest.fail("unsupported original read"))
+    selected = OriginalTarget(
+        "0" * 64,
+        ".xlsx",
+        context="Synthetic spreadsheet transaction",
+        qualifications=("This document format has no in-app location viewer.",),
+    )
+    manager._open(selected, selected_path=Path("unused-public.xlsx"), expected_sha256=selected.source_sha256)
+    assert not manager.operations and "no in-app document viewer" in notices[0]
+
+
+def test_notice_keeps_source_text_literal_and_modeless():
+    manager = navigation.OriginalNavigationManager(None)
+    manager._notice("<b>Merchant & source</b>")
+    notice = next(iter(manager.choices))
+    assert notice.textFormat() == Qt.PlainText
+    assert notice.windowModality() == Qt.NonModal
+    assert notice.text() == "<b>Merchant & source</b>"
+    notice.close()
+
+
+@pytest.mark.parametrize("code", ["request_limit", "result_limit", "location_limit"])
+def test_bounded_resolution_failure_directs_smaller_selection_without_partial_targets(monkeypatch, code):
+    manager = navigation.OriginalNavigationManager(None)
+    notices = []
+    monkeypatch.setattr(manager, "_notice", notices.append)
+    manager._failed(0, navigation.OriginalNavigationError(f"original_navigation_{code}"))
+    assert len(notices) == 1 and "Select one transaction or a smaller set" in notices[0]
+    assert "No partial source locations were opened" in notices[0]
+    assert not manager.operations and not manager.choices
+    manager._navigation_generation = 1
+    manager._failed(0, navigation.OriginalNavigationError(f"original_navigation_{code}"))
+    assert len(notices) == 1  # Superseded failures cannot replace the current intent.
+
+
+def test_actual_workspace_profile_switch_releases_cached_original(qtbot, tmp_path, monkeypatch):
+    from parsetrail.core.v2_extraction_canonical import source_observation_reference
+    from parsetrail.core.v2_profile_store import V2ProfileStore
+    from parsetrail.core.v2_source_pipeline import build_source_evidence
+    from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+    from PySide6.QtWidgets import QMessageBox
+
+    from client.tests.test_v2_document_browser import _populated_workspace, wait_for_inventory
+    from client.tests.test_v2_workspace_window import DEFINITION, SOURCE
+
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, message: pytest.fail(f"{title}: {message}"))
+    workspace = _populated_workspace(tmp_path)
+    second_path = tmp_path / "separate-synthetic.db"
+    with V2ProfileStore.create(second_path) as second:
+        second_identity = second.profile_identity()
+    evidence = build_source_evidence(SOURCE, DEFINITION, suffix=".csv")
+    row = evidence.payload.rows[0]
+    window = V2WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        wait_for_inventory(window)
+        manager = navigation.navigation_manager(window)
+        manager.navigate(
+            window,
+            OriginalRowRequest(
+                source_observation_reference(evidence, row.row_id), context="Synthetic checking · Coffee"
+            ),
+        )
+        qtbot.waitUntil(lambda: bool(manager.operations), timeout=10000)
+        operation = manager.operations[evidence.source_sha256]
+        qtbot.waitUntil(lambda: not operation.pending, timeout=10000)
+        viewer, jobs = operation.viewer, manager.jobs
+        assert viewer.ready and viewer.isVisible() and viewer.csv_model.headerData(0, Qt.Vertical) == "2"
+        assert manager.parent() is window
+        window._switch_profile(second_path)
+        wait_for_inventory(window)
+        assert window.workspace.profile_path == second_path.resolve()
+        assert window.profile_jobs.profile == second_path.resolve()
+        assert window.profile_jobs.token.profile_id == second_identity
+        assert manager._closed and not manager.operations and not manager.choices
+        assert jobs._closed and not jobs.pending
+        assert not operation.pending and not operation._read_pending and operation.viewer is None
+        assert viewer._saved is None
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        assert not isValid(manager) and not isValid(viewer) and not isValid(operation)
+        fresh_manager = navigation.navigation_manager(window)
+        assert fresh_manager is not manager and fresh_manager.profile == second_path.resolve()
+        assert not fresh_manager.operations
+    finally:
+        window.close()
+
+
+def test_late_accept_from_superseded_chooser_cannot_reopen_old_target(monkeypatch):
+    source = synthetic_pdf()
+    manager = navigation.OriginalNavigationManager(None)
+    opened = []
+    monkeypatch.setattr(manager, "_open", lambda selected, *_args: opened.append(selected))
+    old = target(source, PdfLine(kind="pdf_line", page=1, line=1), "Older target")
+    other = target(source, PdfLine(kind="pdf_line", page=2, line=1), "Other older target")
+    latest = target(source, PdfLine(kind="pdf_line", page=2, line=2), "Latest target")
+    manager.navigate(None, (old, other))
+    choice = next(iter(manager.choices))
+    choice.findChild(navigation.QListWidget).setCurrentRow(0)
+    manager.navigate(None, latest)
+    assert opened == [latest]
+    choice.accept()  # A queued native completion can arrive before DeferredDelete.
+    assert opened == [latest]
+
+
+def test_retired_chooser_cannot_accept_again_with_same_navigation_generation(monkeypatch):
+    source = synthetic_pdf()
+    manager = navigation.OriginalNavigationManager(None)
+    opened = []
+    monkeypatch.setattr(manager, "_open", lambda selected, *_args: opened.append(selected))
+    manager.navigate(
+        None,
+        (
+            target(source, PdfLine(kind="pdf_line", page=1, line=1)),
+            target(source, PdfLine(kind="pdf_line", page=2, line=1)),
+        ),
+    )
+    choice = next(iter(manager.choices))
+    choice.findChild(navigation.QListWidget).setCurrentRow(0)
+    generation = manager._navigation_generation
+    manager._retire_documents()
+    assert manager._navigation_generation == generation
+    choice.accept()
+    assert not opened and not manager.choices
+
+
+def test_native_modal_origin_accepts_input_and_raw_shutdown(tmp_path):
+    """Run without offscreen: a real mouse click must change the page under exec()."""
+    script = textwrap.dedent("""
+        import gc,hashlib,sys,time
+        from pathlib import Path
+        from PySide6.QtCore import QTimer,Qt,QEvent,QCoreApplication
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication,QDialog
+        from shiboken6 import isValid
+        from parsetrail.core.source_evidence import PdfLine
+        from parsetrail.core.v2_original_navigation import OriginalTarget
+        from parsetrail.gui.v2_original_navigation import OriginalNavigationManager
+        from client.tests.test_v2_document_viewer import synthetic_pdf
+        app=QApplication([])
+        app.setQuitOnLastWindowClosed(False)
+        source=synthetic_pdf(); path=Path(sys.argv[1]);path.write_bytes(source)
+        digest=hashlib.sha256(source).hexdigest()
+        manager=OriginalNavigationManager(None)
+        origin=QDialog();origin.setWindowModality(Qt.ApplicationModal);origin.resize(400,250)
+        errors=[]; observations=[]
+        def check():
+            try:
+                op=manager.operations[digest]
+                if op.pending: QTimer.singleShot(10,check);return
+                viewer=op.viewer
+                assert viewer.ready and origin.isVisible()
+                manager._refresh_transients()
+                assert viewer.windowHandle().transientParent() is origin.windowHandle()
+                QTest.mouseClick(viewer.next_page,Qt.LeftButton)
+                assert viewer.page.value()==2, 'Modal origin blocked page input'
+                origin.accept()
+                QTest.mouseClick(viewer.previous_page,Qt.LeftButton)
+                assert viewer.page.value()==1 and viewer.isVisible()
+                observations.append(viewer)
+            except BaseException as exc: errors.append(repr(exc));origin.reject()
+        def start():
+            manager.navigate(origin,OriginalTarget(digest,'.pdf',PdfLine(kind='pdf_line',page=1,line=1)),selected_path=path,expected_sha256=digest)
+            QTimer.singleShot(10,check)
+        QTimer.singleShot(0,start)
+        QTimer.singleShot(10000,origin.reject)
+        origin.exec()
+        assert not errors, errors
+        assert observations,'No native observation'
+        viewer=observations[0]
+        origin.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
+        assert isValid(viewer) and viewer.isVisible()
+        QTest.mouseClick(viewer.next_page,Qt.LeftButton)
+        assert viewer.page.value()==2
+        manager.close();QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
+        assert not isValid(viewer)
+        gc.collect();print('native modal input and destruction passed',flush=True)
+    """)
+    root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join((str(root), str(root / "client/src"), str(root / "client")))
+    env.pop("QT_QPA_PLATFORM", None)
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path / "native-synthetic.pdf")],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "native modal input and destruction passed" in result.stdout

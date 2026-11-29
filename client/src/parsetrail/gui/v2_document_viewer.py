@@ -120,6 +120,7 @@ class _CsvModel(QAbstractTableModel):
         self.headers: tuple[str, ...] = ()
         self.rows: tuple[tuple[str, ...], ...] = ()
         self.columns = 0
+        self.source_record_numbers = False
 
     def replace(self, headers=(), rows=()) -> None:
         self.beginResetModel()
@@ -137,7 +138,7 @@ class _CsvModel(QAbstractTableModel):
         if role not in (Qt.DisplayRole, Qt.ToolTipRole):
             return None
         if orientation == Qt.Vertical:
-            return str(section + 1)
+            return str(section + (2 if self.source_record_numbers else 1))
         return self.headers[section] if section < len(self.headers) else ""
 
     def data(self, index, role=Qt.DisplayRole):
@@ -161,11 +162,15 @@ class V2DocumentView(QWidget):
         initial_page: int | None = None,
         context: str = "",
         embedded: bool = False,
+        navigation_target=None,
     ):
         super().__init__(parent)
         self._embedded = embedded
         self._saved: SavedImport | OriginalDocumentBytes | None = saved
         self._initial_page = initial_page
+        self._navigation_target = navigation_target
+        self._csv_truncated = False
+        self._navigation_generation = 0
         self._closed = False
         self._delete_pending = False
         self._host_connections = []
@@ -406,6 +411,8 @@ class V2DocumentView(QWidget):
             self._go_to_page(selected)
             self._page_changed(selected - 1)
             self.status.setText("Original PDF · Full document; may contain other accounts.")
+            if self._navigation_target is not None:
+                self.navigate_target(self._navigation_target)
             self.load_finished.emit(True)
         elif status == QPdfDocument.Status.Error:
             if self.pdf_document.error() == QPdfDocument.Error.IncorrectPassword:
@@ -565,10 +572,12 @@ class V2DocumentView(QWidget):
         if self._closed or self.search_model is None:
             return
         count = self.search_model.count()
+        if not self.find_text.text():
+            count = 0
         self.find_previous.setEnabled(count > 0)
         self.find_next.setEnabled(count > 0)
         self.find_count.setText(f"{count} match(es)" if self.find_text.text() else "")
-        if count and self._search_index < 0:
+        if count and self._search_index < 0 and self.find_text.text():
             self._find_result(1)
 
     def _find_result(self, direction: int) -> None:
@@ -588,6 +597,7 @@ class V2DocumentView(QWidget):
             self._fail(reader.error)
             return
         self.csv_model.replace(reader.headers, reader.rows)
+        self._csv_truncated = reader.truncated
         self.pending, self.ready, self.error = False, True, None
         self.status.setText(
             f"Original CSV · {len(reader.rows)} data row(s) displayed as text; no date or money conversion."
@@ -598,7 +608,74 @@ class V2DocumentView(QWidget):
             self.body.setCurrentWidget(self.message)
         else:
             self.body.setCurrentWidget(self.csv_panel)
+        if self._navigation_target is not None:
+            self.navigate_target(self._navigation_target)
         self.load_finished.emit(True)
+
+    def navigate_target(self, target) -> None:
+        """Apply only a recorded locator; a new target supersedes pending search."""
+        self._navigation_target = target
+        self._navigation_generation += 1
+        self._search_timer.stop()
+        self.find_text.clear()
+        self._search_timer.stop()
+        if self.search_model is not None:
+            self.search_model.setSearchString("")
+        context = target.context or "Original document"
+        self.heading.setText(context[:240] + ("…" if len(context) > 240 else ""))
+        self.heading.setToolTip(context)
+        if isinstance(self.window(), V2DocumentViewer):
+            self.window().setWindowTitle("Original · " + context[:100])
+        if not self.ready:
+            return
+        location = target.location
+        qualification = list(target.qualifications)
+        located = False
+        if self.pdf_document is not None:
+            page = getattr(location, "page", None)
+            if type(page) is int and 1 <= page <= self.pdf_document.pageCount():
+                self.page.setValue(page)
+                self._go_to_page(page)
+                qualification.insert(0, f"Recorded source page {page}. No transaction highlight is asserted.")
+                located = True
+            else:
+                qualification.insert(0, "Recorded page is missing or outside this PDF. Showing the full document.")
+        else:
+            if not self.csv_model.source_record_numbers:
+                self.csv_model.source_record_numbers = True
+                self.csv_model.headerDataChanged.emit(Qt.Vertical, 0, max(0, self.csv_model.rowCount() - 1))
+                self.csv_table.setAccessibleName(
+                    "Original CSV source records; header is record 1, first data record is 2"
+                )
+            record, column = getattr(location, "row", None), getattr(location, "column", None)
+            if type(record) is int and record == 1:
+                qualification.insert(0, "Recorded location is the CSV header (record 1); no data row selected.")
+            elif type(record) is int and 2 <= record <= self.csv_model.rowCount() + 1:
+                row = record - 2
+                if column is None or (type(column) is int and 1 <= column <= len(self.csv_model.rows[row])):
+                    index = self.csv_model.index(row, (column or 1) - 1)
+                    self.csv_table.setCurrentIndex(index)
+                    if column is None:
+                        self.csv_table.selectRow(row)
+                    self.csv_table.scrollTo(index, QTableView.PositionAtCenter)
+                    qualification.insert(
+                        0, f"Recorded CSV record {record}" + (f", column {column}." if column else ".")
+                    )
+                    located = True
+                else:
+                    qualification.insert(0, "Recorded CSV cell is outside the displayed cells; location not selected.")
+            else:
+                qualification.insert(
+                    0, "Recorded CSV record is missing or outside the displayed table; location not selected."
+                )
+            if not located:
+                self.csv_table.clearSelection()
+                self.csv_table.setCurrentIndex(QModelIndex())
+            if self._csv_truncated:
+                qualification.append("Viewer limit reached: only part of this CSV is displayed.")
+        self.scope.setText(
+            " ".join(qualification) + " Full document; may contain other accounts. Read-only; opened in memory."
+        )
 
     def _selected_csv_cell(self, current, _prior) -> None:
         self.csv_cell.setPlainText(self.csv_model.data(current) or "")
@@ -694,15 +771,17 @@ class V2DocumentViewer(QDialog):
 
     load_finished = Signal(bool)
 
-    def __init__(self, saved, parent=None, *, initial_page=None, context=""):
+    def __init__(self, saved, parent=None, *, initial_page=None, context="", independent=False, navigation_target=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.setWindowTitle("Original document")
-        self.setWindowModality(Qt.WindowModal)
+        self.setWindowModality(Qt.NonModal if independent else Qt.WindowModal)
         self.resize(1024, 768)
         self._dialog_host_connections = []
         layout = QVBoxLayout(self)
-        self.view = V2DocumentView(saved, self, initial_page=initial_page, context=context)
+        self.view = V2DocumentView(
+            saved, self, initial_page=initial_page, context=context, navigation_target=navigation_target
+        )
         self.view.layout().setContentsMargins(0, 0, 0, 0)
         self.view.load_finished.connect(self.load_finished)
         layout.addWidget(self.view, 1)
