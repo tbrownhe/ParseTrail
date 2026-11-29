@@ -230,8 +230,16 @@ class V2CsvImportPreview(QDialog):
             self.request.path.suffix.lower(),
             row.locations,
             context=row.description or "Source transaction",
+            primary_locations=row.locations,
         )
-        return tuple(replace(target, row_id=row.row_id) for target in targets)
+        return tuple(
+            replace(
+                target,
+                row_id=row.row_id,
+                printed_description=row.description if not row.description.endswith("…") else None,
+            )
+            for target in targets
+        )
 
     def _view_original(self):
         if self.request is None:

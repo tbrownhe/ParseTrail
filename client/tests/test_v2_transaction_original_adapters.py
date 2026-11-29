@@ -532,6 +532,10 @@ def test_csv_preimport_exact_record_cells_dynamic_request_and_cancel(qtbot, tmp_
     preview.request = request
     targets = preview._original_targets(preview.rows_model.index(0, 0))
     assert tuple(t.location for t in targets) == locations
+    assert all(t.primary_location == locations[0] for t in targets)
+    assert all(t.printed_description == "Quoted multiline record" for t in targets)
+    row.description = "Excerpted description…"
+    assert all(t.printed_description is None for t in preview._original_targets(preview.rows_model.index(0, 0)))
     adapter = preview.findChild(_OriginalContextMenu)
     assert adapter.selected_path() == request.path and adapter.expected_sha256() == "a" * 64
     request.decided = NS(is_set=lambda: True)
@@ -548,6 +552,8 @@ def test_evidence_retains_distinct_locations_in_one_document(qtbot):
     assert len(targets) > 1
     assert all(target.source_sha256 == evidence.source_sha256 for target in targets)
     assert len({target.location.model_dump_json() for target in targets}) == len(targets)
+    assert all(target.primary_location == evidence.payload.rows[0].fragments[0].location for target in targets)
+    assert all(target.printed_description == "Coffee" for target in targets)
 
 
 def test_global_context_menu_deselects_clicked_not_focused(qtbot, tmp_path, monkeypatch):

@@ -295,7 +295,8 @@ class V2EvidencePreview(QDialog):
         model = index.model()
         if isinstance(model, _RowsModel):
             row = model.rows[index.row()]
-            locations = tuple(fragment.location for fragment in row.fragments) + tuple(
+            primary_locations = tuple(fragment.location for fragment in row.fragments)
+            locations = primary_locations + tuple(
                 location
                 for value in (row.date, row.transaction_date, row.description, row.amount, row.running_balance)
                 if value is not None
@@ -305,12 +306,24 @@ class V2EvidencePreview(QDialog):
         else:
             item = model.dispositions[index.row()]
             locations = (item.location, *item.supporting_locations)
+            primary_locations = None
             context = item.code.replace("_", " ")
         targets = original_document_targets(
-            self.saved.evidence.source_sha256, self.saved.suffix, locations, context=context
+            self.saved.evidence.source_sha256,
+            self.saved.suffix,
+            locations,
+            context=context,
+            primary_locations=primary_locations,
         )
         return (
-            tuple(replace(target, row_id=row.row_id) for target in targets)
+            tuple(
+                replace(
+                    target,
+                    row_id=row.row_id,
+                    printed_description=row.description.text if row.description.provenance == "observed" else None,
+                )
+                for target in targets
+            )
             if isinstance(model, _RowsModel)
             else targets
         )
