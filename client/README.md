@@ -438,6 +438,10 @@ the saved rate. **Edit saved value / annual change…** loads the actual origina
 date/value/rate/note for deliberate revision. Blank rate means unknown, zero flat,
 negative decline and positive growth; these estimates create no depreciation
 expense and never replace recorded purchase cost.
+Accounts exposes **Value / annual change…** directly for a selected tangible asset.
+The generic Dated values tab describes statement/manual observations separately
+and offers the tangible estimate editor without claiming those observations are
+the holding's estimated value. Report handoffs retain their explicit as-of date.
 
 The Accounts menu exports and imports **account setup** as versioned JSON. Restore it
 before importing documents to reuse account names, institution/product/scope and
@@ -446,6 +450,12 @@ The preview masks account numbers, shows conflicts and leaves identical accounts
 unchanged; explicit conflict skipping preserves the remaining accounts. Treat the
 JSON as private because it includes full account numbers. Schema 35 adds this
 metadata and acquisition support through an additive migration from baseline 34.
+
+First-review row selections default their editable note to **Initial Review**.
+Deliberately clearing a note keeps it blank, pale red and visibly blocks staging;
+nonblank notes are pale green. Stage availability guidance identifies missing
+choices/notes or other blocks beside the action. Corrections still require a new
+explicit reason, and filtering/queue restoration preserves authored note drafts.
 
 Ordinary corrections show the active **Saved review note** as read-only context
 and an initially empty **Reason for correction**. An unchanged saved selection

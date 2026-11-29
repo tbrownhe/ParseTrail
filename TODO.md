@@ -9,10 +9,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 [Annual change in purchase-created assets](docs/work/2026-11-28-import-followup-loan-setup.md#annual-change-available-during-asset-purchase-creation)
 is implemented/tested: optional independent dated value/rate in staged creation,
 draft re-edit, saved rate visibility and atomic confirmation with historical receipt
-preservation. Fresh screenshot discovery has resumed after desktop unlock. The
-related first-review note default/color/staging-guidance fix is in verification;
-the reviewed runtime-only update remains unapplied. Schema 35 and owner asset data
-remain unchanged. Finish integrated fresh UI and stopped-owner handoff before closing.
+preservation. Fresh discovery and integrated note/default/color/navigation recheck
+pass. The reviewed runtime-only update awaits closure of the running owner app;
+its database bytes and schema 35 will remain unchanged. Finish stopped-owner
+handoff before closing this entry.
 
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,

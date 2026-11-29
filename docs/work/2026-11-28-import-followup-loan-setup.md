@@ -9,8 +9,8 @@ complete. Following direct owner authorization, the existing profile is migrated
 to 35 and its pinned runtime updated with every original row and all Originals,
 catalog and settings preserved. Verification details follow below.
 The November 29 annual-change follow-up is implemented/tested below; fresh
-discovery has resumed after desktop unlock, and a first-review note cue/default
-fix is being verified. Their runtime update remains unapplied.
+discovery and the first-review note/default fix are verified. Their runtime-only
+update is ready but waits for the owner to close the current app.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -954,3 +954,53 @@ semantics remain. Ownership: workspace window, account anchors, tangible manager
 and focused navigation/lifetime tests. No core or schema change. Recheck this
 finding and note behavior in the final integrated native build before runtime-only
 handoff. Commit this scope before those edits.
+
+Navigation is committed as `80cc061`. The contextual action is driven by inventory
+product metadata and the exact selected ID, including same-named holdings. Anchors
+keep their statement/manual observations unchanged and offer a separate tangible
+estimate editor. Explicit profile/preferences/as-of inputs avoid traversing parent
+widgets for workspace state. Historical headers identify their date and retain
+unknown-before-point qualifications; original saved date/value/rate remains intact.
+Combined asset/anchor/navigation: 48 passed in 48.42 seconds; workspace: 11 passed
+in 10.24 seconds; final native routed cases: six passed in 7.95 seconds, all raw
+zero. Native sizes/readability, unchanged read-only database bytes and nested modal
+GUI-thread destruction/service cleanup are checked.
+
+Primary's read-only synthetic-store audit verifies the actual annual journey:
+one asset identity, two valuation revisions ($4,000 at −1,250 basis points, then
+the same $4,000/date at zero), one $5,000 purchase journal and $0 expenses. The
+receipt retains the initial value revision; the later rate edit leaves it valid.
+The first diagnostic query used an incorrect receipt-table name; correcting the
+probe yields raw zero. No product or owner data failure results.
+
+The final integrated public runtime is pinned independently of repository edits.
+Fresh recheck verifies the new contextual action, same selected holding, saved
+flat rate, cost/value distinction, qualified generic observations and direct
+estimate route. Note behavior is being checked without any further financial
+posting. Initial public runtime pin preparation needed Windows safe-directory/
+fixture-permission correction; an empty practice relaunch was closed normally,
+then the correct committed pin launched. Those environment issues do not establish
+feature behavior. All completed practice processes have raw exit zero.
+
+The integrated `80cc061` informed native recheck passes. The contextual Accounts
+action opens the selected holding, while the generic values tab explicitly
+separates statement/manual observations and opens that holding's estimate with
+the correct scoped date. Pending rows show green Initial Review; clearing it
+shows red, disables Stage and displays the missing-reason explanation. Nonblank
+notes restore green/enabled staging with valid choices. Saved correction rows
+stay blank/red and require a new reason; returning to pending restores the
+first-review default, and moving back to saved clears that automatic default.
+No staging, financial save, value save or new rate point is performed during this
+recheck. The final main process exits zero. A subsequent primary read-only audit
+again proves one asset identity, the original two rate points, one purchase
+journal and unchanged cost/value/expense amounts.
+
+There are no remaining material findings in the assigned journeys. This final
+pass is an informed recheck after genuinely fresh discovery, not owner acceptance
+or human-comprehension evidence. Other platforms and exhaustive accessibility/
+large-list behavior remain outside these native checks. The owner process is
+still running; a specific request to finish/save current review work and close
+the normal app is pending. Do not replace its runtime until the owner confirms
+closure and fresh process/sidecar/hash checks pass. The reviewed runtime-only
+helper remains unapplied; current owner database and installed runtime remain
+unchanged by these follow-ups. All code is committed in logical gated hunks.
