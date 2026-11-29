@@ -2,8 +2,8 @@
 
 Date: 2026-11-29. Scope: V2 ordinary transaction review and recovery.
 Status: shared presentation fix committed and independently reviewed; focused,
-integration and native checks pass. Fresh native discovery and runtime handoff
-are finishing. Owner acceptance is not claimed.
+integration, native and fresh discovery checks pass. Owner-confirmed runtime
+handoff is verified complete. Owner acceptance is not claimed.
 
 ## Outcome and authorization
 
@@ -173,3 +173,66 @@ Owner screenshot error identifiers and private source contents are excluded from
 repository evidence. The three stopped-profile diagnostic previews verify exact
 database bytes/file identity, absent sidecars and zero SQL changes. No owner
 financial write or automatic selection expansion has occurred.
+
+## Fresh native discovery
+
+An independent fresh agent used screenshots of the pinned public practice app at
+1282×832, without reading source/tests/work records or receiving control coaching.
+The goal brief disclosed fixture states and expected invariants; this is agent
+discovery evidence, not owner/human acceptance.
+
+The reviewer discovered Documents → Review activity → Statement review, changed
+Needs review to All and selected all three outlays. Expense/Business disclosed
+two changes and one saved match. A new reason was required for the actual saved
+correction. Staging and confirmation included only the two changes, with one
+reversal and two new entries, saved accounting date preserved. Cancel retained
+both drafts and explicitly saved nothing. Switching to profile review revealed
+its independent empty set; returning retained the statement drafts. Confirmation
+then reported two saved changes and all three rows showed Posted: Business. The
+matching row still displayed `Original business note`. Repeating all three
+showed nothing to stage, three matches, saved notes kept, with Stage/Review
+disabled. No material task-completion blocker was found.
+
+Evidence: `scratch/business-review-fresh-ui/unchanged-note-after-save.png`,
+`all-matching-repeat.png` and `close-after-no-change-selection.png`. One accidental
+Blocked-filter selection was recovered; intermittent popup screenshot capture
+errors required exact-window reselect. The reviewer used screenshot interaction
+when UIA focus/index behavior was inconsistent. Full-profile mixed batching is
+covered by scripted native/integration checks, not this fresh discovery attempt.
+
+One minor existing editor-lifetime friction remains: after saving and repeating
+the all-matching selection, selecting all restored the prior custom common reason
+and normal close asked to discard edited choices despite no staged financial
+change. The prompt explicitly preserves saved entries/evidence; authorized fake
+editor discard closed normally. This conservative close guard does not block
+the task or change saved results; it is not claimed resolved by this patch.
+
+The actual native child process exits **0**, with empty stderr. A subsequent
+immutable/query-only SQLite postcheck verifies integrity/foreign keys, exactly
+five total journals (two originals plus one reversal/two new entries), three
+current Business postings, original Business entry/reason still active and
+unchanged, prior Food entry inactive, no extra no-op journal, zero postcheck
+DML and unchanged database digest. Artifact:
+`scratch/business-review-practice-q3b_ze5z/postcheck.json`.
+
+## Runtime handoff and limits
+
+The owner explicitly replied **Closed—update after verification**. Host process
+inspection confirmed no normal app process remained. The unchanged reviewed
+runtime-only helper first passed read-only preparation, then activated committed
+source `1db482427d4c94b680f446a991b892286eddda67`. Its 405 public files plus three
+unchanged launcher controls are independently hash-verified after activation.
+All 23 installed parser formats remain available. The existing schema-35 database
+has identical bytes and file identity before/after; originals, catalog, settings
+and launcher controls are unchanged. No migration/reset, financial write, owner
+row selection or normal app launch occurred. Inert prior-manifest/report backup:
+`runtime-update-backups/asset-rates-20261129T223227Z-ea9412be`.
+
+Postcheck: `scratch/business-review-owner-runtime-postcheck.json`. The owner can
+reopen the usual launcher, explicitly select the intended business transactions
+and stage Expense/Business with the authored correction reason again. The old
+166-row set was unsaved editor state, not persisted work to migrate or silently
+post. Matching saved reviews/notes remain untouched and only actual changes
+appear in confirmation. Windows native evidence and agent discovery are recorded;
+macOS, alternate DPI/scaling, owner acceptance and release authorization are not
+established. The minor conservative close prompt above remains qualified.

@@ -6,11 +6,6 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Business-category bulk review confirmation](docs/work/2026-11-29-business-category-review-confirmation.md)
-is active: mixed already-matching/changed selections reproduce a no-change refusal.
-Make that partition explicit at both review scopes, preserve saved notes/drafts,
-and confirm only actual changes under the existing headless atomic contract.
-
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,
 recursive scope, ordinary Originals inputs, copyable pending-file recovery and
