@@ -898,3 +898,22 @@ runtime are unchanged by this follow-up; the currently installed Tangible assets
 editor already permits manual dated value/rate entry. No guessed rate or value is
 assigned to the owner's reported asset. Keep this selected TODO active until the
 remaining native journey and authorized runtime handoff complete.
+
+### First-review note defaults and blocked staging cues
+
+The owner confirms desktop availability, and reports Stage selected can remain
+disabled because Review note is blank. Add the requested first-review default
+**Initial Review**, pale red for missing required notes and pale green for valid
+nonblank notes, with an explicit visible staging-block reason. Preserve intentional
+clearing/custom drafts on the current selection and require a new explicit reason
+for corrections; do not seed Initial Review as correction authorization. Cover
+statement and whole-profile review, selection/tab/source transitions, staging and
+post-save reset. Desktop owns the three existing review presentation modules and
+focused tests; primary owns this record/contracts and integration. No accounting,
+schema or owner-data mutation. Commit this scope before the narrow implementation.
+
+The paused annual-change practice process has exited normally (raw zero) before
+any successful automated input. Relaunch its same synthetic profile from a pinned
+committed public runtime so the fresh annual walkthrough can proceed independently
+of the note-fix edits. Recheck note defaults/cues separately in the final integrated
+build, preserving both original tasks.
