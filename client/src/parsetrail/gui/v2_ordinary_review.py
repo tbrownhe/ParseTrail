@@ -1328,8 +1328,20 @@ class OrdinaryReviewMixin:
             self.batch.remember_form()
             self.batch._selection_ids = ()
             self._change_snapshot = result.changes
+            existing_assets = {asset.id for asset in getattr(result.changes, "assets", ())}
+            self.batch.asset_drafts = {
+                key: name for key, name in self.batch.asset_drafts.items() if key not in existing_assets
+            }
             self._change_items = {item.row_id: item for item in result.changes.rows}
             self._change_capabilities = {capability.row_id: capability for capability in result.changes.capabilities}
+            from parsetrail.gui.v2_asset_purchase_choice import asset_labels
+
+            labels = asset_labels(result.changes, self.batch.asset_drafts)
+            self.model.asset_choices = {
+                capability.row_id: labels.get(capability.asset_account_id, capability.asset_account_id)
+                for capability in result.changes.capabilities
+                if getattr(capability, "asset_account_id", None)
+            }
             result = result.source_review
             # Replacing the table temporarily clears selection and emits the
             # same signals as navigating away. Keep this operation's outcome
@@ -1607,6 +1619,8 @@ class OrdinaryReviewMixin:
 
     def _change_manage_categories(self):
         if self.jobs.pending or self._change_snapshot is None:
+            return
+        if self.batch.create_asset():
             return
         from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS
         from parsetrail.gui.v2_categories import V2CategoryDialog

@@ -27,6 +27,7 @@ from parsetrail.core.v2_profile_store import FinancialAccount
 from parsetrail.gui.v2_account_anchors import _typed_minor
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, set_status
+from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 
 
@@ -54,6 +55,7 @@ class V2TangibleAssets(QDialog):
         self._success_notice = None
         self._saving_estimate = False
         self._rendering = False
+        self._acquisitions = None
         self.jobs = ProfileJobs(self, workspace.profile_path)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
@@ -66,17 +68,22 @@ class V2TangibleAssets(QDialog):
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(("Asset nickname", "Value date", "Entered value", "Estimated value today"))
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(
+            ("Asset nickname", "Value date", "Entered value", "Estimated value today", "Recorded purchase cost")
+        )
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setMinimumHeight(100)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for column in (1, 2, 3):
+        for column in (1, 2, 3, 4):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._table_selected)
         layout.addWidget(self.table, 1)
+        self.history_button = QPushButton("View recorded purchases…", self)
+        self.history_button.clicked.connect(self._history)
+        layout.addWidget(self.history_button)
         form = QFormLayout()
         self.account = QComboBox()
         self.account.setAccessibleName("Tangible asset")
@@ -134,7 +141,11 @@ class V2TangibleAssets(QDialog):
 
         read = CompoundCommand(
             "read_set",
-            (StoreCommand("active_financial_accounts"), StoreCommand("tangible_asset_values", kwargs={"as_of": today})),
+            (
+                StoreCommand("active_financial_accounts"),
+                StoreCommand("tangible_asset_values", kwargs={"as_of": today}),
+                StoreCommand("acquisition_snapshot", kwargs={"as_of": today}),
+            ),
         )
 
         self.jobs.submit("snapshot", read)
@@ -144,7 +155,7 @@ class V2TangibleAssets(QDialog):
             result = self._pending_account_id
         if key == "snapshot":
             self._rendering = True
-            accounts, values = result
+            accounts, values, self._acquisitions = result
             accounts = tuple(a for a in accounts if a.product_type == "tangible_asset")
             current = self.selected_account_id or self.account.currentData()
             self._accounts = {account.id: account for account in accounts}
@@ -156,6 +167,8 @@ class V2TangibleAssets(QDialog):
             self.account.setCurrentIndex(max(0, self.account.findData(current)))
             self.account.blockSignals(False)
             by_account = {value.account_id: value for value in values}
+            totals = {item.asset_account_id: item for item in self._acquisitions.totals}
+            recorded = {item.asset_account_id for item in self._acquisitions.acquisitions if item.status == "active"}
             self.table.setSortingEnabled(False)
             self.table.setRowCount(len(accounts))
             for index, account in enumerate(accounts):
@@ -172,9 +185,23 @@ class V2TangibleAssets(QDialog):
                             value.estimated_minor,
                         ),
                     ]
+                total = totals.get(account.id)
+                cost = total.recorded_cost_minor if total is not None and account.id in recorded else None
+                items.append(_ValueItem(_money(cost) if cost is not None else "No recorded purchases", cost))
+                items[4].setToolTip(
+                    "Recorded acquisition amounts only. Prior cost and complete acquisition history may be unknown; this is not current value."
+                )
+                if total is not None and total.valuation_review_required:
+                    items[3] = _ValueItem("Review after return", None)
                 for column, item in enumerate(items):
                     item.setData(Qt.UserRole + 1, account.id)
-                    item.setToolTip(item.text())
+                    item.setToolTip(
+                        "Recorded acquisition amounts only. Prior cost and complete acquisition history may be unknown; this is not current value."
+                        if column == 4
+                        else "A purchase return changed this holding; review remaining ownership and current value."
+                        if column == 3 and total is not None and total.valuation_review_required
+                        else item.text()
+                    )
                     if column == 3 and value is not None and value.estimated_minor is None:
                         item.setToolTip(
                             "No estimate before the entered value date."
@@ -183,7 +210,7 @@ class V2TangibleAssets(QDialog):
                             if value.annual_rate_basis_points is None
                             else "The estimate is outside the supported date or amount range."
                         )
-                    if column in (2, 3):
+                    if column in (2, 3, 4):
                         item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     self.table.setItem(index, column, item)
             self.table.setSortingEnabled(True)
@@ -212,7 +239,16 @@ class V2TangibleAssets(QDialog):
             self._success_notice = None
         creating = self.account.currentData() is None
         self.name.setEnabled(creating and not self.jobs.writing)
+        self.history_button.setEnabled(not creating and not self.jobs.pending)
         self._update()
+
+    def _history(self):
+        account_id = self.account.currentData()
+        if account_id is None or self.jobs.pending:
+            return
+        from parsetrail.gui.v2_asset_acquisition_history import V2AssetAcquisitionHistory
+
+        exec_disposable(V2AssetAcquisitionHistory(self.workspace.profile_path, self, asset_account_id=account_id))
 
     def _inputs(self):
         creating = self.account.currentData() is None
@@ -278,6 +314,13 @@ class V2TangibleAssets(QDialog):
             self.status.setText(self._failure_notice)
         elif self._success_notice is not None:
             self.status.setText(self._success_notice)
+        elif (
+            self._acquisitions is not None
+            and self.account.currentData() in self._acquisitions.valuation_review_required
+        ):
+            self.status.setText(
+                "A purchase return changed this holding. Review its remaining ownership and enter a current value; an older estimate is not treated as its current value."
+            )
         self.save.setEnabled(ready)
         self._update_cues()
 

@@ -105,6 +105,8 @@ class _CardRowsModel(QAbstractTableModel):
                 row.status,
                 row.purpose or "",
             )[index.column()]
+        if index.column() == 6 and row.row_id in getattr(self, "asset_choices", {}):
+            return PURPOSE_LABELS.get(row.purpose, "Asset review") + " · " + self.asset_choices[row.row_id]
         candidate = (row.posting_date if self.register_mode else row.posting_candidate) or "Unavailable"
         provenance = row.posting_date_provenance if self.register_mode else row.date_provenance
         if provenance == "assumed":
@@ -165,7 +167,7 @@ class V2CardPurchaseReview(OrdinaryReviewMixin, QDialog):
         self.review_intro = QLabel(
             "Review whole-liability activity. Save repayments here before matching; principal and interest are not inferred."
             if register_mode
-            else "Review card activity and post its category or transfer effects. Resolve counterpart relationships separately in Transfers."
+            else "Review card transaction types and destinations, then confirm their exact effects. Resolve transfer counterparts separately in Transfers."
         )
         self.review_intro.setWordWrap(True)
         layout.addWidget(self.review_intro)

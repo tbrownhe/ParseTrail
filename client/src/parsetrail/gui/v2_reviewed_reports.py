@@ -105,7 +105,7 @@ class _CategoryModel(QAbstractTableModel):
         self.kind = kind
         self.labels = {}
         self.headers = (
-            ("Expense category", "Net reviewed spending")
+            ("Expense category", "Net reviewed expenses")
             if kind == "expense"
             else ("Income category", "Net reviewed income")
         )
@@ -173,7 +173,7 @@ class _AccountMovementModel(QAbstractTableModel):
 
 
 class _MonthlyBudgetModel(QAbstractTableModel):
-    HEADERS = ("Expense category", "Monthly budget", "Reviewed spending", "Remaining")
+    HEADERS = ("Budget group", "Monthly budget", "Reviewed usage", "Remaining")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -184,6 +184,7 @@ class _MonthlyBudgetModel(QAbstractTableModel):
         self.beginResetModel()
         self.rows = rows
         self.labels = category_labels((row.category_id, row.name, "expense") for row in rows)
+        self.labels.update({row.category_id: row.name for row in rows if getattr(row, "is_planning_group", False)})
         self.endResetModel()
 
     def rowCount(self, _parent: QModelIndex = QModelIndex()) -> int:
@@ -207,6 +208,8 @@ class _MonthlyBudgetModel(QAbstractTableModel):
             _money(row.reviewed_spending_minor),
             _money(row.remaining_minor) if row.remaining_minor is not None else "—",
         )
+        if role == Qt.ToolTipRole and getattr(row, "qualification", ""):
+            return row.qualification
         if role == Qt.ToolTipRole and index.column() == 1 and row.target_effective_month is not None:
             return f"Budget effective {row.target_effective_month:%Y-%m}"
         return values[index.column()]
@@ -437,7 +440,7 @@ class V2ReviewedReportsDialog(QDialog):
         for column in (1, 2, 3):
             self.account_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.table, "Spending")
+        self.tabs.addTab(self.table, "Expenses")
         self.tabs.addTab(self.account_table, "Account movement")
         budget_panel = QWidget()
         budget_layout = QVBoxLayout(budget_panel)
@@ -451,6 +454,9 @@ class V2ReviewedReportsDialog(QDialog):
         self.edit_budget_button = QPushButton("Set up budgets / categories…")
         self.edit_budget_button.clicked.connect(self._edit_budget)
         budget_form.addRow(self.edit_budget_button)
+        self.asset_budget_button = QPushButton("Asset purchases budget…")
+        self.asset_budget_button.clicked.connect(self._edit_asset_budget)
+        budget_form.addRow(self.asset_budget_button)
         self.budget_model = _MonthlyBudgetModel(self)
         self.budget_table = QTableView()
         self.budget_table.setModel(self.budget_model)
@@ -582,6 +588,9 @@ class V2ReviewedReportsDialog(QDialog):
             else None
         )
         self._selected_budget_category_id = category_id
+        if category_id == "group:asset_purchases":
+            self._edit_asset_budget()
+            return
         selected = self.budget_month.date()
         dialog = V2CategoryDialog(
             self.profile,
@@ -592,6 +601,21 @@ class V2ReviewedReportsDialog(QDialog):
         exec_disposable(dialog)
         self.invalidate(read=True)
         self.categories_changed.emit()
+
+    def _edit_asset_budget(self):
+        from parsetrail.gui.v2_asset_purchase_budget import V2AssetPurchaseBudget
+
+        if self.export_jobs.pending:
+            return
+        selected = self.budget_month.date()
+        dialog = V2AssetPurchaseBudget(
+            self.profile,
+            self,
+            month=date(selected.year(), selected.month(), 1),
+            preferences_path=self.read_jobs.preferences_path,
+        )
+        exec_disposable(dialog)
+        self.invalidate(read=True)
 
     @property
     def reports_pending(self) -> bool:
@@ -823,6 +847,17 @@ class V2ReviewedReportsDialog(QDialog):
             expected = row.nonopening_change_minor * (1 if row.kind == "asset" else -1)
         elif tab == 2 and self.budget_report is not None:
             row = self.budget_model.rows[index.row()]
+            if row.category_id == "group:asset_purchases":
+                from parsetrail.gui.v2_asset_acquisition_history import V2AssetAcquisitionHistory
+
+                start = self.budget_report.month
+                end = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+                exec_disposable(
+                    V2AssetAcquisitionHistory(
+                        self.profile, self, start=start, end=end, preferences_path=self.read_jobs.preferences_path
+                    )
+                )
+                return
             account_id, expected = row.category_id, row.reviewed_spending_minor
             start = self.budget_report.month
             end = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
@@ -1212,13 +1247,13 @@ class V2ReviewedReportsDialog(QDialog):
                 return
             untargeted = sum(row.target_minor is None for row in budget.categories)
             if budget.total_target_minor is None:
-                target_note = f"{untargeted} expense category(s) have no budget; no total budget is shown."
+                target_note = f"{untargeted} budget group(s) have no budget; no total budget is shown."
             else:
                 target_note = f"Total budget: {_money(budget.total_target_minor)}."
             self.total.setText(
                 f"{budget.month:%B %Y} · {target_note} "
-                f"Reviewed spending: {_money(budget.total_reviewed_spending_minor)}. "
-                "Remaining = budget − reviewed spending."
+                f"Reviewed budget usage: {_money(budget.total_reviewed_spending_minor)}. "
+                "Remaining = budget − reviewed usage. Asset purchases count separately from expenses."
             )
             if not budget.categories:
                 self.total.setText("No expense categories yet. Set up categories and monthly budgets above.")
@@ -1258,7 +1293,7 @@ class V2ReviewedReportsDialog(QDialog):
                 "negative decreases it. Opening positions are shown separately."
             )
         else:
-            self.total.setText(f"Net reviewed spending: {_money(report.total_minor)}")
+            self.total.setText(f"Net reviewed expenses: {_money(report.total_minor)}")
         excluded = (
             self.account_report.excluded_unreviewed_financial_entries
             if self.tabs.currentIndex() == 1

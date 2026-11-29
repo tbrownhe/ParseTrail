@@ -35,6 +35,13 @@ from parsetrail.core.v2_builtin_categories import category_labels
 from parsetrail.core.v2_ordinary_batch import OrdinaryTransferSelection
 from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_service import ProfileCommitUncertain
+from parsetrail.gui.v2_asset_purchase_choice import (
+    ASSET_PURPOSES,
+    asset_labels,
+    create_asset_draft,
+    populate_destinations,
+    saved_destination,
+)
 from parsetrail.gui.v2_cash_activity_review import PURPOSE_KINDS, PURPOSE_LABELS
 from parsetrail.gui.v2_categories import V2CategoryDialog
 from parsetrail.gui.v2_description_cluster_jobs import DescriptionClusterJobs
@@ -62,8 +69,8 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_review_navigation import review_status_label
 
-_CHOICE_GUIDANCE = "Select rows, choose a type and category, then stage them. Review the complete set before saving."
-_STAGED_CHOICE_GUIDANCE = "Already staged. To replace: choose type and category, then Stage selected."
+_CHOICE_GUIDANCE = "Select rows, choose a type and destination, then stage them. Review the complete set before saving."
+_STAGED_CHOICE_GUIDANCE = "Already staged. To replace: choose type and destination, then Stage selected."
 _DATE_CHOICE_GUIDANCE = (
     "Your date decision is ready. Stage the selected choices, then review their exact effects before saving."
 )
@@ -96,9 +103,9 @@ def _queue_key(item):
         return "zero"
     if not purposes and item.row.purpose:
         purposes = {item.row.purpose}
-    if purposes and purposes <= {"expense", "income_adjustment"}:
+    if purposes and purposes <= {"expense", "income_adjustment", "asset_purchase"}:
         return "outlays"
-    if purposes and purposes <= {"income", "expense_refund"}:
+    if purposes and purposes <= {"income", "expense_refund", "asset_purchase_return"}:
         return "receipts"
     return "other"
 
@@ -441,7 +448,7 @@ class ProfileReviewModel(QAbstractItemModel):
                 if isinstance(selection, OrdinaryTransferSelection)
                 else f"{PURPOSE_LABELS.get(selection.purpose, selection.purpose)} staged · {self.category_labels.get(selection.category_id, selection.category_id)}"
                 if selection is not None
-                else f"{PURPOSE_LABELS.get(first.row.purpose, first.row.purpose or 'Reviewed')} · {self.category_labels.get(first.row.category_id, first.row.category_id or 'No category')}"
+                else f"{PURPOSE_LABELS.get(first.row.purpose, first.row.purpose or 'Reviewed')} · {self.category_labels.get(saved_destination(capability) if capability is not None else first.row.category_id, 'No category')}"
                 if saved
                 else "Review owning workflow"
                 if first.owner is not None
@@ -478,6 +485,7 @@ class V2GlobalReview(QWidget):
         self.workspace = workspace
         self.snapshot = None
         self.staged = {}
+        self.asset_drafts = {}
         self._staged_reason = ""
         self._capabilities = {}
         self._items = {}
@@ -675,7 +683,7 @@ class V2GlobalReview(QWidget):
         actions = QHBoxLayout()
         actions.addWidget(QLabel("Action"))
         self.action = QComboBox()
-        self.action.addItem("Set type / category", "classify")
+        self.action.addItem("Set type / destination", "classify")
         self.action.addItem("Return to Needs review", "needs_review")
         self.action.setAccessibleName("Action for selected transactions")
         self.action.currentIndexChanged.connect(self._purposes_changed)
@@ -695,7 +703,8 @@ class V2GlobalReview(QWidget):
         )
         self.purpose.currentIndexChanged.connect(self._purposes_changed)
         editor.addWidget(self.purpose, 1)
-        editor.addWidget(QLabel("Category"))
+        self.destination_label = QLabel("Category")
+        editor.addWidget(self.destination_label)
         self.category = QComboBox()
         self.category.setAccessibleName("Selected transactions category")
         self.category.currentIndexChanged.connect(self._update_actions)
@@ -703,6 +712,10 @@ class V2GlobalReview(QWidget):
         self.categories_button = QPushButton("Manage categories…")
         self.categories_button.clicked.connect(self._categories)
         editor.addWidget(self.categories_button)
+        self.view_asset_button = QPushButton("View asset…")
+        self.view_asset_button.clicked.connect(self._view_asset)
+        self.view_asset_button.hide()
+        editor.addWidget(self.view_asset_button)
         self.stage_button = QPushButton("Stage selected")
         self.stage_button.clicked.connect(self._stage)
         editor.addWidget(self.stage_button)
@@ -822,12 +835,18 @@ class V2GlobalReview(QWidget):
             self._dirty = False
             result = snapshot
             self.snapshot = result
+            existing_assets = {asset.id for asset in getattr(result, "assets", ())}
+            self.asset_drafts = {key: name for key, name in self.asset_drafts.items() if key not in existing_assets}
             self._capabilities = {capability.row_id: capability for capability in result.capabilities}
             self.model.capabilities = self._capabilities
             self.model.prepare(result.rows)
             self._saved_rows = frozenset()
             self.model.category_labels = category_labels(
                 (category.id, category.name, category.kind) for category in result.categories
+            )
+            self.model.category_labels.update(asset_labels(result, self.asset_drafts))
+            self.model.category_labels.update(
+                {a.acquisition_id: a.asset_name for a in getattr(result, "acquisitions", ())}
             )
             self._items = {item.row_id: item for item in result.rows}
             previous = self.account.currentData()
@@ -1459,9 +1478,32 @@ class V2GlobalReview(QWidget):
         previous = self.category.currentData()
         purpose = self.purpose.currentData()
         returning = self.action.currentData() == "needs_review"
+        asset = purpose in ASSET_PURPOSES
+        self.destination_label.setText(
+            "Original purchase" if purpose == "asset_purchase_return" else "Asset" if asset else "Category"
+        )
+        self.category.setAccessibleName(
+            "Original asset purchase"
+            if purpose == "asset_purchase_return"
+            else "Asset destination"
+            if asset
+            else "Selected transactions category"
+        )
+        self.categories_button.setText("Create asset…" if purpose == "asset_purchase" else "Manage categories…")
+        self.categories_button.setVisible(purpose != "asset_purchase_return")
+        self.view_asset_button.setVisible(asset)
+        self.view_asset_button.setEnabled(
+            asset
+            and not self.jobs.pending
+            and self.category.currentData() is not None
+            and self.category.currentData() not in self.asset_drafts
+        )
         self.category.blockSignals(True)
         self.category.clear()
-        self.category.addItem("No category for transfers" if purpose == "transfer" else "Choose category", None)
+        if asset:
+            populate_destinations(self.category, self.snapshot, purpose, self.asset_drafts, previous)
+        else:
+            self.category.addItem("No category for transfers" if purpose == "transfer" else "Choose category", None)
         categories = self.snapshot.categories if self.snapshot is not None else ()
         labels = category_labels((category.id, category.name, category.kind) for category in categories)
         kinds = (
@@ -1473,7 +1515,7 @@ class V2GlobalReview(QWidget):
             if purpose == KEEP_SAVED_TYPE
             else {PURPOSE_KINDS.get(purpose)}
         )
-        for category in categories:
+        for category in () if asset else categories:
             if len(kinds) == 1 and category.kind in kinds:
                 self.category.addItem(labels[category.id], category.id)
         self.category.setCurrentIndex(max(0, self.category.findData(previous)))
@@ -1537,6 +1579,7 @@ class V2GlobalReview(QWidget):
             if override
             else {},
             staged=self.staged,
+            asset_drafts=self.asset_drafts,
         )
         if blockers or reason_issue(self.reason.text(), proposed.values(), self._capabilities):
             return {}
@@ -1552,6 +1595,12 @@ class V2GlobalReview(QWidget):
         )
 
     def _update_actions(self, *_args):
+        self.view_asset_button.setEnabled(
+            self.purpose.currentData() in ASSET_PURPOSES
+            and not self.jobs.pending
+            and self.category.currentData() is not None
+            and self.category.currentData() not in self.asset_drafts
+        )
         if not hasattr(self, "preview_button"):
             return
         busy = self.jobs.pending
@@ -1727,6 +1776,7 @@ class V2GlobalReview(QWidget):
             self.status.setText("Preferences changed. Reload before reviewing this set.")
             return
         labels = category_labels((category.id, category.name, category.kind) for category in self.snapshot.categories)
+        labels.update(asset_labels(self.snapshot, self.asset_drafts))
         labels.update(
             {
                 item.financial_account_id: item.financial_account
@@ -1768,6 +1818,13 @@ class V2GlobalReview(QWidget):
             self.original_requested.emit(rows[0].source_sha256)
 
     def _categories(self):
+        if self.purpose.currentData() == "asset_purchase":
+            identifier = create_asset_draft(self, self.asset_drafts)
+            if identifier is not None:
+                self._purposes_changed()
+                self.category.setCurrentIndex(self.category.findData(identifier))
+                self.model.category_labels.update(asset_labels(self.snapshot, self.asset_drafts))
+            return
         before = profile_revision(self.jobs.profile)
         old_ids = {category.id for category in self.snapshot.categories} if self.snapshot is not None else set()
         dialog = V2CategoryDialog(self.workspace.profile_path, self)
@@ -1796,6 +1853,19 @@ class V2GlobalReview(QWidget):
             dialog.deleteLater()
         if profile_revision(self.jobs.profile) != before:
             self.refresh()
+
+    def _view_asset(self):
+        identifier = self.category.currentData()
+        if self.purpose.currentData() == "asset_purchase_return":
+            acquisition = next((a for a in self.snapshot.acquisitions if a.acquisition_id == identifier), None)
+            identifier = acquisition.asset_account_id if acquisition is not None else None
+        if identifier not in {asset.id for asset in getattr(self.snapshot, "assets", ())}:
+            return
+        from parsetrail.gui.v2_tangible_assets import V2TangibleAssets
+
+        dialog = V2TangibleAssets(self.workspace, self)
+        dialog.selected_account_id = identifier
+        exec_disposable(dialog)
 
     def _repeat(self):
         if not self.repeat_button.isEnabled():

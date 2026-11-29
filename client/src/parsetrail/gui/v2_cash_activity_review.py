@@ -37,7 +37,9 @@ from parsetrail.gui.v2_review_navigation import (
 PURPOSE_LABELS = {
     "transfer": "Transfer / card repayment",
     "expense": "Expense",
+    "asset_purchase": "Asset purchase",
     "expense_refund": "Expense refund",
+    "asset_purchase_return": "Asset purchase return",
     "income": "Income",
     "income_adjustment": "Income adjustment",
 }
@@ -137,6 +139,8 @@ class _ReviewModel(QAbstractTableModel):
                 row.status,
                 row.purpose or "",
             )[index.column()]
+        if index.column() == 5 and row.row_id in getattr(self, "asset_choices", {}):
+            return PURPOSE_LABELS.get(row.purpose, "Asset review") + " · " + self.asset_choices[row.row_id]
         values = (
             row.date or "Unknown",
             row.description or "Description not printed",
@@ -464,7 +468,7 @@ class V2CashActivityReview(OrdinaryReviewMixin, QDialog):
         self.review_intro.setText(
             "Review this account's cash component only; this does not cover the whole HSA or investments. "
             if any(row.tracking_scope == "cash_component" for row in rows)
-            else "Review transactions and post their separate category or transfer effects. "
+            else "Review transaction types and destinations, then confirm their exact effects. "
         )
         self.overlap_note.setText(
             f"Possible overlap with {len(overlaps)} saved document(s). Check repeated evidence before posting."

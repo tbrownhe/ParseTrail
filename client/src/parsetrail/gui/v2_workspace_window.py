@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 from threading import Event
+from weakref import ref
 
 from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup
@@ -315,6 +316,10 @@ class V2WorkspaceWindow(QMainWindow):
         self.add_financial_account_action.triggered.connect(self._add_account)
         self.edit_financial_account_action = accounts_menu.addAction("Edit financial account…")
         self.edit_financial_account_action.triggered.connect(self._edit_account)
+        self.import_account_setup_action = accounts_menu.addAction("Import account setup…")
+        self.import_account_setup_action.triggered.connect(self._import_account_setup)
+        self.export_account_setup_action = accounts_menu.addAction("Export account setup…")
+        self.export_account_setup_action.triggered.connect(self._export_account_setup)
         self.consolidate_accounts_action = accounts_menu.addAction("Consolidate accounts…")
         self.consolidate_accounts_action.triggered.connect(self._consolidate_accounts)
         self.account_anchors_action = accounts_menu.addAction("Reviewed openings, dated values and closure…")
@@ -731,6 +736,9 @@ class V2WorkspaceWindow(QMainWindow):
         self.edit_account_button = QPushButton("Edit account…")
         self.edit_account_button.clicked.connect(self._edit_account)
         account_actions.addWidget(self.edit_account_button)
+        self.import_account_setup_button = QPushButton("Import account setup…")
+        self.import_account_setup_button.clicked.connect(self._import_account_setup)
+        account_actions.addWidget(self.import_account_setup_button)
         self.consolidate_accounts_button = QPushButton("Consolidate accounts…")
         self.consolidate_accounts_button.setObjectName("consolidateAccounts")
         self.consolidate_accounts_button.clicked.connect(self._consolidate_accounts)
@@ -745,6 +753,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.account_more = QPushButton("More…")
         self.account_more_menu = QMenu(self.account_more)
         self.account_more.setMenu(self.account_more_menu)
+        self.account_more_menu.addAction(self.export_account_setup_action)
         self._account_management_actions = {}
         for button in (
             self.tangible_button,
@@ -1576,7 +1585,13 @@ class V2WorkspaceWindow(QMainWindow):
     def _profile_job_failed(self, key, exc):
         handlers = self._profile_job_handlers.pop(key, None)
         self.status.setText("Operation failed; inspect details and retry.")
-        QMessageBox.warning(self, handlers[1] if handlers else "Operation failed", str(exc))
+        if key in {"read_account_setup_file", "export_account_setup_file", "export_account_setup_read"}:
+            from parsetrail.gui.v2_account_setup import account_setup_error
+
+            message = account_setup_error(exc)
+        else:
+            message = str(exc)
+        QMessageBox.warning(self, handlers[1] if handlers else "Operation failed", message)
 
     def _run_profile_job(self, key, operation, on_success, failure_title, status, *, write=True, connection=True):
         if self.profile_jobs.pending or self.import_worker is not None:
@@ -1898,6 +1913,8 @@ class V2WorkspaceWindow(QMainWindow):
             self.restore_profile_action,
             self.add_financial_account_action,
             self.edit_financial_account_action,
+            self.import_account_setup_action,
+            self.export_account_setup_action,
             self.account_anchors_action,
             self.source_values_action,
             self.source_opening_action,
@@ -1918,6 +1935,9 @@ class V2WorkspaceWindow(QMainWindow):
         self.document_details_action.setEnabled(available)
         for button in (self.account_button, self.edit_account_button, self.categories_button, self.openings_button):
             button.setEnabled(batch_available)
+        self.import_account_setup_button.setEnabled(batch_available and not self.profile_jobs.pending)
+        self.import_account_setup_action.setEnabled(self.import_account_setup_button.isEnabled())
+        self.export_account_setup_action.setEnabled(batch_available and not self.profile_jobs.pending)
         consolidation_available = (
             batch_available
             and not self.profile_jobs.pending
@@ -2492,6 +2512,93 @@ class V2WorkspaceWindow(QMainWindow):
             "Source original unavailable",
             "Loading the selected original…",
             write=False,
+        )
+
+    def _export_account_setup(self):
+        workspace = self.workspace
+
+        def choose_destination(content):
+            if workspace is not self.workspace:
+                return
+            proposed = workspace.profile_path.with_name("account-setup.json")
+            selected, _filter = QFileDialog.getSaveFileName(
+                self, "Export account setup · contains account numbers", str(proposed), "Account setup JSON (*.json)"
+            )
+            if not selected:
+                return
+            destination = Path(selected)
+            if not destination.suffix:
+                destination = destination.with_suffix(".json")
+            self._run_profile_job(
+                "export_account_setup_file",
+                ExternalCommand("export_account_setup", (destination, content)),
+                lambda saved: show_path_notice(
+                    self,
+                    "Account setup exported",
+                    "Account metadata was saved locally:",
+                    saved,
+                    "This JSON can contain full account numbers and matching identities. It contains no documents, "
+                    "balances, transactions, valuations or posting permissions. Keep it somewhere private.",
+                ),
+                "Account setup was not exported",
+                "Saving account setup JSON…",
+                connection=False,
+            )
+
+        self._run_profile_job(
+            "export_account_setup_read",
+            CompoundCommand("account_setup_export"),
+            choose_destination,
+            "Account setup is unavailable",
+            "Reading account setup…",
+            write=False,
+        )
+
+    def _import_account_setup(self):
+        if self.import_worker is not None or self.profile_jobs.pending:
+            return
+        selected, _filter = QFileDialog.getOpenFileName(
+            self, "Import account setup", str(self.workspace.profile_path.parent), "Account setup JSON (*.json)"
+        )
+        if not selected:
+            return
+        workspace, source = self.workspace, Path(selected)
+
+        def review(content):
+            if workspace is not self.workspace:
+                return
+            from parsetrail.gui.v2_account_setup import V2AccountSetupImport
+
+            dialog = V2AccountSetupImport(workspace, content, self, source_name=source.name)
+            result = []
+            dialog_ref = ref(dialog)
+
+            # Consume the result while the modal still owns its GUI resources.
+            def consume_result(_code):
+                current = dialog_ref()
+                if current is not None:
+                    result.append(current.import_result)
+
+            dialog.finished.connect(consume_result)
+            exec_disposable(dialog)
+            if result and result[0] is not None:
+                imported = result[0]
+                self.refresh(force=False)
+                self.status.setText(
+                    f"Account setup imported: {len(imported.added_account_ids)} accounts added, "
+                    f"{imported.added_matching_identity_count} matching identities added, "
+                    f"{len(imported.already_present_account_ids)} already present, "
+                    f"{len(imported.skipped_account_ids)} skipped. No financial entries were created."
+                )
+
+        self._run_profile_job(
+            "read_account_setup_file",
+            ExternalCommand("read_account_setup", (source,)),
+            review,
+            "Account setup could not be read",
+            "Reading account setup JSON…",
+            write=False,
+            connection=False,
         )
 
     def _backup_profile(self) -> None:

@@ -25,13 +25,29 @@ from PySide6.QtWidgets import (
 
 from parsetrail.core.v2_builtin_categories import category_labels
 from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.gui.v2_asset_purchase_choice import (
+    ASSET_PURPOSES,
+    asset_labels,
+    create_asset_draft,
+    destination_fields,
+    populate_destinations,
+    saved_destination,
+)
 from parsetrail.gui.v2_evidence_preview import _money
 from parsetrail.gui.v2_form_state import set_field_state, set_status
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 
 KEEP_SAVED_TYPE = "keep_saved_type"
 INITIAL_REASON = "Initial Review"
-TARGET_ORDER = ("expense", "expense_refund", "income", "income_adjustment", "transfer")
+TARGET_ORDER = (
+    "expense",
+    "asset_purchase",
+    "expense_refund",
+    "asset_purchase_return",
+    "income",
+    "income_adjustment",
+    "transfer",
+)
 
 
 @dataclass(frozen=True)
@@ -92,6 +108,7 @@ def shared_targets(rows, capabilities):
         allowed = set(capability.allowed_purposes) if capability is not None and capability.can_classify else set()
         targets = allowed if targets is None else targets & allowed
         keep = keep and capability is not None and capability.state in {"reviewed", "reviewed_zero"}
+        keep = keep and capability is not None and capability.purpose not in ASSET_PURPOSES
     return tuple(value for value in TARGET_ORDER if value in (targets or ())), keep
 
 
@@ -111,7 +128,9 @@ def reason_issue(reason, selections, capabilities):
     return None
 
 
-def propose_changes(rows, capabilities, action, purpose, category, *, pending_dates=None, staged=None):
+def propose_changes(
+    rows, capabilities, action, purpose, category, *, pending_dates=None, staged=None, asset_drafts=None
+):
     if not rows:
         return {}, []
     from parsetrail.core.v2_ordinary_changes import OrdinaryChangeSelection
@@ -155,7 +174,13 @@ def propose_changes(rows, capabilities, action, purpose, category, *, pending_da
             blockers.append(f"{label}: choose a compatible type for every selected transaction.")
             continue
         if purpose != "transfer" and category is None:
-            blockers.append("Choose a category for the complete selected set.")
+            blockers.append(
+                "Choose an asset for the complete selected set."
+                if purpose == "asset_purchase"
+                else "Choose the original purchase for the return."
+                if purpose == "asset_purchase_return"
+                else "Choose a category for the complete selected set."
+            )
             continue
         accounting_date = None
         if capability.state == "pending" and item.row.amount_minor != 0:
@@ -175,9 +200,10 @@ def propose_changes(rows, capabilities, action, purpose, category, *, pending_da
             item.row_id,
             action,
             None if keep else purpose,
-            None if purpose == "transfer" else category,
+            None if purpose == "transfer" or purpose in ASSET_PURPOSES else category,
             capability.entry_key,
             accounting_date,
+            **destination_fields(purpose, category, asset_drafts or {}),
         )
     return ({} if blockers else proposed), list(dict.fromkeys(blockers))
 
@@ -188,7 +214,14 @@ def staged_choice(selection, labels, purpose_labels):
     purpose = purpose_labels.get(
         selection.purpose, "Keep each saved type" if selection.purpose is None else selection.purpose
     )
-    return f"{purpose} · {labels.get(selection.category_id, selection.category_id or 'No category')} · staged"
+    destination = (
+        selection.asset_account_id
+        if selection.purpose == "asset_purchase"
+        else selection.return_acquisition_id
+        if selection.purpose == "asset_purchase_return"
+        else selection.category_id
+    )
+    return f"{purpose} · {labels.get(destination, destination or 'No category')} · staged"
 
 
 def draft_changed(rows, capabilities, action, purpose, category, reason, *, pending_date="", default_date=""):
@@ -206,7 +239,7 @@ def draft_changed(rows, capabilities, action, purpose, category, reason, *, pend
         elif (
             purpose not in {None, KEEP_SAVED_TYPE, capability.purpose}
             or category is not None
-            and category != capability.category_id
+            and category != saved_destination(capability)
         ):
             return True
     return False
@@ -237,6 +270,12 @@ def confirm_changes(owner, preview, items, labels, purpose_labels, *, title):
         )
         if effect.after_category_id:
             after += " / " + labels.get(effect.after_category_id, effect.after_category_id)
+        if getattr(effect, "before_asset_account_id", None):
+            before += " / " + labels.get(effect.before_asset_account_id, effect.before_asset_account_id)
+        if getattr(effect, "after_asset_account_id", None):
+            after += " / " + labels.get(
+                effect.after_asset_account_id, effect.asset_name or effect.after_asset_account_id
+            )
         lines.extend(
             (
                 f"{item.financial_account or 'Not assigned'} · {_money(item.amount_minor)} · {item.description or 'Description not printed'}",
@@ -248,6 +287,12 @@ def confirm_changes(owner, preview, items, labels, purpose_labels, *, title):
         qualification = source_qualification(item.row)
         if qualification:
             lines.append(qualification)
+        if effect.after_purpose in ASSET_PURPOSES or effect.before_purpose in ASSET_PURPOSES:
+            lines.append(
+                "Asset purchases budget change: "
+                + _money(effect.budget_effect_minor)
+                + ". Recorded asset cost is separate from current value. No new borrowing or expense is inferred."
+            )
         if effect.after_purpose == "transfer":
             lines.append(
                 "Transfer designation uses source date "
@@ -300,6 +345,7 @@ class OrdinaryBatchPanel(QGroupBox):
         super().__init__(review)
         self._review_ref = ref(review)
         self.staged, self._staged_reason = {}, ""
+        self.asset_drafts = {}
         self._updating = False
         self._selection_ids = ()
         # Raw text (including an explicit blank) belongs to its row, while the
@@ -309,8 +355,12 @@ class OrdinaryBatchPanel(QGroupBox):
         self._common_form = None
         self._common_ids = ()
         self._pending_date_default = ""
+        self.view_asset_button = QPushButton("View asset…", review)
+        self.view_asset_button.clicked.connect(self.view_asset)
+        review.category_row.addWidget(self.view_asset_button)
+        self.view_asset_button.hide()
         self.action = QComboBox()
-        self.action.addItem("Set type / category", "classify")
+        self.action.addItem("Set type / destination", "classify")
         self.action.addItem("Return to Needs review", "needs_review")
         self.action.setAccessibleName("Action for selected transactions")
         self.action.currentIndexChanged.connect(self.purpose_changed)
@@ -376,6 +426,34 @@ class OrdinaryBatchPanel(QGroupBox):
 
     def clear_from_ui(self):
         self.clear(clear_proposal=False)
+
+    def create_asset(self):
+        if self.review.purpose.currentData() != "asset_purchase":
+            return False
+        identifier = create_asset_draft(self.review, self.asset_drafts)
+        if identifier is not None:
+            self.purpose_changed()
+            self.review.category.setCurrentIndex(self.review.category.findData(identifier))
+            self.update_summary()
+        return True
+
+    def view_asset(self):
+        workspace = getattr(self.review, "workspace", None)
+        if workspace is None:
+            return
+        identifier = self.review.category.currentData()
+        if self.review.purpose.currentData() == "asset_purchase_return":
+            acquisition = next(
+                (a for a in self.review._change_snapshot.acquisitions if a.acquisition_id == identifier), None
+            )
+            identifier = acquisition.asset_account_id if acquisition is not None else None
+        if identifier not in {asset.id for asset in getattr(self.review._change_snapshot, "assets", ())}:
+            return
+        from parsetrail.gui.v2_tangible_assets import V2TangibleAssets
+
+        dialog = V2TangibleAssets(workspace, self.review)
+        dialog.selected_account_id = identifier
+        exec_disposable(dialog)
 
     def remove_selected(self):
         if self.review.jobs.pending:
@@ -498,7 +576,7 @@ class OrdinaryBatchPanel(QGroupBox):
                 if stored is not None and stored[0] == review._row_review_key(item.row)
                 else _Proposal(
                     purpose=capability.purpose,
-                    category=capability.category_id,
+                    category=saved_destination(capability),
                     raw_date=(
                         self.staged[item.row_id].accounting_date.isoformat()
                         if item.row_id in self.staged and self.staged[item.row_id].accounting_date is not None
@@ -547,6 +625,29 @@ class OrdinaryBatchPanel(QGroupBox):
 
         previous = review.category.currentData()
         purpose = review.purpose.currentData()
+        asset = purpose in ASSET_PURPOSES
+        label = review.form.labelForField(review.category_row)
+        if label is not None:
+            label.setText(
+                "Original purchase" if purpose == "asset_purchase_return" else "Asset" if asset else "Category"
+            )
+        review.category.setAccessibleName(
+            "Original asset purchase"
+            if purpose == "asset_purchase_return"
+            else "Asset destination"
+            if asset
+            else "Category"
+        )
+        review.manage_categories_button.setText(
+            "Create asset…" if purpose == "asset_purchase" else "Manage categories…"
+        )
+        review.manage_categories_button.setVisible(purpose != "asset_purchase_return")
+        if asset:
+            review.category.blockSignals(True)
+            populate_destinations(review.category, review._change_snapshot, purpose, self.asset_drafts, previous)
+            review.category.blockSignals(False)
+            self.update_summary()
+            return
         rows = self.selected_items()
         kinds = (
             {PURPOSE_KINDS.get(review._change_capabilities[item.row_id].purpose) for item in rows}
@@ -620,6 +721,7 @@ class OrdinaryBatchPanel(QGroupBox):
             category,
             pending_dates=dates,
             staged=self.staged,
+            asset_drafts=self.asset_drafts,
         )
 
     def selection_changed(self, rows):
@@ -638,6 +740,8 @@ class OrdinaryBatchPanel(QGroupBox):
         from parsetrail.gui.v2_cash_activity_review import PURPOSE_LABELS
 
         labels = category_labels((category.id, category.name, category.kind) for category in review.categories)
+        labels.update(asset_labels(review._change_snapshot, self.asset_drafts))
+        labels.update({a.acquisition_id: a.asset_name for a in getattr(review._change_snapshot, "acquisitions", ())})
         details, changed = {}, set()
         for row in review.model.rows:
             selection = self.staged.get(row.row_id)
@@ -677,6 +781,16 @@ class OrdinaryBatchPanel(QGroupBox):
         review.purpose.setEnabled(usable and not returning)
         review.category.setEnabled(usable and not returning and review.purpose.currentData() not in {None, "transfer"})
         review.manage_categories_button.setEnabled(usable)
+        self.view_asset_button.setVisible(review.purpose.currentData() in ASSET_PURPOSES)
+        self.view_asset_button.setEnabled(
+            usable
+            and review.category.currentData() is not None
+            and getattr(review, "workspace", None) is not None
+            and (
+                review.purpose.currentData() == "asset_purchase_return"
+                or review.category.currentData() not in self.asset_drafts
+            )
+        )
         review.action_button.hide()
         review.action_button.setEnabled(False)
         review.withdraw_button.hide()
@@ -776,7 +890,7 @@ class OrdinaryBatchPanel(QGroupBox):
             and any("Use statement date for transfer" in message for message in blockers)
         )
         review.transfer_source_date_button.setEnabled(usable)
-        if purpose in TARGET_ORDER and purpose != "transfer" and review.category.count() <= 1:
+        if purpose in TARGET_ORDER and purpose not in {"transfer", *ASSET_PURPOSES} and review.category.count() <= 1:
             kind = "expense" if purpose in {"expense", "expense_refund"} else "income"
             action_label = review.manage_categories_button.text().rstrip("…. ")
             blockers = [
@@ -876,7 +990,7 @@ class OrdinaryBatchPanel(QGroupBox):
             and capability.state in {"reviewed", "reviewed_zero", "pending_transfer"}
             and self.action.currentData() == "classify"
             and purpose in {capability.purpose, KEEP_SAVED_TYPE}
-            and review.category.currentData() == capability.category_id
+            and review.category.currentData() == saved_destination(capability)
         )
         for field, valid in (
             (review.purpose, purpose is not None),
@@ -963,6 +1077,7 @@ class OrdinaryBatchPanel(QGroupBox):
         from parsetrail.gui.v2_cash_activity_review import PURPOSE_LABELS
 
         labels = category_labels((category.id, category.name, category.kind) for category in review.categories)
+        labels.update(asset_labels(review._change_snapshot, self.asset_drafts))
         labels.update(
             {
                 item.financial_account_id: item.financial_account
