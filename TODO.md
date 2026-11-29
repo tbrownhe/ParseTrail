@@ -6,6 +6,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Transaction tags](docs/work/2026-11-29-transaction-tags.md): implement validated,
+editable tag kinds and multi-tag transactions, independent bulk editing and
+exact contextual report filters with a preserving forward migration.
+
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,
 recursive scope, ordinary Originals inputs, copyable pending-file recovery and
