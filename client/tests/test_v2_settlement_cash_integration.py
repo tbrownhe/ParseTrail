@@ -4,6 +4,7 @@ from datetime import date
 
 from openpyxl import load_workbook
 from parsetrail.core.v2_cash_movement import read_cash_movement
+from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_report_export import write_reviewed_journal_workbook
@@ -42,7 +43,7 @@ def _assets(profile, receipts=(6000, 3000)):
             add_test_financial_account(store, FinancialAccount(account_id, identity, "asset", "synthetic"))
             store.bind_source_account(evidence.source_sha256, identity, "opaque", account_id)
         store.add_category_account("expense:fee", "Transfer fee", "expense")
-    return tuple(row.row_id for row in evidence.payload.rows)
+    return tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows)
 
 
 def _post(profile, row_ids, fees):
@@ -142,10 +143,10 @@ def test_receiving_card_fee_does_not_manufacture_selected_cash_on_card_date(tmp_
         store.bind_source_account(bank.source_sha256, "Checking", "opaque", "cash")
         account = card.payload.accounts[0]
         store.bind_source_account(card.source_sha256, account.source_identity, account.source_identity_form, "card")
-    incoming = account.rows[0].row_id
+    incoming = source_observation_reference(card, account.rows[0].row_id)
     _post(
         profile,
-        (bank.payload.rows[0].row_id, incoming),
+        (source_observation_reference(bank, bank.payload.rows[0].row_id), incoming),
         (SettlementFee(incoming, "expense:fee", 1000, "Reviewed card fee", "Fee deducted from payment"),),
     )
     full = _read(profile, ("cash",))
@@ -219,7 +220,7 @@ def test_cash_dialog_shows_parts_without_adding_record_counts_or_movement(tmp_pa
         (SettlementFee(outgoing, "expense:fee", 1000, "Reviewed sending fee", "Exact fee allocation"),),
     )
     before = profile.read_bytes()
-    dialog = V2CashMovementDialog(profile)
+    dialog = V2CashMovementDialog(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
     try:
         dialog.start.setDate(QDate(2026, 1, 1))
@@ -257,8 +258,11 @@ def test_workspace_exposes_whole_settlement_review_and_guards_import_in_progress
     opened = []
     transfer_opens = []
 
-    class Review:
+    from PySide6.QtWidgets import QDialog
+
+    class Review(QDialog):
         def __init__(self, selected_workspace, event_id=None, parent=None):
+            super().__init__(parent)
             opened.append((selected_workspace, event_id, parent))
 
         def exec(self):
@@ -272,7 +276,8 @@ def test_workspace_exposes_whole_settlement_review_and_guards_import_in_progress
         window.settlement_review_action.trigger()
         assert opened == [(workspace, None, window)]
         window.transfer_review_action.trigger()
-        assert len(transfer_opens) == 1
+        assert window.navigation.currentRow() == window.TRANSFERS
+        assert window._transfers_view is not None
         window.import_worker = object()
         window.refresh()
         wait_for_inventory(window)
@@ -284,7 +289,8 @@ def test_workspace_exposes_whole_settlement_review_and_guards_import_in_progress
         window.transfer_review_action.trigger()
         window.transfer_review_button.click()
         assert len(opened) == 1
-        assert len(transfer_opens) == 1
+        assert window.navigation.currentRow() == window.TRANSFERS
+        assert window._transfers_view is not None
     finally:
         window.import_worker = None
         window.close()

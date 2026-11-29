@@ -125,6 +125,45 @@ window.close()
     assert completed.returncode == 0, completed.stderr
 
 
+def test_diagnostic_failure_with_authored_review_closes_without_discard_prompt_loop(tmp_path):
+    report = tmp_path / "authored-failure.json"
+    code = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from PySide6.QtWidgets import QApplication
+from parsetrail.main import run_v2_workspace
+from parsetrail.core import v2_offline_smoke as smoke
+original=smoke._require
+def fail_after_authoring(condition,message):
+    if message=="Expense review did not become actionable":
+        cash=next(widget for widget in QApplication.topLevelWidgets() if type(widget).__name__=="V2CashActivityReview")
+        assert cash.has_unsaved_draft and not cash.batch.staged
+        raise RuntimeError("Synthetic failure with an authored review")
+    return original(condition,message)
+with patch.object(smoke,"_require",fail_after_authoring):
+    result=smoke.run_offline_session_smoke("fresh",lambda:run_v2_workspace(["--v2"]),report_path=Path(sys.argv[1]))
+assert result==1 and QApplication.activeModalWidget() is None
+assert not any(widget.isVisible() for widget in QApplication.topLevelWidgets())
+raise SystemExit(result)
+"""
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(Path(__file__).parents[1] / "src")}
+    completed = subprocess.run(
+        [sys.executable, "-c", code, str(report)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode == 1, completed.stderr + completed.stdout
+    result = json.loads(report.read_text())
+    assert not result["passed"] and result["network_requests"] == 0
+    assert "Synthetic failure with an authored review" in result["error"]
+    assert report.with_name(report.name + ".log").is_file()
+
+
 def test_diagnostic_report_created_during_session_refuses_publication_without_overwriting(tmp_path):
     report = tmp_path / "collision.json"
     code = """

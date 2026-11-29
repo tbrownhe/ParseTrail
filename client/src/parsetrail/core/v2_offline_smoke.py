@@ -151,11 +151,12 @@ def _deny_network(patches, attempts):
 
 def _local_work(window, root, release, diagnostics, app, result):
     from PySide6.QtCore import QDate, Qt
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit
 
     from parsetrail.core.v2_institutions import Institution
     from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
     from parsetrail.core.v2_workspace import V2Workspace
+    from parsetrail.gui import v2_ordinary_change_presentation
     from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
     from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 
@@ -173,6 +174,10 @@ def _local_work(window, root, release, diagnostics, app, result):
     statement = root / "synthetic.csv"
     statement.write_bytes(SOURCE)
     imported = work.import_file(statement)
+    # Successful managed filing consumes the intake. A duplicate retry is a
+    # new copy of the same synthetic bytes, just like another intake delivery.
+    if not statement.exists():
+        statement.write_bytes(SOURCE)
     retry = work.import_file(statement)
     _require(
         imported.status == "imported" and retry.status == "already_imported", "Import/retry did not preserve one source"
@@ -189,13 +194,33 @@ def _local_work(window, root, release, diagnostics, app, result):
     cash.show()
     settle(lambda: cash.review_pending, "Cash review loading")
     cash.table.selectRow(next(index for index, row in enumerate(cash.model.rows) if row.amount_minor == -5743))
+    settle(lambda: cash.review_pending, "Cash review selection")
     cash.purpose.setCurrentIndex(cash.purpose.findData("expense"))
     cash.category.setCurrentIndex(cash.category.findData("expense:food"))
-    cash.reason.setText("Explicit synthetic offline expense review")
+    cash.batch.reason.setText("Explicit synthetic offline expense review")
     app.processEvents()
-    _require(cash.action_button.isEnabled(), "Expense review did not become actionable")
-    with patch.object(QMessageBox, "question", lambda *_args: QMessageBox.Yes):
-        cash.action_button.click()
+    _require(cash.batch.stage_button.isEnabled(), "Expense review did not become actionable")
+    cash.batch.stage_button.click()
+    _require(len(cash.batch.staged) == 1, "Expense review did not capture exactly one source row")
+
+    def confirm_synthetic_set(dialog):
+        # Consent replacement is confined to this explicit, public synthetic
+        # diagnostic. The real preview and confirmed financial write still run.
+        try:
+            _require(dialog.windowTitle() == "Confirm staged transaction changes", "Unexpected review confirmation")
+            text = dialog.findChild(QPlainTextEdit).toPlainText()
+            heading = " ".join(label.text() for label in dialog.findChildren(QLabel))
+            _require("Groceries" in text and "$57.43" in text and "Food" in text, "Unexpected staged effects")
+            _require(
+                "1 transactions" in heading and "0 reversals" in heading and "1 new entries" in heading,
+                "Unexpected staged entry inventory",
+            )
+            return QDialog.Accepted
+        finally:
+            dialog.deleteLater()
+
+    with patch.object(v2_ordinary_change_presentation, "exec_disposable", confirm_synthetic_set):
+        cash.batch.preview_button.click()
         settle(lambda: cash.review_pending, "Confirmed expense review")
     _require(any(row.entry_key is not None for row in cash.model.rows), "Expense review did not persist")
     cash.close()
@@ -241,9 +266,11 @@ def _local_work(window, root, release, diagnostics, app, result):
 def _session(mode, entrypoint, root, patches, diagnostics, attempts):
     from PySide6.QtCore import QEvent, QObject, Qt, QTimer
     from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+    from shiboken6 import isValid
 
     from parsetrail.core.v2_profile_store import V2ProfileStore
     from parsetrail.core.v2_workspace import V2Workspace
+    from parsetrail.gui.v2_ordinary_review import OrdinaryReviewMixin
     from parsetrail.gui.v2_profile_startup import V2ProfileStartupDialog
     from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 
@@ -324,14 +351,29 @@ def _session(mode, entrypoint, root, patches, diagnostics, attempts):
         state["ticks"] += 1
 
     def fail(message):
-        state["error"] = state["error"] or message
-        diagnostics.mark("GUI failure: " + state["error"])
-        for widget in app.topLevelWidgets():
+        if state["error"] is None:
+            state["error"] = message
+            diagnostics.mark("GUI failure: " + message)
+        if close_owned_windows():
+            app.exit(1)
+
+    def close_owned_windows():
+        # This diagnostic created the application and every window after the
+        # preexisting-application refusal. Discard only its synthetic review
+        # proposals through the normal close protocol. A confirmed write must
+        # finish before its owner can close.
+        widgets = app.topLevelWidgets()
+        for widget in widgets:
+            if isValid(widget) and isinstance(widget, OrdinaryReviewMixin) and not widget.request_cancel():
+                return False
+        for widget in widgets:
+            if not isValid(widget):
+                continue
             if isinstance(widget, QDialog):
                 widget.reject()
             else:
                 widget.close()
-        app.exit(1)
+        return True
 
     def inspect():
         if state["working"]:
@@ -408,8 +450,7 @@ def _session(mode, entrypoint, root, patches, diagnostics, attempts):
         ticker.stop()
         poller.stop()
         app.removeEventFilter(observer)
-        for widget in app.topLevelWidgets():
-            widget.close()
+        close_owned_windows()
         app.processEvents()
 
 
@@ -443,6 +484,7 @@ def run_offline_session_smoke(mode: str, entrypoint: Callable[[], int], *, repor
                         "HOME": temporary,
                         "USERPROFILE": temporary,
                         "APPDATA": str(root / "appdata"),
+                        "LOCALAPPDATA": str(root / "localappdata"),
                         "XDG_CONFIG_HOME": str(root / "config"),
                         "XDG_DATA_HOME": str(root / "data"),
                         "XDG_CACHE_HOME": str(root / "cache"),
