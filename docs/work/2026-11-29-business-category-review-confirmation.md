@@ -1,8 +1,9 @@
 # Business-category review confirmation failure
 
 Date: 2026-11-29. Scope: V2 ordinary transaction review and recovery.
-Status: mixed unchanged/changed batching defect reproduced; implementation plan
-and agent interaction review complete. Owner acceptance is not claimed.
+Status: shared presentation fix committed and independently reviewed; focused,
+integration and native checks pass. Fresh native discovery and runtime handoff
+are finishing. Owner acceptance is not claimed.
 
 ## Outcome and authorization
 
@@ -109,3 +110,66 @@ The primary integrates independent financial/presentation review, meaningful
 mixed-set/atomicity/reload tests at both scopes, native inspection and a fresh
 synthetic discovery check. No schema change, source mutation or headless financial
 policy relaxation is planned. Commit this concrete plan before implementation.
+
+## Owner confirmation and review findings
+
+The owner subsequently supplied a screenshot confirming the exact
+`ordinary_change_no_change` suffix, Expense/Business selected, a nonblank explicit
+new note, and **166 staged / 0 hidden / not saved**. The note is not the cause.
+Do not copy the private source-reference suffix into repository evidence. The
+earlier 171-row read-only diagnostic considered a broader compatible scope than
+the owner's actual selection; the fix must use only the explicit selected IDs
+and must not adopt other account rows or pending transfer designations.
+
+Independent review of the in-progress UI found and reproduced a shared-note edge:
+an unrelated saved correction staged with a valid reason was followed by a
+pending-only change plus an already-matching saved row. Automatic Initial Review
+could overwrite the complete staged set's correction reason, causing another
+headless refusal. Both scopes now calculate note validity against the resulting
+entire staged set (after explicit selected matching removals and changed updates),
+preserve a valid existing shared reason, and refuse an explicitly typed Initial
+Review if any resulting saved correction still needs a new reason. This remains
+presentation validation; the headless guard is unchanged. Independent final
+probes confirm both scopes preserve the shared correction reason and pass actual
+headless preview without DML.
+
+The public fresh fixture is `scratch/business-review-practice-q3b_ze5z`: one CSV,
+three outlays, one original Business journal/note, one Food journal/note and one
+pending row. It has an isolated home, preferences and public test-signed catalog;
+no owner data was copied. The fresh reviewer receives only the business-review
+goal and permitted fixture, without implementation/test/record knowledge.
+
+## Implementation and verification
+
+Plan commits `5b64001` and `08c589d` preceded source implementation. Commit
+`6c955f6` changes only the three shared/statement/profile presentation modules
+and their five focused test/scenario files. Core accounting, source facts,
+schema, strict no-change refusal and exact-set receipts remain unchanged.
+
+- The desktop integration run passes **141 tests** across presentation, both
+  scopes, notes, multirow/assets, headless ordinary changes and commands (93.71s,
+  process exit 0). The focused run passes **44 tests**, including all seven
+  process-isolated correction-note scenarios, exit 0. Changed-file Ruff format,
+  lint, diff checks and commit hooks pass.
+- Independent integrity review passes **23 focused checks** (two intentionally
+  deselected), plus both-scope synthetic mixed-set/actual-core-preview and
+  removal-only probes. Profile digest remains unchanged in those preview probes;
+  no actionable finding remains after the correction-reason fix.
+- **Four native Windows scenarios** pass with raw exit 0 at 1050×700,
+  Segoe UI 9, DPI 96/DPR 1. Screenshots under
+  `scratch/business-review-desktop-native` cover mixed selection, cancel/reload,
+  hidden staged members, exact save and repeated all-matching behavior. Primary
+  screenshot inspection confirms readable counts, clear saved-note retention and
+  enabled Stage for actual changes. Those native captures precede the final
+  narrow reason-preservation change; final focused/integration/probe checks cover
+  that change, and fresh discovery uses the final committed source.
+- The public practice app pins source `6c955f6` and uses isolated synthetic data.
+  Its first launch failed because the sandbox-created fixture ACL was unreadable
+  by the host; no native success is claimed for that attempt. Enabling inherited
+  permissions on this exact public fixture processed 439 files successfully;
+  the subsequent native process is tracked separately for actual shutdown/exit.
+
+Owner screenshot error identifiers and private source contents are excluded from
+repository evidence. The three stopped-profile diagnostic previews verify exact
+database bytes/file identity, absent sidecars and zero SQL changes. No owner
+financial write or automatic selection expansion has occurred.

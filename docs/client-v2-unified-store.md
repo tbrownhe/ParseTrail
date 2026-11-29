@@ -714,11 +714,12 @@ single-side insertion retains its independent validation.
 
 The ordinary review UI accepts Ctrl/Shift multi-selection for a common purpose,
 category and note. Staging prevalidates every selected row before changing any
-in-memory staged choice, enforcing the existing 2,000-row union limit. A refused
+in-memory staged choice, enforcing the existing 2,000-row resulting-set limit. A refused
 proposal preserves earlier stages and their captured shared reason. Each card
 row retains its own accounting date; an unstaged date override must first be
 staged individually. Missing or noncanonical individual dates cannot silently
-fall back to a source candidate. Bulk correction/withdrawal is not offered.
+fall back to a source candidate. Core capabilities determine which selected
+rows support correction or withdrawal under the shared contract below.
 Selection changes retain independent row proposals and the common proposal;
 retained edits participate in the document/profile/close discard guard. Account
 or category refresh preserves those proposals while obtaining a fresh review
@@ -846,6 +847,21 @@ pending and supported reviewed cash/card/register rows, reviewed zero decisions
 and unlinked transfer intentions. Core capabilities declare permitted actions
 and purposes; widgets do not infer them from signs or saved labels. A specialized
 loan, split or linked transfer blocks the entire selection with its owning route.
+
+Both review scopes explicitly partition valid selected proposals into actual
+changes and already-matching saved interpretations before Stage. Matching compares
+the complete normalized purpose/destination, including asset/return choices and
+Keep each saved type. The UI shows both counts and explains that existing saved
+notes remain unchanged. Explicit Stage adds/replaces actual changes and removes
+selected contrary drafts that now match their saved interpretation; unrelated
+drafts and their shared reason remain intact. Removal-only actions are labelled
+as draft removal and need no financial correction reason. All-matching selections
+without contrary drafts have nothing to stage. Reload/preview cannot silently
+prune or adopt choices. Correction-note requirements apply to the entire resulting
+staged set, including hidden rows. Only actual staged changes reach the unchanged
+headless exact-set contract; already-matching rows receive no new journal or note.
+Legitimate no-change/stale-head refusals retain drafts and explain removal or
+re-staging rather than prescribing an ineffective Reload alone.
 
 Category corrections retain dated inverses/replacements; changing purpose retires
 the previous interpretation and creates its replacement atomically. Returning to
