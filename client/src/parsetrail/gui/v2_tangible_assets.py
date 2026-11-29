@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -136,6 +136,16 @@ class V2TangibleAssets(QDialog):
             field.textChanged.connect(self._input_changed)
         self.refresh()
 
+    @property
+    def selected_account_id(self):
+        """Last saved asset, or caller-provided initial selection, for modal callers."""
+        return self._saved_account_id
+
+    @selected_account_id.setter
+    def selected_account_id(self, account_id):
+        self._saved_account_id = account_id
+        self._view_account_id = account_id
+
     def refresh(self):
         today = date.today()
 
@@ -157,7 +167,7 @@ class V2TangibleAssets(QDialog):
             self._rendering = True
             accounts, values, self._acquisitions = result
             accounts = tuple(a for a in accounts if a.product_type == "tangible_asset")
-            current = self.selected_account_id or self.account.currentData()
+            current = self._view_account_id
             self._accounts = {account.id: account for account in accounts}
             self.account.blockSignals(True)
             self.account.clear()
@@ -214,7 +224,8 @@ class V2TangibleAssets(QDialog):
                         item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     self.table.setItem(index, column, item)
             self.table.setSortingEnabled(True)
-            self._selected()
+            self._view_account_id = self.account.currentData()
+            self._sync_selection()
             self._rendering = False
         else:
             self._failure_notice = None
@@ -230,13 +241,31 @@ class V2TangibleAssets(QDialog):
             self.refresh()
 
     def _table_selected(self):
+        if self._rendering or self.jobs.writing:
+            return
         selected = self.table.selectedItems()
         if selected:
             self.account.setCurrentIndex(self.account.findData(selected[0].data(Qt.UserRole + 1)))
 
     def _selected(self, *_args):
-        if not self._rendering:
-            self._success_notice = None
+        if self._rendering:
+            return
+        self._success_notice = None
+        self._view_account_id = self.account.currentData()
+        self._sync_selection()
+
+    def _sync_selection(self):
+        # Sorting/repopulation can move rows. Restore the explicit identity only
+        # after sorting, without feeding population signals back into the editor.
+        with QSignalBlocker(self.table):
+            self.table.clearSelection()
+            self.table.setCurrentCell(-1, -1)
+            if self._view_account_id is not None:
+                for row in range(self.table.rowCount()):
+                    if self.table.item(row, 0).data(Qt.UserRole + 1) == self._view_account_id:
+                        self.table.setCurrentCell(row, 0)
+                        self.table.selectRow(row)
+                        break
         creating = self.account.currentData() is None
         self.name.setEnabled(creating and not self.jobs.writing)
         self.history_button.setEnabled(not creating and not self.jobs.pending)
@@ -411,7 +440,7 @@ class V2TangibleAssets(QDialog):
         self.jobs.submit("save", write, write=True)
 
     def _busy(self, busy):
-        for field in (self.account, self.name, self.valuation):
+        for field in (self.account, self.table, self.name, self.valuation):
             field.setEnabled(not self.jobs.writing)
         self.name.setEnabled(self.account.currentData() is None and not self.jobs.writing)
         if busy:
