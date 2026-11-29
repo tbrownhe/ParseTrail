@@ -158,7 +158,7 @@ def propose_changes(rows, capabilities, action, purpose, category, *, pending_da
             blockers.append("Choose a category for the complete selected set.")
             continue
         accounting_date = None
-        if capability.state == "pending":
+        if capability.state == "pending" and item.row.amount_minor != 0:
             accounting_date = pending_dates.get(item.row_id)
             if item.row_id not in pending_dates and item.row_id in staged:
                 accounting_date = staged[item.row_id].accounting_date
@@ -573,7 +573,11 @@ class OrdinaryBatchPanel(QGroupBox):
         date_issues = []
         if self.action.currentData() == "classify":
             for item in items:
-                if item.kind != "card" or review._change_capabilities[item.row_id].state != "pending":
+                if (
+                    item.kind != "card"
+                    or item.amount_minor == 0
+                    or review._change_capabilities[item.row_id].state != "pending"
+                ):
                     continue
                 value = self.raw_date(item)
                 source_date = self._source_date(item)
@@ -741,10 +745,11 @@ class OrdinaryBatchPanel(QGroupBox):
                 if row.row_id in review._change_capabilities
                 and review._change_capabilities[row.row_id].state == "pending"
                 and review.review_kind == "card"
+                and row.amount_minor != 0
             ]
             if hasattr(review, "assumed_dates"):
                 review.assumed_dates.setVisible(bool(pending_cards) and not returning)
-            review.form.setRowVisible(review.accounting_date, bool(rows))
+            review.form.setRowVisible(review.accounting_date, any(row.amount_minor != 0 for row in rows))
             review.form.labelForField(review.accounting_date).setText(
                 "Dates (per row)" if len(rows) > 1 else "Pending card date override" if pending_cards else "Saved dates"
             )
@@ -859,7 +864,7 @@ class OrdinaryBatchPanel(QGroupBox):
                 overrides = sum(
                     bool(self.raw_date(item)) and self.raw_date(item) != self._source_date(item)
                     for item in self.selected_items()
-                    if item.kind == "card"
+                    if item.kind == "card" and item.amount_minor != 0
                 )
                 review.status.setText(
                     review.status.text()

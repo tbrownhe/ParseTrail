@@ -2,6 +2,8 @@
 
 import gc
 from dataclasses import replace
+from functools import partial
+from weakref import ref
 
 import pytest
 from parsetrail.core.v2_card_lines import parse_card_lines
@@ -18,8 +20,9 @@ from parsetrail.gui.v2_import_account_review import V2ImportAccountReview
 from parsetrail.gui.v2_loan_document_review import V2LoanDocumentReview
 from parsetrail.gui.v2_loan_payment_review import V2LoanPaymentReview
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit
+from shiboken6 import isValid
 
 from devtools.parser_engine_pilot.test_card_lines import pages
 from devtools.parser_engine_pilot.test_card_source_output import DEFINITION as CHASE_DEFINITION
@@ -42,6 +45,66 @@ def normal_gc_remains_enabled():
     assert gc.isenabled()
     yield
     assert gc.isenabled()
+
+
+def _acknowledge_teardown_discard(qtbot, owner_ref, remaining):
+    owner = owner_ref()
+    if owner is None or not isValid(owner):
+        return
+    modal = QApplication.activeModalWidget()
+    prompts = {
+        (
+            "Leave this review?",
+            "Discard the staged or edited review choices? Saved entries and source evidence remain available.",
+        ),
+        (
+            "Leave pending transaction review?",
+            "Discard this staged review set? Saved decisions and original documents remain available.",
+        ),
+        (
+            "Discard unapplied review?",
+            "Discard the staged rows and unapplied review notes? Saved entries are retained.",
+        ),
+    }
+    if (
+        isinstance(modal, QMessageBox)
+        and modal.parentWidget() is owner
+        and (modal.windowTitle(), modal.text()) in prompts
+        and modal.button(QMessageBox.Yes) is not None
+    ):
+        if remaining > 1:
+            QTimer.singleShot(0, owner, partial(_acknowledge_teardown_discard, qtbot, owner_ref, remaining - 1))
+        qtbot.mouseClick(modal.button(QMessageBox.Yes), Qt.LeftButton)
+
+
+def _prepare_teardown(qtbot, owner):
+    """Only test teardown may discard leftover owned proposals after assertions."""
+    QTimer.singleShot(0, owner, partial(_acknowledge_teardown_discard, qtbot, ref(owner), 3))
+
+
+def _review_staged(qtbot, view, *, accept=True, returning=False):
+    staged = dict(view.batch.staged)
+    modals = ModalSteps(qtbot)
+
+    def respond(dialog):
+        text = dialog.findChild(QPlainTextEdit).toPlainText()
+        assert "No financial entries; source evidence and retained history remain unchanged." in text
+        if returning:
+            assert "Proposed: Needs review" in text
+        box = dialog.findChild(QDialogButtonBox)
+        button = (
+            next(button for button in box.buttons() if button.text() == "Confirm and save set")
+            if accept
+            else box.button(QDialogButtonBox.Cancel)
+        )
+        qtbot.mouseClick(button, Qt.LeftButton)
+
+    modals.arm((QDialog, respond))
+    qtbot.mouseClick(view.batch.preview_button, Qt.LeftButton)
+    modals.finish()
+    qtbot.waitUntil(lambda: not view.review_pending, timeout=15000)
+    if not accept:
+        assert view.batch.staged == staged
 
 
 @pytest.fixture
@@ -125,7 +188,7 @@ def test_identical_staged_choices_disable_stage_and_edits_reenable_it(qtbot, tmp
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     workspace, evidence, _raw = workspace_rows(tmp_path)
     view = V2CashActivityReview(workspace.profile_path, evidence.source_sha256, workspace=workspace)
-    qtbot.addWidget(view)
+    qtbot.addWidget(view, before_close_func=lambda owned: _prepare_teardown(qtbot, owned))
     view.show()
     wait_for_jobs(view)
     select(qtbot, view, "Coffee")
@@ -193,7 +256,7 @@ def test_pdf_import_identity_is_readonly_but_name_remains_editable(qtbot, tmp_pa
     view.close()
 
 
-def test_zero_review_mixed_with_expense_and_fresh_correction_reason(qtbot, tmp_path, monkeypatch):
+def test_zero_review_mixed_with_expense_and_fresh_correction_reason(qtbot, tmp_path):
     workspace = _workspace(tmp_path)
     raw = (
         b"Date,Account,Description,Amount,ReportedBalance\n"
@@ -208,7 +271,7 @@ def test_zero_review_mixed_with_expense_and_fresh_correction_reason(qtbot, tmp_p
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:fees", "Fees", "expense")
     view = V2CashActivityReview(workspace.profile_path, evidence.source_sha256, workspace=workspace)
-    qtbot.addWidget(view)
+    qtbot.addWidget(view, before_close_func=lambda owned: _prepare_teardown(qtbot, owned))
     view.show()
     wait_for_jobs(view)
     for description in ("Membership fee", "Coffee"):
@@ -217,19 +280,7 @@ def test_zero_review_mixed_with_expense_and_fresh_correction_reason(qtbot, tmp_p
         choose_combo(qtbot, view.category, "expense:fees" if description == "Membership fee" else "expense:food")
         assert view.batch.stage_button.isEnabled()
         qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    modals = ModalSteps(qtbot)
-
-    def confirm(dialog):
-        assert "No journal entry" in dialog.findChild(QPlainTextEdit).toPlainText()
-        button = next(
-            button for button in dialog.findChild(QDialogButtonBox).buttons() if button.text().startswith("Confirm and")
-        )
-        qtbot.mouseClick(button, Qt.LeftButton)
-
-    modals.arm((QDialog, confirm))
-    qtbot.mouseClick(view.batch.preview_button, Qt.LeftButton)
-    modals.finish()
-    wait_for_jobs(view)
+    _review_staged(qtbot, view)
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store._active_journal_entries()) == 1
         assert len(store.zero_amount_review_history()) == 1
@@ -239,22 +290,30 @@ def test_zero_review_mixed_with_expense_and_fresh_correction_reason(qtbot, tmp_p
     assert not view.reason.text() and view.saved_review_note.toPlainText() == "Initial Review"
     assert not view.action_button.isEnabled() and not view.withdraw_button.isEnabled()
     choose_combo(qtbot, view.category, "expense:food")
+    assert not view.batch.stage_button.isEnabled()
+    view.reason.setText("Initial Review")
+    assert not view.batch.stage_button.isEnabled() and "new reason" in view.status.text()
     view.reason.setText("Correct fee classification")
-    assert view.action_button.isEnabled()
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
+    assert view.batch.stage_button.isEnabled()
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    _review_staged(qtbot, view, accept=False)
     assert view.reason.text() == "Correct fee classification"
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
-    wait_for_jobs(view)
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert len(store.zero_amount_review_history()) == 1
+        assert len(store._active_journal_entries()) == 1
+    _review_staged(qtbot, view)
     assert not view.reason.text() and view._zero_review(view._current()).category_id == "expense:food"
+    choose_combo(qtbot, view.batch.action, "needs_review")
+    assert not view.batch.stage_button.isEnabled()
     view.reason.setText("Return to initial review")
-    qtbot.mouseClick(view.withdraw_button, Qt.LeftButton)
-    wait_for_jobs(view)
+    assert view.batch.stage_button.isEnabled()
+    qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
+    _review_staged(qtbot, view, returning=True)
     assert view._zero_review(view._current()) is None
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store._active_journal_entries()) == 1
         assert len(store.zero_amount_review_history()) == 3
+        assert store.load_import(evidence.source_sha256).source == raw
     view.close()
 
 
@@ -266,7 +325,7 @@ def test_resolve_from_loan_modal_closes_it_and_opens_transfers_workspace(qtbot, 
         source = event.manifest.components[0].source_sha256
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
     window = V2WorkspaceWindow(workspace)
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=lambda owned: _prepare_teardown(qtbot, owned))
     window.show()
     wait_for_inventory(window)
     window._review_report_source(source, rows[0])
@@ -295,7 +354,8 @@ def qapp_no_modal():
     return QApplication.activeModalWidget() is None
 
 
-def test_card_zero_fee_needs_no_accounting_date_permission(qtbot, qapp, tmp_path, journey_artifacts):
+@pytest.mark.parametrize("mixed", [False, True], ids=["zero-only", "mixed-nonzero"])
+def test_card_zero_fee_needs_no_accounting_date_permission(qtbot, qapp, tmp_path, journey_artifacts, mixed):
     raw = b"%PDF-synthetic-zero-card"
     source_pages = pages()
     source_pages[0] = source_pages[0].replace("New Balance $30.00", "New Balance $20.00")
@@ -311,7 +371,7 @@ def test_card_zero_fee_needs_no_accounting_date_permission(qtbot, qapp, tmp_path
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
     workspace = V2Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
     view = V2CardPurchaseReview(workspace, evidence.source_sha256)
-    qtbot.addWidget(view)
+    qtbot.addWidget(view, before_close_func=lambda owned: _prepare_teardown(qtbot, owned))
     view.resize(1050, 700)
     view.show()
     wait_for_jobs(view)
@@ -319,30 +379,39 @@ def test_card_zero_fee_needs_no_accounting_date_permission(qtbot, qapp, tmp_path
     assert not view.accounting_date.isVisible() and not workspace.preferences().allow_assumed_posting_dates
     choose_combo(qtbot, view.purpose, "expense")
     choose_combo(qtbot, view.category, "expense:fees")
+    assert view.batch.stage_button.isEnabled()
+    if mixed:
+        # A retained hidden value cannot create a date decision for zero money.
+        view.accounting_date.setText("invalid")
+        select(qtbot, view, "PAYMENT")
+        select(qtbot, view, "MEMBERSHIP FEE", Qt.ControlModifier)
+        choose_combo(qtbot, view.purpose, "expense_refund")
+        choose_combo(qtbot, view.category, "expense:fees")
+        assert not view.batch.stage_button.isEnabled()
+        assert "Enable best guess posting dates" in view.status.text()
+        view.batch.stage_selected()
+        assert not view.batch.staged
+        select(qtbot, view, "PAYMENT")
+        view.accounting_date.setText("2026-99-09")
+        assert not view.batch.stage_button.isEnabled()
+        view.accounting_date.setText("2026-04-02")
+        select(qtbot, view, "MEMBERSHIP FEE", Qt.ControlModifier)
+        assert view.batch.stage_button.isEnabled()
     qtbot.mouseClick(view.batch.stage_button, Qt.LeftButton)
-    modals = ModalSteps(qtbot)
-
-    def confirm(dialog):
-        assert "No journal entry" in dialog.findChild(QPlainTextEdit).toPlainText()
-        qtbot.mouseClick(
-            next(
-                button
-                for button in dialog.findChild(QDialogButtonBox).buttons()
-                if button.text().startswith("Confirm and")
-            ),
-            Qt.LeftButton,
-        )
-
-    modals.arm((QDialog, confirm))
-    qtbot.mouseClick(view.batch.preview_button, Qt.LeftButton)
-    modals.finish()
-    wait_for_jobs(view)
+    zero_id = next(row.row_id for row in view.model.rows if row.amount_minor == 0)
+    assert view.batch.staged[zero_id].accounting_date is None
+    assert len(view.batch.staged) == (2 if mixed else 1)
+    _review_staged(qtbot, view)
     choose_combo(qtbot, view.navigation.status_filter, "all")
     select(qtbot, view, "MEMBERSHIP FEE")
     assert view._current().status == "Reviewed zero amount"
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture("04-zero-card-fee-reviewed", view)
     with V2ProfileStore.open(path, read_only=True) as store:
-        assert store._active_journal_entries() == () and len(store.zero_amount_review_history()) == 1
+        entries = store._active_journal_entries()
+        assert len(entries) == (1 if mixed else 0) and len(store.zero_amount_review_history()) == 1
+        if mixed:
+            assert entries[0].posting_date.isoformat() == "2026-04-02"
+        assert store.load_import(evidence.source_sha256).source == raw
     assert not workspace.preferences().allow_assumed_posting_dates
     view.close()
 

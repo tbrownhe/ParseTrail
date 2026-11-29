@@ -191,7 +191,10 @@ def test_saved_intent_reclassification_uses_fresh_shared_reason_and_retains_othe
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
     confirm_set(qtbot, view)
     settle(qtbot, window, view)
-    assert not view.batch.staged and not view.batch.reason.text()
+    assert not view.batch.staged
+    assert view.batch.reason.text() in {"", "Initial Review"}
+    assert not view.batch.has_drafts and not view.has_unsaved_draft
+    assert not view.batch.stage_button.isEnabled()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
         state = next(
             state for state in store.pending_transfer_snapshot().rows if state.row_id == ids["Move to savings"]
@@ -232,7 +235,10 @@ def test_return_saved_intent_to_needs_review_requires_new_reason_and_retains_can
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
         frame = store.ordinary_change_snapshot(preferences=workspace.preferences())
         assert next(cap for cap in frame.capabilities if cap.row_id == ids["Move to savings"]).state == "pending"
-    assert not view.batch.reason.text() and not view.batch.staged
+    assert not view.batch.staged
+    assert view.batch.reason.text() in {"", "Initial Review"}
+    assert not view.batch.has_drafts and not view.has_unsaved_draft
+    assert not view.batch.stage_button.isEnabled()
 
 
 def test_stale_intent_confirmation_refuses_and_keeps_authored_set_for_reload(
@@ -258,7 +264,10 @@ def test_stale_intent_confirmation_refuses_and_keeps_authored_set_for_reload(
     confirm_set(qtbot, view, inspect=concurrent_change)
     settle(qtbot, window, view)
     assert warnings and view.batch.staged == staged
-    assert view.reason.text() == "Explanation from the old revision"
+    # The exact staged set keeps its authored shared note. The single-row
+    # editor belongs to the replaced saved-intent identity and must reset.
+    assert view.batch.note() == "Explanation from the old revision"
+    assert not view.reason.text()
     assert view.saved_review_note.toPlainText() == "New decision from another view"
     JourneyArtifacts(journey_artifacts, qapp, (1050, 700)).capture(
         "01-stale-confirmation-refused-authored-choices-kept-with-latest-saved-note", window
@@ -267,6 +276,29 @@ def test_stale_intent_confirmation_refuses_and_keeps_authored_set_for_reload(
         snapshot = store.pending_transfer_snapshot()
         assert len(snapshot.history) == 2 and snapshot.rows[0].revision_id == latest[0].revision_id
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == (0,)
+        assert store.load_import(_evidence.source_sha256).evidence == _evidence
+
+    # Recovery is explicit: reload current saved facts and review a new exact
+    # preview. Canceling that new preview still grants no write authority.
+    view.refresh_preserving_draft()
+    settle(qtbot, window, view)
+    assert view.batch.staged == staged and view.batch.note() == "Explanation from the old revision"
+    assert not view.reason.text()
+    assert view.saved_review_note.toPlainText() == "New decision from another view"
+
+    def inspect_reloaded(dialog):
+        text = dialog.findChild(QPlainTextEdit).toPlainText()
+        assert "Explanation from the old revision" in text and "Move to savings" in text
+        assert "Saved:" in text and "Transfer" in text and "Proposed: Expense / Food" in text
+
+    confirm_set(qtbot, view, accept=False, inspect=inspect_reloaded)
+    assert view.batch.staged == staged and view.batch.note() == "Explanation from the old revision"
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        snapshot = store.pending_transfer_snapshot()
+        assert len(snapshot.history) == 2 and snapshot.rows[0].revision_id == latest[0].revision_id
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == (0,)
 
 
 def test_card_designation_preserves_source_date_and_separates_financial_date_permission(

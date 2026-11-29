@@ -63,7 +63,11 @@ def test_assumed_date_choice_is_global_and_preserves_other_preference(tmp_path: 
     assert workspace.preferences().allow_assumed_posting_dates is True
 
     workspace.preferences_path.write_text(json.dumps({"allow_abbreviated_account_matching": True}))
-    assert load_preferences(workspace.preferences_path) == V2Preferences(True, False)
+    before = workspace.preferences_path.read_bytes()
+    assert load_preferences(workspace.preferences_path) == V2Preferences(
+        True, False, auto_post_loan_payments=False, auto_record_statement_values=False
+    )
+    assert workspace.preferences_path.read_bytes() == before
 
 
 def test_assumed_date_menu_toggle_persists_across_windows(tmp_path: Path, monkeypatch) -> None:
