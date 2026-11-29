@@ -8,6 +8,7 @@ forward migration 35. Fresh native discovery/recheck and independent reviews are
 complete. Following direct owner authorization, the existing profile is migrated
 to 35 and its pinned runtime updated with every original row and all Originals,
 catalog and settings preserved. Verification details follow below.
+The November 29 annual-change creation follow-up is active below.
 Owner acceptance and release authorization: not claimed.
 
 ## Outcome and authorization
@@ -758,3 +759,50 @@ explicitly authorized same-profile handoff are complete. Clear only this task's
 selected TODO entry. The owner can continue through the unchanged launcher path.
 Owner UI acceptance, other-platform checks, power-loss durability and release
 authorization remain separate; the recorded native/tooling/layout limits persist.
+
+### Annual change available during asset-purchase creation
+
+The owner reports that an asset created while classifying a purchase offers no
+annual change in value. All tangible assets already support dated independent
+values and optional signed annual rates; the purchase draft dialog exposes only a
+nickname. This follow-up closes that creation/discovery gap, without modifying
+the owner's actual asset or assuming a value/rate for it.
+
+Design review selects the existing value model, with no schema change or separate
+rate-only policy: a rate needs a dated starting value. New-asset drafts gain an
+unchecked optional dated-value/annual-change group, blank amount/rate, today's
+explicit value date and an editable valuation note. Purchase cost never becomes
+an automatic estimate. Blank rate remains unknown, zero flat, negative decline
+and positive growth under existing exact validation. An asset is still created
+only at confirmed review-set save, together with its optional estimate atomically.
+Confirmation must expose the exact independent date/value/rate/note once per new
+asset. Reopening a draft preserves its ID and allows correction without creating
+another holding; cancellation preserves the previous proposal and writes nothing.
+Existing assets gain a recognizable value/annual-change action and saved rate
+display; edits remain explicit dated estimates, not inferred cost or depreciation.
+
+Cohesive ownership/gates, with one writer per shared file:
+
+1. Ledger owns the typed optional valuation proposal on ordinary selections,
+   validation/preview/apply, receipt accounting/proof and focused core tests.
+   Preserve all previously saved receipt hashes by omitting only new exact
+   defaults. Validate same-draft consistency and count all atomic writes. Reuse
+   existing TangibleAssetValues; no reset/migration or owner asset mutation.
+2. Desktop owns draft dialog/model and both review adapters, confirmation wording,
+   draft re-edit, existing asset rate display/editor, and focused native tests.
+   Preserve selected IDs, shared draft references, cancellation, prior modal-result
+   contract and GUI-thread/native lifetime behavior. Coordinate DTO before edits.
+3. Primary owns integration, this record/contracts, tests and logical commits.
+   Independent integrity reviews valuation/receipt/atomicity changes. Fresh UI
+   screenshot discovery exercises creation, correction, saved rate and cancellation
+   using synthetic profiles only. Current owner data stays read-only throughout
+   development; any runtime handoff preserves the current profile and requires it
+   stopped. Earlier handoff helper is 34→35 only and must not be reused to reset or
+   re-migrate the installed 35 profile.
+
+Commit this concrete plan before implementation. Verify blank/zero/negative/
+positive rates, exact cents/basis points/dates, malformed/conflicting proposals,
+rollback of account/value/journals/receipts, repeated save/reopen, unchanged
+expense/budget effects and historical receipts. Run relevant desktop/lifetime
+integration, inspect actual native screens and record fresh discovery separately
+from scripted checks. No service, production signing, publication or release work.
