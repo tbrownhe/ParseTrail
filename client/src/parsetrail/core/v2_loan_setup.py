@@ -103,14 +103,29 @@ def _setup_id(source, identity, account, extraction):
 
 
 def _setup_proof_context(store, source=None):
+    sources = source
+    if sources is None:
+        # Earliest-statement discovery still includes every bound Wells source,
+        # including activity statements that cannot establish initial borrowing.
+        sources = tuple(
+            sha
+            for (sha,) in store.connection.execute(
+                "SELECT lower(hex(s.sha256)) FROM Sources s "
+                "JOIN CurrentExtractions h ON h.source_id=s.id "
+                "JOIN SourceExtractions x ON x.id=h.extraction_id "
+                "WHERE x.parser_id='pdf_wfloanper_202306' ORDER BY s.sha256"
+            )
+        )
     headers = (
-        read_source_headers(store.connection) if source is None else (read_source_facts(store.connection, source),)
+        read_source_headers(store.connection, _source_sha256s=sources)
+        if source is None
+        else (read_source_facts(store.connection, source),)
     )
     sections = {
         (section.source_sha256, section.source_identity): section
-        for section in read_source_sections(store.connection, source)
+        for section in read_source_sections(store.connection, sources)
     }
-    dispositions = {(item.source_sha256, item.code) for item in read_source_dispositions(store.connection, source)}
+    dispositions = {(item.source_sha256, item.code) for item in read_source_dispositions(store.connection, sources)}
     occupied = {
         section
         for (section,) in store.connection.execute(
@@ -124,7 +139,12 @@ def _setup_proof_context(store, source=None):
         account: (kind, role, scope)
         for account, kind, role, scope in store.connection.execute("SELECT key,kind,role,tracking_scope FROM Accounts")
     }
-    bindings = {(sha, identity, form): account for sha, identity, form, account in store._source_account_binding_rows()}
+    selected_sources = {header.source_sha256 for header in headers}
+    bindings = {
+        (sha, identity, form): account
+        for sha, identity, form, account in store._source_account_binding_rows()
+        if sha in selected_sources
+    }
     return {header.source_sha256: header for header in headers}, sections, dispositions, occupied, accounts, bindings
 
 

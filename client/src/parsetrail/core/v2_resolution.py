@@ -236,6 +236,10 @@ def _inactive(store):
 
 def transfer_legs(store):
     """Validate immutable records, journals, source reconstruction and withdrawal inverses."""
+    return store._read_snapshot_cached("validated_unresolved_transfer_legs", lambda: _transfer_legs(store))
+
+
+def _transfer_legs(store):
     from parsetrail.core.v2_storage_journals import read_journals
 
     records, actions = [], {}

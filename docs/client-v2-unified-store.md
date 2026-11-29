@@ -1135,6 +1135,15 @@ completed/reused imports, even if their setup source predates the batch. No rece
 or destination is selected by discovery. Review → Loan setup reopens the full queue.
 Preview/posting still rebuild exact current proof in the owning workflow.
 
+Routine setup discovery projects rich Capital/Wells facts only for their supported
+parser/source sets; all Wells statements still participate in earliest-source
+selection, including statements ineligible to establish initial borrowing.
+Origination history and unresolved transfer legs retain complete saved/withdrawn
+validation. Their immutable validated results may be reused only within the
+existing owned snapshot/write epoch, separately from full-audit validation;
+writes, rollback, external revisions and new transactions invalidate reuse.
+Unchanged modal inspection does not force a parent inventory/task refresh.
+
 For the finite zero-activity Wells personal-loan statement, equal observed nonzero
 opening/closing principal is a position, not a printed borrowing transaction.
 The earliest unambiguous bound source derives durable pending setup without a

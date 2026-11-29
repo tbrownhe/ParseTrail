@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -108,8 +109,17 @@ def _scope(source=None, extraction_id=None, *, current=True):
     join = " JOIN CurrentExtractions h ON h.extraction_id=e.id AND h.source_id=e.source_id" if current else ""
     conditions, parameters = [], []
     if source is not None:
-        conditions.append("s.sha256=?")
-        parameters.append(digest_bytes(source))
+        if type(source) is tuple:
+            # Resolve a bounded-parameter source set once, then let the outer
+            # fact joins use integer source IDs. An empty set never means all.
+            identities = tuple(dict.fromkeys(digest_bytes(value).hex() for value in source))
+            conditions.append(
+                "s.id IN (SELECT id FROM Sources WHERE lower(hex(sha256)) IN (SELECT value FROM json_each(?)))"
+            )
+            parameters.append(json.dumps(identities))
+        else:
+            conditions.append("s.sha256=?")
+            parameters.append(digest_bytes(source))
     if extraction_id is not None:
         conditions.append("e.id=?")
         parameters.append(extraction_id)
@@ -237,9 +247,11 @@ def _value(row, name, kind, locations, node_id, optional=False):
     )
 
 
-def read_source_headers(connection, *, _extraction_id=None, _current=True):
-    rows = _entities(connection, "SourceFacts", extraction_id=_extraction_id, current=_current)
-    locations = _read_locations(connection, node_kinds=("source",), extraction_id=_extraction_id, current=_current)
+def read_source_headers(connection, *, _extraction_id=None, _current=True, _source_sha256s=None):
+    rows = _entities(connection, "SourceFacts", _source_sha256s, extraction_id=_extraction_id, current=_current)
+    locations = _read_locations(
+        connection, _source_sha256s, node_kinds=("source",), extraction_id=_extraction_id, current=_current
+    )
     return tuple(_header(row, locations) for row in rows)
 
 

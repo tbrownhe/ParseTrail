@@ -292,15 +292,26 @@ def create_asset(store, account, *, value_date, amount_minor, annual_rate_basis_
 
 
 def _source_proof_context(store, source_sha256=None):
+    sources = source_sha256
+    if sources is None:
+        sources = tuple(
+            source
+            for (source,) in store.connection.execute(
+                "SELECT lower(hex(s.sha256)) FROM Sources s "
+                "JOIN CurrentExtractions h ON h.source_id=s.id "
+                "JOIN SourceExtractions x ON x.id=h.extraction_id "
+                "WHERE x.parser_id='pdf_capitaloneauto_202402' ORDER BY s.sha256"
+            )
+        )
     headers = (
-        read_source_headers(store.connection)
+        read_source_headers(store.connection, _source_sha256s=sources)
         if source_sha256 is None
         else (read_source_facts(store.connection, source_sha256),)
     )
     bindings = store.current_account_bindings() if source_sha256 is None else store.account_bindings(source_sha256)
     return (
         {header.source_sha256: header for header in headers},
-        {row.row_id: row for row in read_source_observations(store.connection, source_sha256)},
+        {row.row_id: row for row in read_source_observations(store.connection, sources)},
         {binding.row_id: binding.ledger_account_id for binding in bindings},
         {
             account: (kind, role, scope)
@@ -496,6 +507,10 @@ def history(store):
     if not store.connection.in_transaction:
         with transaction_scope(store):
             return history(store)
+    return store._read_snapshot_cached("validated_origination_history", lambda: _history(store))
+
+
+def _history(store):
     from parsetrail.core.v2_journal_reads import selected_journal_entries
 
     # All origination history is still verified, including off-period and
