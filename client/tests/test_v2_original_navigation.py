@@ -70,7 +70,7 @@ def test_selected_rows_keep_same_document_distinct_locations_and_do_not_read_blo
     )
     store.connection.set_trace_callback(None)
     store.connection.set_authorizer(None)
-    assert result.profile_sha256 == store.profile_identity()
+    assert result.profile_id == store.profile_identity()
     assert not result.unavailable
     assert {t.row_id for t in result.targets} == set(rows)
     assert {t.source_sha256 for t in result.targets} == {evidence.source_sha256}

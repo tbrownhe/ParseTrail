@@ -74,7 +74,7 @@ class OriginalTarget:
 
 @dataclass(frozen=True, slots=True)
 class OriginalResolution:
-    profile_sha256: str
+    profile_id: str
     targets: tuple[OriginalTarget, ...]
     unavailable: tuple[str, ...] = ()
 

@@ -166,9 +166,8 @@ class OriginalNavigationManager(QObject):
         if self._closed or key != self._navigation_generation:
             return
         token = getattr(self.jobs, "token", None)
-        # The historical DTO field name contains the canonical profile UUID,
-        # matching ProfileToken.profile_id, rather than a file-content digest.
-        if token is None or result.profile_sha256 != token.profile_id:
+        # Bind retained source references to the admitted profile UUID.
+        if token is None or result.profile_id != token.profile_id:
             self._retire_documents()
             self._notice("The source location no longer matches the open profile. Reopen this view and try again.")
             return
