@@ -22,10 +22,10 @@ from parsetrail.core.v2_original_navigation import (
 )
 from parsetrail.gui import v2_original_navigation as navigation
 from parsetrail.gui.v2_document_viewer import V2DocumentViewer
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, Qt
 from PySide6.QtGui import QContextMenuEvent, QStandardItem, QStandardItemModel
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog, QTableView
+from PySide6.QtWidgets import QApplication, QDialog, QTableView
 from shiboken6 import delete, isValid
 
 from client.tests.test_v2_document_viewer import saved_original, synthetic_pdf, wait_until
@@ -119,6 +119,46 @@ def test_keyboard_context_event_targets_current_row_even_when_event_position_is_
     finally:
         helper._menu.close()
         qtbot.wait(50)
+
+
+@pytest.mark.parametrize("shortcut", [Qt.Key_Menu, Qt.Key_F10])
+def test_qt_popup_keyboard_activation_uses_focused_row_without_changing_batch(qtbot, monkeypatch, shortcut):
+    owner = QDialog()
+    qtbot.addWidget(owner)
+    table = QTableView(owner)
+    model = QStandardItemModel(3, 1, table)
+    for row, label in enumerate(("Selected A", "Focused breakfast", "Selected C")):
+        model.setItem(row, 0, QStandardItem(label))
+    table.setModel(model)
+    table.setSelectionMode(QTableView.MultiSelection)
+    table.selectRow(0)
+    table.selectRow(2)
+    table.selectionModel().setCurrentIndex(model.index(1, 0), QItemSelectionModel.NoUpdate)
+    before = tuple((index.row(), index.column()) for index in table.selectedIndexes())
+    assert {row for row, _column in before} == {0, 2} and table.currentIndex().row() == 1
+    expected = OriginalRowRequest("captured-breakfast", context="Focused breakfast")
+    calls = []
+    manager = SimpleNamespace(navigate=lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(navigation, "navigation_manager", lambda *_args, **_kwargs: manager)
+    helper = navigation.install_original_navigation(
+        table,
+        owner,
+        lambda index: (
+            expected if index.row() == 1 else OriginalRowRequest(f"other-{index.row()}", context=index.data())
+        ),
+    )
+    owner.show()
+    QTest.keyClick(table, shortcut, Qt.ShiftModifier if shortcut == Qt.Key_F10 else Qt.NoModifier)
+    popup = QApplication.activePopupWidget()
+    assert popup is helper._menu
+    assert popup.actions()[0].text() == "Focused breakfast"
+    QTest.keyClick(popup, Qt.Key_Down)
+    assert popup.activeAction().text() == "See in original document"
+    QTest.keyClick(popup, Qt.Key_Return)
+    assert len(calls) == 1 and calls[0][0] == (owner, expected)
+    assert tuple((index.row(), index.column()) for index in table.selectedIndexes()) == before
+    assert table.currentIndex().row() == 1
+    qtbot.wait(50)
 
 
 def test_pdf_target_missing_page_and_latest_navigation_supersedes_search(qtbot):
