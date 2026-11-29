@@ -146,16 +146,27 @@ def test_full_and_selected_query_counts_do_not_grow_per_source(profile, source_c
         facts.insert_source_facts(profile.connection, evidence, ".pdf")
     all_rows = facts.read_source_observations(profile.connection)
     statements = []
+
+    def assert_query_budget(base_count):
+        # Typed purchase/return classification adds one set-based inventory
+        # read and one completeness check: inner joins must not hide a damaged
+        # acquisition. Keep these explicit so extra reads cannot silently
+        # consume a larger general budget or grow per source/row.
+        inventory = [sql for sql in statements if "FROM AssetAcquisitions q JOIN JournalEntries" in sql]
+        completeness = [sql for sql in statements if sql == "SELECT count(*) FROM AssetAcquisitions"]
+        assert len(inventory) == len(completeness) == 1
+        assert len(statements) - len(inventory) - len(completeness) == base_count
+
     profile.connection.set_trace_callback(statements.append)
     full, _ = reads.ordinary_review_rows(profile, preferences=V2Preferences())
     assert len(full) == 2 * source_count
-    assert len(statements) == 16
+    assert_query_budget(16)
     statements.clear()
     selected, _ = reads.ordinary_review_rows(
         profile, preferences=V2Preferences(), row_ids=frozenset(row.row_id for row in all_rows)
     )
     assert len(selected) == 2 * source_count
-    assert len(statements) == 12
+    assert_query_budget(12)
 
 
 def test_unactivated_extraction_rows_cannot_enter_ordinary_work(profile):

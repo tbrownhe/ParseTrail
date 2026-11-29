@@ -1,4 +1,4 @@
-"""Fresh compact baseline refuses earlier development formats without mutation."""
+"""Current compact head preserves the frozen baseline and rejects earlier pilots."""
 
 import sqlite3
 
@@ -22,12 +22,20 @@ def schema():
         yield connection
 
 
-def test_fresh_ddl_matches_independently_frozen_compact_baseline(schema):
-    assert SCHEMA_VERSION == 34
+def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema):
+    assert SCHEMA_VERSION == 35
     assert migrations.BASELINE_REVISION == "v2_0034"
-    assert migrations.schema_fingerprint(schema) == migrations.BASELINE.schema_sha256
-    assert migrations.inspect_revision(schema) is None
-    assert migrations.require_current(schema, allow_unstamped=True) is None
+    assert migrations.BASELINE.schema_sha256 == "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993"
+    expected = "0dae7abc4e5769f57dd2561b9ce756fe751db36fd755d95a67de9d5fd02975b4"
+    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0035", 35, expected)
+    assert migrations.schema_fingerprint(schema) == expected
+    # Unstamped current-shaped files are not admitted as the historical baseline.
+    with pytest.raises(ProfileFormatError, match="unsupported_profile_format"):
+        migrations.require_current(schema, allow_unstamped=True)
+    schema.execute(migrations._VERSION_SQL)
+    schema.execute(f"INSERT INTO {migrations.VERSION_TABLE} VALUES (?)", ("v2_0035",))
+    assert migrations.inspect_revision(schema) == "v2_0035"
+    assert migrations.require_current(schema) == "v2_0035"
     tables = {row[0] for row in schema.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     assert "EvidenceSnapshots" not in tables
     assert {"SourceOriginals", "SourceExtractions", "CurrentExtractions", "SourceAssessmentRuns"} <= tables
@@ -51,7 +59,10 @@ def test_historical_baseline_is_not_an_active_migration_branch():
         "5397334a27a3526754e776bb9091f3d68fe298c42ec83b1e7d77bcc6c2e10271"
     )
     assert migrations.HISTORICAL_BASELINE_0033 not in migrations.REVISIONS
-    assert [path.stem for path in (migrations.MIGRATIONS_PATH / "versions").glob("v2_*.py")] == ["v2_0034"]
+    assert sorted(path.stem for path in (migrations.MIGRATIONS_PATH / "versions").glob("v2_*.py")) == [
+        "v2_0034",
+        "v2_0035",
+    ]
 
 
 def test_import_account_revision_covers_all_binding_and_extraction_dependencies(schema):
