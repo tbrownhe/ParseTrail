@@ -35,7 +35,7 @@ def prepared(tmp_path_factory):
 def test_prepare_exact_books_sources_and_pinned_reopen(prepared):
     destination, result = prepared
     expected = result["verification"]
-    assert expected["schema"] == 34 and expected["source_count"] == 6
+    assert expected["schema"] == 35 and expected["source_count"] == 6
     assert expected["october_spending_minor"] == 400 and expected["october_income_minor"] == 1000
     assert expected["checking_position_minor"] == 100600 and expected["transfer_clearing_minor"] == 10000
     assert expected["payment_checking_position_minor"] == 76000
@@ -71,7 +71,7 @@ def test_prepare_exact_books_sources_and_pinned_reopen(prepared):
         )
         assert json.loads(checked.stdout) == expected
     manifest = json.loads((destination / "runtime-manifest.json").read_text())
-    assert manifest["schema_version"] == 34
+    assert manifest["schema_version"] == 35
     assert all(
         hashlib.sha256((destination / "runtime" / row["path"]).read_bytes()).hexdigest() == row["sha256"]
         for row in manifest["files"]

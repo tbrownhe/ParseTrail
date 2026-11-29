@@ -434,7 +434,7 @@ def verify(root):
     workspace = workspace_at(root)
     assert workspace.preferences() == V2Preferences()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
-        assert SCHEMA_VERSION == 34
+        assert store.connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         assert store.connection.execute(
             "SELECT count(*) FROM sqlite_master WHERE name='EvidenceSnapshots'"
         ).fetchone() == (0,)
