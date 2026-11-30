@@ -78,6 +78,17 @@ multiply money. Context report drilldown/export retain the displayed immutable
 scope. See the [tag contract](client-v2-unified-store.md#contextual-transaction-tags)
 and [implementation evidence](work/2026-11-29-transaction-tags.md).
 
+Review display configuration is another independent layer. Profile-backed
+presentation settings preserve layouts and kind colors through verified backups,
+with their own revision outside financial and tag authority. Shared semantic
+columns and bounded immutable tag projections support cheap header changes and
+delegate painting. Actor-proven display-only file changes preserve financial view
+freshness hints while unknown mutations keep their normal invalidation. Exact
+selection, money/date ordering, qualifiers and all financial preflights remain
+governed by their existing authoritative records. See the
+[presentation contract](client-v2-unified-store.md#review-table-presentation) and
+[work record](work/2026-11-29-review-columns-tag-colors.md).
+
 Commonly needed evidence belongs in queryable columns/child tables, including
 original description, signed minor amount/currency, all relevant source dates
 and provenance, row/component roles, section/account identifiers, period/endpoints,

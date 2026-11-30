@@ -40,7 +40,7 @@ in the linked work record; this is not owner acceptance or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 36; check `SCHEMA_VERSION`
+The current development profile schema is revision 37; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -63,6 +63,12 @@ Revision 36 adds validated contextual tag kinds, tags, transaction memberships,
 an independent metadata revision and exact mutation receipts. The forward
 migration preserves every pre-existing domain row and the format-34/35 fingerprints;
 new and migrated profiles receive the same four editable suggested kinds.
+
+Revision 37 adds `ReviewPresentationState`, `ReviewColumnLayouts` and
+`TagKindColorOverrides`. This reversible display configuration has its own
+revision and compare-and-set basis. Existing domain rows, tag receipts and
+format-34/35/36 fingerprints are preserved. Verified SQLite backups automatically
+carry both view-family layouts, kind colors and the kind-label preference.
 
 Ordinary new-asset selections may include a typed independent initial valuation;
 this uses the existing `TangibleAssetValues` table without a schema change. Its
@@ -940,6 +946,59 @@ period, currency, exact minor units, qualifications and tag context. CSV publica
 preserves existing destinations, prevents formula interpretation of authored text,
 and cleans incomplete files on failure/cancellation. No profile reread can silently
 change the displayed report's scope during drilldown/export.
+
+### Review table presentation
+
+Statement and profile review share semantic column IDs. Their default visible
+order is Date, Description, Source amount, Review choice, Account, Tags. Kind,
+State and applicable additional source/posting dates are optional. Date and
+Description remain visible identity/hierarchy anchors; date headers/tooltips and
+assumed/derived qualifiers retain their source meaning. Review choice includes
+essential blocked/posted/staged qualifications when State is hidden. Group
+attention and tag coverage refer to the shown members. Hiding a column does not
+remove its facts from search or expand an authorizing selection.
+
+Column order/visibility/widths/sort persist separately for profile and statement
+families, through logical IDs and visual headers. Layout changes preserve exact
+selected/focused row IDs, original-document targets, staging and notes. The small
+canonical layout JSON is bounded configuration; financial facts remain in their
+typed relational projections. Presentation updates do not change financial or
+tag revisions, financial preference digests, journal receipts or existing
+financial/tag preparations. Uncertain display saves require reconciliation;
+explicit discard applies only to refused optional intent.
+
+Tags use one-line delegate-painted badges, concise tag names, kind colors,
+bounded overflow and full kind-qualified tooltips/accessibility/details. Group
+badges disclose per-tag shown-member coverage. Loading/unavailable metadata stays
+distinct from known untagged rows. Kind color overrides use stable IDs and survive
+rename/archive/restore; system-contrast mode retains explicit kind names. Normal
+selected badges retain a kind accent with readable system text. Row selection,
+staging and financial-attention colors retain their independent meaning.
+
+Actors own presentation reads and atomic scoped patches. Immutable tag indexes
+and bounded projections supply painting; cells do not query SQLite or decode
+evidence. Color-only changes repaint; layout changes do not refit description
+clusters. Only the actual registered presentation-patch handler may accept a
+captured token whose financial revision advanced through an owned write; profile,
+file instance, session, admission generation and preferences must still agree.
+The independent presentation CAS remains mandatory. Other handlers retain full
+financial-token equality. An unrelated delayed display save cannot force
+re-admission solely because an owned financial revision advanced.
+
+A current committed actor result can carry a contiguous display-only
+file-hint interval. Financial-view hints normalize that interval only within the
+same complete financial token/file identity, including out-of-order acknowledgments.
+Unknown writes, tag/financial changes and file replacement retain ordinary
+invalidation. These hints grant no store write authority; real admission,
+transactions, currentness and confirmation guards continue to govern commands.
+
+Before leaving, queued display saves flush while all financial controllers remain
+alive. Confirmed writes finish before disposal. Deferred main-window close uses
+one parent-owned timer and a nonreentrant protocol; declining a financial discard
+retains live controllers and cancels the deferred close request. Completed
+one-shot configuration/details dialogs schedule GUI-thread native deletion.
+
+### Review and transfer operations
 
 Migrated transfer reads and mutations use admitted relational source/proof facts
 within their owning SQLite transaction. Full source/evidence/inventory validation

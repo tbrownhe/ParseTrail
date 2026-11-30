@@ -39,6 +39,13 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
+[Review columns and tag colors](docs/work/2026-11-29-review-columns-tag-colors.md)
+are implemented: shared configurable review columns, independent remembered
+profile/statement layouts, compact kind-colored tag badges and direct tag
+management. Presentation-only format-37 settings migrate existing profiles
+without invalidating financial or tag decisions. Native discovery and populated
+performance checks are recorded separately from owner/platform acceptance.
+
 [Transaction tags](docs/work/2026-11-29-transaction-tags.md) are implemented:
 editable validated kinds and multi-tag transactions, independent
 bulk metadata editing and exact contextual expense/income filters. An additive
