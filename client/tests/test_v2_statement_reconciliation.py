@@ -7,7 +7,7 @@ from pathlib import Path
 from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
 
-from .test_v2_statement_journal_comparison import _profile
+from .test_v2_statement_journal_comparison import _dispose_gui_dialog, _profile
 from .test_v2_statement_source_review import _later_source
 from .v2_job_wait import wait_for_jobs
 
@@ -114,5 +114,4 @@ def test_coverage_dialog_shows_reconciliation_blockers_and_exact_positions(tmp_p
         assert "Source page capture incomplete" in dialog.reconciliation_details.text()
         assert "Opening decision missing or stale" in dialog.reconciliation_details.text()
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose_gui_dialog(dialog)

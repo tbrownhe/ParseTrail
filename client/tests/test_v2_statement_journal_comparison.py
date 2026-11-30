@@ -15,6 +15,33 @@ from devtools.parser_engine_pilot.test_table_bank_source_output import evidence 
 from .v2_job_wait import wait_for_jobs
 
 
+def _dispose_gui_dialog(dialog):
+    """This test owns its one-shot native hierarchy through GUI disposal."""
+    import threading
+
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt
+    from PySide6.QtWidgets import QStackedWidget, QTableView, QTabWidget
+    from shiboken6 import isValid
+
+    widgets = [
+        dialog,
+        *dialog.findChildren(QStackedWidget),
+        *dialog.findChildren(QTableView),
+        *dialog.findChildren(QTabWidget),
+    ]
+    destroyed_on = []
+    gui_thread = threading.get_ident()
+    for widget in widgets:
+        widget.destroyed.connect(lambda: destroyed_on.append(threading.get_ident()), Qt.DirectConnection)
+    try:
+        dialog.close()
+    finally:
+        dialog.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert all(not isValid(widget) for widget in widgets)
+    assert destroyed_on == [gui_thread] * len(widgets)
+
+
 def _profile(path: Path):
     evidence = from_anchored_bank(DEFINITION, *bank_channels())
     with V2ProfileStore.create(path) as store:
@@ -80,5 +107,4 @@ def test_coverage_dialog_shows_journal_comparison_without_reconciliation_claim(t
         assert dialog.comparison_model.data(dialog.comparison_model.index(0, 7)) == "2"
         assert "awaiting allocation" in dialog.comparison_model.data(dialog.comparison_model.index(0, 2))
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose_gui_dialog(dialog)

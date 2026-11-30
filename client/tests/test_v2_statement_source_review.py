@@ -12,6 +12,7 @@ from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITIO
 
 from .test_v2_card_purchase_review import _chase_profile
 from .test_v2_reviewed_openings import _profile
+from .test_v2_statement_journal_comparison import _dispose_gui_dialog
 from .v2_job_wait import wait_for_jobs
 
 
@@ -212,8 +213,7 @@ def test_saved_period_review_action_records_later_source_without_journal(tmp_pat
             assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
             assert store.statement_source_reviews("cash")[-1].source_reference == "Page 1, later statement"
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose_gui_dialog(dialog)
 
 
 def test_card_source_review_disables_reported_date_choice(tmp_path: Path, monkeypatch):
@@ -236,8 +236,7 @@ def test_card_source_review_disables_reported_date_choice(tmp_path: Path, monkey
         assert not dialog.posting_dates.model().item(reported).isEnabled()
         assert "unavailable" in dialog.status.text()
     finally:
-        dialog.close()
-        app.processEvents()
+        _dispose_gui_dialog(dialog)
 
 
 def _ready_gui(view):
