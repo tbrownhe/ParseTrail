@@ -785,7 +785,16 @@ class ProfileService:
                 or connection.execute("PRAGMA data_version").fetchone()[0] != self._version
             ):
                 raise ProfileServiceError("profile_snapshot_not_admitted")
-            if request.expected is not None and request.expected != token:
+            # Display CAS has its own revision domain. A trusted owned
+            # financial write may advance revision without changing its scope.
+            # Keep file/session/generation/preferences checks exact; external
+            # changes and readmission still invalidate the captured scope.
+            presentation_scope_current = (
+                presentation_write
+                and type(request.expected) is ProfileToken
+                and replace(request.expected, revision=token.revision) == token
+            )
+            if request.expected is not None and request.expected != token and not presentation_scope_current:
                 raise ProfileServiceError("profile_command_stale")
             if presentation_write:
                 presentation_rejection_basis = (

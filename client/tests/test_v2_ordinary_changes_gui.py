@@ -12,17 +12,21 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainText
 
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, click_table_text, enter_text
 from .test_v2_multirow_review import workspace_rows
+from .test_v2_ordinary_review_async import wait_until
 from .v2_job_wait import wait_for_jobs
 
 
 def release_view(view):
+    # A caller owning native deletion must first finish display writes, too.
+    wait_until(view.columns.prepare_close, timeout=15)
+    wait_until(lambda: not view.columns.presentation.pending, timeout=15)
     if isinstance(view, V2GlobalReview):
         view.staged.clear()
-        view.shutdown()
+        assert view.shutdown()
     else:
         view.batch.staged.clear()
         view.reason.clear()
-        view.request_cancel()
+        assert view.request_cancel()
 
 
 def select_ids(view, identifiers):
@@ -50,8 +54,12 @@ def counts(profile):
 @pytest.mark.parametrize("scope", ["statement", "profile"])
 @pytest.mark.parametrize("size", [(900, 672), (1050, 700)])
 def test_mixed_saved_pending_retype_cancel_save_then_return_exact_set(
-    qtbot, qapp, tmp_path, journey_artifacts, scope, size
+    qtbot, qapp, tmp_path, journey_artifacts, scope, size, monkeypatch
 ):
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text)) or QMessageBox.Ok
+    )
     workspace, evidence, raw = workspace_rows(tmp_path)
     coffee, _deposit, tea, _unbound, _snack = (
         row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
@@ -154,6 +162,7 @@ def test_mixed_saved_pending_retype_cancel_save_then_return_exact_set(
     qtbot.mouseClick(panel.preview_button, Qt.LeftButton)
     modals.finish()
     wait_for_jobs(view)
+    assert not warnings
     assert counts(workspace.profile_path) == (6, 0, 3)
     assert not panel.staged
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:

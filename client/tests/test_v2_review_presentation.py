@@ -629,3 +629,77 @@ def test_wrapper_handler_cannot_emit_style_proof_and_readmission_breaks_chain(tm
         assert current.presentation_change == (raw_before, service_module._presentation_file_hint(path))
     finally:
         assert service.close(10)
+
+
+@pytest.mark.parametrize(
+    "scope",
+    (
+        "revision",
+        "profile_id",
+        "file_instance",
+        "session_id",
+        "generation",
+        "preferences_sha256",
+        "financial",
+        "wrapped",
+        "compound",
+        "cas",
+    ),
+)
+def test_only_registered_presentation_patch_can_ignore_owned_financial_revision(tmp_path, scope):
+    from parsetrail.core.v2_profile_commands import CompoundCommand, write_store
+    from parsetrail.core.v2_profile_service import ProfileOperation
+
+    path, store, _, _ = profile(tmp_path)
+    store.__exit__()
+
+    def wrapped(store, command, cancelled):
+        return write_store(store, command, cancelled)
+
+    operations = profile_operations()
+    operations["wrapped"] = ProfileOperation(wrapped, write=True)
+    service = ProfileService(path, operations)
+    try:
+        service.ready.result(10)
+        before = service.submit("store.read", StoreCommand("review_presentation_snapshot")).result(10)
+        financial = service.submit(
+            "store.write",
+            StoreCommand("add_category_account", ("expense:scope", "Scope", "expense")),
+            expected=before.token,
+        ).result(10)
+        assert financial.token.generation == before.token.generation
+        assert financial.token.revision != before.token.revision
+        changes = {
+            "profile_id": "different-profile",
+            "file_instance": (0, 0),
+            "session_id": "different-session",
+            "generation": before.token.generation + 1,
+            "preferences_sha256": "different-preferences",
+        }
+        expected = replace(before.token, **{scope: changes[scope]}) if scope in changes else before.token
+        command = StoreCommand(
+            "patch_review_presentation",
+            (ReviewPresentationPatch(show_kind_names=True),),
+            {"expected_basis_sha256": "wrong-basis" if scope == "cas" else before.value.basis_sha256},
+        )
+        operation = "store.write"
+        if scope == "wrapped":
+            operation = "wrapped"
+        elif scope == "compound":
+            operation, command = "compound.write", CompoundCommand((command,))
+        elif scope == "financial":
+            command = StoreCommand("add_category_account", ("expense:stale", "Must not save", "expense"))
+        if scope == "revision":
+            saved = service.submit(operation, command, expected=expected).result(10)
+            assert saved.committed and saved.current and saved.token == financial.token
+            assert saved.value.show_kind_names
+        elif scope == "cas":
+            with pytest.raises(ProfileFormatError, match="review_presentation_stale"):
+                service.submit(operation, command, expected=expected).result(10)
+            current = service.submit("store.read", StoreCommand("review_presentation_snapshot")).result(10)
+            assert current.token == financial.token and not current.value.show_kind_names
+        else:
+            with pytest.raises(ProfileServiceError, match="profile_command_stale"):
+                service.submit(operation, command, expected=expected).result(10)
+    finally:
+        assert service.close(10)

@@ -204,6 +204,26 @@ def test_default_kind_header_fits_but_explicit_width_is_preserved(review_window)
     assert view.table.columnWidth(kind) == 77
 
 
+def test_display_save_uses_its_own_cas_after_financial_revision_changes(qtbot, review_window):
+    _workspace, _evidence, _window, view = review_window
+    controller = view.columns.presentation
+    old_token = controller.jobs.token
+    future = controller.jobs.service.submit(
+        "store.write",
+        StoreCommand("add_category_account", ("expense:revision", "New financial revision", "expense")),
+        expected=old_token,
+    )
+    qtbot.waitUntil(future.done, timeout=15000)
+    current = future.result()
+    assert current.committed and current.current and current.token != old_token
+    assert controller.jobs.token == old_token  # No fresh display read is needed.
+    controller.save_patch(ReviewPresentationPatch(kind_colors=(KindColorOverride(1, "#123456"),)))
+    qtbot.waitUntil(lambda: not controller.pending, timeout=15000)
+    assert not controller.blocked and not controller.last_error
+    assert controller.jobs.last_outcome.committed and controller.jobs.last_outcome.current
+    assert controller.jobs.last_outcome.token == current.token  # No re-admission/generation change.
+
+
 def test_standalone_review_defers_close_for_display_save_and_preserves_declined_draft(qtbot, tmp_path, monkeypatch):
     workspace, evidence, _raw = workspace_rows(tmp_path)
     view = V2CashActivityReview(workspace.profile_path, evidence.source_sha256, workspace=workspace)
