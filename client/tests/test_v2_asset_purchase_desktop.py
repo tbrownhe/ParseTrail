@@ -36,6 +36,12 @@ def own_views(qtbot, qapp):
     profiles = set()
     for view, _destroyed in reversed(views):
         wait_for_jobs(view)
+        # This fixture owns native deletion. Flush optional debounced layout
+        # writes before asking the financial controller to dispose its view.
+        columns = getattr(view, "columns", None)
+        if columns is not None:
+            qtbot.waitUntil(columns.prepare_close, timeout=15000)
+            qtbot.waitUntil(lambda columns=columns: not columns.presentation.pending, timeout=15000)
         profiles.add(view.jobs.profile)
         if isinstance(view, V2GlobalReview):
             view.staged.clear()
