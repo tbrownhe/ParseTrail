@@ -171,7 +171,7 @@ class _ReviewModel(ReviewTagCells, QAbstractTableModel):
         if role == Qt.UserRole:
             return (
                 row.date,
-                row.description.casefold(),
+                (row.description or "").casefold(),
                 row.amount_minor,
                 (row.financial_account or "").casefold(),
                 row.status,
