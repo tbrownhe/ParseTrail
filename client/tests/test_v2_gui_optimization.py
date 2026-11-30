@@ -20,6 +20,7 @@ def _cash_row(identifier, description, *, status="Ready for purpose review"):
         status=status,
         entry_key=None,
         date="2026-01-01",
+        date_provenance="observed",
         amount_minor=-100,
         financial_account="Synthetic checking",
         tracking_scope="account_total",
