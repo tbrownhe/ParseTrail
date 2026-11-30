@@ -6,6 +6,19 @@ This document owns the fresh-profile, runtime and release-boundary contract.
 verification belong in [work records](work/README.md). Earlier planning and
 native acceptance narratives remain in the [archived cutover plan](work/archive/2026-10-25-client-v2-cutover.md).
 
+## Owner-selected sole-client direction — November 30, 2026
+
+The [sole-client implementation plan](work/2026-11-30-sole-client-cutover.md)
+supersedes the retained V1 fallback/development runtime-copy policy below. Keep
+one maintained application, remove V1 implementation from the tracked tree in
+favor of Git history, adopt direct checkout/terminal execution and remove
+generation names from Python modules/classes/functions. Implementation is planned;
+the current format-37 profile and all authored work carry forward without reset,
+reimport or row copying. Preserve stored revision/digest identities and explicit
+catalog/configuration/public-trust selection. Public releases and private legacy
+data are not mutated by planning this source cutover. Historical fresh-profile
+decisions below describe earlier transitions, not a requirement to restart today.
+
 ## Development review policy
 
 Follow the project-wide [design and human-review policy](../AGENTS.md#design-and-human-review)

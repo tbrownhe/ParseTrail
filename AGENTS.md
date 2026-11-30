@@ -188,8 +188,11 @@ every future native failure.
   Live profiles, statements and archives remain read-only unless the task
   explicitly authorizes otherwise. Keep private content, credentials and signing
   material out of Git and routine logs; do not load root `.env` to discover data.
-- The current client uses one authoritative fresh profile with an independent
-  1.x fallback. Follow its lifecycle contract and V2 Alembic baseline at format 34;
+- Preserve the current authoritative profile and Alembic baseline at format 34.
+  The owner-selected [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md)
+  retires the 1.x application to Git history and adopts checkout/terminal startup;
+  implementation follows that plan, with no legacy aliases or runtime-copy workflow.
+  Follow the profile lifecycle contract;
   do not introduce pre-baseline migrations or aliases by interpreting historical
   experiments as current requirements. Never automatically reset current work.
 - The service receives ordinary finance data only through the explicit statement

@@ -6,11 +6,15 @@ supports overlapping exports and multi-account statements, categorizes
 transactions with a local model, and provides account, budget, recurring-charge,
 and reporting workflows.
 
-The active client-development branch now starts the fresh V2 workspace by default.
-Its finite signed declaration catalog, reviewed ledger and independent 1.4.2
-fallback follow [ROADMAP](ROADMAP.md) and the [cutover contract](docs/client-v2-cutover.md).
-Published 1.x capabilities described here remain independent; initial V2 deferrals
-and outstanding human/platform/release gates are recorded in the roadmap.
+The active client-development branch starts the current ledger workspace by
+default. The owner has selected a [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md):
+retire the 1.x application to Git history, remove generation names from Python
+APIs, and run directly from the checkout through the terminal while preserving
+the existing profile. That source cleanup is planned, not yet implemented.
+The finite signed catalog, reviewed ledger and remaining product/platform/release
+gates follow [ROADMAP](ROADMAP.md) and the [lifecycle contract](docs/client-v2-cutover.md).
+The published 1.x descriptions below remain historical context until the planned
+documentation cleanup; they are not promises about current-client capabilities.
 
 The public service at [parsetrail.com](https://parsetrail.com/) distributes the
 desktop installers and signed parser catalog. An account is needed for plugin

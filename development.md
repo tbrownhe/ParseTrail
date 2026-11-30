@@ -111,11 +111,14 @@ uv run --frozen --python 3.13.15 pytest -q
 uv run --frozen --python 3.13.15 python src/parsetrail/main.py
 ```
 
-Source startup opens the V2 New/Open/Restore chooser. Choose a disposable fresh
+Source startup opens the current New/Open/Restore chooser. Choose a disposable
 profile for development; catalog and preferences are separate from its database.
-The independently retained published 1.x app has its own database, configuration
-and OS-backed credentials. See the [cutover contract](docs/client-v2-cutover.md)
-for the runtime boundary and [roadmap](ROADMAP.md) for release gates.
+The [sole-client cutover plan](docs/work/2026-11-30-sole-client-cutover.md) replaces
+the earlier retained-1.x fallback policy with one checkout/terminal client and
+neutral Python names. Its new console/module entry is not implemented yet; the
+existing source command above remains the current command. Preserve the owner's
+existing profile and explicit configuration/trust paths through that cutover.
+See the [lifecycle contract](docs/client-v2-cutover.md) and [roadmap](ROADMAP.md).
 
 To audit V2 recognition and import-review warnings without opening a profile, use
 the [read-only V2 directory audit](devtools/local_statements/README.md). It uses

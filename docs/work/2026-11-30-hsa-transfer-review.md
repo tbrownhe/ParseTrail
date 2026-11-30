@@ -1,7 +1,8 @@
 # HSA cash-component transfer review
 
 Date: 2026-11-30. Branch: feature/client-financial-insights.
-Status: implemented and agent-verified; preserving runtime handoff pending.
+Status: implemented and agent-verified; standalone runtime handoff superseded by
+the [sole-client cutover](2026-11-30-sole-client-cutover.md).
 Owner acceptance: pending.
 
 ## Scope and plan
@@ -110,3 +111,8 @@ the owner database. Installation remains pending the current app's shutdown,
 protecting unsaved review work. The owner has already been asked to save and
 close it. No additional implementation, financial-policy approval or database
 reset is required before that runtime-only installation.
+
+The owner's subsequent sole-client direction cancels that standalone copied-runtime
+installation. Keep the committed HSA fix in the source selected for the cutover;
+no owner profile/runtime changes were performed for this packet. The pending
+close-window request no longer selects that obsolete installation action.

@@ -14,9 +14,10 @@ their explicit boundaries.
 
 - Keep ordinary financial data, analysis and ML local. The separate account,
   artifact and explicit contribution service has its own scope and branch.
-- Build 2.0 around one fresh authoritative SQLite profile and exact double-entry
-  accounting. The owner re-enters authored state; 1.x remains an independent
-  fallback. No 1.x migration, aliases or automatic category carry-forward.
+- Maintain one authoritative SQLite profile and exact double-entry accounting.
+  Preserve the owner's current format-37 data. The November 30 sole-client
+  direction retires 1.x to Git history; no 1.x migration, aliases, reset or
+  re-entry of current work is part of the cutover.
 - Show spending separately from account movement. Transfers and card repayments
   create no second expense. Unknown facts and unsupported interpretations stay
   visible; no invented balancing movements.
@@ -38,6 +39,12 @@ a scope decision; **deferred** is outside the current release. Only TODO marks a
 packet active. Tests, platform evidence and human acceptance live in linked records.
 
 ## V2 review stability and migration baseline
+
+The owner-selected [sole-client cutover plan](docs/work/2026-11-30-sole-client-cutover.md)
+defines checkout/terminal launch, V1 retirement and neutral Python module/API
+names while retaining current data and stored format identities. Its seven
+implementation chunks are planned; source removal/renaming and daily-profile
+adoption have not yet been performed. Earlier fallback requirements are superseded.
 
 [Review columns and tag colors](docs/work/2026-11-29-review-columns-tag-colors.md)
 are implemented: shared configurable review columns, independent remembered
