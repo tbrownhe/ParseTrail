@@ -7,6 +7,7 @@ import pytest
 import shiboken6
 from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_profile_store import V2ProfileStore
+from parsetrail.gui.v2_review_columns import column_index
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
 
@@ -18,7 +19,7 @@ from .test_v2_review_cues import open_review
 
 def marker(view, text):
     number = next(i for i, row in enumerate(view.model.rows) if row.description == text)
-    return view.model.data(view.model.index(number, view.model.columnCount() - 1))
+    return view.model.data(view.model.index(number, column_index(view.model, "review_choice")))
 
 
 def journals(workspace):
@@ -105,7 +106,9 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     assert view.batch.reason.isVisible() and view.reason.isVisible()
     assert view.batch.stage_button.isEnabled()
     assert not view.action_button.isVisible() and not view.action_button.isEnabled()
-    assert view.table.horizontalHeader().visualIndex(view.model.columnCount() - 1) == 0
+    choice_column = column_index(view.model, "review_choice")
+    assert view.table.horizontalHeader().visualIndex(choice_column) == 3
+    assert not view.table.isColumnHidden(choice_column)
     assert marker(view, "Coffee") == marker(view, "Tea") == "Not staged"
     view.action_button.setEnabled(True)  # Simulate a stale shortcut/control state.
     view._act()
@@ -115,7 +118,7 @@ def test_single_staging_route_visible_state_edit_remove_filter_cancel_and_exact_
     assert marker(view, "Coffee") == "Expense · Food · staged"
     assert marker(view, "Tea") == "Not staged"
     coffee = next(row for row in view.model.rows if row.description == "Coffee")
-    index = view.model.index(view.model.rows.index(coffee), view.model.columnCount() - 1)
+    index = view.model.index(view.model.rows.index(coffee), choice_column)
     assert view.model.data(index, Qt.BackgroundRole) is not None
     assert view.model.data(index, Qt.FontRole).bold()
     assert "Food" in view.model.data(index, Qt.ToolTipRole)

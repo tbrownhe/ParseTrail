@@ -19,6 +19,7 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
     reason_issue,
     shared_targets,
 )
+from parsetrail.gui.v2_review_columns import column_index
 from PySide6.QtCore import Qt
 
 from .qt_journey_helpers import JourneyArtifacts, enter_text
@@ -35,6 +36,7 @@ def item(identifier, *, saved=False):
         category_id="expense:food" if saved else None,
         amount_minor=-400,
         date="2026-01-01",
+        date_provenance="observed",
         financial_account="Synthetic checking",
         tracking_scope="account_total",
     )
@@ -251,12 +253,18 @@ def test_valid_reviewed_change_and_return_presentation_distinguish_stale_preimag
     selection = OrdinaryChangeSelection("first", "classify", None, "expense:travel", "saved:first")
     try:
         model.set_staged({"first": selection}, {})
-        assert model.data(model.index(0, model.columnCount() - 1), Qt.DisplayRole) == "Change staged · not saved"
+        assert (
+            model.data(model.index(0, column_index(model, "review_choice")), Qt.DisplayRole)
+            == "Change staged · not saved"
+        )
         returned = replace(selection, action="needs_review", category_id=None)
         model.set_staged({"first": returned}, {})
-        assert model.data(model.index(0, model.columnCount() - 1), Qt.DisplayRole) == "Return to Needs review · staged"
+        assert (
+            model.data(model.index(0, column_index(model, "review_choice")), Qt.DisplayRole)
+            == "Return to Needs review · staged"
+        )
         model.set_staged({"first": replace(selection, expected_entry_key="older")}, {})
-        assert "needs recheck" in model.data(model.index(0, model.columnCount() - 1), Qt.DisplayRole)
+        assert "needs recheck" in model.data(model.index(0, column_index(model, "review_choice")), Qt.DisplayRole)
     finally:
         model.deleteLater()
 
