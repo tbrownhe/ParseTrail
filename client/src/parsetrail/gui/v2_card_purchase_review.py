@@ -37,6 +37,7 @@ from parsetrail.gui.v2_cash_activity_review import (
 )
 from parsetrail.gui.v2_ordinary_review import OrdinaryReviewMixin
 from parsetrail.gui.v2_preferences_request import update_preference
+from parsetrail.gui.v2_review_columns import ReviewTagCells
 from parsetrail.gui.v2_review_navigation import (
     ReviewNavigation,
     StagedRowPresentation,
@@ -45,17 +46,32 @@ from parsetrail.gui.v2_review_navigation import (
 )
 
 
-class _CardRowsModel(QAbstractTableModel):
+class _CardRowsModel(ReviewTagCells, QAbstractTableModel):
     set_staged = StagedRowPresentation.set_staged
     staged_data = StagedRowPresentation.staged_data
+    COLUMN_IDS = (
+        "date",
+        "posting_date",
+        "description",
+        "source_amount",
+        "account",
+        "state",
+        "review_choice",
+        "tags",
+        "kind",
+        "source_date",
+    )
     HEADERS = (
-        "Source date",
+        "Date (source)",
         "Posting candidate",
         "Description",
-        "Amount",
-        "Financial account",
-        "Review status",
+        "Source amount",
+        "Account",
+        "Review state",
         "Review choice",
+        "Tags",
+        "Transaction kind",
+        "Source date",
     )
 
     def __init__(self, rows: tuple[CardPurchaseReviewRow, ...], parent=None, *, register_mode=False):
@@ -82,16 +98,30 @@ class _CardRowsModel(QAbstractTableModel):
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.DisplayRole):
         if role == Qt.DisplayRole and orientation == Qt.Horizontal:
             return self.HEADERS[section]
-        return None
+        return self.column_help(section, role) if orientation == Qt.Horizontal else None
 
     def data(self, index: QModelIndex, role: int = Qt.DisplayRole):
         if not index.isValid():
             return None
         row = self.rows[index.row()]
+        identifier = self.COLUMN_IDS[index.column()]
+        if identifier == "source_amount" and role == Qt.TextAlignmentRole:
+            return Qt.AlignRight | Qt.AlignVCenter
+        if identifier == "tags":
+            return self.tag_data((row.row_id,), role)
+        if identifier in {"kind", "source_date"}:
+            value = ("Register" if self.register_mode else "Card") if identifier == "kind" else row.source_date
+            return (
+                value
+                if role == Qt.UserRole
+                else value or "Unknown"
+                if role in {Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole}
+                else None
+            )
         handled, value = self.staged_data(index, role, row)
         if handled:
             return value
-        if role not in {Qt.DisplayRole, Qt.ToolTipRole, Qt.UserRole}:
+        if role not in {Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole, Qt.UserRole}:
             return None
         if role == Qt.UserRole:
             return (
@@ -105,7 +135,7 @@ class _CardRowsModel(QAbstractTableModel):
                 row.status,
                 row.purpose or "",
             )[index.column()]
-        if index.column() == 6 and row.row_id in getattr(self, "asset_choices", {}):
+        if identifier == "review_choice" and row.row_id in getattr(self, "asset_choices", {}):
             return PURPOSE_LABELS.get(row.purpose, "Asset review") + " · " + self.asset_choices[row.row_id]
         candidate = (row.posting_date if self.register_mode else row.posting_candidate) or "Unavailable"
         provenance = row.posting_date_provenance if self.register_mode else row.date_provenance
@@ -126,10 +156,10 @@ class _CardRowsModel(QAbstractTableModel):
                 row.purpose, "Reviewed elsewhere" if _reviewed_elsewhere(row) else "Pending explicit review"
             ),
         )
-        if role == Qt.ToolTipRole and self.register_mode and index.column() == 4:
+        if role == Qt.ToolTipRole and self.register_mode and identifier == "account":
             return _register_identity(row)
         value = values[index.column()]
-        return review_status_label(value) if role == Qt.DisplayRole and index.column() == 5 else value
+        return review_status_label(value) if role == Qt.DisplayRole and identifier == "state" else value
 
 
 def _register_identity(row):

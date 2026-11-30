@@ -154,6 +154,26 @@ def close_journey(qtbot, window, artifacts):
 def prepare_close(qtbot, _window):
     """A failed assertion may leave a draft; discard only during test teardown."""
 
+    # pytest-qt deletes the native owner after close(), even if close refused
+    # while an asynchronous display save was pending. Keep this test-owned
+    # window alive until its writes finish, then acknowledge its exact prompt.
+    # A previously requested deferred close must not race the drain and open a
+    # modal under a parent already scheduled for native deletion.
+    _window._close_after_job = _window._close_after_import = False
+    _window._close_retry_timer.stop()
+
+    def ready_to_close():
+        ready = True
+        for view in (_window._review_widget, _window._global_review):
+            columns = getattr(view, "columns", None)
+            if columns is not None:
+                if columns.presentation.can_discard_pending:
+                    columns.presentation.discard_pending()
+                ready = columns.prepare_close() and ready
+        return ready and not _window._write_in_progress()
+
+    qtbot.waitUntil(ready_to_close, timeout=15000)
+
     def discard():
         modal = QApplication.activeModalWidget()
         if (
@@ -164,7 +184,7 @@ def prepare_close(qtbot, _window):
         ):
             qtbot.mouseClick(modal.button(QMessageBox.Yes), Qt.LeftButton)
 
-    QTimer.singleShot(0, discard)
+    QTimer.singleShot(0, _window, discard)
 
 
 def test_fresh_start_installs_signed_formats_and_reopens_empty_profile(

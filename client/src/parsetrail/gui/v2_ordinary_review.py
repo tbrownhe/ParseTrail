@@ -27,6 +27,7 @@ from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel, change_refusal_guidance
 from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, window_write_pending
+from parsetrail.gui.v2_review_columns import ReviewColumnsController, column_index
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
 from parsetrail.gui.v2_review_notes import user_review_note
 from parsetrail.gui.v2_transaction_tags import TagReviewBar
@@ -57,6 +58,7 @@ class OrdinaryReviewMixin:
         self.decision_group.layout().setSizeConstraint(QLayout.SetMinimumSize)
         self.decision_group.layout().setContentsMargins(10, 0, 10, 0)
         self.decision_group.layout().setSpacing(1)
+        self.form.setVerticalSpacing(1)
         self.status.setStyleSheet('QLabel[formRole="status"] { padding: 2px 6px; }')
         self.embedded = embedded
         if embedded:
@@ -141,7 +143,6 @@ class OrdinaryReviewMixin:
         self.transfer_source_date_button.clicked.connect(self._use_transfer_source_date)
         self.form.addRow(self.transfer_source_date_button)
         self.transfer_source_date_button.hide()
-        self.table.horizontalHeader().moveSection(self.model.columnCount() - 1, 0)
         self.setTabOrder(self.table, self.batch.action)
         self.setTabOrder(self.batch.action, self.purpose)
         self.setTabOrder(self.manage_categories_button, self.batch.reason)
@@ -207,15 +208,26 @@ class OrdinaryReviewMixin:
         self.navigation.selection_restored.connect(self._tag_selection)
         self.navigation.scope_changed.connect(self._tag_selection)
         self.tag_bar.snapshot_loaded.connect(self._tag_selection)
+        self.tag_bar.snapshot_loaded.connect(self._tag_snapshot_loaded)
+        self.columns = ReviewColumnsController(
+            self, self.table, self.model, profile, family="statement", preferences_path=preferences_path
+        )
+        self.navigation.layout().addWidget(self.columns.button)
         self.tag_bar.selection_requested.connect(self._tag_selection)
         self.model.modelReset.connect(self.tag_bar.reload)
         if embedded:
             self.layout().setContentsMargins(0, 0, 0, 0)
-            self.layout().setSpacing(3)
+            self.layout().setSpacing(1)
             self.review_intro.hide()
             self.overlap_note.hide()
             self.layout().removeWidget(self.cancel_read_button)
             self.navigation.layout().addWidget(self.cancel_read_button)
+
+    def _tag_snapshot_loaded(self):
+        self.model.set_tag_snapshot(self.tag_bar.snapshot, state=self.tag_bar.metadata_state)
+        if self.navigation.proxy.words or self.model.COLUMN_IDS[self.navigation.proxy.sortColumn()] == "tags":
+            self.navigation._filter()
+        self.table.viewport().update()
 
     def _tag_selection(self, *_args):
         rows = self.navigation.selected()
@@ -225,7 +237,9 @@ class OrdinaryReviewMixin:
             position = positions[row.row_id]
             labels[row.row_id] = " · ".join(
                 str(self.model.data(self.model.index(position, column)) or "Unknown")
-                for column in range(min(4, self.model.columnCount()))
+                for column in (
+                    column_index(self.model, name) for name in ("date", "description", "source_amount", "account")
+                )
             )
         self.tag_bar.selection(tuple(row.row_id for row in rows), labels)
 
@@ -1237,6 +1251,9 @@ class OrdinaryReviewMixin:
         if window_write_pending(self):
             return False
         self._selection_timer.stop()
+        if not self.columns.close():
+            return False
+        self.navigation.detach()
         self.tag_bar.shutdown()
         return self.jobs.close()
 

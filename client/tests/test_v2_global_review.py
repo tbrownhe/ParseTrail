@@ -218,6 +218,9 @@ def test_filters_sort_group_and_owner_rows_use_loaded_presentation_without_reads
     before = view.model.nodes
     view.end.setText("bad")
     assert view.model.nodes is before and "YYYY-MM-DD" in view.status.text()
+    view.columns.timer.stop()
+    view.columns._save()
+    qtbot.waitUntil(lambda: not view.columns.presentation.pending, timeout=15000)
     assert view.shutdown()
 
 

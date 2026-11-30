@@ -5,8 +5,10 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
+from shiboken6 import isValid
 
 from parsetrail.gui.v2_form_state import STAGED_FILL, install_table_selection
+from parsetrail.gui.v2_review_columns import column_index
 
 
 def reviewed_elsewhere(row):
@@ -59,10 +61,10 @@ class StagedRowPresentation:
 
     def staged_data(self, index, role, row):
         staged = row.row_id in getattr(self, "staged", {})
-        choice_column = index.column() == self.columnCount() - 1
+        choice_column = index.column() == column_index(self, "review_choice")
         if (
             staged
-            and index.column() == self.columnCount() - 2
+            and index.column() == column_index(self, "state")
             and role in {Qt.DisplayRole, Qt.AccessibleTextRole, Qt.UserRole}
         ):
             from parsetrail.core.v2_ordinary_batch import OrdinaryTransferSelection
@@ -77,7 +79,7 @@ class StagedRowPresentation:
                 "stale": "Transfer saved · needs review",
                 "blocked": "Transfer saved · prerequisites blocked",
             }.get(intent.status, "Transfer designation saved")
-            if (choice_column or index.column() == self.columnCount() - 2) and role in {
+            if (choice_column or index.column() == column_index(self, "state")) and role in {
                 Qt.DisplayRole,
                 Qt.AccessibleTextRole,
                 Qt.UserRole,
@@ -117,6 +119,8 @@ class StagedRowPresentation:
                 if reviewed_elsewhere(row)
                 else "Reviewed · " + (row.purpose or "").replace("_", " ").title()
                 if row.entry_key is not None or row.status == "Reviewed zero amount"
+                else review_status_label(row.status)
+                if review_state(row) == "blocked"
                 else "Not staged"
             )
             if current_change and not stale_change and self.staging_details.get(row.row_id):
@@ -219,10 +223,17 @@ class ReviewNavigation(QWidget):
         self.update_count()
 
     def eventFilter(self, watched, event):
-        if watched is self.table and event.type() in {QEvent.FocusIn, QEvent.FocusOut}:
+        table = getattr(self, "table", None)
+        if table is None or not isValid(table):
+            return False
+        if watched is table and event.type() in {QEvent.FocusIn, QEvent.FocusOut}:
             watched.setProperty("reviewSelectionFocus", event.type() == QEvent.FocusIn)
             watched.viewport().update()
         return super().eventFilter(watched, event)
+
+    def detach(self):
+        if isValid(self.table):
+            self.table.removeEventFilter(self)
 
     def _filter(self, *_args):
         selected_ids = {row.row_id for row in self.selected()}

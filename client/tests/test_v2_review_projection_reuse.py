@@ -42,7 +42,7 @@ def _context(qtbot, rows):
     model = ProfileReviewModel(table)
     table.setModel(model)
     table.setSelectionMode(QTreeView.ExtendedSelection)
-    model.replace(rows, grouped=True)
+    model.replace(rows, grouped=True, column=model.COLUMN_IDS.index("description"))
     context = SimpleNamespace(table=table, model=model, _selection_items=None)
     return context
 
@@ -53,7 +53,10 @@ def test_range_projection_respects_partial_column_coverage_and_overlapping_group
     model, selection = context.model, context.table.selectionModel()
     parent = model.index(0, 0)
     selection.select(QItemSelection(model.index(1, 0, parent), model.index(3, 2, parent)), QItemSelectionModel.Select)
-    selection.select(QItemSelection(model.index(2, 3, parent), model.index(4, 6, parent)), QItemSelectionModel.Select)
+    selection.select(
+        QItemSelection(model.index(2, 3, parent), model.index(4, model.columnCount() - 1, parent)),
+        QItemSelectionModel.Select,
+    )
     assert {item.row_id for item in V2GlobalReview.selected_items(context)} == {"2", "3"}
     # A selected group authorizes only its current shown members; overlapping
     # child rectangles neither duplicate nor enlarge that scope.
@@ -86,9 +89,12 @@ def test_mixed_tree_rectangles_authorize_exact_complete_native_cell_scope(qtbot,
     context = _context(qtbot, rows)
     model, selection = context.model, context.table.selectionModel()
 
-    def children(group, top, bottom, left=0, right=6):
+    def children(group, top, bottom, left=0, right=None):
         parent = model.index(group, 0)
-        return QItemSelection(model.index(top, left, parent), model.index(bottom, right, parent))
+        return QItemSelection(
+            model.index(top, left, parent),
+            model.index(bottom, model.columnCount() - 1 if right is None else right, parent),
+        )
 
     if case == "partial-columns":
         selection.select(children(4, 0, 4, 0, 0), QItemSelectionModel.Toggle)
@@ -98,7 +104,8 @@ def test_mixed_tree_rectangles_authorize_exact_complete_native_cell_scope(qtbot,
     else:
         selection.select(children(2, 0, 3), QItemSelectionModel.Select | QItemSelectionModel.Rows)
         selection.select(
-            QItemSelection(model.index(3, 0), model.index(4, 6)), QItemSelectionModel.Select | QItemSelectionModel.Rows
+            QItemSelection(model.index(3, 0), model.index(4, model.columnCount() - 1)),
+            QItemSelectionModel.Select | QItemSelectionModel.Rows,
         )
         selection.select(children(2, 2, 4), QItemSelectionModel.Toggle | QItemSelectionModel.Rows)
         expected = {"10", "11", "14", *(str(index) for index in range(15, 25))}
@@ -115,7 +122,9 @@ def test_selected_range_projection_does_not_enumerate_qt_indexes_per_child(qtbot
     parent = context.model.index(0, 0)
     selection = context.table.selectionModel()
     selection.select(
-        QItemSelection(context.model.index(0, 0, parent), context.model.index(count - 1, 6, parent)),
+        QItemSelection(
+            context.model.index(0, 0, parent), context.model.index(count - 1, context.model.columnCount() - 1, parent)
+        ),
         QItemSelectionModel.ClearAndSelect,
     )
     callbacks = []
@@ -144,6 +153,7 @@ def test_projection_reuse_invalidates_on_snapshot_item_state_group_sort_labels_a
     context = _context(qtbot, rows)
     model = context.model
     resets = []
+    model.replace(rows, grouped=True)
     model.modelReset.connect(lambda: resets.append(1))
     assert model.replace(tuple(rows), grouped=True) is False and not resets
     assert model.replace(rows, grouped=True, column=1) is True

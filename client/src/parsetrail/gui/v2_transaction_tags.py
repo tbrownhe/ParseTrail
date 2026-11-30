@@ -7,9 +7,11 @@ from dataclasses import replace
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -29,10 +31,13 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.v2_profile_commands import StoreCommand
+from parsetrail.core.v2_review_presentation import KindColorOverride, ReviewPresentationPatch
 from parsetrail.core.v2_transaction_tags import TagFilter
 from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
 from parsetrail.gui.v2_profile_jobs import ProfileJobs
 from parsetrail.gui.v2_profile_request import run_profile_request
+from parsetrail.gui.v2_review_presentation import ReviewPresentationController
+from parsetrail.gui.v2_tag_badges import KIND_COLORS, default_kind_color
 
 
 def tag_labels(snapshot):
@@ -295,7 +300,7 @@ class _TagRequestDialog(QDialog):
             )
             self.table.setEnabled(False)
             self.save.setEnabled(False)
-            for name in ("manage", "new_kind", "new_tag"):
+            for name in ("manage", "create", "new_kind", "new_tag"):
                 control = getattr(self, name, None)
                 if control is not None:
                     control.setEnabled(False)
@@ -325,7 +330,11 @@ class V2TagManager(_TagRequestDialog):
     def __init__(self, profile, snapshot, parent=None, *, preferences_path=None):
         super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
         self.setWindowTitle("Manage tags and kinds")
-        self.resize(760, 590)
+        self.resize(760, 650)
+        self._pending_style = {}
+        self.presentation = ReviewPresentationController(self, profile, preferences_path=preferences_path)
+        self.presentation.snapshot_changed.connect(self._style_loaded)
+        self.presentation.failed.connect(self._style_failed)
         layout = QVBoxLayout(self)
         layout.addWidget(
             _label(
@@ -345,6 +354,7 @@ class V2TagManager(_TagRequestDialog):
         actions.addWidget(self.new_tag)
         layout.addLayout(actions)
         form = QFormLayout()
+        self.definition_form = form
         self.type_label = _label("New tag")
         form.addRow("Editing", self.type_label)
         self.name = QLineEdit()
@@ -356,6 +366,31 @@ class V2TagManager(_TagRequestDialog):
         form.addRow("Kind *", self.kind)
         self.archived = QCheckBox("Archived · retain assignments and historical filters")
         form.addRow(self.archived)
+        color_row = QHBoxLayout()
+        self.kind_color = QComboBox()
+        self.kind_color.setAccessibleName("Badge color for selected kind")
+        self.kind_color.addItem("Default color", None)
+        for name, color in zip(
+            ("Blue", "Teal", "Purple", "Amber", "Pink", "Green", "Slate", "Orange"), KIND_COLORS, strict=True
+        ):
+            swatch = QPixmap(14, 14)
+            swatch.fill(QColor(color))
+            self.kind_color.addItem(QIcon(swatch), f"{name} {color.upper()}", color.upper())
+        color_row.addWidget(self.kind_color, 1)
+        self.custom_color = QPushButton("Custom…")
+        self.custom_color.clicked.connect(self._custom_color)
+        color_row.addWidget(self.custom_color)
+        self.save_color = QPushButton("Save kind color")
+        self.save_color.clicked.connect(self._save_color)
+        color_row.addWidget(self.save_color)
+        self.reset_color = QPushButton("Reset")
+        self.reset_color.setAccessibleName("Reset selected kind to default badge color")
+        self.reset_color.clicked.connect(self._reset_color)
+        color_row.addWidget(self.reset_color)
+        form.addRow("Kind badge color", color_row)
+        self.show_kind_names = QCheckBox("Show kind names in all transaction badges")
+        self.show_kind_names.clicked.connect(self._save_kind_names)
+        form.addRow(self.show_kind_names)
         layout.addLayout(form)
         self.status = _label("")
         layout.addWidget(self.status)
@@ -371,6 +406,93 @@ class V2TagManager(_TagRequestDialog):
         self._editing = ("tag", None)
         self._populate()
         self._new("tag")
+
+    def done(self, result):
+        if not self.presentation.shutdown():
+            self.status.setText("Finishing the display style save. Close again after the saved result appears.")
+            return
+        super().done(result)
+
+    def _style_loaded(self, snapshot):
+        self.show_kind_names.setChecked(snapshot.show_kind_names)
+        self.show_kind_names.setEnabled(True)
+        self._style_selection()
+        colors = {item.kind_id: item.color for item in snapshot.kind_colors}
+        satisfied = [
+            key
+            for key, value in self._pending_style.items()
+            if (snapshot.show_kind_names if key == "show_kind_names" else colors.get(key)) == value
+        ]
+        for key in satisfied:
+            self._pending_style.pop(key)
+        if satisfied and not self._pending_style:
+            self.status.setText("Display style saved. Tag assignments, financial choices and notes are preserved.")
+
+    def _style_failed(self, reason):
+        if self.presentation.snapshot is None:
+            self.status.setText(f"Display styles unavailable. {reason} Use Reload tags to retry.")
+        else:
+            self.status.setText(f"Display style was not confirmed saved. {reason} Your tag choices remain available.")
+
+    def _style_selection(self):
+        type_, identifier = self._editing
+        snapshot = self.presentation.snapshot
+        enabled = type_ == "kind" and identifier is not None and snapshot is not None
+        for control in (self.kind_color, self.custom_color, self.save_color, self.reset_color):
+            control.setEnabled(enabled)
+        self.show_kind_names.setEnabled(snapshot is not None)
+        if not enabled:
+            self.kind_color.setCurrentIndex(0)
+            self.kind_color.setToolTip("Select a saved Kind to edit its badge color.")
+            return
+        color = next((item.color for item in snapshot.kind_colors if item.kind_id == identifier), None)
+        self._set_color(color)
+        self.kind_color.setToolTip(
+            f"Default: {default_kind_color(identifier).upper()}. Color follows this kind when it is renamed or archived."
+        )
+
+    def _set_color(self, color):
+        index = self.kind_color.findData(color)
+        if index < 0:
+            self.kind_color.addItem(f"Custom {color}", color)
+            index = self.kind_color.count() - 1
+        self.kind_color.setCurrentIndex(index)
+
+    def _custom_color(self):
+        identifier = self._editing[1]
+        dialog = QColorDialog(QColor(self.kind_color.currentData() or default_kind_color(identifier)), self)
+        dialog.setWindowTitle("Kind badge color")
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self._set_color(dialog.selectedColor().name().upper())
+        finally:
+            dialog.deleteLater()
+
+    def _save_color(self):
+        type_, identifier = self._editing
+        if type_ != "kind" or identifier is None:
+            return
+        current = self.presentation.snapshot
+        saved = (
+            next((item.color for item in current.kind_colors if item.kind_id == identifier), None) if current else None
+        )
+        if current is not None and saved == self.kind_color.currentData() and not self.presentation.pending:
+            self.status.setText("This kind's badge color is already saved.")
+            return
+        self._pending_style[identifier] = self.kind_color.currentData()
+        self.status.setText("Saving kind badge color…")
+        self.presentation.save_patch(
+            ReviewPresentationPatch(kind_colors=(KindColorOverride(identifier, self.kind_color.currentData()),))
+        )
+
+    def _reset_color(self):
+        self.kind_color.setCurrentIndex(0)
+        self._save_color()
+
+    def _save_kind_names(self):
+        self._pending_style["show_kind_names"] = self.show_kind_names.isChecked()
+        self.status.setText("Saving badge labels…")
+        self.presentation.save_patch(ReviewPresentationPatch(show_kind_names=self.show_kind_names.isChecked()))
 
     def _populate(self):
         self.table.blockSignals(True)
@@ -400,9 +522,11 @@ class V2TagManager(_TagRequestDialog):
         self.name.clear()
         self.archived.setChecked(False)
         self.kind.setEnabled(type_ == "tag")
+        self.definition_form.setRowVisible(self.kind, type_ == "tag")
         self.move.setEnabled(False)
         self.status.setText("Names must be unique within their kind; kind names must be unique in the profile.")
         self.name.setFocus()
+        self._style_selection()
 
     def _selected(self):
         cells = self.table.selectedItems()
@@ -418,6 +542,7 @@ class V2TagManager(_TagRequestDialog):
         self.name.setText(item.name)
         self.archived.setChecked(item.archived)
         self.kind.setEnabled(type_ == "tag")
+        self.definition_form.setRowVisible(self.kind, type_ == "tag")
         if type_ == "tag":
             index = self.kind.findData(item.kind_id)
             if index < 0:
@@ -429,6 +554,7 @@ class V2TagManager(_TagRequestDialog):
         self.status.setText(
             "Renaming or archiving preserves all saved assignments. Use Move to kind for a separate historical-filter preview."
         )
+        self._style_selection()
 
     def _saved(self, result):
         self.snapshot = result.snapshot
@@ -497,6 +623,8 @@ class V2TagManager(_TagRequestDialog):
 
     def _reload(self):
         try:
+            if not self.presentation.pending:
+                self.presentation.reload()
             self.snapshot = self.request("tag_snapshot")
             self.current_available = True
             self.table.setEnabled(True)
@@ -506,6 +634,61 @@ class V2TagManager(_TagRequestDialog):
             self._populate()
             self._new("tag")
             self.status.setText("Current tags loaded. Select a definition to edit it.")
+        except Exception as exc:
+            self._error(exc)
+
+
+class V2CreateTag(_TagRequestDialog):
+    """Create a definition directly; assignment remains a separate confirmed save."""
+
+    def __init__(self, profile, snapshot, parent=None, *, preferences_path=None):
+        super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
+        self.setWindowTitle("Create tag")
+        self.resize(470, 230)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label("Create a saved tag, then choose Add in the editor to assign it to the selected transactions.")
+        )
+        self.table = QWidget(self)
+        form = QFormLayout(self.table)
+        self.name = QLineEdit()
+        self.name.setMaxLength(120)
+        self.name.setAccessibleName("New tag name")
+        form.addRow("Name *", self.name)
+        self.kind = QComboBox()
+        self.kind.setAccessibleName("Kind for new tag")
+        for kind in sorted(snapshot.kinds, key=lambda item: item.name.casefold()):
+            if not kind.archived:
+                self.kind.addItem(kind.name, kind.id)
+        form.addRow("Kind *", self.kind)
+        layout.addWidget(self.table)
+        self.status = _label("")
+        layout.addWidget(self.status)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel, self)
+        self.save = buttons.addButton("Create tag", QDialogButtonBox.AcceptRole)
+        self.save.clicked.connect(self._save)
+        self.save.setEnabled(bool(self.kind.count()))
+        if not self.kind.count():
+            self.status.setText("Create or restore a kind in Manage tags and kinds before creating a tag.")
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.name.setFocus()
+
+    def _save(self):
+        if not self.name.text().strip():
+            self.status.setText("Enter a tag name before creating it.")
+            self.name.setFocus()
+            return
+        try:
+            result = self.request(
+                "save_transaction_tag",
+                (None, self.kind.currentData(), self.name.text()),
+                {"expected_basis_sha256": self.snapshot.basis_sha256, "request_id": uuid4().hex},
+                write=True,
+            )
+            self.snapshot = result.snapshot
+            self.changed = True
+            self.accept()
         except Exception as exc:
             self._error(exc)
 
@@ -522,7 +705,7 @@ class V2EditTransactionTags(_TagRequestDialog):
         )
         self._selection_labels = dict(selection_labels or {})
         self._members_prepared = False
-        self.setWindowTitle("Edit transaction tags")
+        self.setWindowTitle("Add/remove transaction tags")
         self.resize(760, 580)
         layout = QVBoxLayout(self)
         self.scope = _label(f"{len(self.transaction_ids)} explicitly selected transactions · tag metadata only")
@@ -557,7 +740,9 @@ class V2EditTransactionTags(_TagRequestDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         self.save = buttons.addButton("Save tags", QDialogButtonBox.AcceptRole)
         self.save.clicked.connect(self._save)
-        self.manage = buttons.addButton("Create / manage tags…", QDialogButtonBox.ActionRole)
+        self.create = buttons.addButton("Create tag…", QDialogButtonBox.ActionRole)
+        self.create.clicked.connect(self._create)
+        self.manage = buttons.addButton("Manage tags and kinds…", QDialogButtonBox.ActionRole)
         self.manage.clicked.connect(self._manage)
         self.reload_button = buttons.addButton("Reload tags", QDialogButtonBox.ActionRole)
         self.reload_button.clicked.connect(self._reload)
@@ -636,6 +821,22 @@ class V2EditTransactionTags(_TagRequestDialog):
         finally:
             dialog.deleteLater()
 
+    def _create(self):
+        dialog = V2CreateTag(self.profile, self.snapshot, self, preferences_path=self.preferences_path)
+        try:
+            dialog.exec()
+            self.changed |= dialog.changed
+            if dialog.current_available:
+                self.snapshot = dialog.snapshot
+                self._populate()
+                if dialog.changed:
+                    self.status.setText("Tag created. Choose Add, then Save tags to confirm its assignment.")
+            else:
+                self.current_available = False
+                self._error(_SavedTagsUnavailable())
+        finally:
+            dialog.deleteLater()
+
     def _reload(self):
         try:
             self.snapshot = self.request("tag_snapshot")
@@ -643,6 +844,7 @@ class V2EditTransactionTags(_TagRequestDialog):
             self.table.setEnabled(True)
             self.save.setEnabled(True)
             self.manage.setEnabled(True)
+            self.create.setEnabled(True)
             self._populate()
             self.status.setText(
                 "Current coverage loaded. Your Add / Remove choices are retained; review them before saving again."
@@ -700,6 +902,7 @@ class TagReviewBar(QWidget):
         self.profile, self.preferences_path = profile, preferences_path
         self.source_sha256 = source_sha256
         self.snapshot = None
+        self.metadata_state = "loading"
         self.predicate = TagFilter()
         self.selected_row_ids = ()
         self._selection_labels = {}
@@ -710,11 +913,11 @@ class TagReviewBar(QWidget):
         self.jobs.failed.connect(self._failed)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.edit = QPushButton("Edit tags…")
+        self.edit = QPushButton("Add/remove tags…")
         self.edit.clicked.connect(self._edit)
         self.edit.setEnabled(False)
         layout.addWidget(self.edit)
-        self.filters = QPushButton("Tags…")
+        self.filters = QPushButton("Filter tags…")
         self.filters.clicked.connect(self._filter)
         self.filters.setEnabled(False)
         layout.addWidget(self.filters)
@@ -734,6 +937,7 @@ class TagReviewBar(QWidget):
 
     def set_snapshot(self, snapshot):
         self.snapshot = snapshot
+        self.metadata_state = "known"
         self._by_row = {row.row_id: row for row in snapshot.transactions}
         self._projection_predicate = None
         self.filters.setEnabled(True)
@@ -747,12 +951,14 @@ class TagReviewBar(QWidget):
             clear_exception_tracebacks(exc)
             return
         self.snapshot = None
+        self.metadata_state = "unavailable"
         self._by_row = {}
         self.context.setText(
             f"Tags unavailable: {exc}. Tag filters are temporarily unavailable; all financial rows are retained. Reload the review to retry."
         )
         self.edit.setEnabled(False)
         self.filters.setEnabled(False)
+        self.snapshot_loaded.emit()
         self.filter_changed.emit()
         clear_exception_tracebacks(exc)
 
@@ -776,7 +982,7 @@ class TagReviewBar(QWidget):
         scope = filter_summary(self.snapshot, self.predicate)
         self.context.setText(selected + (" · " + scope if self.predicate != TagFilter() else ""))
         self.context.setToolTip(selected + "\n" + scope)
-        self.filters.setText("Tags (filtered)…" if self.predicate != TagFilter() else "Tags…")
+        self.filters.setText("Filter tags (active)…" if self.predicate != TagFilter() else "Filter tags…")
 
     def accepts(self, row_id):
         if self.snapshot is None or self.predicate == TagFilter():
@@ -833,6 +1039,7 @@ class TagReviewBar(QWidget):
                     self.set_snapshot(dialog.snapshot)
                 else:
                     self.snapshot = None
+                    self.metadata_state = "unavailable"
                     self._by_row = {}
                     self.edit.setEnabled(False)
                     self.filters.setEnabled(False)
@@ -840,6 +1047,7 @@ class TagReviewBar(QWidget):
                         "Tags were saved. Tag filters are temporarily unavailable; all financial rows are retained while current tags load…"
                     )
                     self.filter_changed.emit()
+                    self.snapshot_loaded.emit()
                     self.reload()
                 self.metadata_changed.emit()
         finally:

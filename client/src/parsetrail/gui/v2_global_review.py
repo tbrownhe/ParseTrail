@@ -74,7 +74,8 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
 )
 from parsetrail.gui.v2_original_navigation import install_original_navigation
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, window_write_pending
-from parsetrail.gui.v2_review_navigation import review_status_label
+from parsetrail.gui.v2_review_columns import ReviewColumnsController, ReviewTagCells
+from parsetrail.gui.v2_review_navigation import review_state, review_status_label
 from parsetrail.gui.v2_transaction_tags import TagReviewBar
 
 _CHOICE_GUIDANCE = "Select rows, choose a type and destination, then stage them. Review the complete set before saving."
@@ -129,20 +130,39 @@ class _Group:
     selected_count: int = 0
     staged_count: int = 0
     member_ids: frozenset = frozenset()
+    attention_count: int = 0
+    attention_detail: str = ""
 
 
 class _ReviewTree(QTreeView):
     """Keep merchants readable; narrow windows scroll lower-priority columns."""
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.model() is not None:
-            other_width = sum(self.columnWidth(column) for column in range(self.model().columnCount()) if column != 1)
-            self.setColumnWidth(1, max(180, self.viewport().width() - other_width))
 
-
-class ProfileReviewModel(QAbstractItemModel):
-    HEADERS = ("Date", "Description", "Source amount", "Account", "Kind", "State", "Review choice")
+class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
+    COLUMN_IDS = (
+        "date",
+        "description",
+        "source_amount",
+        "account",
+        "kind",
+        "state",
+        "review_choice",
+        "tags",
+        "source_date",
+        "posting_date",
+    )
+    HEADERS = (
+        "Date",
+        "Description",
+        "Source amount",
+        "Account",
+        "Transaction kind",
+        "Review state",
+        "Review choice",
+        "Tags",
+        "Source date",
+        "Posting date",
+    )
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -184,7 +204,7 @@ class ProfileReviewModel(QAbstractItemModel):
         if summary is None:
             summary = self._group_summary(name, rows, definition, scope_count)
         self._next_group_summaries[key] = summary
-        values, total = summary
+        values, total, attention_count, attention_detail = summary
         return _Group(
             name,
             rows,
@@ -195,6 +215,8 @@ class ProfileReviewModel(QAbstractItemModel):
             len(member_ids & self.selected_ids),
             len(member_ids & self.staged.keys()),
             member_ids,
+            attention_count,
+            attention_detail,
         )
 
     def _group_summary(self, name, rows, definition, scope_count):
@@ -217,7 +239,15 @@ class ProfileReviewModel(QAbstractItemModel):
             rows[0].kind.title() if len(kinds) == 1 else "Mixed",
             "Suggested wording group" if definition is not None else "Exact description group",
         )
-        return values, total
+        attention = Counter(
+            review_status_label(item.row.status) for item in rows if review_state(item.row) == "blocked"
+        )
+        return (
+            values,
+            total,
+            sum(attention.values()),
+            "; ".join(f"{label} ({count})" for label, count in sorted(attention.items())),
+        )
 
     def set_selected_ids(self, identifiers):
         identifiers = frozenset(identifiers)
@@ -242,7 +272,7 @@ class ProfileReviewModel(QAbstractItemModel):
                 self.nodes[position].staged_count += int(identifier in current) - int(identifier in previous)
                 affected.add(position)
         for key in tuple(self._sort_orders):
-            if key[0] in {5, 6}:
+            if self.COLUMN_IDS[key[0]] in {"state", "review_choice"}:
                 self._sort_orders.pop(key)
         self._notify_groups(affected)
 
@@ -250,7 +280,7 @@ class ProfileReviewModel(QAbstractItemModel):
         for position in sorted(positions):
             self.dataChanged.emit(
                 self.index(position, 0),
-                self.index(position, 6),
+                self.index(position, self.columnCount() - 1),
                 [Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole],
             )
 
@@ -261,19 +291,25 @@ class ProfileReviewModel(QAbstractItemModel):
         if self._staged_values != self.staged:
             self.sync_staging()
 
+        identifier = self.COLUMN_IDS[column]
+
         def key(item):
-            if column == 0:
+            if identifier == "date":
                 value = self._dates[item.row_id]
-            elif column == 1:
+            elif identifier == "description":
                 value = self._descriptions[item.row_id].casefold()
-            elif column == 2:
+            elif identifier == "source_amount":
                 value = item.amount_minor
-            elif column == 3:
+            elif identifier == "account":
                 value = (item.financial_account or "").casefold()
-            elif column == 4:
+            elif identifier == "kind":
                 value = item.kind
-            elif column == 5:
+            elif identifier == "state":
                 value = self.state_label(item)
+            elif identifier == "tags":
+                value = self.tag_projection((item.row_id,)).sort_text
+            elif identifier in {"source_date", "posting_date"}:
+                value = getattr(item, identifier, None)
             else:
                 selection = self.staged.get(item.row_id)
                 value = (
@@ -281,7 +317,7 @@ class ProfileReviewModel(QAbstractItemModel):
                     if selection is not None
                     else f"{item.row.purpose or ''} {item.row.category_id or ''}"
                 )
-            return value is None, value if value is not None else ""
+            return value is None, value if value is not None else "", item.row_id
 
         sort_key = column, order
         if sort_key not in self._sort_orders:
@@ -300,7 +336,7 @@ class ProfileReviewModel(QAbstractItemModel):
             column,
             order,
             tuple(self.category_labels.items()),
-            tuple(self.staged.items()) if column in {5, 6} else None,
+            tuple(self.staged.items()) if identifier in {"state", "review_choice"} else None,
         )
         if self._projection_key == projection_key:
             return False
@@ -342,7 +378,7 @@ class ProfileReviewModel(QAbstractItemModel):
         else:
             self.nodes = rows
         if grouped or clusters is not None:
-            if column == 2:
+            if identifier == "source_amount":
                 self.nodes = tuple(
                     sorted(
                         self.nodes,
@@ -361,6 +397,13 @@ class ProfileReviewModel(QAbstractItemModel):
         # Retain at most the current shown projection, not every historical
         # search subset. Sorts/queries showing the same members reuse its facts.
         self._group_summaries, self._next_group_summaries = self._next_group_summaries, {}
+        if hasattr(self, "_tag_projections"):
+            current_groups = {node.member_ids for node in self.nodes if isinstance(node, _Group)}
+            self._tag_projections = {
+                key: value
+                for key, value in self._tag_projections.items()
+                if not isinstance(key, frozenset) or key in current_groups
+            }
         self.endResetModel()
         self._projection_key = projection_key
         return True
@@ -389,7 +432,7 @@ class ProfileReviewModel(QAbstractItemModel):
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return self.HEADERS[section]
-        return None
+        return self.column_help(section, role) if orientation == Qt.Horizontal else None
 
     def state_label(self, item):
         selection = self.staged.get(item.row_id)
@@ -420,11 +463,18 @@ class ProfileReviewModel(QAbstractItemModel):
         group = isinstance(node, _Group)
         rows = node.rows if group else (node,)
         first = rows[0]
+        identifier = self.COLUMN_IDS[column]
+        if identifier == "tags":
+            return self.tag_data(node.member_ids if group else (node.row_id,), role)
+        if identifier in {"source_date", "posting_date"}:
+            dates = sorted({str(getattr(item, identifier, None) or "Unknown") for item in rows})
+            value = " – ".join(dict.fromkeys((dates[0], dates[-1])))
+            return value if role in {Qt.DisplayRole, Qt.AccessibleTextRole, Qt.ToolTipRole} else None
         if role == Qt.SizeHintRole and group and node.definition is not None:
             return QSize(0, 2 * QFontMetrics(QApplication.font()).lineSpacing() + 8)
         if role == Qt.BackgroundRole and not group and first.row_id in self.staged:
             return QColor(STAGED_FILL)
-        if role == Qt.TextAlignmentRole and column == 2:
+        if role == Qt.TextAlignmentRole and identifier == "source_amount":
             return Qt.AlignRight | Qt.AlignVCenter
         if role not in {Qt.DisplayRole, Qt.ToolTipRole, Qt.AccessibleTextRole}:
             return None
@@ -434,14 +484,17 @@ class ProfileReviewModel(QAbstractItemModel):
                 if node.definition is not None
                 else f"{node.selected_count} of {len(rows)} shown selected · {node.staged_count} staged"
             )
+            if node.attention_count:
+                choice += f" · {node.attention_count} need attention"
             if role == Qt.ToolTipRole:
                 return (
                     "\n".join(str(value) for value in (*node.values, choice))
                     + f"\n{len(rows)} shown of {node.scope_count} in this group’s fit scope."
                     + ("\nPartly selected." if 0 < node.selected_count < len(rows) else "")
+                    + (f"\nReview blockers: {node.attention_detail}" if node.attention_detail else "")
                     + "\nSource-row amount total. Grouping does not establish a single transaction or posted totals."
                 )
-            return str(node.values[column] or "") if column < 6 else choice
+            return choice if identifier == "review_choice" else str(node.values[column] or "")
         else:
             selection = self.staged.get(first.row_id)
             capability = self.capabilities.get(first.row_id)
@@ -472,7 +525,7 @@ class ProfileReviewModel(QAbstractItemModel):
                 first.financial_account or "Not assigned",
                 first.kind.title(),
                 self.state_label(first),
-                choice,
+                choice + (" · " + self.state_label(first) if selection is None else ""),
             )
             if role == Qt.ToolTipRole:
                 return (
@@ -549,8 +602,8 @@ class V2GlobalReview(QWidget):
         self.queue_tabs.currentChanged.connect(self._queue_changed)
         filters = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search descriptions")
-        self.search.setAccessibleName("Search transaction descriptions")
+        self.search.setPlaceholderText("Search transactions or tags")
+        self.search.setAccessibleName("Search transaction facts and tags")
         filters.addWidget(self.search, 2)
         self.account = QComboBox()
         self.account.setAccessibleName("Review account filter")
@@ -655,7 +708,6 @@ class V2GlobalReview(QWidget):
                 self.table.fontMetrics().horizontalAdvance("2000-12-31 (assumed)") + 2 * self.table.indentation() + 24,
             ),
         )
-        self.table.header().moveSection(self.table.header().visualIndex(6), 3)
         self.table.header().sortIndicatorChanged.connect(self._sort)
         self.table.selectionModel().selectionChanged.connect(self._selected)
         self.table.selectionModel().currentChanged.connect(self._update_group_actions)
@@ -700,6 +752,16 @@ class V2GlobalReview(QWidget):
         self.tag_bar.filter_changed.connect(self._filter)
         self.tag_bar.selection_requested.connect(self._tag_selection)
         self.tag_bar.snapshot_loaded.connect(self._tag_selection)
+        self.tag_bar.snapshot_loaded.connect(self._tag_snapshot_loaded)
+        self.columns = ReviewColumnsController(
+            self,
+            self.table,
+            self.model,
+            workspace.profile_path,
+            family="profile",
+            preferences_path=workspace.preferences_path,
+        )
+        grouping.insertWidget(grouping.count() - 1, self.columns.button)
         layout.insertWidget(layout.indexOf(self.queue_tabs), self.tag_bar)
         QWidget.setTabOrder(self.grouping_action, self.tag_bar.edit)
         QWidget.setTabOrder(self.tag_bar.edit, self.tag_bar.filters)
@@ -1314,7 +1376,7 @@ class V2GlobalReview(QWidget):
         fit_scope = tuple(item for queue, item in classified_scope if queue == self._queue)
         clusters = self._similar_groups(fit_scope)
         classified = tuple(
-            (queue, item) for queue, item in classified_scope if not text or text in _description(item).casefold()
+            (queue, item) for queue, item in classified_scope if not text or text in self._search_text(item)
         )
         counts = Counter(queue for queue, _item in classified)
         self.queue_tabs.blockSignals(True)
@@ -1397,6 +1459,7 @@ class V2GlobalReview(QWidget):
         # selectedRows() can omit fully selected cells in mixed tree scopes.
         scopes = {}
         columns = self.model.columnCount()
+        visible_columns = tuple(column for column in range(columns) if not self.table.isColumnHidden(column))
         for span in self.table.selectionModel().selection():
             parent = span.parent()
             node = parent.internalPointer() if parent.isValid() else None
@@ -1409,7 +1472,7 @@ class V2GlobalReview(QWidget):
             coverage = [0] * columns
             previous = 0
             for boundary in sorted(edges):
-                if all(coverage):
+                if all(coverage[column] for column in visible_columns):
                     for node in nodes[previous:boundary]:
                         for item in node.rows if isinstance(node, _Group) else (node,):
                             selected[item.row_id] = item
@@ -1458,6 +1521,29 @@ class V2GlobalReview(QWidget):
             self._update_group_actions()
         else:
             self._selected()
+
+    def _tag_snapshot_loaded(self):
+        self.model.set_tag_snapshot(self.tag_bar.snapshot, state=self.tag_bar.metadata_state)
+        self.table.viewport().update()
+        if self.search.text().strip() or self.model.COLUMN_IDS[self._sort_column] == "tags":
+            self._filter()
+
+    def _search_text(self, item):
+        return " ".join(
+            str(value or "")
+            for value in (
+                _date(item),
+                _description(item),
+                _money(item.amount_minor),
+                item.financial_account,
+                item.kind,
+                self.model.state_label(item),
+                item.row.purpose,
+                item.source_date,
+                item.posting_date,
+                self.model.tag_projection((item.row_id,)).accessible_text,
+            )
+        ).casefold()
 
     def _tag_selection(self, *_args):
         self._invalidate_selection()
@@ -2095,6 +2181,8 @@ class V2GlobalReview(QWidget):
 
     def shutdown(self):
         if window_write_pending(self):
+            return False
+        if not self.columns.close():
             return False
         if not self.jobs.close():
             return False

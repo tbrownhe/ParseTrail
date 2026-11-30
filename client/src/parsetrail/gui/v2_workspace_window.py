@@ -204,6 +204,11 @@ class V2WorkspaceWindow(QMainWindow):
         self._budget_context_notice = ""
         self._returning_to_report = False
         self._close_after_job = False
+        self._close_in_progress = False
+        self._close_event_in_progress = False
+        self._close_retry_timer = QTimer(self)
+        self._close_retry_timer.setSingleShot(True)
+        self._close_retry_timer.timeout.connect(self._retry_close)
         self._profile_job_handlers = {}
         self.profile_jobs = profile_jobs or ProfileJobs(
             self, workspace.profile_path, preferences_path=workspace.preferences_path
@@ -910,6 +915,7 @@ class V2WorkspaceWindow(QMainWindow):
             view.source_requested.connect(self._review_global_source)
             view.original_requested.connect(self._open_global_original)
             view.jobs.busy_changed.connect(self._embedded_busy)
+            view.columns.presentation.jobs.busy_changed.connect(self._embedded_busy)
         return self._global_review
 
     def _open_global_original(self, source_id):
@@ -1524,6 +1530,9 @@ class V2WorkspaceWindow(QMainWindow):
         if transfers_requested is not None:
             transfers_requested.connect(self._open_transfers, Qt.QueuedConnection)
         view.jobs.busy_changed.connect(self._embedded_busy)
+        columns = getattr(view, "columns", None)
+        if columns is not None:
+            columns.presentation.jobs.busy_changed.connect(self._embedded_busy)
 
     def _tags_changed(self):
         """Reconcile annotations without refreshing financial drafts or journals."""
@@ -1567,7 +1576,7 @@ class V2WorkspaceWindow(QMainWindow):
         if not busy and self._initial_post_pending is not None:
             QTimer.singleShot(0, self, self._advance_after_initial_post)
         if not busy and self._close_after_job:
-            QTimer.singleShot(0, self, self.close)
+            self._queue_close()
 
     def _write_in_progress(self):
         return bool(
@@ -1585,8 +1594,23 @@ class V2WorkspaceWindow(QMainWindow):
     def _reports_writing(self):
         return any(view is not None and view.export_jobs.writing for view in (self._positions_view, self._reports_view))
 
+    def _prepare_review_presentation_close(self, *, closing=False):
+        for view in (self._review_widget, self._global_review):
+            columns = getattr(view, "columns", None)
+            if columns is not None and not columns.prepare_close():
+                blocked = columns.presentation.blocked
+                if closing:
+                    self._close_after_job = not blocked
+                self.status.setText(
+                    "Display settings need attention. Open Columns to reload, retry or discard unsaved display choices."
+                    if blocked
+                    else "Saving display settings before leaving this review…"
+                )
+                return False
+        return True
+
     def _reset_embedded_views(self):
-        if not self.documents_browser.request_cancel() or not self.account_documents_browser.request_cancel():
+        if not self._prepare_review_presentation_close():
             return False
         if self._global_review is not None:
             if (
@@ -1601,6 +1625,9 @@ class V2WorkspaceWindow(QMainWindow):
                 != QMessageBox.Yes
             ):
                 return False
+        if not self.documents_browser.request_cancel() or not self.account_documents_browser.request_cancel():
+            return False
+        if self._global_review is not None:
             if not self._global_review.shutdown():
                 return False
             self.global_review_host.removeWidget(self._global_review)
@@ -1654,7 +1681,7 @@ class V2WorkspaceWindow(QMainWindow):
             action.setEnabled(not busy and self.import_worker is None)
         self._update_controls()
         if not busy and self._close_after_job:
-            QTimer.singleShot(0, self, self.close)
+            self._queue_close()
 
     def _profile_job_finished(self, key, result):
         handlers = self._profile_job_handlers.pop(key, None)
@@ -1801,7 +1828,7 @@ class V2WorkspaceWindow(QMainWindow):
             return
         self._inventory_worker = None
         if self._closing:
-            QTimer.singleShot(0, self, self.close)
+            self._queue_close()
             return
         if worker.generation == self._inventory_generation:
             if worker.error is None and worker.revision != profile_revision(self.workspace.profile_path):
@@ -3052,7 +3079,7 @@ class V2WorkspaceWindow(QMainWindow):
             action.setEnabled(True)
         self._update_controls()
         if self._close_after_import:
-            QTimer.singleShot(0, self, self.close)
+            self._queue_close()
             return
         if isinstance(worker, V2BatchImportWorker):
             if result is None:
@@ -3600,7 +3627,28 @@ class V2WorkspaceWindow(QMainWindow):
         V2AccountAnchors(self.workspace.profile_path, parent=self, initial_tab="source_values").exec()
         self._refresh_changed_profile()
 
+    def _queue_close(self):
+        if not self._close_in_progress and not self._close_event_in_progress:
+            self._close_retry_timer.start(0)
+
+    def _retry_close(self):
+        if self._close_in_progress or self._close_event_in_progress:
+            return
+        if not (self._close_after_job or self._close_after_import or self._closing):
+            return
+        self._close_after_job = self._close_after_import = False
+        self.close()
+
     def close(self) -> bool:
+        if self._close_in_progress or self._close_event_in_progress:
+            return False
+        self._close_in_progress = True
+        try:
+            return self._close_workspace()
+        finally:
+            self._close_in_progress = False
+
+    def _close_workspace(self) -> bool:
         if self._write_in_progress():
             self._close_after_job = True
             if self.import_worker is not None:
@@ -3608,9 +3656,12 @@ class V2WorkspaceWindow(QMainWindow):
                 self._cancel_import()
             self.status.setText("Finishing the current operation before closing…")
             return False
+        if not self._prepare_review_presentation_close(closing=True):
+            return False
         if self._consolidation_dialog is not None:
             self._consolidation_dialog.reject()
         if not self._discard_review() or not self._reset_embedded_views():
+            self._close_after_job = False
             return False
         if not self.profile_jobs.close():
             self._close_after_job = True
@@ -3626,9 +3677,23 @@ class V2WorkspaceWindow(QMainWindow):
             self._inventory_requested = False
             if self._inventory_worker is not None:
                 self._inventory_worker.requestInterruption()
-        return super().close()
+        closed = super().close()
+        if closed:
+            self._close_after_job = self._close_after_import = False
+            self._close_retry_timer.stop()
+        return closed
 
     def closeEvent(self, event) -> None:
+        if self._close_event_in_progress:
+            event.ignore()
+            return
+        self._close_event_in_progress = True
+        try:
+            self._close_workspace_event(event)
+        finally:
+            self._close_event_in_progress = False
+
+    def _close_workspace_event(self, event) -> None:
         if self.import_worker is not None:
             self._close_after_import = True
             self._cancel_import()
@@ -3640,9 +3705,13 @@ class V2WorkspaceWindow(QMainWindow):
             self.status.setText("Finishing the confirmed operation before closing…")
             event.ignore()
             return
+        if not self._prepare_review_presentation_close(closing=True):
+            event.ignore()
+            return
         if self._consolidation_dialog is not None:
             self._consolidation_dialog.reject()
         if not self._discard_review() or not self._reset_embedded_views():
+            self._close_after_job = False
             event.ignore()
             return
         if not self.profile_jobs.close():
@@ -3660,3 +3729,6 @@ class V2WorkspaceWindow(QMainWindow):
             event.ignore()
             return
         super().closeEvent(event)
+        if event.isAccepted():
+            self._close_after_job = self._close_after_import = False
+            self._close_retry_timer.stop()

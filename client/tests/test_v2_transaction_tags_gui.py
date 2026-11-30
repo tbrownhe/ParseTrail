@@ -18,6 +18,7 @@ from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.v2_reviewed_reports import V2ReviewedReportsDialog
 from parsetrail.gui.v2_tagged_report import V2TaggedReportDrilldown
 from parsetrail.gui.v2_transaction_tags import (
+    V2CreateTag,
     V2EditTransactionTags,
     V2TagFilterDialog,
     V2TagManager,
@@ -548,6 +549,150 @@ def test_inline_tag_creation_replaces_empty_editor_guidance(qtbot, tmp_path):
     assert "No assignable tags" not in editor.status.text()
     assert "Save tags" in editor.status.text()
     editor.reject()
+    finish_profile_jobs()
+
+
+def test_direct_create_requires_explicit_add_and_independent_save_confirmation(qtbot, tmp_path):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        snapshot = store.tag_snapshot()
+    ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
+    editor = V2EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(editor)
+    editor.show()
+    modals = ModalSteps(qtbot)
+
+    def create(dialog):
+        travel = next(kind.id for kind in snapshot.kinds if kind.name == "Travel")
+        choose_combo(qtbot, dialog.kind, travel)
+        enter_text(qtbot, dialog.name, "Directly created")
+        qtbot.mouseClick(dialog.save, Qt.LeftButton)
+
+    modals.arm((V2CreateTag, create))
+    qtbot.mouseClick(editor.create, Qt.LeftButton)
+    modals.finish()
+    created = next(tag.id for tag in editor.snapshot.tags if tag.name == "Directly created")
+    assert editor.choices[created].currentData() == "keep"
+    assert all(not row.tag_ids for row in editor.snapshot.transactions)
+    assert "Choose Add" in editor.status.text()
+    choose_combo(qtbot, editor.choices[created], "add")
+    confirmation = ModalSteps(qtbot)
+    confirm_save(qtbot, confirmation, editor, accept=False)
+    assert all(not row.tag_ids for row in editor.snapshot.transactions)
+    confirm_save(qtbot, confirmation, editor)
+    assert all(created in row.tag_ids for row in editor.snapshot.transactions if row.transaction_id in ids)
+    finish_profile_jobs()
+
+
+def test_kind_color_updates_open_review_views_reopens_and_preserves_financial_and_tag_state(
+    qtbot, qapp, tmp_path, monkeypatch, journey_artifacts
+):
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    snapshot, _japan, _aiku = seed(workspace.profile_path)
+    window, statement = open_review(qtbot, workspace, size=(1050, 700))
+    profile = V2GlobalReview(workspace)
+    qtbot.addWidget(profile)
+    profile.resize(1050, 700)
+    profile.show()
+    wait_for_jobs(profile)
+    qtbot.waitUntil(
+        lambda: all(
+            view.tag_bar.snapshot is not None
+            and not view.tag_bar.jobs.pending
+            and view.columns.presentation.snapshot is not None
+            for view in (statement, profile)
+        ),
+        timeout=15000,
+    )
+    select(qtbot, statement, "Coffee")
+    financial_choices(qtbot, statement)
+    qtbot.mouseClick(statement.batch.stage_button, Qt.LeftButton)
+    statement.reason.setText("Keep this exact note")
+    qtbot.waitUntil(lambda: not statement.review_pending, timeout=15000)
+    before_draft = (
+        dict(statement.batch.staged),
+        statement.reason.text(),
+        tuple(row.row_id for row in statement.navigation.selected()),
+    )
+    before_snapshots = (statement.tag_bar.snapshot, profile.tag_bar.snapshot)
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        financial = store.source_interpretation_snapshot(evidence.source_sha256, kind="cash").basis_sha256
+        tag_state = store.connection.execute("SELECT * FROM TagState").fetchall()
+        profile_state = store.connection.execute("SELECT * FROM ProfileState").fetchall()
+        receipts = store.connection.execute("SELECT COUNT(*) FROM TagMutationReceipts").fetchone()
+    manager = V2TagManager(workspace.profile_path, snapshot, statement, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(manager)
+    manager.show()
+    qtbot.waitUntil(
+        lambda: manager.presentation.snapshot is not None and not manager.presentation.pending, timeout=15000
+    )
+    travel = next(kind.id for kind in snapshot.kinds if kind.name == "Travel")
+    row = next(
+        i for i in range(manager.table.rowCount()) if manager.table.item(i, 0).data(Qt.UserRole) == ("kind", travel)
+    )
+    manager.table.selectRow(row)
+    manager.name.setText("Unsaved kind name")
+    choose_combo(qtbot, manager.kind_color, "#9333EA")
+    # A display-only action must never ask either review bar to reload tags.
+    reloads = []
+    submitted = []
+    original_submit = statement.jobs.submit
+
+    def trace_submit(*args, **kwargs):
+        submitted.append(args)
+        return original_submit(*args, **kwargs)
+
+    monkeypatch.setattr(statement.jobs, "submit", trace_submit)
+    monkeypatch.setattr(statement.tag_bar, "reload", lambda *_: reloads.append("statement"))
+    monkeypatch.setattr(profile.tag_bar, "reload", lambda *_: reloads.append("profile"))
+    qtbot.mouseClick(manager.save_color, Qt.LeftButton)
+    qtbot.waitUntil(lambda: not manager.presentation.pending, timeout=15000)
+    qtbot.waitUntil(
+        lambda: all(
+            view.columns.delegate.style_snapshot == manager.presentation.snapshot for view in (statement, profile)
+        ),
+        timeout=15000,
+    )
+    manager.show_kind_names.setFocus()
+    qtbot.keyClick(manager.show_kind_names, Qt.Key_Space)
+    qtbot.waitUntil(lambda: not manager.presentation.pending, timeout=15000)
+    assert all(view.columns.delegate.style_snapshot.show_kind_names for view in (statement, profile))
+    assert not manager.changed and manager.name.text() == "Unsaved kind name"
+    assert "Display style saved" in manager.status.text()
+    assert before_snapshots == (statement.tag_bar.snapshot, profile.tag_bar.snapshot)
+    assert before_draft == (
+        dict(statement.batch.staged),
+        statement.reason.text(),
+        tuple(row.row_id for row in statement.navigation.selected()),
+    )
+    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert store.source_interpretation_snapshot(evidence.source_sha256, kind="cash").basis_sha256 == financial
+        assert store.connection.execute("SELECT * FROM TagState").fetchall() == tag_state
+        assert store.connection.execute("SELECT * FROM ProfileState").fetchall() == profile_state
+        assert store.connection.execute("SELECT COUNT(*) FROM TagMutationReceipts").fetchone() == receipts
+        reopened = store.review_presentation_snapshot()
+    assert next(item.color for item in reopened.kind_colors if item.kind_id == travel) == "#9333EA"
+    assert reopened.show_kind_names
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
+    artifacts.capture("kind-color-manager-preserves-unsaved-definition", manager)
+    manager.reject()
+    reset = V2TagManager(workspace.profile_path, snapshot, statement, preferences_path=workspace.preferences_path)
+    qtbot.addWidget(reset)
+    reset.show()
+    qtbot.waitUntil(lambda: reset.presentation.snapshot is not None and not reset.presentation.pending, timeout=15000)
+    reset.table.selectRow(row)
+    assert reset.kind_color.currentData() == "#9333EA" and reset.show_kind_names.isChecked()
+    qtbot.mouseClick(reset.reset_color, Qt.LeftButton)
+    qtbot.waitUntil(lambda: not reset.presentation.pending, timeout=15000)
+    assert all(item.kind_id != travel for item in reset.presentation.snapshot.kind_colors)
+    assert reset.name.text() == "Travel" and not reset.changed
+    reset.reject()
+    assert not reloads, (reloads, submitted)
+    monkeypatch.undo()
+    statement.batch.staged.clear()
+    statement.reason.clear()
+    assert profile.shutdown()
+    assert statement.request_cancel()
     finish_profile_jobs()
 
 

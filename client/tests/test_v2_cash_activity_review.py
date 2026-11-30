@@ -106,7 +106,16 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         dialog.show()
         app.processEvents()
         assert dialog.model.rows[0].financial_account == renamed
-        assert dialog.table.columnWidth(3) > dialog.table.fontMetrics().horizontalAdvance(renamed)
+        from parsetrail.gui.v2_review_columns import column_index
+        from PySide6.QtCore import Qt
+
+        account_column = column_index(dialog.model, "account")
+        assert renamed in dialog.model.data(dialog.model.index(0, account_column), Qt.ToolTipRole)
+        dialog.table.setColumnWidth(account_column, 320)
+        dialog.refresh(selected_row_id=source_observation_reference(evidence, evidence.payload.rows[0].row_id))
+        wait_for_review(dialog)
+        assert dialog.model.rows[0].financial_account == renamed
+        assert dialog.table.columnWidth(account_column) == 320
         dialog.category.setCurrentIndex(dialog.category.findData("expense:travel"))
         review_reason(dialog).setText("Correct category")
         stage_and_confirm(dialog)
