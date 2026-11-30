@@ -192,7 +192,11 @@ def reason_issue(reason, selections, capabilities):
 
 def review_note_issue(reason, *, correction):
     if not reason.strip():
-        return "Enter a shared reason before staging or confirming."
+        return (
+            "Enter a new reason for changing saved reviews before staging or confirming."
+            if correction
+            else "Enter a shared reason before staging or confirming."
+        )
     if correction and reason.strip().casefold() == INITIAL_REASON.casefold():
         return "Enter a new reason for changing saved reviews; Initial Review does not authorize a correction."
     return None

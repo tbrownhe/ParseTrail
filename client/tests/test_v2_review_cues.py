@@ -117,7 +117,8 @@ def test_cash_required_ready_saved_correction_and_staged_are_distinct(qtbot, qap
     click_table_text(qtbot, view.table, "Coffee")
     assert view.decision_group.title() == "Change 1 selected transaction"
     assert view.purpose.property("formState") == view.category.property("formState") == "saved"
-    assert review_reason(view).property("formState") == "optional"
+    assert review_reason(view).property("formState") == "neutral"
+    assert not view.has_unsaved_draft and not view.batch.stage_button.isEnabled()
     assert "Shared reason" in view.batch.reason_label.text()
     assert view.saved_review_note.isReadOnly()
     assert view.saved_review_note.toPlainText() == "Confirm reviewed source purchase"
@@ -128,17 +129,20 @@ def test_cash_required_ready_saved_correction_and_staged_are_distinct(qtbot, qap
     choose_combo(qtbot, view.category, "expense:travel")
     assert view.category.property("formState") == "ready"
     assert review_reason(view).property("formState") == "required"
+    assert not review_reason(view).text() and not view.batch.stage_button.isEnabled()
     choose_combo(qtbot, view.category, "expense:food")
-    assert view.category.property("formState") == "saved" and review_reason(view).property("formState") == "optional"
+    assert view.category.property("formState") == "saved" and review_reason(view).property("formState") == "neutral"
+    assert not view.has_unsaved_draft and not view.batch.stage_button.isEnabled()
     assert view.status.property("formState") == "saved"
     choose_combo(qtbot, view.category, "expense:travel")
     enter_text(qtbot, review_reason(view), "Correct category, retain original money")
-    assert view.status.property("formState") == "ready"
+    assert view.status.property("formState") == "ready" and view.batch.stage_button.isEnabled()
     artifacts.capture("05-correction-ready-still-not-saved", window)
     confirm(qtbot, modals, view)
     qtbot.waitUntil(lambda: not window.inventory_pending, timeout=15000)
     click_table_text(qtbot, view.table, "Coffee")
-    assert view.category.property("formState") == "saved" and review_reason(view).property("formState") == "optional"
+    assert view.category.property("formState") == "saved" and review_reason(view).property("formState") == "neutral"
+    assert not view.has_unsaved_draft and not view.batch.stage_button.isEnabled()
     assert view.saved_review_note.toPlainText() == "Correct category, retain original money"
     assert not review_reason(view).text() and not view.withdraw_button.isEnabled()
     with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
@@ -262,10 +266,13 @@ def test_loading_cancel_and_reload_keep_draft_but_never_show_posting_ready(
     try:
         reload_action.trigger()
         qtbot.waitUntil(started.is_set, timeout=10000)
-        assert all(
-            field.property("formState") == "loading" for field in (view.purpose, view.category, review_reason(view))
-        )
-        assert not review_reason(view).isEnabled() and not view.action_button.isEnabled()
+        assert all(field.property("formState") == "loading" for field in (view.purpose, view.category))
+        # Cached authored text remains valid; operation availability is shown
+        # by disabled editing/staging and the classification/loading status.
+        assert review_reason(view).property("formState") == "ready"
+        assert review_reason(view).text() == "Retain this unsaved decision through reload cancellation"
+        assert not review_reason(view).isEnabled() and not view.batch.stage_button.isEnabled()
+        assert not view.action_button.isEnabled()
         assert view.status.property("formState") == "loading"
         artifacts.capture("01-loading-snapshot-keeps-draft-neutral", window)
         qtbot.mouseClick(view.cancel_read_button, Qt.LeftButton)

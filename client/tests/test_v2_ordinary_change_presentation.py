@@ -14,6 +14,7 @@ from parsetrail.gui.v2_categories import V2CategoryDialog
 from parsetrail.gui.v2_global_review import ProfileReviewModel
 from parsetrail.gui.v2_ordinary_change_presentation import (
     KEEP_SAVED_TYPE,
+    automatic_plan_reason,
     propose_changes,
     reason_issue,
     shared_targets,
@@ -90,6 +91,18 @@ def test_keep_each_saved_type_preserves_exact_preimages_and_excludes_date_overri
     assert reason_issue("", proposed.values(), caps)
     # A freshly typed reason may have the same wording as historical notes.
     assert reason_issue("Reviewed the same receipt again", proposed.values(), caps) is None
+
+
+@pytest.mark.parametrize("state", ["reviewed", "reviewed_zero", "pending_transfer"])
+def test_automatically_cleared_default_still_explains_new_correction_reason(state):
+    row = item("saved", saved=True)
+    caps = {row.row_id: replace(capability(row.row_id, saved=True), state=state)}
+    plan = propose_changes((row,), caps, "classify", "expense", "expense:travel")
+    assert plan.changed_selections and not plan.blockers
+    automatic = automatic_plan_reason(plan, caps, "Initial Review", edited=False)
+    assert automatic == ""
+    assert "new reason" in reason_issue(automatic, plan.changed_selections.values(), caps)
+    assert reason_issue("Freshly authored correction explanation", plan.changed_selections.values(), caps) is None
 
 
 @pytest.mark.parametrize("state", ["pending_transfer", "reviewed_zero"])
