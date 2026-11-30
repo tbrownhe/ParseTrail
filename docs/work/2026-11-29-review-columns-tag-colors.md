@@ -431,3 +431,28 @@ contracts describe schema 37, separate presentation authority, shared columns,
 bounded painting and conservative scope guards. The selected TODO entry is
 cleared; owner acceptance, other native platforms/scaling/screen-reader behavior
 and release authorization remain separate, unperformed gates.
+
+### Installed preserving handoff
+
+After the final committed gates and an immediate stopped-app check, the primary
+applied the previously authorized same-profile **36 -> 37** migration and pinned
+runtime update. Both apply and the separate read-only postverifier exit **0**.
+The manifest pins `5a37eb7d9e1bf63b7fb67ee7bd0133c33ee844db` and verifies **418**
+runtime/control files (415 public runtime files plus three controls).
+
+The postverifier compares every pre-existing protected row with the verified
+offline backup: profile identity, sources/original bytes, authored accounts,
+saved reviews, journals, tag definitions/memberships/receipts and all other domain
+rows are unchanged. The 946 managed Originals, installed catalog/trust and
+preferences are preserved. Initial presentation settings are verified at defaults
+with independent profile/statement layouts. No reset, reimport, new workspace,
+compatibility layer or owner app launch occurred.
+
+Backup:
+`C:\Users\tbrow\Documents\ParseTrail\V2-Review\offline-backups\format36-before-review37-20261130T054620Z-c625626f`.
+Local evidence: `scratch/review37-owner-apply.log` and
+`scratch/review37-owner-postverify.log`. These contain metadata/status, not private
+statement content; owner backups and runtime remain outside Git. The subsequent
+closeout documentation commit changes no public runtime file. The owner can use
+the normal launcher; this verified activation is not owner acceptance or a
+production release.
