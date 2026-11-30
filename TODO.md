@@ -6,6 +6,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Review columns and tag colors](docs/work/2026-11-29-review-columns-tag-colors.md):
+implement shared configurable columns and visible tags with editable kind colors,
+preserving financial work and verifying native discovery.
+
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,
 recursive scope, ordinary Originals inputs, copyable pending-file recovery and
