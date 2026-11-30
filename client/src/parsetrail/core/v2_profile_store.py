@@ -26,6 +26,7 @@ from pydantic import ValidationError
 
 from parsetrail.core import v2_account_consolidation as consolidation
 from parsetrail.core import v2_financial_bindings as financial_bindings
+from parsetrail.core import v2_review_presentation as review_presentation
 from parsetrail.core import v2_source_facts as source_facts
 from parsetrail.core import v2_storage_draft_history as storage_draft_history
 from parsetrail.core import v2_storage_journals as storage_journals
@@ -151,7 +152,7 @@ from parsetrail.core.v2_transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -180,7 +181,9 @@ FOREIGN_KEYS = {**storage_schema.FOREIGN_KEYS, **source_facts.FOREIGN_KEYS}
 IMMUTABLE_TABLES = storage_schema.IMMUTABLE_TABLES + tuple(
     name for name in source_facts.TABLES if name != "CurrentSourceAssessments"
 )
-REVISION_TABLES = tuple(name for name in TABLE_COLUMNS if name not in {"ProfileState", "TagState"})
+REVISION_TABLES = tuple(
+    name for name in TABLE_COLUMNS if name not in {"ProfileState", "TagState", "ReviewPresentationState"}
+)
 
 
 def current_profile_sql() -> str:
@@ -1592,6 +1595,15 @@ class V2ProfileStore:
             raise ProfileFormatError("profile_revision_integrity")
         return row[0]
 
+    @_store_transaction(write=False)
+    def review_presentation_snapshot(self):
+        return review_presentation.snapshot(self)
+
+    @_store_transaction(write=True)
+    def patch_review_presentation(self, patch, *, expected_basis_sha256):
+        self._require_writable()
+        return review_presentation.patch(self, patch, expected_basis_sha256=expected_basis_sha256)
+
     def profile_identity(self) -> str:
         rows = self.connection.execute("SELECT singleton,profile_id FROM ProfileState").fetchall()
         if len(rows) != 1 or rows[0][0] != 1:
@@ -1724,6 +1736,7 @@ class V2ProfileStore:
                         lambda: self._reconciliation_history(None),
                         lambda: audit_transaction_records(self.connection, _decode_journal),
                         lambda: transaction_tags.audit(self),
+                        lambda: review_presentation.snapshot(self),
                     ):
                         if cancelled is not None and cancelled():
                             raise ProfileFormatError("profile_audit_cancelled")
@@ -1867,6 +1880,8 @@ class V2ProfileStore:
             transaction_tags.seed(connection)
             # Seeds are creation metadata, preceding all authored tag history.
             connection.execute("UPDATE TagState SET revision=0 WHERE singleton=1")
+            review_presentation.seed(connection)
+            connection.execute("UPDATE ReviewPresentationState SET revision=0 WHERE singleton=1")
             connection.executemany(
                 "INSERT INTO Institutions(key,name) VALUES (?,?)",
                 ((item.id, item.name) for item in BUILTIN_INSTITUTIONS),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
@@ -14,10 +15,10 @@ from parsetrail.gui.v2_gui_lifetime import clear_exception_tracebacks
 from parsetrail.gui.v2_profile_jobs import ProfileJobs, finish_profile_jobs
 
 _INVENTORY_READERS: set[DocumentInventoryWorker] = set()
+_PRESENTATION_HINTS = OrderedDict()
 
 
-def profile_revision(profile: Path) -> tuple:
-    """Cheap freshness hint for activation, never a substitute for write guards."""
+def _raw_profile_revision(profile: Path) -> tuple:
     result = []
     for path in (profile, profile.with_name(profile.name + "-wal")):
         try:
@@ -26,6 +27,59 @@ def profile_revision(profile: Path) -> tuple:
         except OSError:
             result.append(None)
     return tuple(result)
+
+
+def profile_revision(profile: Path) -> tuple:
+    """Financial-view freshness hint; cached presentation never grants authority."""
+    revision = _raw_profile_revision(profile)
+    try:
+        entry = _PRESENTATION_HINTS.get(profile.resolve())
+    except OSError:
+        entry = None
+    return entry[3] if entry is not None and entry[2] == revision else revision
+
+
+def record_presentation_change(profile: Path, change, *, token) -> bool:
+    """Normalize only a current, committed actor's verified display-only change.
+
+    Callers must check the outcome's committed/current flags. The actor supplies
+    a contiguous presentation-only interval, including out-of-order GUI delivery.
+    Any unrecognized later file change retains its ordinary refresh behavior.
+    This affects presentation hints only; store admission and tokens are unchanged.
+    """
+    from parsetrail.core.v2_profile_service import ProfileToken
+
+    if type(token) is not ProfileToken or type(change) is not tuple or len(change) != 2:
+        return False
+    before, after = change
+    for hint in (before, after):
+        if type(hint) is not tuple or len(hint) != 2 or hint[0] is None:
+            return False
+        for item in hint:
+            if item is not None and (
+                type(item) is not tuple or len(item) != 3 or any(type(value) is not int for value in item)
+            ):
+                return False
+    if before[0][2] != token.file_instance[1] or after[0][2] != token.file_instance[1]:
+        return False
+    try:
+        profile = profile.resolve()
+        info = profile.stat()
+        if (info.st_dev, info.st_ino) != token.file_instance or _raw_profile_revision(profile) != after:
+            return False
+    except OSError:
+        return False
+    previous = _PRESENTATION_HINTS.get(profile)
+    canonical = (
+        previous[3]
+        if previous is not None and previous[0] == token and before in (previous[1], previous[2])
+        else before
+    )
+    _PRESENTATION_HINTS[profile] = token, before, after, canonical
+    _PRESENTATION_HINTS.move_to_end(profile)
+    while len(_PRESENTATION_HINTS) > 64:
+        _PRESENTATION_HINTS.popitem(last=False)
+    return True
 
 
 def _finish_inventory_readers() -> None:

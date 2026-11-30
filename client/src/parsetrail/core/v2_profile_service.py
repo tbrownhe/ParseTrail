@@ -168,6 +168,7 @@ class ProfileOutcome:
     committed: bool = False
     current: bool = True
     publication_error: str | None = None
+    presentation_change: tuple[tuple, tuple] | None = None
 
 
 @dataclass(frozen=True)
@@ -320,6 +321,18 @@ def _file_instance(path):
     return stat.st_dev, stat.st_ino
 
 
+def _presentation_file_hint(profile):
+    """Physical presentation-refresh hint, never admission/write authority."""
+    result = []
+    for path in (profile, profile.with_name(profile.name + "-wal")):
+        try:
+            info = path.stat()
+            result.append((info.st_size, info.st_mtime_ns, info.st_ino))
+        except OSError:
+            result.append(None)
+    return tuple(result)
+
+
 def _assert_authorization_preferences(value, fingerprint):
     """A fresh service token cannot authorize a preview carrying older consent."""
     if isinstance(value, V2Preferences):
@@ -430,6 +443,7 @@ class ProfileService:
         self._instance = None
         self._version = None
         self._preferences_sha256 = ""
+        self._presentation_chain = None
         self.ready = Future()
         self._thread = Thread(target=self._run, name="ParseTrail profile service", daemon=False)
         self._thread.start()
@@ -506,6 +520,7 @@ class ProfileService:
     def _admit(self, cancelled=lambda: False, *, startup=False):
         from parsetrail.core.v2_preferences import load_preferences_snapshot, preferences_file_fingerprint
 
+        self._presentation_chain = None
         self._dispose()
         if cancelled():
             raise ProfileCommandCancelled("profile_admission_cancelled")
@@ -731,7 +746,19 @@ class ProfileService:
     def _execute(self, request):
         operation = self._operations[request.name]
         if operation.preferences:
+            if operation.write:
+                self._presentation_chain = None
             return self._execute_preferences(request, operation)
+        from parsetrail.core.v2_profile_commands import StoreCommand, write_store
+
+        presentation_write = (
+            operation.write
+            and operation.handler is write_store
+            and type(request.arguments) is StoreCommand
+            and request.arguments.method == "patch_review_presentation"
+        )
+        if operation.write and not presentation_write:
+            self._presentation_chain = None
         control = request.future.control
         cancelled = (lambda: False) if operation.write and control is None else request.future.cancellation.is_set
         if cancelled():
@@ -747,6 +774,8 @@ class ProfileService:
         reconciled_current = True
         receipt_proof = None
         authorization = self._preferences_sha256
+        presentation_rejection_basis = None
+        presentation_before_hint = None
         try:
             # Pin the snapshot before checking its identity/version. A normal
             # outside commit between admission and BEGIN cannot authorize work.
@@ -758,6 +787,12 @@ class ProfileService:
                 raise ProfileServiceError("profile_snapshot_not_admitted")
             if request.expected is not None and request.expected != token:
                 raise ProfileServiceError("profile_command_stale")
+            if presentation_write:
+                presentation_rejection_basis = (
+                    token,
+                    connection.execute("SELECT revision FROM TagState WHERE singleton=1").fetchone(),
+                )
+                presentation_before_hint = _presentation_file_hint(self.profile)
             if operation.write:
                 # The immutable payload was traversed at submit. Its consent
                 # digests were collected in that same traversal, never supplied
@@ -862,18 +897,28 @@ class ProfileService:
                     False,
                     current,
                 )
-            # A refused read cannot mutate SQL. Keep its admitted generation
-            # when the exact file/connection/preferences still agree; expected
-            # domain refusals must not invalidate every sibling preparation.
+            # Refused reads and verified rolled-back presentation patches leave
+            # financial/tag authority intact. Retain admission only while the
+            # exact file, connection, preferences and authority still agree.
             try:
+                stable_presentation_rejection = (
+                    presentation_write
+                    and presentation_rejection_basis is not None
+                    and not connection.in_transaction
+                    and self._token() == presentation_rejection_basis[0]
+                    and connection.execute("SELECT revision FROM TagState WHERE singleton=1").fetchone()
+                    == presentation_rejection_basis[1]
+                )
                 stable_read = (
-                    not operation.write
+                    (not operation.write or stable_presentation_rejection)
                     and self._instance == _file_instance(self.profile)
                     and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
                     and _preferences(self.preferences_path) == self._preferences_sha256
                 )
             except (OSError, sqlite3.Error):
                 stable_read = False
+            if stable_read and presentation_write:
+                self._store._invalidate_rollback_caches()
             self._admitted = self._admitted and stable_read
             raise
         if uncertain_error is not None:
@@ -956,6 +1001,35 @@ class ProfileService:
             except Exception:
                 self._admitted = False
                 current, publication_error = False, "profile_memory_publication_failed"
+        presentation_change = None
+        presentation_chain = None
+        if current and presentation_write and uncertain_error is None and presentation_before_hint is not None:
+            try:
+                after_hint = _presentation_file_hint(self.profile)
+                unchanged_authority = (
+                    self._token() == presentation_rejection_basis[0]
+                    and connection.execute("SELECT revision FROM TagState WHERE singleton=1").fetchone()
+                    == presentation_rejection_basis[1]
+                )
+                if unchanged_authority and presentation_before_hint[0] is not None and after_hint[0] is not None:
+                    previous = self._presentation_chain
+                    if previous is not None and previous[1:] == (
+                        presentation_before_hint,
+                        presentation_rejection_basis,
+                    ):
+                        first_hint = previous[0]
+                    else:
+                        first_hint = presentation_before_hint
+                    presentation_chain = (first_hint, after_hint, presentation_rejection_basis)
+                    if presentation_before_hint != after_hint:
+                        presentation_change = (first_hint, after_hint)
+            except (OSError, ValueError, sqlite3.Error):
+                # The style commit is known saved; a failed proof recheck only
+                # makes its frozen result obsolete and requires reconciliation.
+                self._admitted = False
+                current, publication_error = False, "profile_changed_after_commit"
+        # Stat capture precedes the final real file/version/preferences checks.
+        # Outside changes during capture cannot be labelled presentation-only.
         if current:
             profile_is_current, preferences_are_current = profile_current(), preferences_current()
             if not profile_is_current or not preferences_are_current:
@@ -969,7 +1043,11 @@ class ProfileService:
                 )
                 if not operation.write:
                     raise ProfileServiceError("profile_read_obsolete")
-        return ProfileOutcome(value, token, operation.write, current, publication_error)
+        if presentation_write:
+            self._presentation_chain = presentation_chain if current else None
+        return ProfileOutcome(
+            value, token, operation.write, current, publication_error, presentation_change if current else None
+        )
 
     def _run(self):
         try:

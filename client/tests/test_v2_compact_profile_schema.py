@@ -23,22 +23,25 @@ def schema():
 
 
 def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema):
-    assert SCHEMA_VERSION == 36
+    assert SCHEMA_VERSION == 37
     assert migrations.BASELINE_REVISION == "v2_0034"
     assert migrations.BASELINE.schema_sha256 == "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993"
     assert migrations.REVISIONS[1] == migrations.SchemaRevision(
         "v2_0035", 35, "0dae7abc4e5769f57dd2561b9ce756fe751db36fd755d95a67de9d5fd02975b4"
     )
-    expected = "5d8e1aef8ababf342a5db376c934dacaf8b291d5627a31da0ccdfbbdc8f2a7b8"
-    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0036", 36, expected)
+    assert migrations.REVISIONS[2] == migrations.SchemaRevision(
+        "v2_0036", 36, "5d8e1aef8ababf342a5db376c934dacaf8b291d5627a31da0ccdfbbdc8f2a7b8"
+    )
+    expected = "49e2ec5229f177c55f9e66a13575306bab76af74bc304c019caaf1fdbf922e83"
+    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0037", 37, expected)
     assert migrations.schema_fingerprint(schema) == expected
     # Unstamped current-shaped files are not admitted as the historical baseline.
     with pytest.raises(ProfileFormatError, match="unsupported_profile_format"):
         migrations.require_current(schema, allow_unstamped=True)
     schema.execute(migrations._VERSION_SQL)
-    schema.execute(f"INSERT INTO {migrations.VERSION_TABLE} VALUES (?)", ("v2_0036",))
-    assert migrations.inspect_revision(schema) == "v2_0036"
-    assert migrations.require_current(schema) == "v2_0036"
+    schema.execute(f"INSERT INTO {migrations.VERSION_TABLE} VALUES (?)", ("v2_0037",))
+    assert migrations.inspect_revision(schema) == "v2_0037"
+    assert migrations.require_current(schema) == "v2_0037"
     tables = {row[0] for row in schema.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     assert "EvidenceSnapshots" not in tables
     assert {"SourceOriginals", "SourceExtractions", "CurrentExtractions", "SourceAssessmentRuns"} <= tables
@@ -66,6 +69,7 @@ def test_historical_baseline_is_not_an_active_migration_branch():
         "v2_0034",
         "v2_0035",
         "v2_0036",
+        "v2_0037",
     ]
 
 

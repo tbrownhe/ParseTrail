@@ -121,6 +121,7 @@ READ_METHODS = frozenset(
     financial_account_scope_locked account_identity_lock institutions
     acquisition_snapshot asset_purchase_budget_history transaction_original_targets
     tag_snapshot preview_transaction_tags preview_tag_kind_move tagged_category_report
+    review_presentation_snapshot
 """.split()
 )
 
@@ -148,6 +149,7 @@ WRITE_METHODS = frozenset(
     clear_row_account_assignment clear_row_account_assignments correct_reviewed_binding
     register_institution lock_pdf_import_account set_asset_purchase_budget_rate
     save_tag_kind save_transaction_tag apply_transaction_tags move_transaction_tag
+    patch_review_presentation
 """.split()
 )
 

@@ -64,6 +64,8 @@ RECONCILIATION_INPUT_TABLES = frozenset(
 
 
 def revision_trigger_sql(table: str, action: str) -> str:
+    if table in storage.PRESENTATION_TABLES:
+        return storage.presentation_revision_trigger_sql(table, action)
     if table in storage.TAG_TABLES:
         return storage.tag_revision_trigger_sql(table, action)
     reconciliation = (

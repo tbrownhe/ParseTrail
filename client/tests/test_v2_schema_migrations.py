@@ -61,7 +61,7 @@ def unstamp(path):
     with sqlite3.connect(path) as connection:
         revision = migrations.inspect_revision(connection)
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-    if (version, revision) in {(35, "v2_0035"), (36, "v2_0036")}:
+    if (version, revision) in {(35, "v2_0035"), (36, "v2_0036"), (37, "v2_0037")}:
         # Build a real frozen baseline shape from public synthetic old-domain
         # work. New tables must be empty; no authored acquisition/configuration
         # data may be discarded by this test-only fixture construction.
@@ -90,6 +90,33 @@ def unstamp(path):
                     ]
                 elif table == "TagState":
                     assert connection.execute("SELECT * FROM TagState").fetchall() == [(1, 0)]
+                elif table == "ReviewPresentationState":
+                    assert connection.execute("SELECT * FROM ReviewPresentationState").fetchall() == [(1, 0, 0)]
+                elif table == "ReviewColumnLayouts":
+                    rows = connection.execute(
+                        "SELECT family,payload FROM ReviewColumnLayouts ORDER BY family"
+                    ).fetchall()
+                    assert [family for family, _payload in rows] == ["profile", "statement"]
+                    for family, payload in rows:
+                        assert json.loads(payload) == {
+                            "family": family,
+                            "order": [
+                                "date",
+                                "description",
+                                "source_amount",
+                                "review_choice",
+                                "account",
+                                "tags",
+                                "kind",
+                                "state",
+                                "source_date",
+                                "posting_date",
+                            ],
+                            "hidden": ["kind", "state", "source_date", "posting_date"],
+                            "widths": [],
+                            "sort_column": "date",
+                            "sort_descending": False,
+                        }
                 else:
                     assert connection.execute(f'SELECT count(*) FROM "{table}"').fetchone() == (0,)
             for table in reversed(tables):

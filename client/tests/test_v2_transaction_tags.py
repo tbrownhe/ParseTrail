@@ -257,12 +257,12 @@ def test_actual_format35_upgrade_preserves_all_existing_rows_and_rollback(tmp_pa
         migrations._verify_protected_rows(store.connection, protected)
         assert [k.name for k in store.tag_snapshot().kinds] == list(tags_module.SEED_KINDS)
         assert store.connection.execute("SELECT revision FROM TagState").fetchone() == (0,)
-        assert migrations.inspect_revision(store.connection) == "v2_0036"
+        assert migrations.inspect_revision(store.connection) == migrations.REVISIONS[-1].revision
         assert (
             store.tagged_category_report(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1)).total_minor
             == 400
         )
-    assert migrations.upgrade_profile(path) == "v2_0036"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
 
 
 def test_service_commands_no_blob_reads_and_canonical_frozen_dtos(tmp_path, monkeypatch):

@@ -41,6 +41,7 @@ REVISIONS = (
     BASELINE,
     SchemaRevision("v2_0035", 35, "0dae7abc4e5769f57dd2561b9ce756fe751db36fd755d95a67de9d5fd02975b4"),
     SchemaRevision("v2_0036", 36, "5d8e1aef8ababf342a5db376c934dacaf8b291d5627a31da0ccdfbbdc8f2a7b8"),
+    SchemaRevision("v2_0037", 37, "49e2ec5229f177c55f9e66a13575306bab76af74bc304c019caaf1fdbf922e83"),
 )
 
 

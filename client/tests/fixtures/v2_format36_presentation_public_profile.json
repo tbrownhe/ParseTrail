@@ -1,0 +1,6 @@
+{
+  "schema_version": 36,
+  "schema_sha256": "5d8e1aef8ababf342a5db376c934dacaf8b291d5627a31da0ccdfbbdc8f2a7b8",
+  "sql_sha256": "4ddf2cd7f2ea37df952bb0d05342befe5f123d87eb7c521db1bd4eb6db0a8862",
+  "content": "Public synthetic source, reviewed expense, authored tag and membership receipts; no owner data"
+}

@@ -566,7 +566,38 @@ def tag_revision_trigger_sql(table, action):
     )
 
 
-SQL = ARCHIVE_SQL + FINANCIAL_SQL + RESOLUTION_SQL + TRANSACTION_SQL + ASSET_SETUP_SQL + TAG_SQL
+PRESENTATION_SQL = """
+CREATE TABLE ReviewPresentationState (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=0),
+    show_kind_names INTEGER NOT NULL CHECK(show_kind_names IN (0,1))
+);
+CREATE TABLE ReviewColumnLayouts (
+    family TEXT PRIMARY KEY CHECK(family IN ('profile','statement')),
+    payload TEXT NOT NULL CHECK(length(payload)>0 AND length(payload)<=8192)
+) WITHOUT ROWID;
+CREATE TABLE TagKindColorOverrides (
+    kind_id INTEGER PRIMARY KEY REFERENCES TagKinds(id),
+    color TEXT NOT NULL CHECK(length(color)=7)
+);
+CREATE TRIGGER revision_review_kind_names AFTER UPDATE OF show_kind_names ON ReviewPresentationState
+WHEN OLD.show_kind_names<>NEW.show_kind_names BEGIN
+    UPDATE ReviewPresentationState SET revision=revision+1 WHERE singleton=1;
+END;
+"""
+PRESENTATION_TABLES = frozenset({"ReviewPresentationState", "ReviewColumnLayouts", "TagKindColorOverrides"})
+
+
+def presentation_revision_trigger_sql(table, action):
+    if table not in PRESENTATION_TABLES - {"ReviewPresentationState"} or action not in {"INSERT", "UPDATE", "DELETE"}:
+        raise ValueError("review_presentation_revision_trigger_invalid")
+    return (
+        f"CREATE TRIGGER revision_{table}_{action.lower()} AFTER {action} ON {table} BEGIN "
+        "UPDATE ReviewPresentationState SET revision=revision+1 WHERE singleton=1; END;"
+    )
+
+
+SQL = ARCHIVE_SQL + FINANCIAL_SQL + RESOLUTION_SQL + TRANSACTION_SQL + ASSET_SETUP_SQL + TAG_SQL + PRESENTATION_SQL
 TABLES, FOREIGN_KEYS, OBJECTS = metadata(SQL)
 MUTABLE_TABLES = frozenset(
     {
@@ -583,6 +614,9 @@ MUTABLE_TABLES = frozenset(
         "TagKinds",
         "TransactionTags",
         "TransactionTagMemberships",
+        "ReviewPresentationState",
+        "ReviewColumnLayouts",
+        "TagKindColorOverrides",
     }
 )
 IMMUTABLE_TABLES = tuple(name for name in TABLES if name not in MUTABLE_TABLES)
