@@ -1352,7 +1352,14 @@ class OrdinaryReviewMixin:
         self.jobs.submit(("snapshot", source, kind), read)
 
     def _job_busy(self, busy):
-        self.cancel_read_button.setVisible(bool(busy and not self.jobs.writing))
+        cancellable_read = bool(busy and not self.jobs.writing)
+        if self.embedded and cancellable_read:
+            # Next cannot operate while this read runs. Swap its toolbar space
+            # for Cancel rather than temporarily widening the whole workspace.
+            self.navigation.next_button.hide()
+        self.cancel_read_button.setVisible(cancellable_read)
+        if self.embedded and not cancellable_read:
+            self.navigation.next_button.show()
         self.batch.setEnabled(not busy and self.basis is not None and self._profile_matches())
         if hasattr(self, "assumed_dates"):
             self.assumed_dates.setEnabled(not busy and not self.register_mode)
