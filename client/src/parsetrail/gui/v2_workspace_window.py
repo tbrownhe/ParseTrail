@@ -556,6 +556,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.review_tabs.addTab(statement_review, "Statement review")
         self.review_tabs.currentChanged.connect(self._review_tab_changed)
         review_layout = QVBoxLayout(statement_review)
+        review_layout.setSpacing(4)
         self.pages.addWidget(review)
         document_switch = QHBoxLayout()
         document_switch.addWidget(QLabel("Document:"))
