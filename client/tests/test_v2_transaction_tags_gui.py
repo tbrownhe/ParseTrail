@@ -3,11 +3,12 @@
 import csv
 from dataclasses import replace
 from datetime import date
-from threading import get_ident
+from threading import Event, get_ident
 from uuid import uuid4
 
 import pytest
 from parsetrail.core.v2_extraction_canonical import source_observation_reference
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_transaction_tags import TagFilter
 from parsetrail.gui import v2_reviewed_reports as reports_gui
@@ -547,6 +548,52 @@ def test_inline_tag_creation_replaces_empty_editor_guidance(qtbot, tmp_path):
     assert "Save tags" in editor.status.text()
     editor.reject()
     finish_profile_jobs()
+
+
+@pytest.mark.parametrize("writer_kind", ["financial", "tags"])
+def test_refused_close_retains_both_controllers_until_confirmed_write_finishes(
+    qtbot, tmp_path, monkeypatch, writer_kind
+):
+    workspace, _evidence, _raw = workspace_rows(tmp_path)
+    window, view = open_review(qtbot, workspace, size=(1050, 700))
+    qtbot.waitUntil(lambda: view.tag_bar.snapshot is not None and not view.tag_bar.jobs.pending, timeout=15000)
+    entered, release = Event(), Event()
+    method = "add_category_account" if writer_kind == "financial" else "save_tag_kind"
+    original = getattr(V2ProfileStore, method)
+
+    def blocked(store, *args, **kwargs):
+        entered.set()
+        assert release.wait(10), "Synthetic confirmed write was not released"
+        return original(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, method, blocked)
+    writer = view.jobs if writer_kind == "financial" else view.tag_bar.jobs
+    before = writer.commit_count
+    command = (
+        StoreCommand(method, ("expense:confirmed-close", "Confirmed close", "expense"))
+        if writer_kind == "financial"
+        else StoreCommand(
+            method,
+            (None, "Confirmed close"),
+            {"expected_basis_sha256": view.tag_bar.snapshot.basis_sha256, "request_id": uuid4().hex},
+        )
+    )
+    try:
+        writer.submit("confirmed-close-probe", command, write=True)
+        qtbot.waitUntil(entered.is_set, timeout=10000)
+        assert not view.request_cancel() and not view.close()
+        assert not view.jobs._closed and not view.tag_bar.jobs._closed
+        assert window.isVisible()
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: not writer.pending, timeout=15000)
+    assert writer.commit_count == before + 1
+    view.tag_bar.reload()
+    qtbot.waitUntil(lambda: not view.tag_bar.jobs.pending, timeout=15000)
+    assert view.tag_bar.snapshot is not None and not view.tag_bar.jobs._closed
+    if writer_kind == "tags":
+        assert any(kind.name == "Confirmed close" for kind in view.tag_bar.snapshot.kinds)
+    assert view.request_cancel()
 
 
 def test_statement_four_member_tag_coverage_tracks_restored_selection_and_stays_compact(

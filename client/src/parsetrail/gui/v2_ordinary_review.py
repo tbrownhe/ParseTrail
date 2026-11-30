@@ -26,7 +26,7 @@ from parsetrail.gui.v2_form_state import install_form_styles, set_field_state, s
 from parsetrail.gui.v2_gui_lifetime import exec_disposable
 from parsetrail.gui.v2_ordinary_change_presentation import OrdinaryBatchPanel, change_refusal_guidance
 from parsetrail.gui.v2_original_navigation import install_original_navigation
-from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, window_write_pending
 from parsetrail.gui.v2_review_navigation import reviewed_elsewhere
 from parsetrail.gui.v2_review_notes import user_review_note
 from parsetrail.gui.v2_transaction_tags import TagReviewBar
@@ -1234,8 +1234,9 @@ class OrdinaryReviewMixin:
 
     def request_cancel(self):
         """Caller obtained any discard decision; never abandon a confirmed write."""
-        if not self.jobs.writing:
-            self._selection_timer.stop()
+        if window_write_pending(self):
+            return False
+        self._selection_timer.stop()
         self.tag_bar.shutdown()
         return self.jobs.close()
 
@@ -1584,11 +1585,11 @@ class OrdinaryReviewMixin:
             self.withdraw_button.setEnabled(False)
 
     def _allow_close(self):
+        if window_write_pending(self):
+            self.operation_status.setText("Saving confirmed changes… Wait for their outcome before leaving.")
+            return False
         if self.jobs._closed:
             return True
-        if self.jobs.writing:
-            self.operation_status.setText("Saving confirmed review… Wait for its outcome before leaving.")
-            return False
         if (
             self.has_unsaved_draft
             and QMessageBox.question(
@@ -1616,7 +1617,7 @@ class OrdinaryReviewMixin:
             event.ignore()
 
     def close(self):
-        if self.jobs.writing:
+        if window_write_pending(self):
             return False
         return super().close()
 
