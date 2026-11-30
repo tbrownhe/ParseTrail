@@ -17,7 +17,7 @@ from parsetrail.core.v2_review_presentation import (
 )
 from parsetrail.gui import v2_review_presentation as presentation
 from parsetrail.gui.v2_global_review import ProfileReviewModel, V2GlobalReview
-from parsetrail.gui.v2_review_columns import ReviewColumnsDialog, column_index
+from parsetrail.gui.v2_review_columns import ReviewColumnsDialog, ReviewTagCells, column_index
 from PySide6.QtCore import QItemSelectionModel, QObject, Qt, Signal
 from PySide6.QtWidgets import QPushButton, QWidget
 
@@ -371,3 +371,101 @@ def test_tag_snapshot_refresh_notifies_only_tags_in_groups_and_children(qtbot):
     assert model.tag_projection(group.member_ids) is first
     assert first.shown_members == 2 and first.badges[0].count == 1
     assert "1/2" in model.data(model.index(0, tags), Qt.AccessibleTextRole)
+
+
+class _ProjectionCells(ReviewTagCells):
+    COLUMN_IDS = COLUMN_IDS
+
+    def rowCount(self):
+        return 0
+
+
+def _projection_snapshot(count):
+    return SimpleNamespace(
+        kinds=(SimpleNamespace(id=1, name="Travel", archived=False),),
+        tags=(SimpleNamespace(id=7, kind_id=1, name="Japan", archived=False),),
+        transactions=tuple(
+            SimpleNamespace(row_id=str(index), tag_ids=(7,) if index % 3 == 0 else ()) for index in range(count)
+        ),
+    )
+
+
+def test_projection_cache_bounds_single_rows_and_keeps_recent_paint_hits():
+    cells = _ProjectionCells()
+    cells.set_tag_snapshot(_projection_snapshot(5002))
+    calls = []
+    original = cells.tag_projector.for_rows
+
+    def project(row_ids):
+        calls.append(tuple(row_ids))
+        return original(row_ids)
+
+    cells.tag_projector.for_rows = project
+    for index in range(5001):
+        projection = cells.tag_projection((str(index),))
+        assert projection.state == "known" and projection.shown_members == 1
+        assert bool(projection.badges) == (index % 3 == 0)
+    cache = cells._tag_projections
+    assert len(cache) == cache.max_entries == 4096
+    assert cache.member_refs == 4096 <= cache.member_budget
+    assert ("0",) not in cache
+    recent = cells.tag_projection(("905",))
+    before = len(calls)
+    assert cells.tag_projection(("905",)) is recent and len(calls) == before
+    cells.tag_projection(("5001",))
+    assert ("905",) in cache and ("906",) not in cache
+    assert cells.tag_projection(("905",)) is recent
+    assert set(calls) == {(str(index),) for index in range(5002)}
+
+
+def test_projection_cache_bounds_many_exact_scopes_and_retains_one_large_group():
+    cells = _ProjectionCells()
+    cells.set_tag_snapshot(_projection_snapshot(40000))
+    calls = []
+    original = cells.tag_projector.for_rows
+
+    def project(row_ids):
+        calls.append(frozenset(row_ids))
+        return original(row_ids)
+
+    cells.tag_projector.for_rows = project
+    for offset in range(700):
+        members = frozenset(str(index) for index in range(offset, offset + 128))
+        projection = cells.tag_projection(members)
+        assert calls[-1] == members
+        assert projection.shown_members == len(members)
+        assert projection.badges[0].count == sum(int(identifier) % 3 == 0 for identifier in members)
+        assert cells._tag_projections.member_refs <= 40000
+    cache = cells._tag_projections
+    assert len(cache) <= 40000 // 128 < cache.max_entries
+    assert cache.member_refs == len(cache) * 128
+    assert frozenset(str(index) for index in range(128)) not in cache
+    before = len(calls)
+    # Ordering and duplicate member references cannot manufacture new scopes.
+    assert cells.tag_projection((*reversed(tuple(members)), next(iter(members)))) is projection
+    assert len(calls) == before
+    all_members = frozenset(str(index) for index in range(40000))
+    large = cells.tag_projection(all_members)
+    assert large.shown_members == 40000 and large.badges[0].count == 13334
+    assert len(cache) == 1 and cache.member_refs == cache.member_budget == 40000
+    assert cells.tag_projection(all_members) is large and calls[-1] == all_members
+    assert len(calls) == before + 1
+
+
+def test_projection_cache_recounts_after_profile_pruning_and_resets_with_metadata():
+    cells = _ProjectionCells()
+    cells.set_tag_snapshot(_projection_snapshot(4))
+    one = cells.tag_projection(("0",))
+    group = cells.tag_projection(frozenset(("0", "1", "2")))
+    # The profile model prunes obsolete groups at its projection boundary.
+    cells._tag_projections = {key: value for key, value in cells._tag_projections.items() if isinstance(key, tuple)}
+    assert cells.tag_projection(("0",)) is one
+    assert cells._tag_projections.member_refs == 1
+    assert cells.tag_projection(("2", "1", "0")) == group
+    assert cells._tag_projections.member_refs == 4
+    replacement = _projection_snapshot(2)
+    replacement.transactions[0].tag_ids = ()
+    cells.set_tag_snapshot(replacement)
+    assert len(cells._tag_projections) == cells._tag_projections.member_refs == 0
+    assert not cells.tag_projection(("0",)).badges
+    assert cells.tag_projection(("3",)).state == "unavailable"

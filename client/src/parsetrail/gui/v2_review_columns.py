@@ -1,5 +1,6 @@
 """Semantic review columns, cached tag adapters and header-only layouts."""
 
+from collections import OrderedDict
 from dataclasses import replace
 
 from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QTimer
@@ -53,6 +54,39 @@ def column_index(model, identifier):
     return model.COLUMN_IDS.index(identifier)
 
 
+class _TagProjectionCache(OrderedDict):
+    """Bound both small-cell count and retained group membership per snapshot."""
+
+    max_entries = 4096
+
+    def __init__(self, row_count, values=()):
+        super().__init__()
+        self.member_budget = max(32768, row_count)
+        self.member_refs = 0
+        for key, projection in values:
+            self.remember(key, projection)
+
+    def __getitem__(self, key):
+        projection = super().__getitem__(key)
+        self.move_to_end(key)
+        return projection
+
+    def remember(self, key, projection):
+        # Every admitted group fits the snapshot-sized budget. An oversized
+        # unknown input remains exact but is not retained as historical state.
+        if len(key) > self.member_budget:
+            return projection
+        if key in self:
+            self.member_refs -= len(key)
+        super().__setitem__(key, projection)
+        self.move_to_end(key)
+        self.member_refs += len(key)
+        while len(self) > self.max_entries or self.member_refs > self.member_budget:
+            evicted, _projection = self.popitem(last=False)
+            self.member_refs -= len(evicted)
+        return projection
+
+
 class ReviewTagCells:
     """Data-only tag projection mixed into source models; no cell-time SQL."""
 
@@ -69,7 +103,8 @@ class ReviewTagCells:
 
     def set_tag_snapshot(self, snapshot, *, state="loading"):
         self.tag_projector = TagBadgeProjector(snapshot, state=state)
-        self._tag_projections = {}
+        self._tag_projection_rows = len(snapshot.transactions) if snapshot is not None else 0
+        self._tag_projections = _TagProjectionCache(self._tag_projection_rows)
         if hasattr(self, "_sort_orders"):
             self._sort_orders = {
                 key: value for key, value in self._sort_orders.items() if self.COLUMN_IDS[key[0]] != "tags"
@@ -89,11 +124,24 @@ class ReviewTagCells:
     def tag_projection(self, row_ids):
         if not hasattr(self, "tag_projector"):
             self.tag_projector = TagBadgeProjector(None)
-            self._tag_projections = {}
+            self._tag_projection_rows = 0
+            self._tag_projections = _TagProjectionCache(0)
+        # Group summaries depend on exact membership, not member order. Keep
+        # the already immutable model group key; single-row painting stays O(1).
         key = row_ids if isinstance(row_ids, frozenset) else tuple(row_ids)
-        if key not in self._tag_projections:
-            self._tag_projections[key] = self.tag_projector.for_rows(key)
-        return self._tag_projections[key]
+        if len(key) > 1 and not isinstance(key, frozenset):
+            key = frozenset(key)
+        if isinstance(key, frozenset) and len(key) <= 1:
+            key = tuple(key)
+        cache = self._tag_projections
+        if not isinstance(cache, _TagProjectionCache):
+            # Profile projection changes prune old group keys into a plain
+            # mapping. Restore its LRU ordering and accounting at that boundary.
+            cache = self._tag_projections = _TagProjectionCache(self._tag_projection_rows, cache.items())
+        try:
+            return cache[key]
+        except KeyError:
+            return cache.remember(key, self.tag_projector.for_rows(key))
 
     def tag_data(self, row_ids, role):
         projection = self.tag_projection(row_ids)
