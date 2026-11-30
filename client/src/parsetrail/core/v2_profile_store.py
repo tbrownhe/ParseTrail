@@ -715,7 +715,7 @@ class ReconciliationSnapshot:
 class CashActivityReviewRow:
     row_id: str
     date: str | None
-    description: str
+    description: str | None
     amount_minor: int | None
     financial_account: str | None
     status: str
