@@ -4,13 +4,15 @@ from dataclasses import replace
 from threading import Event
 
 import pytest
+from parsetrail.core.v2_profile_commands import StoreCommand
 from parsetrail.core.v2_profile_store import V2ProfileStore
 from parsetrail.core.v2_review_presentation import KindColorOverride, ReviewPresentationPatch, default_layout
 from parsetrail.gui import v2_workspace_window as workspace_gui
+from parsetrail.gui.v2_cash_activity_review import V2CashActivityReview
 from parsetrail.gui.v2_review_columns import column_index
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QDialog, QMessageBox
 from shiboken6 import isValid
 
 from .test_v2_document_browser import wait_for_inventory
@@ -200,3 +202,115 @@ def test_default_kind_header_fits_but_explicit_width_is_preserved(review_window)
     assert view.table.columnWidth(kind) >= view.columns.header.fontMetrics().horizontalAdvance(label) + 32
     view.columns.apply_layout(replace(layout, widths=(("kind", 77),)))
     assert view.table.columnWidth(kind) == 77
+
+
+def test_standalone_review_defers_close_for_display_save_and_preserves_declined_draft(qtbot, tmp_path, monkeypatch):
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    view = V2CashActivityReview(workspace.profile_path, evidence.source_sha256, workspace=workspace)
+    view.show()
+    wait_for_jobs(view)
+    qtbot.waitUntil(lambda: not view.columns.presentation.pending and not view.tag_bar.jobs.pending, timeout=15000)
+    coffee = next(row for row in view.model.rows if row.description == "Coffee")
+    view.navigation.select_ids((coffee.row_id,))
+    view.purpose.setCurrentIndex(view.purpose.findData("expense"))
+    view.category.setCurrentIndex(view.category.findData("expense:food"))
+    view.reason.setText("Preserve this standalone draft")
+    view.batch.stage_button.click()
+    stages, note = dict(view.batch.staged), view.reason.text()
+    assert stages
+    entered, release = Event(), Event()
+    original = V2ProfileStore.patch_review_presentation
+
+    def held(store, *args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "patch_review_presentation", held)
+    questions = []
+
+    def decline(*_args):
+        questions.append(True)
+        assert not view.close()  # Native reentrancy cannot open another prompt.
+        return QMessageBox.No
+
+    monkeypatch.setattr(QMessageBox, "question", decline)
+    try:
+        amount = column_index(view.model, "source_amount")
+        view.table.setColumnWidth(amount, view.table.columnWidth(amount) + 13)
+        assert not view.close()
+        qtbot.waitUntil(entered.is_set, timeout=10000)
+        assert not questions and not view.jobs._closed and view.isVisible()
+        release.set()
+        qtbot.waitUntil(lambda: bool(questions), timeout=15000)
+        assert len(questions) == 1 and not view._deferred_review_close
+        assert view.isVisible() and not view.jobs._closed and not view.columns.presentation._closed
+        assert view.batch.staged == stages and view.reason.text() == note
+    finally:
+        release.set()
+        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+        qtbot.waitUntil(view.columns.prepare_close, timeout=15000)
+        view.close()
+        qtbot.waitUntil(lambda: view.jobs._closed, timeout=15000)
+        view.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        assert not isValid(view)
+
+
+@pytest.mark.parametrize("latest_intent", ("accept", "close"))
+def test_standalone_deferred_result_and_later_financial_write_finish(qtbot, tmp_path, monkeypatch, latest_intent):
+    workspace, evidence, _raw = workspace_rows(tmp_path)
+    view = V2CashActivityReview(workspace.profile_path, evidence.source_sha256, workspace=workspace)
+    view.show()
+    wait_for_jobs(view)
+    qtbot.waitUntil(lambda: not view.columns.presentation.pending and not view.tag_bar.jobs.pending, timeout=15000)
+    style_entered, style_release, financial_entered, financial_release = (Event() for _ in range(4))
+    patch = V2ProfileStore.patch_review_presentation
+    add = V2ProfileStore.add_category_account
+
+    def held_style(store, *args, **kwargs):
+        style_entered.set()
+        assert style_release.wait(10)
+        return patch(store, *args, **kwargs)
+
+    def held_financial(store, *args, **kwargs):
+        financial_entered.set()
+        assert financial_release.wait(10)
+        return add(store, *args, **kwargs)
+
+    monkeypatch.setattr(V2ProfileStore, "patch_review_presentation", held_style)
+    monkeypatch.setattr(V2ProfileStore, "add_category_account", held_financial)
+    try:
+        view.columns.presentation.save_patch(ReviewPresentationPatch(kind_colors=(KindColorOverride(1, "#123456"),)))
+        qtbot.waitUntil(style_entered.is_set, timeout=10000)
+        view.done(QDialog.Accepted)
+        assert view._deferred_review_close and not view.jobs._closed
+        if latest_intent == "close":
+            assert not view.close()
+        # Keep an actual later financial write pending after the style ACK.
+        # Its completion must resume the existing close intent, preserving it.
+        view.jobs.submit(
+            "deferred-close-category",
+            StoreCommand("add_category_account", ("expense:close", "Close category", "expense")),
+            write=True,
+        )
+        style_release.set()
+        qtbot.waitUntil(financial_entered.is_set, timeout=10000)
+        qtbot.waitUntil(lambda: not view.columns.presentation.pending, timeout=15000)
+        assert not view.jobs._closed
+        financial_release.set()
+        qtbot.waitUntil(lambda: view.jobs._closed, timeout=15000)
+        assert view.result() == (QDialog.Accepted if latest_intent == "accept" else QDialog.Rejected)
+        with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+            assert any(account.id == "expense:close" for account in store.category_accounts())
+    finally:
+        style_release.set()
+        financial_release.set()
+        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
+        qtbot.waitUntil(lambda: not view.jobs.writing, timeout=15000)
+        qtbot.waitUntil(view.columns.prepare_close, timeout=15000)
+        view.close()
+        qtbot.waitUntil(lambda: view.jobs._closed, timeout=15000)
+        view.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        assert not isValid(view)

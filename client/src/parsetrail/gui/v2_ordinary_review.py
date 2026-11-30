@@ -212,6 +212,15 @@ class OrdinaryReviewMixin:
         self.columns = ReviewColumnsController(
             self, self.table, self.model, profile, family="statement", preferences_path=preferences_path
         )
+        self._deferred_review_close = False
+        self._review_close_active = False
+        self._review_close_result = QDialog.Rejected
+        self._review_close_timer = QTimer(self)
+        self._review_close_timer.setSingleShot(True)
+        self._review_close_timer.timeout.connect(self._retry_review_close)
+        self.columns.presentation.jobs.busy_changed.connect(self._review_close_progress)
+        self.jobs.busy_changed.connect(self._review_close_progress)
+        self.tag_bar.jobs.busy_changed.connect(self._review_close_progress)
         self.navigation.layout().addWidget(self.columns.button)
         self.tag_bar.selection_requested.connect(self._tag_selection)
         self.model.modelReset.connect(self.tag_bar.reload)
@@ -1602,40 +1611,68 @@ class OrdinaryReviewMixin:
             self.withdraw_button.setEnabled(False)
 
     def _allow_close(self):
-        if window_write_pending(self):
-            self.operation_status.setText("Saving confirmed changes… Wait for their outcome before leaving.")
+        if self._review_close_active:
             return False
         if self.jobs._closed:
             return True
-        if (
-            self.has_unsaved_draft
-            and QMessageBox.question(
-                self,
-                "Discard unapplied review?",
-                "Discard the staged rows and unapplied review notes? Saved entries are retained.",
+        if not self.columns.prepare_close():
+            self._deferred_review_close = not self.embedded and not self.columns.presentation.blocked
+            self.operation_status.setText(
+                "Saving display settings… The review will close when saving finishes."
+                if self._deferred_review_close
+                else "Display settings need attention. Open Columns to reload, retry or discard refused display changes."
             )
-            != QMessageBox.Yes
-        ):
             return False
-        return self.request_cancel()
+        if window_write_pending(self):
+            self.operation_status.setText("Saving confirmed changes… Wait for their outcome before leaving.")
+            return False
+        self._review_close_active = True
+        try:
+            if (
+                self.has_unsaved_draft
+                and QMessageBox.question(
+                    self,
+                    "Discard unapplied review?",
+                    "Discard the staged rows and unapplied review notes? Saved entries are retained.",
+                )
+                != QMessageBox.Yes
+            ):
+                self._deferred_review_close = False
+                self._review_close_timer.stop()
+                return False
+            result = self.request_cancel()
+            if result:
+                self._deferred_review_close = False
+                self._review_close_timer.stop()
+            return result
+        finally:
+            self._review_close_active = False
+
+    def _review_close_progress(self, busy):
+        if not busy and self._deferred_review_close and not self.embedded:
+            self._review_close_timer.start(0)
+
+    def _retry_review_close(self):
+        if self._deferred_review_close and not self.embedded and not self._review_close_active:
+            self.done(self._review_close_result)
 
     def reject(self):
         if not self.embedded:
             self.done(QDialog.Rejected)
 
     def done(self, result):
+        self._review_close_result = result
         if not self.embedded and self._allow_close():
             super().done(result)
 
     def closeEvent(self, event):
+        self._review_close_result = QDialog.Rejected
         if self._allow_close():
             super().closeEvent(event)
         else:
             event.ignore()
 
     def close(self):
-        if window_write_pending(self):
-            return False
         return super().close()
 
     def _open_reviewed_owner(self):
