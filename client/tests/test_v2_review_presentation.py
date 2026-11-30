@@ -686,7 +686,13 @@ def test_only_registered_presentation_patch_can_ignore_owned_financial_revision(
         if scope == "wrapped":
             operation = "wrapped"
         elif scope == "compound":
-            operation, command = "compound.write", CompoundCommand((command,))
+            operation, command = (
+                "compound.write",
+                CompoundCommand(
+                    "category_change",
+                    (StoreCommand("add_category_account", ("expense:compound-stale", "Must not save", "expense")),),
+                ),
+            )
         elif scope == "financial":
             command = StoreCommand("add_category_account", ("expense:stale", "Must not save", "expense"))
         if scope == "revision":
