@@ -335,6 +335,9 @@ class ReviewColumnsController(QObject):
                 if self.family == "statement"
                 else {}
             )
+            defaults["kind"] = max(
+                135, defaults["kind"], self.header.fontMetrics().horizontalAdvance(LABELS["kind"]) + 32
+            )
             widths = dict(layout.widths)
             self._widths = defaults | widths
             for visual, identifier in enumerate(layout.order):

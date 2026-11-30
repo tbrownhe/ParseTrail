@@ -1,10 +1,12 @@
 """Deferred display saves preserve live financial views and explicit cancellation."""
 
+from dataclasses import replace
 from threading import Event
 
 import pytest
 from parsetrail.core.v2_profile_store import V2ProfileStore
-from parsetrail.core.v2_review_presentation import KindColorOverride, ReviewPresentationPatch
+from parsetrail.core.v2_review_presentation import KindColorOverride, ReviewPresentationPatch, default_layout
+from parsetrail.gui import v2_workspace_window as workspace_gui
 from parsetrail.gui.v2_review_columns import column_index
 from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
 from PySide6.QtCore import QCoreApplication, QEvent
@@ -155,3 +157,46 @@ def test_activation_reuses_inventory_after_style_but_refreshes_unknown_financial
         store.add_category_account("expense:activation", "Activation category", "expense")
     window._refresh_changed_profile()
     assert len(refreshed) == 1
+
+
+def test_review_menu_manages_colors_without_selection_or_financial_reload(qtbot, monkeypatch, review_window):
+    _workspace, _evidence, window, view = review_window
+    stages, note, _selected = stage_one(view)
+    view.table.clearSelection()
+    refreshed = []
+    monkeypatch.setattr(window, "_tags_changed", lambda: refreshed.append(True))
+    visited = []
+
+    def exercise(dialog):
+        visited.append(dialog.windowTitle())
+        try:
+            dialog.show()
+            qtbot.waitUntil(lambda: dialog.presentation.snapshot is not None, timeout=15000)
+            assert dialog.snapshot.kinds and not dialog.changed
+            dialog.presentation.save_patch(
+                ReviewPresentationPatch(kind_colors=(KindColorOverride(dialog.snapshot.kinds[0].id, "#123456"),))
+            )
+            qtbot.waitUntil(lambda: not dialog.presentation.pending, timeout=15000)
+            assert not dialog.changed
+            dialog.reject()
+        finally:
+            dialog.deleteLater()
+
+    monkeypatch.setattr(workspace_gui, "exec_disposable", exercise)
+    assert window.manage_tags_action.isEnabled()
+    window.manage_tags_action.trigger()
+    settled(qtbot, window, view)
+    assert visited == ["Manage tags and kinds"] and not refreshed
+    assert not view.selected_items() and view.staged == stages and view.reason.text() == note
+
+
+def test_default_kind_header_fits_but_explicit_width_is_preserved(review_window):
+    _workspace, _evidence, _window, view = review_window
+    layout = default_layout("profile")
+    layout = replace(layout, hidden=tuple(identifier for identifier in layout.hidden if identifier != "kind"))
+    view.columns.apply_layout(layout)
+    kind = column_index(view.model, "kind")
+    label = view.model.headerData(kind, view.columns.header.orientation())
+    assert view.table.columnWidth(kind) >= view.columns.header.fontMetrics().horizontalAdvance(label) + 32
+    view.columns.apply_layout(replace(layout, widths=(("kind", 77),)))
+    assert view.table.columnWidth(kind) == 77

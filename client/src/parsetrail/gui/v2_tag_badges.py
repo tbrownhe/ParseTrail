@@ -135,6 +135,7 @@ class TagBadgeDelegate(QStyledItemDelegate):
     def __init__(self, parent=None, *, style_snapshot=None, high_contrast=None):
         super().__init__(parent)
         self.style_snapshot = style_snapshot
+        self._kind_colors = {item.kind_id: item.color for item in getattr(style_snapshot, "kind_colors", ())}
         self._automatic_contrast = high_contrast is None
         self.high_contrast = _system_high_contrast() if high_contrast is None else high_contrast
         self._pressed_tag_index = None
@@ -144,6 +145,7 @@ class TagBadgeDelegate(QStyledItemDelegate):
 
     def set_style_snapshot(self, snapshot):
         self.style_snapshot = snapshot
+        self._kind_colors = {item.kind_id: item.color for item in getattr(snapshot, "kind_colors", ())}
         view = self.parent()
         if isinstance(view, QAbstractItemView):
             view.viewport().update()
@@ -219,10 +221,13 @@ class TagBadgeDelegate(QStyledItemDelegate):
             return
         else:
             x = rect.x()
-            colors = {item.kind_id: item.color for item in getattr(self.style_snapshot, "kind_colors", ())}
             for text, width, badge in self.chip_layout(projection, option.fontMetrics, rect.width()):
                 chip = QRect(x, rect.y(), width, rect.height())
-                color = QColor(colors.get(badge.kind_id, default_kind_color(badge.kind_id))) if badge else text_color
+                color = (
+                    QColor(self._kind_colors.get(badge.kind_id, default_kind_color(badge.kind_id)))
+                    if badge
+                    else text_color
+                )
                 if selected or self.high_contrast:
                     # Native selection can be pale even when HighlightedText
                     # is white. Keep a readable system pair inside the chip.

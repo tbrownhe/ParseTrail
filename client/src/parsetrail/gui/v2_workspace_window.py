@@ -337,6 +337,8 @@ class V2WorkspaceWindow(QMainWindow):
         self.source_opening_action = accounts_menu.addAction("Review source-backed opening…")
         self.source_opening_action.triggered.connect(self._review_openings)
         review_menu = self.menuBar().addMenu("Review")
+        self.manage_tags_action = review_menu.addAction("Manage tags and kinds…")
+        self.manage_tags_action.triggered.connect(self._manage_transaction_tags)
         self.loan_setup_action = review_menu.addAction("Loan setup…")
         self.loan_setup_action.triggered.connect(self._review_loan_setups)
         self.batch_accounts_action = review_menu.addAction("Assign document accounts…")
@@ -2021,6 +2023,7 @@ class V2WorkspaceWindow(QMainWindow):
         self.open_original_button.setEnabled(available)
         self.document_original_action.setEnabled(available)
         batch_available = not self._write_in_progress() and not self._closing
+        self.manage_tags_action.setEnabled(batch_available)
         self.import_button.setEnabled(
             self._catalog_available and batch_available and self._managed_originals_root is not None
         )
@@ -3602,6 +3605,31 @@ class V2WorkspaceWindow(QMainWindow):
                 break
         finally:
             dialog.deleteLater()
+
+    def _manage_transaction_tags(self):
+        if self._write_in_progress() or self._closing:
+            return
+        from parsetrail.gui.v2_transaction_tags import V2TagManager
+
+        try:
+            snapshot = run_profile_request(
+                self,
+                self.workspace.profile_path,
+                StoreCommand("tag_snapshot"),
+                preferences_path=self.workspace.preferences_path,
+                title="Loading tags and kinds",
+            )
+        except Exception as error:
+            message = str(error)
+            clear_exception_tracebacks(error)
+            QMessageBox.warning(self, "Tags are unavailable", message)
+            return
+        dialog = V2TagManager(
+            self.workspace.profile_path, snapshot, self, preferences_path=self.workspace.preferences_path
+        )
+        exec_disposable(dialog)
+        if dialog.changed:
+            self._tags_changed()
 
     def _edit_categories(self) -> None:
         exec_disposable(V2CategoryDialog(self.workspace.profile_path, self))
