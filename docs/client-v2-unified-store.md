@@ -754,12 +754,20 @@ Corrections and withdrawal require an explicitly entered reason and revision che
 Reclassification to an ordinary category atomically withdraws the current designation
 and posts the independently validated category entry.
 
-Current ordinary review stages category postings, posted unresolved transfer sides
-and zero-amount nonposting reviews in one immutable batch. A transfer financial
-posting uses its qualified source accounting date and the existing date permission.
-The captured exact effects, zero-review revisions and source uses commit together
-or all roll back. Exact retries cannot overwrite a later correction. Legacy
-no-money designations remain separate from the current financial Type selection.
+Current ordinary review stages category postings, no-money transfer designations
+and zero-amount nonposting reviews in one immutable batch. Posting an unresolved
+transfer side or confirming a match is a separate transfer action, using qualified
+source accounting dates and the existing date permission. The captured exact
+effects, designation/zero-review revisions and applicable source uses commit
+together or all roll back. Exact retries cannot overwrite a later correction.
+
+Transfer designation also admits already source-validated HSA cash-component asset
+movements. The shared eligibility rule is used by statement/profile capabilities,
+selected preflight/receipt checks, pending history and matching/resolution reads.
+It does not admit principal-component or cash-component liability evidence, loosen
+parser/date/amount/binding/overlap validation, or extend asset-purchase eligibility.
+Cash-only qualifications remain explicit; contribution descriptions never infer
+payroll/bank ownership, a counterpart, whole-HSA value, income or expense.
 
 An ordinary review set may therefore contain different posting/nonposting effects.
 Its immutable preview and final write validate the exact selections and pending
