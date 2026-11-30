@@ -69,6 +69,15 @@ downstream work independent of their object graphs.
 | Posting and correction | Balanced entries/postings, exact allocations, receipts and original/reversal/replacement history | Calculate posted books directly; join typed source facts only for required metadata or qualifications. |
 | Derived views | Set-based query results and bounded revision-bound memory | Serve UI/reports quickly from the appropriate current representation without replaying earlier phases. |
 
+Contextual tags are an orthogonal authored metadata layer on stable transaction
+candidates. Their own revision/receipts retain auditability without changing
+financial interpretations, journals or reconciliation dependencies. Category
+correction and journal replacement preserve assignments. Queryable kind/tag/
+membership rows support SQL existence filters; tag multiplicity must never
+multiply money. Context report drilldown/export retain the displayed immutable
+scope. See the [tag contract](client-v2-unified-store.md#contextual-transaction-tags)
+and [implementation evidence](work/2026-11-29-transaction-tags.md).
+
 Commonly needed evidence belongs in queryable columns/child tables, including
 original description, signed minor amount/currency, all relevant source dates
 and provenance, row/component roles, section/account identifiers, period/endpoints,

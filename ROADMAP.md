@@ -39,6 +39,11 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
+[Transaction tags](docs/work/2026-11-29-transaction-tags.md) are implemented:
+editable validated kinds and multi-tag transactions, independent
+bulk metadata editing and exact contextual expense/income filters. An additive
+format-36 migration preserves existing work; tags add no financial interpretation.
+
 The [post-import follow-up](docs/work/2026-11-28-import-followup-loan-setup.md)
 stabilizes compact progress geometry and removes unrelated rich-fact reconstruction
 from loan setup, with scoped SQL and validated history reuse inside owned write

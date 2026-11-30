@@ -40,7 +40,7 @@ in the linked work record; this is not owner acceptance or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 35; check `SCHEMA_VERSION`
+The current development profile schema is revision 36; check `SCHEMA_VERSION`
 in `v2_profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -58,6 +58,11 @@ acquisitions receive derived typed links without rewriting prior decisions,
 journals or revision counters. Routine acquisition/budget reads use those SQL
 facts rather than decoding originals. Frozen public format-34 fixtures retain
 their exact schema SQL in deterministic gzip files for migration verification.
+
+Revision 36 adds validated contextual tag kinds, tags, transaction memberships,
+an independent metadata revision and exact mutation receipts. The forward
+migration preserves every pre-existing row and the format-34/35 fingerprints;
+new and migrated profiles receive the same four editable suggested kinds.
 
 Ordinary new-asset selections may include a typed independent initial valuation;
 this uses the existing `TangibleAssetValues` table without a schema change. Its
@@ -886,6 +891,55 @@ Category management is available from both review scopes. Renaming a custom
 category updates its shared label in place with a stable ID; journals and source
 evidence are unchanged. Built-in category names remain fixed. Proposals keep
 their IDs and authored values through category reloads and filter/group changes.
+
+### Contextual transaction tags
+
+`TagKinds` and `TransactionTags` are profile-local validated catalogs. Each tag
+belongs to exactly one kind; a transaction can carry any number of tags, including
+multiple of one kind. Suggested Travel, Business, Project and Hobby kinds have
+no privileged accounting behavior. Stable integer IDs survive rename/archive.
+NFKC-normalized trimmed names are case-insensitively unique per profile for
+kinds and per kind for tags. Archived kinds/tags retain all memberships and
+remain usable in historical filters; new assignments require active definitions.
+Restoring or moving a tag validates its destination. A kind move previews the
+retained assignment count and the effect on historical kind-based filters.
+
+`TransactionTagMemberships` attaches context to stable `DraftTransactions`
+identities, independently of mutable draft heads and journal replacements.
+Category corrections, withdrawal and repost do not remove tags. Source evidence
+is unchanged. Tags describe whole transactions; no partial-amount attribution or
+inferred propagation across supporting occurrences, refunds or transfer sides.
+Specialist/multiple-candidate posting attribution is qualified rather than
+invented. Pending tags are metadata and never contribute posted money.
+
+Statement/profile review and posted report inspection share exact-selection
+Add/Remove editing. Validated atomic writes preserve unrelated memberships,
+financial staging, notes, accounting dates and explicit selected IDs. Duplicate
+adds/absent removes are idempotent. Cancellation/refusal preserves authored
+input, and uncertain outcomes reconcile through exact metadata receipts before
+claiming success. `TagState` advances separately from financial and reconciliation
+revisions; saving tags cannot authorize a posting or invalidate a financial
+preparation merely because context changed. Metadata consumers invalidate against
+their own revision, with file/profile/external-write guards still respected.
+Admission/backup audit validates the metadata and its immutable receipt history.
+
+Tag predicates combine included tags (Any/All), excluded tags/kinds and Untagged
+with AND. No tag of kind is a kind exclusion; archived memberships participate.
+Review filters change presentation scope, never expand selected or staged sets.
+Expense/income context reports use current reviewed category effects and indexed
+existence predicates, counting each posting once regardless of matching tag count.
+They must not filter historical originals without retaining inverse semantics.
+Filters do not silently apply to balances/budgets. Separate tag totals can overlap;
+excluding Travel tags does not establish complete routine-spending coverage.
+Pending counts disclose matching period/unknown-date scope and existing source
+coverage qualifications remain beside totals.
+
+Drilldown derives exact category rows from the displayed immutable filtered
+report; export publishes that same snapshot, including predicate names/IDs,
+period, currency, exact minor units, qualifications and tag context. CSV publication
+preserves existing destinations, prevents formula interpretation of authored text,
+and cleans incomplete files on failure/cancellation. No profile reread can silently
+change the displayed report's scope during drilldown/export.
 
 Migrated transfer reads and mutations use admitted relational source/proof facts
 within their owning SQLite transaction. Full source/evidence/inventory validation
