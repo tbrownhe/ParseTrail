@@ -12,6 +12,7 @@ from parsetrail.core.v2_extraction_canonical import source_observation_reference
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
 from parsetrail.core.v2_source_pipeline import build_source_evidence
+from parsetrail.core.v2_storage_schema import PRESENTATION_TABLES
 from parsetrail.core.v2_workspace import V2Workspace
 
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
@@ -21,6 +22,29 @@ from .test_v2_source_overlap_dialog import _profile as overlap_profile
 from .test_v2_transfers import _profile as transfer_profile
 from .v2_institution_helpers import add_test_financial_account
 from .v2_job_wait import wait_for_jobs as _wait_for_jobs
+
+
+def books_digest(profile):
+    """All schema/domain bytes stay exact; independent display saves may finish."""
+    connection = sqlite3.connect(profile.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        connection.execute("BEGIN")
+        schema = tuple(connection.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"))
+        tables = tuple(
+            name
+            for (name,) in connection.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+            if name not in PRESENTATION_TABLES
+        )
+        contents = tuple(
+            (name, tuple(sorted(connection.execute('SELECT * FROM "' + name.replace('"', '""') + '"'), key=repr)))
+            for name in tables
+        )
+        version = connection.execute("PRAGMA user_version").fetchone()
+        return hashlib.sha256(repr((version, schema, contents)).encode()).hexdigest()
+    finally:
+        connection.close()
 
 
 def wait_for_jobs(view, timeout=15):
@@ -271,7 +295,7 @@ def test_cancel_withdrawal_and_failed_snapshot_preserve_books_and_clear_actions(
 
     profile = tmp_path / "cancel.db"
     evidence, _key = _cash(profile, corrected=True) if kind == "cash" else _card(profile)
-    before = hashlib.sha256(profile.read_bytes()).hexdigest()
+    before = books_digest(profile)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
     dialog = (
         V2CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
@@ -288,7 +312,7 @@ def test_cancel_withdrawal_and_failed_snapshot_preserve_books_and_clear_actions(
         wait_for_jobs(dialog)
         stage_and_confirm(dialog)
         wait_for_jobs(dialog)
-        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        assert books_digest(profile) == before
 
         def unavailable(*_args, **_kwargs):
             raise sqlite3.OperationalError("Synthetic snapshot read failure")
@@ -300,7 +324,7 @@ def test_cancel_withdrawal_and_failed_snapshot_preserve_books_and_clear_actions(
         assert not dialog.withdraw_button.isEnabled() and not review_action(dialog).isEnabled()
     finally:
         dispose(dialog, app)
-    assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+    assert books_digest(profile) == before
 
 
 @pytest.mark.parametrize("action", ["post", "correct", "withdraw"])
@@ -335,7 +359,7 @@ def test_stale_cash_context_cannot_post_correct_or_withdraw(tmp_path, app, monke
                 store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "other")
             else:
                 store.rename_category_account("expense:travel", "Concurrent renamed category")
-        before = hashlib.sha256(profile.read_bytes()).hexdigest()
+        before = books_digest(profile)
         stage_and_confirm(dialog)
         wait_for_jobs(dialog)
         assert len(warnings) == 1
@@ -344,7 +368,7 @@ def test_stale_cash_context_cannot_post_correct_or_withdraw(tmp_path, app, monke
         dialog.refresh(selected_row_id=dialog.model.rows[0].row_id)
         wait_for_jobs(dialog)
         assert dialog.basis != old_basis
-        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        assert books_digest(profile) == before
         if action == "post":
             assert dialog.model.rows[0].financial_account == "Other checking"
     finally:
@@ -395,7 +419,7 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
         return QMessageBox.Yes if accept else QMessageBox.No
 
     monkeypatch.setattr(QMessageBox, "question", answer)
-    before = hashlib.sha256(profile.read_bytes()).hexdigest()
+    before = books_digest(profile)
     monkeypatch.setattr("parsetrail.gui.v2_source_overlap_review.exec_disposable", _accept_occurrence_preview)
     dialog = V2SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
     wait_for_jobs(dialog)
@@ -414,7 +438,7 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
         assert "Travel: reviewed expense change -$4.00" in questions[0]
         assert "commit together" in questions[0]
         if not accept:
-            assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+            assert books_digest(profile) == before
             return
         with V2ProfileStore.open(profile, read_only=True) as store:
             assert store._active_consumed() == {retained_id: -400}
@@ -455,10 +479,10 @@ def test_posted_repeat_repair_stale_preview_refuses_without_book_changes(tmp_pat
         assert dialog.repair_button.isEnabled()
         with V2ProfileStore.open(profile) as store:
             store.rename_category_account("expense:travel", "Changed after preview")
-        before = hashlib.sha256(profile.read_bytes()).hexdigest()
+        before = books_digest(profile)
         dialog.repair_button.click()
         wait_for_jobs(dialog)
-        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        assert books_digest(profile) == before
         assert "not repaired" in dialog.status.text()
         assert not dialog.repair_button.isEnabled()
     finally:
@@ -483,7 +507,7 @@ def test_card_preference_change_during_confirmation_reloads_without_posting(tmp_
 
     monkeypatch.setattr(QMessageBox, "question", concurrent_preference_change)
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
-    before = hashlib.sha256(profile.read_bytes()).hexdigest()
+    before = books_digest(profile)
     dialog = V2CardPurchaseReview(workspace, evidence.source_sha256)
     wait_for_jobs(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
@@ -509,7 +533,7 @@ def test_card_preference_change_during_confirmation_reloads_without_posting(tmp_
         assert dialog.review_preferences == workspace.preferences()
     finally:
         dispose(dialog, app)
-    assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+    assert books_digest(profile) == before
 
 
 @pytest.mark.parametrize("intermediate", ["pending", "distinct"])
@@ -642,11 +666,11 @@ def test_prior_withdrawal_retry_after_fresh_repost_reports_current_state_truthfu
                 )
         warnings = []
         monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
-        before = hashlib.sha256(profile.read_bytes()).hexdigest()
+        before = books_digest(profile)
         stage_and_confirm(dialog)
         wait_for_jobs(dialog)
         assert warnings and "changed" in warnings[0]
-        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        assert books_digest(profile) == before
         assert dialog.batch.staged
         dialog.refresh(selected_row_id=dialog.model.rows[0].row_id)
         wait_for_jobs(dialog)
@@ -693,10 +717,10 @@ def test_prior_repair_retry_after_retained_withdrawal_does_not_claim_one_active_
                 entry_key, expected_basis_sha256=snapshot.basis_sha256, reason="Retained interpretation withdrawn later"
             )
             assert store._active_consumed() == {}
-        before = hashlib.sha256(profile.read_bytes()).hexdigest()
+        before = books_digest(profile)
         dialog.repair_button.click()
         wait_for_jobs(dialog)
-        assert hashlib.sha256(profile.read_bytes()).hexdigest() == before
+        assert books_digest(profile) == before
         assert "not repaired" in dialog.status.text()
         assert "One interpretation remains active" not in dialog.status.text()
         assert dialog._current().left.active_allocated_minor == dialog._current().right.active_allocated_minor == 0
