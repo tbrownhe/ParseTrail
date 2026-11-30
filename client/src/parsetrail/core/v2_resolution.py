@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date
 
 from parsetrail.core.ledger import Allocation, JournalEntry, Observation, Posting, validate_entry
+from parsetrail.core.v2_cash_source_policy import transfer_review_scope
 from parsetrail.core.v2_loan_payments import CLEARING, digest
 from parsetrail.core.v2_preferences import V2Preferences
 from parsetrail.core.v2_settlements import TransferMovement, validate_movement
@@ -550,7 +551,7 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
     pending = {
         movement.row_id
         for movement in movements
-        if movement.tracking_scope == "account_total"
+        if transfer_review_scope(movement.account_kind, movement.tracking_scope)
         and (review := latest.get(movement.row_id)) is not None
         and review.action == "pending"
         and _context(store, replace(movement, date_allowed=True)) == review.context_sha256

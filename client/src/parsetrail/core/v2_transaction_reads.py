@@ -4,7 +4,12 @@ import json
 from datetime import date
 
 from parsetrail.core.ledger import Allocation
-from parsetrail.core.v2_cash_source_policy import HSA_CASH_PARSER, cash_accounting_description, cash_tracking_scope
+from parsetrail.core.v2_cash_source_policy import (
+    HSA_CASH_PARSER,
+    cash_accounting_description,
+    cash_tracking_scope,
+    transfer_review_scope,
+)
 from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
 from parsetrail.core.v2_journal_reads import journal_index, selected_journal_entries
@@ -369,7 +374,7 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             (allowed or status == "Description needs review")
             and entry_key is None
             and amount
-            and tracking_scope == "account_total"
+            and transfer_review_scope(financial_kind, tracking_scope)
             and owner is None
         )
         result.append((source, row_kind, row, account_id, transfer, owner, pending.get(row_id)))

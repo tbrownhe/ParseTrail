@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Literal
 
+from parsetrail.core.v2_cash_source_policy import transfer_review_scope
 from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_resolution import observation_write_ids, source_reference_sql
 from parsetrail.core.v2_settlements import TransferMovement, validate_movement
@@ -129,7 +130,7 @@ def read_history(store, *, row_ids=None):
                 or number <= 0
                 or (row_id, source, account) != (movement.row_id, movement.source_sha256, movement.account_id)
                 or action not in {"pending", "withdrawn"}
-                or movement.tracking_scope != "account_total"
+                or not transfer_review_scope(movement.account_kind, movement.tracking_scope)
                 or not movement.date_allowed
                 or type(reason) is not str
                 or not 0 < len(reason.strip()) <= 500
@@ -249,7 +250,7 @@ def _all_movements(store, releasing_entry_keys=()):
         for m in store._transfer_movements(
             V2Preferences(allow_assumed_posting_dates=True), releasing_entry_keys, _resolution=True
         )
-        if m.tracking_scope == "account_total"
+        if transfer_review_scope(m.account_kind, m.tracking_scope)
     }
 
 
@@ -326,7 +327,7 @@ def draft(store, row_id, *, expected_revision_id, reason, action="pending", _sou
         movement = _source_context.transfer_movements(store, V2Preferences(allow_assumed_posting_dates=True)).get(
             row_id
         )
-        if movement is not None and movement.tracking_scope != "account_total":
+        if movement is not None and not transfer_review_scope(movement.account_kind, movement.tracking_scope):
             movement = None
     if movement is None:
         raise _error("pending_transfer_source_unavailable_or_overlap")

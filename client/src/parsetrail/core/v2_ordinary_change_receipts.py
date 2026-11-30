@@ -11,6 +11,7 @@ import hashlib
 import json
 from datetime import date
 
+from parsetrail.core.v2_cash_source_policy import transfer_review_scope
 from parsetrail.core.v2_command_serialization import command_payload
 from parsetrail.core.v2_evidence_reference import decode_source_allocation
 from parsetrail.core.v2_financial_bindings import REFERENCE_SQL
@@ -521,7 +522,10 @@ def _validate_selected_reviews(connection, row_ids, sources, accounts):
             == (row, source, sources[row][1], account)
         )
         _require(sources[row] == (source, movement["amount_minor"], "activity", "observed"))
-        _require(movement["tracking_scope"] == "account_total" and movement["date_allowed"] is True)
+        _require(
+            transfer_review_scope(movement["account_kind"], movement["tracking_scope"])
+            and movement["date_allowed"] is True
+        )
         if action == "withdrawn":
             _require(before is not None and before[7] == "pending" and record[1:6] == before[1:6])
         _require(checksum == pending_digest(["pending-transfer-1", *record[:10], created]))

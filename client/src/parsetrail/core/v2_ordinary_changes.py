@@ -13,6 +13,7 @@ from datetime import date
 from typing import ClassVar, Literal
 
 from parsetrail.core.ledger import Allocation, JournalEntry, LedgerError, Observation, Posting, validate_entry
+from parsetrail.core.v2_cash_source_policy import transfer_review_scope
 from parsetrail.core.v2_command_serialization import command_fields, command_json_default, command_payload
 from parsetrail.core.v2_financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
 from parsetrail.core.v2_ordinary_batch import OrdinarySourceContext, check_cancelled
@@ -318,12 +319,14 @@ def _capability(store, item, context, cache):
                 raise ProfileFormatError("source_interpretation_not_active")
         elif row.amount_minor and cache["consumed"].get(item.row_id, 0):
             raise ProfileFormatError("source_interpretation_unsupported")
-        # Transfers have their own source-based date permission. They cannot
-        # consume cash-component evidence or manufacture a zero movement.
+        # Transfers retain exact source scope; HSA cash activity does not need
+        # to establish the whole HSA balance. Never manufacture zero movements.
         metadata = context.financial_account(store, item.financial_account_id)
-        if row.amount_minor and metadata is not None and metadata[2] == "account_total":
-            allowed += ("transfer",)
-            allowed += ("asset_purchase",) if row.amount_minor < 0 else ("asset_purchase_return",)
+        if row.amount_minor and metadata is not None:
+            if transfer_review_scope(metadata[0], metadata[2]):
+                allowed += ("transfer",)
+            if metadata[2] == "account_total":
+                allowed += ("asset_purchase",) if row.amount_minor < 0 else ("asset_purchase_return",)
         acquisition = cache["acquisitions"].get(row.entry_key)
         return OrdinaryChangeCapability(
             item.row_id,
@@ -533,7 +536,7 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
                 for movement in store._transfer_movements(
                     V2Preferences(allow_assumed_posting_dates=True), releasing, _resolution=True
                 )
-                if movement.tracking_scope == "account_total"
+                if transfer_review_scope(movement.account_kind, movement.tracking_scope)
             }
         pending = context.pending_reviews(store)
         zeros = context.zero_reviews(store)
