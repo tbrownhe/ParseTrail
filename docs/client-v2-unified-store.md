@@ -61,7 +61,7 @@ their exact schema SQL in deterministic gzip files for migration verification.
 
 Revision 36 adds validated contextual tag kinds, tags, transaction memberships,
 an independent metadata revision and exact mutation receipts. The forward
-migration preserves every pre-existing row and the format-34/35 fingerprints;
+migration preserves every pre-existing domain row and the format-34/35 fingerprints;
 new and migrated profiles receive the same four editable suggested kinds.
 
 Ordinary new-asset selections may include a typed independent initial valuation;

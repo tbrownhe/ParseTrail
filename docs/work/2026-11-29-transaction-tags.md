@@ -3,7 +3,7 @@
 Date: 2026-11-29. Branch: feature/client-financial-insights. Components: V2
 desktop, local persistence and reviewed reporting. Implementation: complete.
 Automated/native/independent verification: passed with the unrelated native
-settlement-layout limit recorded below. Controlled owner handoff: active.
+settlement-layout limit recorded below. Controlled owner handoff: verified.
 Owner acceptance: pending.
 Release authorization: not granted.
 
@@ -106,7 +106,7 @@ review approved the shared editor/manager/filter journeys, explicit Add/Remove,
 kind-qualified labels, preserved financial drafts, exact frozen report scope,
 and separate metadata Save. Core/desktop implementation is committed. Current
 store/transaction contracts describe the boundary. Final combined regression
-and the separately authorized schema/runtime handoff are recorded below.
+and the separately authorized schema/runtime handoff are complete and recorded below.
 
 ### Populated SQL measurement
 
@@ -352,7 +352,8 @@ focused GUI tests pass. The targeted production-lifetime/coverage/source/summary
 sequence additionally passes **29 native tests**, raw exit 0, in
 `scratch/transaction-tags-native-coverage-final`. The complete 153-file run now
 passes without diagnostic instrumentation on `f4df29d`: **1,459 passed,
-1 skipped, 11 deprecation warnings, 690.83s**, raw exit **0**. GC and original
+1 skipped, 11 deprecation warnings, 690.83s**, raw exit **0**. The skipped test
+requires native Win32 window-message observation. GC and original
 assertions remain enabled; the previous crash/timeout sequence completes normally.
 Artifacts: `scratch/transaction-tags-gui-verified.log` and `.xml`. This closes
 the observed combined-run failure; it does not guarantee every possible native
@@ -387,7 +388,27 @@ allocation. Existing budget/balance accounting is unchanged.
 ### Controlled owner handoff
 
 The owner previously authorized the database/runtime update and confirmed the
-app closed. Apply remains conditional on repeated stopped-process/file guards.
-The final same-profile 35→36 migration, offline backup and manifest/runtime
-verification are the remaining controlled action; no owner financial or tag
-decisions will be created. Actual results follow after activation.
+app closed. Read-only preparation on committed `1554e4a` verified the old format,
+profile identity, 946 originals, 23 parser formats and 410 public source files.
+Repeated stopped-process/file guards then permitted the same-file **35→36**
+migration and manifest activation. The verified offline pre-upgrade database and
+old launcher controls are retained at
+`offline-backups/format35-before-tags36-20261130T010112Z-89316a00` beneath the
+existing V2-Review directory. No reset, reimport, fresh workspace or compatibility
+fallback was created.
+
+Both apply and the independently reviewed read-only postactivation verifier
+pass, exit 0. All protected pre-existing rows and the profile UUID are unchanged
+(the Alembic revision marker advances): **946 sources, 3,807 journal entries,
+48 accounts and 3 asset acquisitions**. Originals, parser catalog and preferences
+match their pre-update aggregate hashes. All **413 installed runtime/control
+files** match the committed source and reviewed launcher templates; backup
+contents, file identities, preserved public trust and interpreter also verify.
+The four suggested tag kinds are seeded; tags/memberships/receipts are empty.
+No owner financial or tag decisions were made. The app was **not launched**.
+
+Installed runtime source is `1554e4afcb96db219570b79b944ae52a3b5f5b82`;
+subsequent closeout changes are documentation only. The normal launcher is ready
+for the owner to reopen. Technical implementation and the selected TODO are
+complete. Owner use/acceptance, the recorded unrelated native layout limitation,
+other-platform evidence and any release authorization remain separate.
