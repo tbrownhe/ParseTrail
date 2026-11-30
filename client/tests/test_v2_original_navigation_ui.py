@@ -70,12 +70,16 @@ def test_right_press_and_keyboard_capture_row_without_changing_selected_batch(qt
     before = [(index.row(), index.column()) for index in table.selectedIndexes()]
     point = table.visualRect(model.index(1, 0)).center()
     QTest.mousePress(table.viewport(), Qt.RightButton, pos=point)
-    assert [(index.row(), index.column()) for index in table.selectedIndexes()] == before
-    helper.show_menu(point)
-    assert captured == [1]
-    assert "B" == helper._menu.actions()[0].text()
-    assert helper._menu.actions()[1].text() == "See in original document"
-    helper._menu.close()
+    try:
+        assert [(index.row(), index.column()) for index in table.selectedIndexes()] == before
+        helper.show_menu(point)
+        assert captured == [1]
+        assert "B" == helper._menu.actions()[0].text()
+        assert helper._menu.actions()[1].text() == "See in original document"
+        helper._menu.close()
+    finally:
+        QTest.mouseRelease(table.viewport(), Qt.RightButton, pos=point)
+    assert QApplication.mouseButtons() == Qt.NoButton
     qtbot.wait(50)
     QTest.keyClick(table, Qt.Key_Menu)
     assert captured[-1] == table.currentIndex().row()

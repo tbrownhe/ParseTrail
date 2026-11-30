@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QLineEdit
+from shiboken6 import isValid
 
 
 def activate(qtbot, widget):
@@ -124,7 +125,11 @@ def click_button_menu(qtbot, button, action):
 
 
 class ModalSteps:
-    """Schedule real dialog events while synchronous exec() runs nested Qt loops."""
+    """Own one test-scoped sequence across synchronous nested dialog loops.
+
+    An error may reject the dialog whose action failed, never a later active
+    dialog. The owning test finalizes the timer even if it abandons ``finish``.
+    """
 
     def __init__(self, qtbot):
         self.qtbot = qtbot
@@ -133,55 +138,102 @@ class ModalSteps:
         self.deadline = 0
         self._candidate = None
         self._last_modal = None
+        self._handling = 0
+        self._running = self._closed = self._reported = False
+        self._timer = QTimer(QApplication.instance())
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._poll)
+        qtbot._request.addfinalizer(self._finalize)
 
     def arm(self, *steps):
-        assert not self.steps
+        assert not self.steps and not self._handling and not self._closed
         self.error = None
+        self._reported = False
         self._candidate = None
         self._last_modal = None
         self.steps.extend(steps)
         self.deadline = time.monotonic() + 20
-        QTimer.singleShot(0, self._poll)
+        self._running = bool(self.steps)
+        if self._running:
+            self._timer.start(0)
+
+    def _stop(self):
+        self._running = False
+        self._timer.stop()
+        self._candidate = self._last_modal = None
+
+    def _fail(self, error, claimed_modal=None):
+        if self.error is None:
+            self.error = error
+        self.steps.clear()
+        self._stop()
+        # Finish only the dialog claimed by this failed step. In particular,
+        # do not schedule a loop that rejects arbitrary future progress UIs.
+        if claimed_modal is not None and isValid(claimed_modal) and QApplication.activeModalWidget() is claimed_modal:
+            claimed_modal.reject()
 
     def _poll(self):
-        modal = QApplication.activeModalWidget()
-        if self.error is not None:
-            if modal is not None:
-                modal.reject()
-                QTimer.singleShot(0, self._poll)
+        if not self._running or self._closed:
             return
+        modal = QApplication.activeModalWidget()
         if not self.steps:
+            self._stop()
             return
         if time.monotonic() > self.deadline:
-            self.error = AssertionError(f"Modal step timed out; active dialog: {modal!r}")
-            self.steps.clear()
-            QTimer.singleShot(0, self._poll)
+            self._fail(AssertionError(f"Modal step timed out; active dialog: {modal!r}"), self._candidate)
             return
         kind, action = self.steps[0]
         matches = type(modal) is QDialog if kind is QDialog else isinstance(modal, kind)
         if not matches or not modal.isVisible() or modal is self._last_modal:
-            QTimer.singleShot(10, self._poll)
+            self._timer.start(10)
             return
         if self._candidate is not modal:
             self._candidate = modal
             modal.activateWindow()
-            QTimer.singleShot(10, self._poll)
+            self._timer.start(10)
             return
         self.steps.popleft()
         self._candidate = None
         self._last_modal = modal
-        QTimer.singleShot(10, self._poll)
+        if self.steps:
+            self._timer.start(10)
+        self._handling += 1
         try:
             action(modal)
         except Exception as exc:
-            self.error = exc
-            self.steps.clear()
-            QTimer.singleShot(0, self._poll)
+            self._fail(exc, modal)
+        finally:
+            self._handling -= 1
+            if not self.steps:
+                self._stop()
 
     def finish(self):
-        self.qtbot.waitUntil(lambda: self.error is not None or not self.steps, timeout=25000)
+        try:
+            self.qtbot.waitUntil(lambda: self.error is not None or not self.steps and not self._handling, timeout=25000)
+        finally:
+            self._stop()
         if self.error is not None:
+            self._reported = True
             raise self.error
+
+    def close(self):
+        if self._closed:
+            return
+        self._stop()
+        self._closed = True
+        self.steps.clear()
+        self._timer.timeout.disconnect(self._poll)
+        self._timer.deleteLater()
+
+    def _finalize(self):
+        unfinished = bool(self.steps or self._handling)
+        error = self.error
+        self.close()
+        if not self._reported and (error is not None or unfinished):
+            self._reported = True
+            if error is not None:
+                raise error
+            raise AssertionError("Modal sequence was abandoned before its remaining steps completed")
 
 
 class JourneyArtifacts:
