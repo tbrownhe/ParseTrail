@@ -134,6 +134,13 @@ def test_selected_same_name_badges_keep_kind_hues_and_system_text_contrast(qapp,
     option.palette.setColor(QPalette.Text, QColor("black"))
     option.palette.setColor(QPalette.Highlight, QColor("#DCEBFA"))
     option.palette.setColor(QPalette.HighlightedText, QColor("white"))
+    # Native Windows styles can draw a selection gradient rather than the
+    # literal palette color. Preserve their actual outside-chip rendering.
+    baseline = QImage(450, 32, QImage.Format_ARGB32)
+    baseline.fill(QColor("white"))
+    painter = QPainter(baseline)
+    QStyledItemDelegate().paint(painter, option, model.index(0, 0))
+    painter.end()
     for high_contrast in (False, True):
         delegate = TagBadgeDelegate(style_snapshot=style, high_contrast=high_contrast)
         image = QImage(450, 32, QImage.Format_ARGB32)
@@ -158,7 +165,7 @@ def test_selected_same_name_badges_keep_kind_hues_and_system_text_contrast(qapp,
         if not high_contrast:
             # Different cues do not recolor or reduce the same readable label.
             assert text_images[0] == text_images[1]
-        assert image.pixelColor(440, 16) == QColor("#DCEBFA")
+        assert image.pixelColor(440, 16) == baseline.pixelColor(440, 16)
         image.save(
             str(
                 journey_artifacts
