@@ -240,6 +240,10 @@ class TagBadgeDelegate(QStyledItemDelegate):
                 painter.setPen(border)
                 painter.setBrush(fill)
                 painter.drawRoundedRect(chip.adjusted(0, 1, -1, -1), 5, 5)
+                if selected and not self.high_contrast and badge is not None:
+                    # Keep the kind recognizable through ordinary selection.
+                    # This fits inside the existing seven-pixel text padding.
+                    painter.fillRect(QRect(chip.left() + 2, chip.top() + 5, 3, max(1, chip.height() - 10)), color)
                 painter.setPen(foreground)
                 painter.drawText(chip, Qt.AlignCenter, text)
                 x += width + 4

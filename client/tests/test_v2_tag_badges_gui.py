@@ -109,6 +109,64 @@ def test_custom_light_and_dark_badges_choose_readable_foreground():
     assert default_kind_color(123) == default_kind_color(123)
 
 
+def test_selected_same_name_badges_keep_kind_hues_and_system_text_contrast(qapp, journey_artifacts):
+    projection = TagBadgeProjection((TagBadge(1, "Travel", "Shared"), TagBadge(2, "Project", "Shared")))
+    colors = (QColor("#2563EB"), QColor("#C2410C"))
+    style = ReviewPresentationSnapshot(
+        "synthetic",
+        1,
+        "basis",
+        (),
+        False,
+        tuple(KindColorOverride(index + 1, color.name().upper()) for index, color in enumerate(colors)),
+    )
+    model = QStandardItemModel(1, 1)
+    item = QStandardItem(projection.accessible_text)
+    item.setData(projection, TAG_BADGES_ROLE)
+    model.setItem(0, 0, item)
+    option = QStyleOptionViewItem()
+    option.font = qapp.font()
+    option.fontMetrics = QFontMetrics(option.font)
+    option.rect = QRect(0, 0, 450, 32)
+    option.state = QStyle.State_Enabled | QStyle.State_Selected | QStyle.State_Active
+    option.palette = QPalette(qapp.palette())
+    option.palette.setColor(QPalette.Base, QColor("white"))
+    option.palette.setColor(QPalette.Text, QColor("black"))
+    option.palette.setColor(QPalette.Highlight, QColor("#DCEBFA"))
+    option.palette.setColor(QPalette.HighlightedText, QColor("white"))
+    for high_contrast in (False, True):
+        delegate = TagBadgeDelegate(style_snapshot=style, high_contrast=high_contrast)
+        image = QImage(450, 32, QImage.Format_ARGB32)
+        image.fill(QColor("white"))
+        painter = QPainter(image)
+        delegate.paint(painter, option, model.index(0, 0))
+        painter.end()
+        chips = delegate.chip_layout(projection, option.fontMetrics, 442)
+        x = 4
+        text_images = []
+        for (label, width, badge), color in zip(chips, colors, strict=True):
+            assert badge is not None
+            if high_contrast:
+                assert label == badge.qualified_name
+            else:
+                assert label == "Shared"
+            chip_pixels = [image.pixelColor(px, py) for px in range(x + 1, x + width - 1) for py in range(5, 27)]
+            assert (color in chip_pixels) is not high_contrast
+            assert QColor("black") in chip_pixels and QColor("white") in chip_pixels
+            text_images.append(image.copy(x + 7, 5, width - 14, 22))
+            x += width + 4
+        if not high_contrast:
+            # Different cues do not recolor or reduce the same readable label.
+            assert text_images[0] == text_images[1]
+        assert image.pixelColor(440, 16) == QColor("#DCEBFA")
+        image.save(
+            str(
+                journey_artifacts
+                / ("selected-kind-cues-system-contrast.png" if high_contrast else "selected-kind-cues.png")
+            )
+        )
+
+
 @pytest.mark.usefixtures("journey_artifacts")
 def test_style_snapshot_switches_kind_labels_without_changing_projection():
     projection = TagBadgeProjection((TagBadge(1, "Travel", "Shared"),))
