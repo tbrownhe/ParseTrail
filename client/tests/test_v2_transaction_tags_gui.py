@@ -273,7 +273,8 @@ def test_profile_bar_save_preserves_explicit_selection_financial_drafts_and_grou
         dict(view.staged),
         tuple(item.row_id for item in view.selected_items()),
     )
-    assert "Japan 2026" in view.tag_bar.context.text()
+    assert "Japan 2026" in view.tag_bar.context.toolTip()
+    assert view.tag_bar.context.text().startswith(f"({len(selected)}/{len(selected)})")
     view.staged.clear()
     view.reason.clear()
     assert view.shutdown()
@@ -551,12 +552,24 @@ def test_inline_tag_creation_replaces_empty_editor_guidance(qtbot, tmp_path):
 
 
 @pytest.mark.parametrize("writer_kind", ["financial", "tags"])
+@pytest.mark.parametrize("review_scope", ["statement", "profile"])
 def test_refused_close_retains_both_controllers_until_confirmed_write_finishes(
-    qtbot, tmp_path, monkeypatch, writer_kind
+    qtbot, tmp_path, monkeypatch, writer_kind, review_scope
 ):
     workspace, _evidence, _raw = workspace_rows(tmp_path)
-    window, view = open_review(qtbot, workspace, size=(1050, 700))
+    if review_scope == "statement":
+        window, view = open_review(qtbot, workspace, size=(1050, 700))
+        cancel = view.request_cancel
+    else:
+        window = view = V2GlobalReview(workspace)
+        qtbot.addWidget(view)
+        view.resize(1050, 700)
+        view.show()
+        wait_for_jobs(view)
+        cancel = view.shutdown
     qtbot.waitUntil(lambda: view.tag_bar.snapshot is not None and not view.tag_bar.jobs.pending, timeout=15000)
+    if review_scope == "profile":
+        assert view.tag_bar.geometry().bottom() <= view.queue_tabs.geometry().top()
     entered, release = Event(), Event()
     method = "add_category_account" if writer_kind == "financial" else "save_tag_kind"
     original = getattr(V2ProfileStore, method)
@@ -567,7 +580,12 @@ def test_refused_close_retains_both_controllers_until_confirmed_write_finishes(
         return original(store, *args, **kwargs)
 
     monkeypatch.setattr(V2ProfileStore, method, blocked)
-    writer = view.jobs if writer_kind == "financial" else view.tag_bar.jobs
+    # The profile controller's completion protocol accepts ordinary review
+    # results only. A child financial dialog owns its own generic controller.
+    child_writer = (
+        ProfileJobs(view, workspace.profile_path) if review_scope == "profile" and writer_kind == "financial" else None
+    )
+    writer = (child_writer or view.jobs) if writer_kind == "financial" else view.tag_bar.jobs
     before = writer.commit_count
     command = (
         StoreCommand(method, ("expense:confirmed-close", "Confirmed close", "expense"))
@@ -581,7 +599,9 @@ def test_refused_close_retains_both_controllers_until_confirmed_write_finishes(
     try:
         writer.submit("confirmed-close-probe", command, write=True)
         qtbot.waitUntil(entered.is_set, timeout=10000)
-        assert not view.request_cancel() and not view.close()
+        assert not cancel()
+        if review_scope == "statement":
+            assert not view.close()
         assert not view.jobs._closed and not view.tag_bar.jobs._closed
         assert window.isVisible()
     finally:
@@ -593,7 +613,9 @@ def test_refused_close_retains_both_controllers_until_confirmed_write_finishes(
     assert view.tag_bar.snapshot is not None and not view.tag_bar.jobs._closed
     if writer_kind == "tags":
         assert any(kind.name == "Confirmed close" for kind in view.tag_bar.snapshot.kinds)
-    assert view.request_cancel()
+    if child_writer is not None:
+        assert child_writer.close()
+    assert cancel()
 
 
 def test_statement_four_member_tag_coverage_tracks_restored_selection_and_stays_compact(

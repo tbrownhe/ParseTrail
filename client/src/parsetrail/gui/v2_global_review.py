@@ -73,7 +73,7 @@ from parsetrail.gui.v2_ordinary_change_presentation import (
     workflow_label,
 )
 from parsetrail.gui.v2_original_navigation import install_original_navigation
-from parsetrail.gui.v2_profile_jobs import ProfileJobs
+from parsetrail.gui.v2_profile_jobs import ProfileJobs, window_write_pending
 from parsetrail.gui.v2_review_navigation import review_status_label
 from parsetrail.gui.v2_transaction_tags import TagReviewBar
 
@@ -531,6 +531,7 @@ class V2GlobalReview(QWidget):
         self.jobs.busy_changed.connect(self._busy)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
         heading = self.heading = QLabel("Transaction review")
         heading.setStyleSheet("font-size: 16px; font-weight: 600")
         layout.addWidget(heading)
@@ -699,7 +700,11 @@ class V2GlobalReview(QWidget):
         self.tag_bar.filter_changed.connect(self._filter)
         self.tag_bar.selection_requested.connect(self._tag_selection)
         self.table.selectionModel().selectionChanged.connect(self._tag_selection)
-        layout.addWidget(self.tag_bar)
+        layout.insertWidget(layout.indexOf(self.queue_tabs), self.tag_bar)
+        QWidget.setTabOrder(self.grouping_action, self.tag_bar.edit)
+        QWidget.setTabOrder(self.tag_bar.edit, self.tag_bar.filters)
+        QWidget.setTabOrder(self.tag_bar.filters, self.queue_tabs)
+        QWidget.setTabOrder(self.queue_tabs, self.table)
         actions = QHBoxLayout()
         actions.addWidget(QLabel("Action"))
         self.action = QComboBox()
@@ -2088,6 +2093,8 @@ class V2GlobalReview(QWidget):
         )
 
     def shutdown(self):
+        if window_write_pending(self):
+            return False
         if not self.jobs.close():
             return False
         self.cluster_jobs.close()
