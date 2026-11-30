@@ -699,7 +699,7 @@ class V2GlobalReview(QWidget):
         self.tag_bar = TagReviewBar(self, workspace.profile_path, preferences_path=workspace.preferences_path)
         self.tag_bar.filter_changed.connect(self._filter)
         self.tag_bar.selection_requested.connect(self._tag_selection)
-        self.table.selectionModel().selectionChanged.connect(self._tag_selection)
+        self.tag_bar.snapshot_loaded.connect(self._tag_selection)
         layout.insertWidget(layout.indexOf(self.queue_tabs), self.tag_bar)
         QWidget.setTabOrder(self.grouping_action, self.tag_bar.edit)
         QWidget.setTabOrder(self.tag_bar.edit, self.tag_bar.filters)
@@ -1474,6 +1474,7 @@ class V2GlobalReview(QWidget):
         self._invalidate_selection()
         if self._restoring_selection or self._selecting_group:
             return
+        self._tag_selection()
         rows = self.selected_items()
         selection = tuple(sorted(item.row_id for item in rows))
         note_selection = tuple(
