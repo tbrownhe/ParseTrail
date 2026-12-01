@@ -12,22 +12,18 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
   "PySide6-Essentials==6.11.2",
   "PySide6-Addons==6.11.2",
-  "pyinstaller<7.0,>=6.17",
   "loguru<1.0,>=0.7",
   "openpyxl<4.0,>=3.1",
-  "pandas<3.0,>=2.3",
-  "matplotlib<4.0,>=3.10",
   "scikit-learn==1.7.2",
-  "seaborn<1.0.0,>=0.13.0",
+  "numpy>=2,<3",
+  "scipy>=1.8,<2",
+  "packaging>=23,<27",
   "SQLAlchemy<3.0.0,>=2.0.0",
   "alembic<2.0.0,>=1.12.1",
   "pdfplumber==0.11.10",
   "requests<3,>=2.32",
   "pydantic<3,>=2.13.4",
-  "pydantic-settings<3,>=2.7",
   "cryptography<50.0.0,>=48.0.1",
-  "psycopg[binary]<4.0.0,>=3.1.13",
-  "mkl; sys_platform == 'win32'",
   "keyring>=25.7,<26",
   "nltk==3.10.4",
 ]
@@ -41,11 +37,14 @@ path = "src/parsetrail/version.py"
 
 [project.optional-dependencies]
 dev = [
+  "pydantic-settings<3,>=2.7",
+  "pyinstaller<7.0,>=6.17",
   "pytest",
   "pytest-qt>=4.5,<5",
   "ruff",
   "mypy",
 ]
+build = ["pyinstaller<7.0,>=6.17"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/parsetrail"]

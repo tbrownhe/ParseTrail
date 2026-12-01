@@ -1,6 +1,6 @@
-# V2 cross-source occurrence review
+# Cross-source occurrence review
 
-This is the current bounded V2 occurrence-review contract. It implements the
+This is the current bounded client occurrence-review contract. It implements the
 ledger rule that repeated source evidence must not book one movement twice.
 [ROADMAP](../ROADMAP.md#v2-3) owns remaining scope; the
 [packet record](work/2026-10-25-v2-source-overlap.md) holds its October 25 plan,
@@ -8,7 +8,7 @@ implementation, review and verification.
 
 ## Contract and boundaries
 
-The fresh V2 store provides a read-only inventory of activity-row candidates
+The current store provides a read-only inventory of activity-row candidates
 from different saved sources explicitly bound to the same financial account.
 Overlap rule 3 requires the same signed exact amount and the same immutable source
 calendar day. Activity/posting date-role differences are permitted

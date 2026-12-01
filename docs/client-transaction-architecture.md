@@ -3,9 +3,11 @@
 Status: **implemented and agent-verified, with a native-latency qualification**.
 The starting runtime was format 31; this architectural cutover introduced fresh
 format 32. The subsequent [optimization remediation](work/2026-11-27-v2-optimization-audit.md#remediation-plan)
-advances the current fresh schema to 33 for indexed journal dates. Structural
-cutover, populated verification and an empty pinned
-development handoff are implemented. Native five-sample save/refresh/paint p95
+used format 33 for indexed journal dates. Format 34 is now the forward migration
+baseline, and the current schema is 37. Structural cutover, populated verification
+and the earlier empty development handoff are recorded historical steps; the
+sole-client checkout cutover continues the existing profile in place. Native
+five-sample save/refresh/paint p95
 is 2.028 seconds against the two-second target; that narrow miss remains explicit.
 This document owns the target model,
 implementation sequence and completion criteria. The
@@ -15,7 +17,7 @@ scope; [TODO](../TODO.md) points to this selected work.
 
 The owner agreed this direction on November 25, 2026. It supersedes the earlier
 conditional-fact/cache-first proposal and its per-operation archive hashing
-requirement. The [single-store](client-v2-unified-store.md) and
+requirement. The [single-store](client-unified-store.md) and
 [accounting](client-ledger-contract.md) contracts still describe current behavior;
 their affected sections must be updated as the corresponding chunks land. This
 plan does not claim a shipped release or owner acceptance. Actual measurements
@@ -75,7 +77,7 @@ financial interpretations, journals or reconciliation dependencies. Category
 correction and journal replacement preserve assignments. Queryable kind/tag/
 membership rows support SQL existence filters; tag multiplicity must never
 multiply money. Context report drilldown/export retain the displayed immutable
-scope. See the [tag contract](client-v2-unified-store.md#contextual-transaction-tags)
+scope. See the [tag contract](client-unified-store.md#contextual-transaction-tags)
 and [implementation evidence](work/2026-11-29-transaction-tags.md).
 
 Review display configuration is another independent layer. Profile-backed
@@ -86,7 +88,7 @@ delegate painting. Actor-proven display-only file changes preserve financial vie
 freshness hints while unknown mutations keep their normal invalidation. Exact
 selection, money/date ordering, qualifiers and all financial preflights remain
 governed by their existing authoritative records. See the
-[presentation contract](client-v2-unified-store.md#review-table-presentation) and
+[presentation contract](client-unified-store.md#review-table-presentation) and
 [work record](work/2026-11-29-review-columns-tag-colors.md).
 
 Commonly needed evidence belongs in queryable columns/child tables, including
@@ -118,17 +120,17 @@ models and proof references, not the retained evidence envelope/object graph.
 Full evidence access is an explicit inspection/verification operation, not a
 hidden prerequisite for rendering a row or confirming its financial effects.
 
-The current schema 34 is the owner-adopted Alembic baseline. Small forward changes
+Format 34 is the owner-adopted Alembic baseline. Small forward changes
 migrate existing work; difficult restructuring/reset requires explicit owner
 authorization. There is one current implementation, with no pre-baseline adapter,
-aliases, dual writes to an old store or legacy-runtime fallback. Preserve the
-independent released 1.x fallback. The final owner-test profile is prepared only
-after integrated gates pass. The original structural implementation required a reset:
-do not copy any data, account setup, preferences or review history from a
-reference/old database into the new workspace. Do not make a new launcher or
-compatibility layer that continues the old workspace. Develop with fresh
-synthetic profiles; any real statement import is a normal fresh import from
-the independently selected originals, never extraction/replay from an old DB.
+aliases, dual writes to an old store or legacy-runtime fallback. The retired
+1.x implementation is in Git history at `b23c841^`, not the current import tree.
+The original structural implementation's authorized reset is dated history; it
+does not authorize another reset. Current source cutover preserves the same
+format-37 file, accounts, evidence, decisions, receipts, tags and styles, along
+with existing configuration and managed Originals. Run the editable checkout
+directly, without runtime copies or code-bearing workspace manifests. Develop
+with public synthetic profiles; live-profile adoption remains separately scoped.
 
 ## Data and authority model
 
@@ -451,8 +453,9 @@ findings are fixed and rechecked before completion.
 Remove per-document reconstruction loops from ordinary reads, per-click archive
 hash/decode/history replay, redundant connections/refresh owners and superseded
 development codecs. Keep explicit independent audit/detail paths. Do not retain
-an old/new runtime switch to make tests pass. Legacy validators may serve as an
-isolated test oracle, never a production adapter.
+an old/new runtime switch to make tests pass. Frozen public expected outputs and
+independent current validators provide test oracles; tests do not import the
+retired application as a compatibility dependency.
 
 Update current single-store, ledger, occurrence, parsing, cutover, menu and user
 guides to implemented behavior. C1–C7 must update their affected contracts when
@@ -464,20 +467,20 @@ no new feature or old-format migration has slipped into scope.
 
 ### C9 — Populated verification and disposable handoff
 
-Start an empty final-format profile with fresh settings and no transferred
-accounts, decisions or history. Never read/copy an old/reference database to
-populate it, replay captured setup, or attach the new runtime to an old workspace.
-Use fresh synthetic fixtures for automated and screenshot journeys. If normal
-fresh import of selected original statements is exercised, configure accounts
-through current import APIs/UI without mining the old database. Record actual
-new automation outcomes; do not reconstruct earlier owner choices. Existing old
-profiles/launchers are not modified or supported by the new runtime.
+The original architecture's empty-profile handoff is dated work evidence, not a
+current requirement to replace the authoritative profile. The sole-client source
+cutover instead verifies the same format-37 file and all existing authored work,
+preserving path/inode-bound authority and exact successful receipt retries. Its
+public golden fixture freezes schema/data/IDs/digests and restored-copy refusal
+separately. New test profiles and screenshot journeys remain synthetic and
+disposable. Owner-profile access or adoption requires its explicit scope; it is
+not implied by development verification.
 
 Compare current-format outputs and effects with isolated full-validation oracles,
 including correction, overlap and incomplete-history scenarios. Use synthetic
 counterexamples and larger public histories; private data produces aggregate
 counts/timings only. Independent integrity, native/acceptance and fresh screenshot
-review must resolve significant findings before a new pinned disposable bundle
+review must resolve significant findings before an integrated checkout result
 is handed off. Owner acceptance, daily-profile activation and release remain
 separate from agent verification.
 

@@ -1,4 +1,4 @@
-> Historical snapshot of `docs/client-v2-evidence-storage-proposal.md` at `d9dab3e`, archived October 25, 2026.
+> Historical snapshot of `docs/client-evidence-storage-proposal.md` at `d9dab3e`, archived October 25, 2026.
 > Original wording is retained; relative Markdown links are rebased for this location.
 > This snapshot does not select work or override [the current roadmap](../../../ROADMAP.md),
 > [current work](../../../TODO.md), or current component contracts.

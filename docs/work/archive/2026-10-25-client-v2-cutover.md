@@ -1,4 +1,4 @@
-> Historical snapshot of `docs/client-v2-cutover.md` at `d9dab3e`, archived October 25, 2026.
+> Historical snapshot of `docs/client-cutover.md` at `d9dab3e`, archived October 25, 2026.
 > Original wording is retained; relative Markdown links are rebased for this location.
 > This snapshot does not select work or override [the current roadmap](../../../ROADMAP.md),
 > [current work](../../../TODO.md), or current component contracts.
@@ -53,7 +53,7 @@ securities cost basis, complete loan history and new ML insights are later work.
 
 The [ledger contract](2026-10-25-client-ledger-contract.md) and
 [parser design](2026-10-25-client-v2-parsing.md) remain the technical boundaries. The
-prior [preservation inventory](../../client-v2-preservation-inventory.md) is a
+prior [preservation inventory](../../client-preservation-inventory.md) is a
 read-only record of the 1.x data and parser archive. It is no longer an
 activation checklist or a reason to build a database updater.
 
@@ -211,8 +211,8 @@ database updater. It is not the application import UI, a production 2.x schema,
 a signed catalog or native acceptance. Its saved evidence snapshot now reopens
 without reparsing, and strict format checks refuse legacy, unknown and newer
 profile shapes before ledger writes in synthetic tests.
-The owner approved the [released evidence storage boundary](../../client-v2-evidence-storage-proposal.md).
-The [upstream boundary review](../../client-v2-upstream-boundary-review.md) identifies
+The owner approved the [released evidence storage boundary](../../client-evidence-storage-proposal.md).
+The [upstream boundary review](../../client-upstream-boundary-review.md) identifies
 the parser-output and admission changes to make before V2-2/V2-3 storage work.
 Recent Citi remains in the 2.0 import contract without a 1.x database migration.
 The first [fresh 2.0 SQLite source store](../../../client/src/parsetrail/core/v2_profile_store.py)
@@ -666,7 +666,7 @@ paths, now use selectable single-line fields instead of wrapping prose. Other
 ## Cross-source occurrence safeguard — October 25, 2026
 
 The selected V2-3/V2-4 packet adds a read-only inventory and explicit
-[repeated-row review](../../client-v2-source-overlap.md). Equal signed amounts with
+[repeated-row review](../../client-source-overlap.md). Equal signed amounts with
 the same source date and date role on one explicitly bound financial account
 are candidates across different sources. Distinct occurrences, a retained row
 with supporting repeats and pending decisions remain separate from imported

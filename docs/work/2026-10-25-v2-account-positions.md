@@ -26,7 +26,7 @@ account-configuration export, standalone backup testing, export presets/pivots,
 dashboard charts and server sign-out/contribution for now. These remain important
 future capabilities to add, preferably in a future context run. This approves
 initial-release deferral, not permanent retirement or present service/release
-actions. The [action inventory](../client-v2-menu-inventory.md) retains them.
+actions. The [action inventory](../client-menu-inventory.md) retains them.
 
 Deliver explicit inclusive as-of USD account positions and dated journal history.
 Distinguish recorded reviewed postings from a position established by a valid

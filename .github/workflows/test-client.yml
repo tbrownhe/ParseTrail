@@ -1,0 +1,35 @@
+name: Test desktop source
+
+on:
+  pull_request:
+    paths: ["client/**", "devtools/parser_engine_pilot/**", "devtools/local_statements/**", "devtools/source_fixtures/**", "scripts/benchmark_transactions.py", ".github/workflows/test-client.yml"]
+  push:
+    branches-ignore: [main]
+    paths: ["client/**", "devtools/parser_engine_pilot/**", "devtools/local_statements/**", "devtools/source_fixtures/**", "scripts/benchmark_transactions.py", ".github/workflows/test-client.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
+      PYTHONPATH: .;client
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.5"
+          enable-cache: true
+      - name: Locked editable setup
+        run: uv sync --project client --frozen --extra dev
+      - name: Terminal and module entry points
+        run: |
+          uv run --project client --no-env-file --frozen --no-sync parsetrail --help
+          uv run --project client --no-env-file --frozen --no-sync python -m parsetrail --help
+      - name: Current client, workers and parser contracts
+        run: uv run --project client --no-env-file --frozen --no-sync pytest -q client/tests devtools/parser_engine_pilot devtools/local_statements

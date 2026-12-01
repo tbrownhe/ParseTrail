@@ -11,12 +11,14 @@ packet and confirm that symbols and commands still exist before use.
   substantial work plans, decisions and verification.
 
 - `client/src/parsetrail/main.py`: isolated worker/diagnostic dispatch, then
-  ordinary fresh-profile startup; `--v2` is optional. The published 1.x fallback
-  is independent, not an ordinary legacy bootstrap in this entry point.
-- `docs/client-v2-cutover.md`: current fresh-profile launch boundary. `docs/client-v2-unified-store.md`: single store.
+  ordinary New/Open/Restore startup. Run the editable checkout with
+  `uv run --project client --no-env-file --frozen parsetrail`; `python -m
+  parsetrail` uses the same entry. Public catalog trust can be selected with
+  `--catalog-trust`. There is one maintained client; V1 exists in Git history.
+- `docs/client-cutover.md`: current fresh-profile launch boundary. `docs/client-unified-store.md`: single store.
 - `docs/client-ledger-contract.md`: signs, review, dates, corrections and claims.
-- `docs/client-v2-menu-inventory.md`: implemented actions and undecided deferrals.
-- `docs/client-v2-parsing.md` and `docs/client-v2-parser-inventory.md`: finite
+- `docs/client-menu-inventory.md`: implemented actions and undecided deferrals.
+- `docs/client-parsing.md` and `docs/client-parser-inventory.md`: finite
   engine design, family/source evidence and remaining admission gates.
 - `development.md` and component READMEs: setup, test isolation and platform
   policy. `docs/work/`: current packet evidence. `docs/engineering-acceptance.md`
@@ -25,11 +27,11 @@ packet and confirm that symbols and commands still exist before use.
 ## Evidence and catalog
 
 Under `client/src/parsetrail/core/`: `source_evidence.py`,
-`v2_source_pipeline.py`, `v2_source_import.py`, `v2_catalog_admission.py`,
-`v2_pdf_routing.py`, `v2_data_catalog.py`, `v2_worker_limits.py` and fixed
-`v2_*_worker.py` modules. Finite operation modules are in this package;
+`source_pipeline.py`, `source_import.py`, `catalog_admission.py`,
+`pdf_routing.py`, `data_catalog.py`, `worker_limits.py` and fixed
+`*_worker.py` modules. Finite operation modules are in this package;
 declaration fixtures and additional synthetic tests remain in
-`devtools/parser_engine_pilot/`. Catalog builder: `client/scripts/v2_catalog_release.py`.
+`devtools/parser_engine_pilot/`. Catalog builder: `client/scripts/catalog_release.py`.
 
 Check byte/revision binding, unique routing, malformed/ambiguous input,
 duplicate occurrences, raw and derived values, unknown endpoints, summary versus
@@ -41,11 +43,11 @@ authorized for that packet.
 ## Ledger, profile and reports
 
 `core/ledger.py` contains pure exact posting rules.
-`core/v2_profile_store.py` owns fresh format checks, authoritative accounts,
+`core/profile_store.py` owns fresh format checks, authoritative accounts,
 immutable imports, account binding, postings/corrections, openings, source
-assertions, reconciliation snapshots and report queries. `core/v2_workspace.py`
+assertions, reconciliation snapshots and report queries. `core/workspace.py`
 coordinates selected files, catalog and profile operations.
-`core/v2_preferences.py` holds separate global V2 preferences, both matching and
+`core/preferences.py` holds separate global preferences, both matching and
 assumed-posting-date opt-ins defaulting off.
 Positions/history use `account_positions`; reconciliation separates live
 `statement_reconciliation_checks` from persisted `save_reconciliation_decision`,
@@ -60,11 +62,11 @@ catalog cache and global preferences are outside the profile backup.
 
 ## Desktop
 
-Under `client/src/parsetrail/gui/`: `v2_workspace_window.py`,
-`v2_batch_import.py`, `v2_evidence_preview.py`, account-binding and ordinary/card/
-transfer/opening review dialogs, `v2_statement_coverage.py`,
-and `v2_reviewed_reports.py`. Workbook serialization is in
-`client/src/parsetrail/core/v2_report_export.py`.
+Under `client/src/parsetrail/gui/`: `workspace_window.py`,
+`batch_import.py`, `evidence_preview.py`, account-binding and ordinary/card/
+transfer/opening review dialogs, `statement_coverage.py`,
+and `reviewed_reports.py`. Workbook serialization is in
+`client/src/parsetrail/core/report_export.py`.
 
 Check empty, pending, refused, corrected, stale and cancelled states; restart
 persistence; exact numeric ordering; long labels/path copyability and scope
@@ -128,22 +130,23 @@ integration command is:
 
 `client/tests/conftest.py` isolates home/profile and keyring. Tests elsewhere do
 not automatically inherit that conftest: check their fixtures and writes before
-running new selections. Do not assume `-k v2` covers every evidence/ledger test;
-include `test_source_evidence.py`, `test_ledger_kernel.py` and other affected
-non-V2-named modules when their contracts change. From `client/`, the documented
-full client suite is `uv run --no-env-file --frozen pytest -q`.
+running new selections. Include shared ledger/source-evidence checks when their
+contracts change. From `client/`, the full client suite is
+`uv run --no-env-file --frozen pytest -q`. `test_source_layout.py` enforces the
+neutral Python API, retired-runtime and migration-resource boundaries.
 
 Run Ruff check and format check on changed Python files using the locked client
 tooling. Pre-commit uses Ruff and Biome; some hooks fix files, so inspect its diff.
 Hosted lint currently lists `backend/app`, `client/src`, `client/tests` and
 `scripts/deployment`; explicitly check modified devtools or client scripts too.
 
-For assigned integrated human review, `devtools/v2_review_demo/README.md`
-describes preparation of a disposable synthetic profile, fixture-signed catalog
-and pinned runtime with a Windows launcher. Choose/extend a disposable aid for
-the affected journey; do not use a historical demo as the current runtime by
-default. Human review runs without `QT_QPA_PLATFORM=offscreen`. Sandbox or
-suppressed-display checks do not establish the owner's visible walkthrough.
+For assigned integrated human review, use repository code with explicit
+synthetic/disposable profile, catalog, trust and preference paths. A current
+data-only fixture launcher is `python -m devtools.parser_engine_pilot.open_workspace
+--demo` from the repository root. Do not copy/pin an external runtime. Human
+review runs without `QT_QPA_PLATFORM=offscreen`; scripted/suppressed-display checks
+do not establish an owner's visible walkthrough. Stop source processes before
+editing code or synchronizing their environment.
 
 ## Service/web and release checks
 

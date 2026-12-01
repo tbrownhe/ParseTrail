@@ -1,6 +1,6 @@
 # Client double-entry ledger contract
 
-The owner-agreed [transaction architecture roadmap](client-v2-transaction-architecture.md)
+The owner-agreed [transaction architecture roadmap](client-transaction-architecture.md)
 selects a fresh storage/read redesign around durable unposted candidates and
 separate balanced posted journals. Fresh format 34 retains this separation and
 indexes journal dates for scoped report reads.
@@ -13,8 +13,8 @@ The rules include accounting targets beyond the currently admitted workflows;
 a rule or example does not by itself select or implement a feature.
 
 The [roadmap](../ROADMAP.md) owns scope, sequence and release gates;
-[TODO](../TODO.md) identifies selected work. The [cutover contract](client-v2-cutover.md)
-and [single-store contract](client-v2-unified-store.md) define runtime/profile
+[TODO](../TODO.md) identifies selected work. The [cutover contract](client-cutover.md)
+and [single-store contract](client-unified-store.md) define runtime/profile
 boundaries. Work, commands, review and acceptance evidence belong in
 [packet records](work/README.md). The
 [archived contract](work/archive/2026-10-25-client-ledger-contract.md) retains
@@ -57,7 +57,7 @@ standing authorization may post one complete audited Capital payment after a fut
 eligible import; automatic authorization is recorded truthfully and never inferred
 from parsing or account matching. The lender-only gross remains in transfer clearing
 until separately resolved in Transfers. The precise eligibility, consent and retry
-rules are in the [single-store contract](client-v2-unified-store.md).
+rules are in the [single-store contract](client-unified-store.md).
 General category splits,
 other loan transactions, suspense and securities accounting require their own
 admitted workflows; examples below specify financial meaning rather than
@@ -110,7 +110,7 @@ Many statement memberships can support one existing transaction observation.
 Many observations can support one economic event (such as two banks reporting a
 transfer). One observation can support multiple accounting allocations (such as
 principal plus interest). Importing evidence twice must not book an event twice.
-The current [occurrence-review contract](client-v2-source-overlap.md) preserves
+The current [occurrence-review contract](client-source-overlap.md) preserves
 separate imported rows while explicitly relating supporting repeats; it does
 not merge immutable observations or allocate additional money.
 
@@ -490,22 +490,19 @@ known in the past. Same-day date/key running order does not establish intraday
 source timing. Different-date transfers retain their clearing amount at interim
 cutoffs. These reads do not certify a bank balance or complete net worth.
 
-## Fresh-profile rollout
+## Profile lifecycle
 
-Client 2.0 creates a new ledger profile. It does not migrate or open the 1.x
-database for writable initialization, restore old category verification, or
-retain old identity aliases. The owner re-enters accounts, categories, budgets,
-manual values and transaction decisions. Original documents chosen for 2.0
-are imported as new evidence and reviewed under the accounting rules above.
-The 1.4.2 database, archive and application remain separate and untouched.
+The current schema-37 profile carries forward through the sole-client source
+cutover without reset, reimport or row copying. The 1.x implementation lives in
+Git history; private old data remains independent and is not a current writable
+format. There is no alternate application mode or legacy ID alias.
 
-The [cutover contract](client-v2-cutover.md) defines the independent fallback
-and fresh-format boundary. The [roadmap](../ROADMAP.md#v2-7) records remaining
-cutover and release gates. Schema 34 is the forward Alembic baseline, including
-development: small changes migrate existing work. Pre-baseline schemas remain
-refused; a difficult restructuring/reset requires explicit owner authorization.
-Historical rebuilds, shadow conversions and legacy category preservation are
-read-only research evidence, not runtime migration requirements.
+The [lifecycle contract](client-cutover.md) defines admission, terminal startup,
+backup/recovery and external catalog/preferences/public-trust selection. Schema
+34 remains the forward Alembic baseline: small changes migrate existing work.
+Pre-baseline schemas remain refused; difficult restructuring/reset requires
+explicit owner authorization. Historical shadow conversions and rebuilds are
+research evidence rather than current migration requirements.
 
 References informing the design: [GnuCash entry concepts](https://www.gnucash.org/docs/v5/C/gnucash-guide/basics-entry1.html),
 [accounts](https://www.gnucash.org/docs/v5/C/gnucash-guide/chapter_accts.html),

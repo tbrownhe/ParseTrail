@@ -1,8 +1,11 @@
-# 1.x desktop action inventory for the 2.0 cutover
+# Historical desktop action comparison
 
-This compatibility inventory maps `client/src/parsetrail/gui/main_window.py`
-actions and adjacent dashboard tabs to the fresh V2 workspace. Ordinary startup
-now uses V2; the retained published 1.x application remains independent. The inventory does not select work:
+This historical inventory compares the retired 1.x menus and dashboard tabs with
+the maintained client. The old `client/src/parsetrail/gui/main_window.py` belongs
+to Git history at `b23c841^`, not the current import tree. There is one maintained
+application and direct checkout startup; no legacy launch mode or copied runtime
+is retained. This inventory preserves useful capability comparisons and deferrals;
+it does not select work:
 [ROADMAP.md](../ROADMAP.md) owns scope and approved initial-release deferrals, and
 [TODO.md](../TODO.md) identifies the current packet.
 
@@ -25,29 +28,29 @@ retains the earlier snapshot and proposal wording.
 | Plugins → Plugin Manager | Signed catalog installation is available. | Offline starter/update behavior [P2-5](../ROADMAP.md#p2-5), service boundary [DEC-2](../ROADMAP.md#dec-2). |
 | Plugins → Troubleshoot Parsing | Immutable saved-evidence preview is available. | Diagnostics/authoring scope [P2-4](../ROADMAP.md#p2-4); integrated [V2-UX](../ROADMAP.md#v2-ux). |
 | Accounts → Edit Accounts | Financial accounts have explicit tracking scope; reviewed openings, manual/source closing points, value correction/withdrawal/conflicts and closure/reopen history are available. Values remain nonposting and residual books stay visible. Source proofs retain finite scope/sign and original section qualifications. | Integrated account review [V2-4](../ROADMAP.md#v2-4), manual breadth [DEC-1](../ROADMAP.md#dec-1). |
-| Accounts → Appreciation Calculator | No V2 counterpart; activity does not establish investment values. | Deferred initial-release capability under [DEC-3](../ROADMAP.md#dec-3). |
+| Accounts → Appreciation Calculator | No client counterpart; activity does not establish investment values. | Deferred initial-release capability under [DEC-3](../ROADMAP.md#dec-3). |
 | Statements → Import All | Multi-file and shallow-folder CSV/PDF batch import are available; native batch presentation was accepted. | Archive recovery [V2-3](../ROADMAP.md#v2-3), consolidated daily-workflow [V2-UX](../ROADMAP.md#v2-ux). |
 | Statements → Pick File for Import | Selected CSV/PDF import uses a verified catalog; narrow shell/import flows have recorded native acceptance. | Family/installed checks [P2-3](../ROADMAP.md#p2-3)/[P2-4](../ROADMAP.md#p2-4), final imports [V2-3](../ROADMAP.md#v2-3). |
 | Statements → Completeness Grid | Statement coverage shows bound periods, overlap/gap hints, printed endpoints, journal movement, live checks and saved reconciliation history/current-input status. Bound source provenance and source-backed openings have explicit review. | Integrated [V2-UX](../ROADMAP.md#v2-ux) and [V2-5](../ROADMAP.md#v2-5); retain independent capture/reconciliation limits and historical native evidence. |
 | Statements → Correct Discrepancies | Evidence preview and append-only category/card-date corrections exist for supported rows. | Wider source/balance discrepancies and correction paths [V2-4](../ROADMAP.md#v2-4). |
-| Statements → Send for Plugin Development | No V2 action; ordinary imports remain local. | Submission is deferred under [DEC-3](../ROADMAP.md#dec-3); any service work stays separately scoped [P2-S](../ROADMAP.md#p2-s). |
+| Statements → Send for Plugin Development | No client action; ordinary imports remain local. | Submission is deferred under [DEC-3](../ROADMAP.md#dec-3); any service work stays separately scoped [P2-S](../ROADMAP.md#p2-s). |
 | Categories → Category Manager | Fresh custom categories, explicitly added fixed built-ins and effective-month budgets are available. Built-in Loan interest and custom matching names retain distinct IDs/labels. | Additional editing/hierarchy scope, if needed, [V2-4](../ROADMAP.md#v2-4)/[DEC-3](../ROADMAP.md#dec-3). |
 | Transactions → Review Transactions | Admitted cash/card, HSA cash-component and account-total loan-register rows require explicit purpose/category review. Printed loan principal/interest uses a separate evidenced payment workflow. Whole owned transfers/liability repayments support explicit fees, partial/multiple receipts and authored ownership with no receipt yet. Corrections/withdrawal preserve full dated history and unresolved clearing; ordinary interpretations support posted-repeat repair. Scoped source assignment/occurrence review protects immutable inputs and prevents duplicate consumption. | Consolidated [V2-UX](../ROADMAP.md#v2-ux) and platform/release gates; unsupported shapes remain pending under [V2-4](../ROADMAP.md#v2-4). |
-| Transactions → Identify Recurring | No V2 counterpart; forecasting remains outside the initial release gate. | Deferred initial-release capability; later CF4 scope under [DEC-3](../ROADMAP.md#dec-3). |
+| Transactions → Identify Recurring | No client counterpart; forecasting remains outside the initial release gate. | Deferred initial-release capability; later CF4 scope under [DEC-3](../ROADMAP.md#dec-3). |
 | Transactions → Insert Manually | Reviewed manual openings and nonposting dated values implement DEC-1 for missing new-loan openings or final statements on closed loans. Arbitrary manual journals remain excluded. | Integrated review under [V2-4](../ROADMAP.md#v2-4); arbitrary manual journals excluded. |
-| Train Model → Train Model for Testing | No V2 counterpart; category review remains explicit. | Deferred initial-release capability under [DEC-3](../ROADMAP.md#dec-3). |
-| Train Model → Train Model for Deployment | No V2 counterpart or automatic trained-model compatibility layer. | Deferred initial-release capability under [DEC-3](../ROADMAP.md#dec-3). |
+| Train Model → Train Model for Testing | No client counterpart; category review remains explicit. | Deferred initial-release capability under [DEC-3](../ROADMAP.md#dec-3). |
+| Train Model → Train Model for Deployment | No client counterpart or automatic trained-model compatibility layer. | Deferred initial-release capability under [DEC-3](../ROADMAP.md#dec-3). |
 | Reports → Export Three Months | Reviewed journal workbook export accepts an explicit date range; native export was accepted. | Date presets and pivot presentation are deferred under [DEC-3](../ROADMAP.md#dec-3); reports [V2-5](../ROADMAP.md#v2-5). |
 | Reports → Export One Year | The same explicit-range reviewed journal export is available. | Date preset deferred under [DEC-3](../ROADMAP.md#dec-3). |
 | Reports → Export All Time | The same explicit-range reviewed journal export is available. | All-time selection/preset deferred under [DEC-3](../ROADMAP.md#dec-3). |
 | Help → About | Help > About this workspace shows current build identity and explicit development-pilot status. | Final release identity [V2-7](../ROADMAP.md#v2-7); no version bump or 2.0 release claim. |
 | Help → Getting Started | Local daily-workflow guidance covers import, review, qualified reports and recovery. | Final integrated onboarding [V2-7](../ROADMAP.md#v2-7), [V2-UX](../ROADMAP.md#v2-ux). |
-| Help → Check for Updates | No V2 counterpart in the pilot shell. | Client/catalog update scope [P2-5](../ROADMAP.md#p2-5)/[DEC-2](../ROADMAP.md#dec-2); service work stays separate. |
+| Help → Check for Updates | No client counterpart in the pilot shell. | Client/catalog update scope [P2-5](../ROADMAP.md#p2-5)/[DEC-2](../ROADMAP.md#dec-2); service work stays separate. |
 | Balance History dashboard tab | Account positions/history uses an inclusive as-of date, scope/origin, opening validity, separate manual/source values with withdrawal/conflict history, closure residuals, pending scope and separate live/historical/current saved reconciliation cutoffs. Total/component and unknown states stay distinct. | Consolidated [V2-UX](../ROADMAP.md#v2-ux) and platform/release acceptance; no certified current-bank-balance claim. |
 | Category Spending dashboard tab | Reviewed Spending reports exact category totals with incomplete scope. | Charts deferred; truthful drill-down scope [V2-5](../ROADMAP.md#v2-5)/[DEC-3](../ROADMAP.md#dec-3), later CF3 comparisons. |
 | Budgets dashboard tab | Monthly budgets are compared with reviewed spending in a table. | Charts deferred; further variance scope [V2-5](../ROADMAP.md#v2-5)/[DEC-3](../ROADMAP.md#dec-3). |
 
-The V2 workbook contains active reviewed non-opening entries, exact posting and
+The client workbook contains active reviewed non-opening entries, exact posting and
 source-allocation lines, correction links and scope for its selected date range.
 The Retirements sheet records original/inverse links without a dummy replacement.
 Transfer Reviews retains whole-event withdrawal/replacement links.
@@ -106,7 +109,7 @@ explicit conflict preview and irreversible confirmation. Original numbers, evide
 and journal history remain retained; ordinary lists and reports show the continuing
 account. **Combined account records** in account history exposes the decision.
 This creates no payment or financial entry. Unsupported histories stay blocked;
-see the [single-store contract](client-v2-unified-store.md#consolidating-records-of-one-actual-account).
+see the [single-store contract](client-unified-store.md#consolidating-records-of-one-actual-account).
 
 Import reading/saving/advancing uses one compact progress window with current file,
 phase, completed counts and Cancel. Account/review panels appear only when input
@@ -194,7 +197,7 @@ owned transfers and card payments, preserving dates and unclassified/pending
 limits. This is table reporting with common entry/source inspection; charts and
 forecasts remain outside this action. Repeated-source review now supports the
 bounded nearby-date/role-difference policy in the
-[occurrence contract](client-v2-source-overlap.md).
+[occurrence contract](client-source-overlap.md).
 
 The [roadmap](../ROADMAP.md) is the single launch and later-work plan. This
 inventory records the owner's October 25 decisions. The table above follows these explicit dispositions:

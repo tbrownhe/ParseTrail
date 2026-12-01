@@ -1,5 +1,9 @@
 # Mac handover result
 
+Historical 1.4.0 acceptance evidence. This record does not select current work
+or describe the maintained checkout. Current boundaries are in the
+[profile lifecycle](client-cutover.md) and [release contract](client-release-contract.md).
+
 Completed September 19, 2026. This fills the
 [handover return template](intel-mac-handover.md#return-note-for-the-windows-assistant).
 Durable evidence is in [engineering acceptance: Intel installed candidate

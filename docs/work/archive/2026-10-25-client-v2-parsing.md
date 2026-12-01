@@ -1,4 +1,4 @@
-> Historical snapshot of `docs/client-v2-parsing.md` at `d9dab3e`, archived October 25, 2026.
+> Historical snapshot of `docs/client-parsing.md` at `d9dab3e`, archived October 25, 2026.
 > Original wording is retained; relative Markdown links are rebased for this location.
 > This snapshot does not select work or override [the current roadmap](../../../ROADMAP.md),
 > [current work](../../../TODO.md), or current component contracts.
@@ -200,11 +200,11 @@ release. Local prototypes need no server deployment. At the server boundary,
 merge accepted client work first, then use a short-lived server branch; server P0
 remains closed outside this interface change.
 
-The [P2-1 parser inventory](../../client-v2-parser-inventory.md) lists all shipped
+The [P2-1 parser inventory](../../client-parser-inventory.md) lists all shipped
 parser IDs, source-level fixture coverage, repeated operations and likely
 client-built exceptions. Read-only archive replay and installed-catalog checks
 have been performed; declarative parity and fixture gaps remain open.
-The [2.0 upstream review](../../client-v2-upstream-boundary-review.md) now documents
+The [2.0 upstream review](../../client-upstream-boundary-review.md) now documents
 the router/model changes before storage. A strict shared evidence contract
 accepts statement and activity-export payloads; a synthetic CSV adapter
 round-trips raw cells and an unknown balance. The recent Citi pilot now uses a

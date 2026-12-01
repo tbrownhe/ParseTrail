@@ -1,5 +1,9 @@
 # Intel Mac acceptance handover
 
+Historical 1.4.0 acceptance evidence. This record does not select current work
+or describe the maintained checkout. Current boundaries are in the
+[profile lifecycle](client-cutover.md) and [release contract](client-release-contract.md).
+
 The completed Mac results and remaining release gates are in the
 [return note](intel-mac-return-note.md). The staging profile now contains
 acceptance data; preserve it rather than repeating the fresh-profile setup.

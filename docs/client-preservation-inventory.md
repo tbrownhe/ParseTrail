@@ -1,9 +1,9 @@
 # V2-1 preservation inventory: first pass
 
 This is a historical decision/research index. The approved enduring storage,
-evidence and fresh-profile rules are maintained in the current
-[single-store](client-v2-unified-store.md), [parser](client-v2-parsing.md) and
-[cutover](client-v2-cutover.md) contracts. [ROADMAP](../ROADMAP.md) owns remaining
+evidence and profile-lifecycle rules are maintained in the current
+[single-store](client-unified-store.md), [parser](client-parsing.md) and
+[cutover](client-cutover.md) contracts. [ROADMAP](../ROADMAP.md) owns remaining
 scope and gates; [TODO](../TODO.md) identifies selected work.
 
 [Original dated document](work/archive/2026-10-25-client-v2-preservation-inventory.md). Older next-proof or

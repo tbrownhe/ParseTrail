@@ -25,7 +25,7 @@ plan, acceptance log or handover. No release authorization is implied.
 ## Start here
 
 Read repository `AGENTS.md`, the ParseTrail workflow skill and relevant current
-contracts, especially `docs/client-v2-unified-store.md`. The import pass is closed:
+contracts, especially `docs/client-unified-store.md`. The import pass is closed:
 [import closeout and reference](2026-11-23-import-closeout.md). Consult its linked
 earlier records only for a specific question; do not restart completed import work.
 
@@ -1269,7 +1269,7 @@ conditional-persisted-facts and per-operation-byte-sweep proposal above; those
 measurements remain evidence, not the selected implementation architecture.
 
 The requested concrete implementation roadmap is
-[Transaction architecture and implementation roadmap](../client-v2-transaction-architecture.md).
+[Transaction architecture and implementation roadmap](../client-transaction-architecture.md).
 It is the single target design/sequence, with nine cohesive chunks, dependencies,
 model/state/cardinality rules, service ownership, independent review and measurable
 exit gates. This existing work record remains the home for dated decisions and

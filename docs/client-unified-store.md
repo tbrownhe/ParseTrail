@@ -1,4 +1,4 @@
-# One 2.0 user database for source evidence and ledger work
+# One user database for source evidence and ledger work
 
 This is the current single-store contract approved by the owner on October 24,
 2026. The [roadmap](../ROADMAP.md) owns sequencing and remaining scope;
@@ -6,17 +6,18 @@ This is the current single-store contract approved by the owner on October 24,
 evidence belong in [packet records](work/README.md).
 
 **Current architecture:** the owner-agreed
-[transaction roadmap](client-v2-transaction-architecture.md) defines complete SQL
+[transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-format-34 model is the forward Alembic baseline. Normal paths use admitted SQL facts. There is
-no fallback to per-click archive replay. Populated/native verification and the
-empty disposable handoff are recorded with their latency/platform qualifications
-in the linked work record; this is not owner acceptance or a shipped release.
+model is schema 37 with format 34 as its forward Alembic baseline. Normal paths
+use admitted SQL facts. There is no per-click archive replay. Dated populated/native
+verification and earlier disposable handoffs retain their latency/platform
+qualifications in the linked work record; they do not establish owner acceptance
+or a shipped release.
 
 ## Target boundary
 
-- One fresh 2.0 SQLite profile owns immutable source bytes, declarations and
+- One current SQLite profile owns immutable source bytes, declarations and
   evidence; user-authored accounts, categories and budgets; reviewed journal
   entries, corrections and review decisions; and common report reads.
 - One authoritative `Accounts` table covers financial, category and internal
@@ -24,7 +25,7 @@ in the linked work record; this is not owner acceptance or a shipped release.
   institution metadata; a category has an income/expense kind. Source-account
   bindings refer to the account ID. Account identity and display fields are not
   copied into a second ledger account table.
-- Pure double-entry checks remain in `ledger.py`; `v2_profile_store.py` owns
+- Pure double-entry checks remain in `ledger.py`; `profile_store.py` owns
   profile journal tables and transactions. The isolated legacy ledger/rebuild
   stores are historical development evidence, not another runtime database or
   an attachable migration target.
@@ -34,14 +35,17 @@ in the linked work record; this is not owner acceptance or a shipped release.
   amounts. Parser output and account binding alone do not authorize postings.
   The separately enabled standing loan-payment policy below is an explicit
   authorization for its bounded future-import case.
-- The 1.x application, database and archive remain independent and untouched.
-  The [cutover contract](client-v2-cutover.md) defines the fresh-profile boundary;
+- The existing format-37 profile continues in place through the checkout source
+  cutover, preserving its bytes, IDs and authored work. The retired 1.x application
+  is available in Git history at `b23c841^`, with no importable fallback or startup
+  selector. Earlier private databases/archives are outside this source cleanup.
+  The [cutover contract](client-cutover.md) defines that same-profile boundary;
   the [ledger contract](client-ledger-contract.md) defines financial meaning.
 
 ## Profile format and lifecycle
 
 The current development profile schema is revision 37; check `SCHEMA_VERSION`
-in `v2_profile_store.py` when opening a packet. Format markers, exact table and
+in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
 are refused. Format 34 is the owner-adopted forward Alembic baseline: small changes
@@ -50,7 +54,8 @@ metadata and the registered forward upgrade only after verified writable adoptio
 read-only older-revision opens request an upgrade and never stamp or migrate.
 Pre-34 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
-fallback. V2 migrations are independent of the retained 1.x migration environment.
+reset. Current migrations do not import or depend on the retired 1.x migration
+environment.
 
 Revision 35 adds `AccountMatchingIdentities`, `AssetAcquisitions`,
 `AssetPurchaseBudgetRates` and `AssetValueAcknowledgements`. Existing financed
@@ -87,10 +92,10 @@ context remains tied to the authored institution/kind/product/scope; incompatibl
 metadata changes deactivate its matching use. CSV supplies no institution authority.
 Local export uses atomic replacement and account numbers remain private content.
 
-`core/v2_migrations` is the V2 Alembic tree; its runner accepts only an explicit
+`core/migrations` is the current Alembic tree; its runner accepts only an explicit
 profile path and uses `v2_alembic_version`. It never imports the legacy Alembic
 environment or discovers a database through application settings. Keep the
-frozen `v2_0034` fingerprint in `v2_schema_migrations.py` unchanged and append
+frozen `v2_0034` fingerprint in `schema_migrations.py` unchanged and append
 reviewed revisions with exact target fingerprints. A revision uses the runner's
 single transaction, never independent commits, `executescript`, attached
 databases or an autocommit block. Future changes must test a populated previous
@@ -236,7 +241,7 @@ claimed source; unrelated imports cannot supply proof rows.
 
 ### Relational consumer fields and authority
 
-`v2_source_facts` owns the exact field/foreign-key/trigger schema; the following
+`source_facts` owns the exact field/foreign-key/trigger schema; the following
 matrix identifies normal consumer authority. Unknown values remain SQL NULL
 with their provenance and raw value. Money uses integer minor units, dates use
 typed ISO values plus raw/provenance, and geometry alone may use real numbers.
@@ -1418,7 +1423,7 @@ whole-event actions separately from active rows.
 `SourceOverlapReviews` saves append-only distinct/repeat/pending decisions.
 Supporting repeats are references, never additional money. New cash/card/transfer
 postings check the full detected occurrence index inside their write transaction.
-The [bounded occurrence-review contract](client-v2-source-overlap.md) defines
+The [bounded occurrence-review contract](client-source-overlap.md) defines
 matching, multiplicity, binding locks, posted conflicts and display limits.
 Existing retained-row corrections remain available. Repeat review does not
 replace source-row allocation or certify reconciliation or coverage.

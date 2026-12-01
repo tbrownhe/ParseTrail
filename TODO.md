@@ -52,7 +52,7 @@ The same development launcher is updated;
 its format-32 database, catalog and preferences are preserved. Broader fixture
 limitations and separate owner/platform/release gates remain in the work record.
 
-[Transaction architecture roadmap](docs/client-v2-transaction-architecture.md)
+[Transaction architecture roadmap](docs/client-transaction-architecture.md)
 is implemented and agent-verified: durable complete transaction candidates,
 separate posted journals, set-based SQL and profile-owned revision-bound reads.
 The owner agreed the changed verification boundaries. Nine cohesive chunks have

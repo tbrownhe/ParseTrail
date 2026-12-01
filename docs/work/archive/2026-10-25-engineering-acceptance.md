@@ -16,7 +16,7 @@ Current unfinished work belongs in [TODO](2026-10-25-TODO.md).
 Implemented the selected bounded V2-3/V2-4 packet on
 `feature/client-financial-insights`: read-only cross-source candidates, explicit
 distinct/repeat/pending history, and transaction-owned cash/card/transfer guards.
-The [occurrence-review contract](../../client-v2-source-overlap.md) records the exact
+The [occurrence-review contract](../../client-source-overlap.md) records the exact
 matcher, multiplicity rules, account-binding locks and remaining limits.
 Pre-release schema 11 refuses earlier disposable profiles without migration.
 

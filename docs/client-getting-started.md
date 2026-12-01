@@ -1,4 +1,13 @@
-# Getting started with the V2 desktop workflow
+# Getting started with ParseTrail
+
+Run the maintained client from the checkout with
+`uv run --project client --no-env-file --frozen parsetrail`. Choose **Open** to
+continue an existing current profile; use **New** only when creating a separate
+profile deliberately. The source cutover preserves the existing format-37 data,
+reviews, tags and display settings in place. Existing catalog, preferences and
+public trust configuration must stay selected; see the
+[startup contract](client-cutover.md#checkout-and-terminal-startup) for explicit
+paths and public catalog trust. No runtime copy or profile reset is required.
 
 Start in **Documents**, import a supported statement or activity export, then
 check the document, account and dates shown. Statement periods and the span of an

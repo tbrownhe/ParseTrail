@@ -2,10 +2,11 @@
 
 This is a dated technical family map from the October 25, 2026 checkout review.
 The parser IDs, source versions and family labels below identify the independent
-1.x reference implementations; they are not V2 catalog IDs or a guarantee that
+1.x reference implementations in Git history at `b23c841^`; they are not current
+catalog IDs or a guarantee that
 installed artifacts equal this checkout. The owner requires every current parser
-family, including recent Citi, in the first V2 release. The
-[parser contract](client-v2-parsing.md) owns enduring engine/evidence rules;
+family, including recent Citi, in the first client release. The
+[parser contract](client-parsing.md) owns enduring engine/evidence rules;
 [ROADMAP.md](../ROADMAP.md) owns priorities, selected scope and release gates.
 
 The [archived inventory](work/archive/2026-10-25-client-v2-parser-inventory.md)
@@ -16,11 +17,11 @@ were replayed to consolidate this document.
 
 ## Shipped parser and fixture matrix
 
-The snapshot contains 22 source parser families: 21 PDF and one CSV. V2 may use
+The snapshot contains 22 source parser families: 21 PDF and one CSV. The client may use
 different admitted definition/operation identities. The matrix preserves useful
 evidence distinctions and observed limits without duplicating validation logs.
 
-| 1.x parser ID | Dated source version | Reference family/layout | V2 evidence distinction or observed limit |
+| 1.x parser ID | Dated source version | Reference family/layout | client evidence distinction or observed limit |
 | --- | --- | --- | --- |
 | `csv_mohela_202411` | 0.2.1 | Life-of-loan account-history CSV | Activity-export rows preserve loan components and duplicate occurrences; unavailable principal stays unknown, with no invented statement endpoints. |
 | `pdf_capitaloneauto_202402` | 0.2.2 | Auto loan PDF with payment components | Printed closing principal and source-native components are retained; unprinted opening and synthetic legacy origination remain unknown/unposted. |
@@ -49,8 +50,9 @@ Source-fact comparison, routing execution, full-page capture, accounting review,
 ledger allocation, reconciliation and period coverage are separate claims.
 A dated parity result is scoped to its tested sources. No row in this matrix
 requires replaying every historical source or joining legacy database IDs before
-using a fresh V2 profile. Original 1.x data remains available through the
-independent fallback application.
+using the maintained client. The current format-37 profile continues unchanged
+through source cutover; there is no fallback application in the current checkout.
+Earlier private 1.x data and released artifacts remain outside this work.
 
 The owner's deferral of Wells Fargo personal-loan parser changes remains a scope
 boundary. Existing finite evidence does not authorize additional legacy-parser
@@ -73,9 +75,9 @@ admission, private-source parity and full-page capture remain separate claims.
 
 ## Shared engine and repeated behavior
 
-Current V2 extraction uses the client-owned finite operations selected through
-[v2_source_pipeline.py](../client/src/parsetrail/core/v2_source_pipeline.py) and
-[v2_catalog_admission.py](../client/src/parsetrail/core/v2_catalog_admission.py):
+Current client extraction uses the client-owned finite operations selected through
+[source_pipeline.py](../client/src/parsetrail/core/source_pipeline.py) and
+[catalog_admission.py](../client/src/parsetrail/core/catalog_admission.py):
 
 | Shared boundary | Current responsibility |
 | --- | --- |
@@ -94,7 +96,7 @@ the signed catalog and fixture review.
 Historical findings about 1.x balance filling, loan synthetic rows and CSV
 adaptation remain in the
 [archived shared-behavior review](work/archive/2026-10-25-client-v2-parser-inventory.md#shared-engine-and-repeated-behavior).
-They are not current V2 behavior. Unknown endpoints and descriptions must stay
+They are not current client behavior. Unknown endpoints and descriptions must stay
 unknown; summary rows, header charges and component breakdowns retain their
 explicit roles instead of being promoted to ordinary activity.
 
@@ -118,7 +120,7 @@ family limits are summarized above and tracked under P2 in the roadmap.
 
 The retained 1.x managed archive may contain drop-zone, SUCCESS, FAIL and DUPLICATE
 files plus unreferenced companion exports. It remains independent/read-only in
-V2 development. A selected original document can be imported afresh; there is no
+current client development. A selected original document can be imported afresh; there is no
 full-SUCCESS replay or legacy-ID reconstruction gate. Preserve private source
 paths, bytes and comparison reports outside Git and routine output.
 
@@ -128,10 +130,11 @@ page/sheet/row, deadline, cancellation and OS memory limits as applicable. That
 isolated decoder is not admitted to the workspace's CSV/PDF imports. Synthetic
 parity does not establish archived-workbook, Intel or installed acceptance.
 
-Legacy batch/replay tools compare specifically authorized read-only inputs and
-can bind historical artifacts; they do not authorize broader source discovery,
-profile writes or old-data carry-forward. The 1.4 bytecode catalog retains its
-own trust contract. V2 uses signed data snapshots and atomic offline activation.
+Legacy executable-plugin batch/replay tools are retired to Git history at
+`b23c841^`. Earlier comparisons do not authorize broader source discovery,
+profile writes or old-data carry-forward. Current read-only parser tools consume
+the finite engine's data definitions. The client uses signed data snapshots and
+atomic offline activation, with explicit public-trust selection at startup.
 Engine and extraction-library versions belong in saved evidence; installed
 source/worker checks and publication remain separately recorded gates.
 

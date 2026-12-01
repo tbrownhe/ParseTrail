@@ -455,7 +455,7 @@ Under `client/src/parsetrail/gui/`:
 
 Core boundaries are `core/v2_workspace.py`, `core/v2_import_accounts.py`,
 `core/v2_format_recognition.py` and `core/v2_profile_store.py`. Read
-`docs/client-ledger-contract.md`, `docs/client-v2-parsing.md` and other affected
+`docs/client-ledger-contract.md`, `docs/client-parsing.md` and other affected
 contracts before changing accounting, source admission or persistence behavior.
 
 ### Suggested next UI tasks, still unselected
@@ -2957,7 +2957,7 @@ the workflow. Remove all runtime color legends; explain conventions in Getting
 started. Inline action-specific summaries remain. This supersedes the initial
 legend proposal. The in-app Help > Getting started now explains the convention
 in plain text; its 680×570 native Qt render fits with Close visible. The guide is
-also available at [Getting started](../client-v2-getting-started.md).
+also available at [Getting started](../client-getting-started.md).
 
 Implemented result and observed before/after:
 

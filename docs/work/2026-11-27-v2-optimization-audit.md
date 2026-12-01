@@ -23,10 +23,10 @@ verification are recorded in [Remediation plan](#remediation-plan) and
 
 The controlling criteria are the twelve
 [performance and optimization rules](../../AGENTS.md#performance-and-optimization).
-Follow the current [single-store](../client-v2-unified-store.md),
+Follow the current [single-store](../client-unified-store.md),
 [accounting](../client-ledger-contract.md),
-[parsing](../client-v2-parsing.md) and
-[profile lifecycle](../client-v2-cutover.md) contracts. Required admission, explicit
+[parsing](../client-parsing.md) and
+[profile lifecycle](../client-cutover.md) contracts. Required admission, explicit
 audits, recovery, selected-evidence inspection and financial mutation checks are
 not violations merely because they are expensive.
 
@@ -572,8 +572,8 @@ compound account/name commands; avoid one independent cache per consumer.
 Add the remembered identity/form lookup index or equivalent indexed projection
 and verify `EXPLAIN QUERY PLAN` selects it on realistic cardinality. If this changes
 the profile schema, bump its fresh-format identity and require reimport; update
-[single-store](../client-v2-unified-store.md) and
-[cutover](../client-v2-cutover.md) contracts in the same tested schema hunk.
+[single-store](../client-unified-store.md) and
+[cutover](../client-cutover.md) contracts in the same tested schema hunk.
 
 Extend account positions, anchors, consolidation, matching, import-account and
 statement-reconciliation suites. Assert bulk query families stay constant as
@@ -760,7 +760,7 @@ late callback or hidden unbounded parent allocation; limits are truthful.
 ### P10 — Verify the integrated result and converge contracts
 
 Re-run the P0 journeys on the same input shapes and hardware. Carry forward the
-[existing performance targets](../client-v2-transaction-architecture.md#integrated-completion-criteria):
+[existing performance targets](../client-transaction-architecture.md#integrated-completion-criteria):
 warm Review/Transfers reads/previews below 1s p95 and a 1,562-row confirmed batch
 through visible refresh below 2s p95. Proposed companion targets are warm Accounts/
 positions and common narrow Reports below 1s p95, and search/selection/tab changes

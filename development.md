@@ -15,10 +15,9 @@ These constraints apply when changing any component:
   developer tools. Never write those bytes to temporary files, logs, reports, or
   the workstation. Ordinary user-selected local statements and managed archives
   have the separate storage policy in [Privacy and data flow](docs/privacy-and-data-flow.md).
-- Authenticate downloaded executable artifacts with the offline signing trust
-  store before activation. The public server and CI never receive the private
-  signing key. Models are local-only; any future remote model channel needs a
-  signed release contract first.
+- Authenticate parser catalogs and installer artifacts with the offline public
+  trust configuration before activation. The public server and CI never receive
+  private signing keys. Ordinary financial data and analysis remain local.
 - A failed import must not move the only source and then roll back its database
   transaction. Preserve the [client import/recovery contract](client/README.md#imports-and-recovery).
 - Automated tests must not discover or connect to production through the root
@@ -28,10 +27,11 @@ These constraints apply when changing any component:
 - Preserve exact money values and typed dates. Do not introduce binary floating
   point into financial storage or calculations; chart presentation is an explicit
   conversion boundary.
-- Keep SQLAlchemy sessions and mutations in headless application services, with
-  explicit transaction ownership. GUI adapters own prompts, progress, and external
-  file/plot launching. Characterize existing behavior before moving boundaries.
-- Breaking API, schema, plugin, and client changes are permitted. Provide a clear
+- Keep database connections and mutations in headless application services, with
+  explicit transaction ownership. The client profile service owns its SQLite
+  connection; backend services own SQLAlchemy sessions. GUI adapters own prompts,
+  progress, cancellation and external launching.
+- Breaking API, schema, parser-contract and client changes are permitted. Provide a clear
   migration, restore path, or compatibility error instead of silently admitting
   incompatible data.
 
@@ -74,15 +74,16 @@ and populated-data scaling; identify query, decoding, construction, computation
 and UI costs. Verify invalidation, exact effects, stale-result rejection,
 cancellation, resource bounds and recovery alongside the measured gain. Record
 relevant latency, memory and query/decode counts with actual platform limits in
-the same work record. V2 uses schema 34 as its forward Alembic baseline. Small
+the same work record. The client uses schema 34 as its forward Alembic baseline. Small
 schema changes migrate existing work; a difficult restructuring/reset requires
-explicit owner authorization under the [profile lifecycle](docs/client-v2-cutover.md).
+explicit owner authorization under the [profile lifecycle](docs/client-cutover.md).
 
 ## Prerequisites
 
 - Git
 - [uv](https://docs.astral.sh/uv/) 0.12.5 or newer
-- Docker Desktop on Windows/macOS, or Docker Engine with Compose on Linux
+- Docker Desktop on Windows/macOS, or Docker Engine with Compose on Linux, for
+  backend/full-stack development
 - Node.js 22.22.0 and npm for dashboard work (`frontend/.nvmrc` records it)
 
 Release-only tools are documented under [Native release prerequisites](#native-release-prerequisites).
@@ -101,39 +102,65 @@ Playwright authentication state in the checkout.
 
 ## Desktop client
 
-uv provisions the exact Python patch release and uses the cross-platform lock:
+From the repository root, provision the exact Python patch release and install
+the editable package using the cross-platform lock:
 
 ```bash
-cd client
 uv python install 3.13.15
-uv sync --extra dev --frozen --python 3.13.15
-uv run --frozen --python 3.13.15 pytest -q
-uv run --frozen --python 3.13.15 python src/parsetrail/main.py
+uv sync --project client --extra dev --frozen --python 3.13.15
+uv run --project client --no-env-file --frozen parsetrail
 ```
 
-Source startup opens the current New/Open/Restore chooser. Choose a disposable
-profile for development; catalog and preferences are separate from its database.
-The [sole-client cutover plan](docs/work/2026-11-30-sole-client-cutover.md) replaces
-the earlier retained-1.x fallback policy with one checkout/terminal client and
-neutral Python names. Its new console/module entry is not implemented yet; the
-existing source command above remains the current command. Preserve the owner's
-existing profile and explicit configuration/trust paths through that cutover.
-See the [lifecycle contract](docs/client-v2-cutover.md) and [roadmap](ROADMAP.md).
+The equivalent module command is:
 
-To audit V2 recognition and import-review warnings without opening a profile, use
-the [read-only V2 directory audit](devtools/local_statements/README.md). It uses
+```bash
+uv run --project client --no-env-file --frozen python -m parsetrail
+```
+
+Startup opens the New/Open/Restore chooser. Choose a disposable profile for
+development; its catalog, public trust and preferences are separate from its
+database. `--profile PATH` opens the selected existing profile;
+`--profile NEW_PATH --create-profile` deliberately creates one. Select existing
+configuration with `--catalog-cache DIR --preferences FILE --catalog-trust FILE`.
+The trust option accepts public release keys through the strict existing loader.
+Preserve filenames such as `v2-preferences.json` and `v2-catalog`; neutral Python
+names do not relocate stored data or replace an existing catalog with an empty one.
+See [the full startup examples](client/README.md#run-and-test).
+
+From another working directory, use an absolute `--project` path to the checkout's
+`client` directory. No `PYTHONPATH`, copied runtime or root `.env` is needed.
+Source execution and worker children use the editable checkout for their process
+lifetime. Close the app before editing/switching code or syncing dependencies,
+then restart it. Ordinary `uv sync` provisions the environment; `--no-env-file`
+on runtime commands prevents uv from loading an ambient `.env`.
+
+The [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md) is in
+implementation/integrated verification. Existing format-37 work carries forward
+without reset, reimport or row copying; daily-profile adoption and release remain
+separate recorded steps. The former application is in Git history. The
+[lifecycle contract](docs/client-cutover.md) and [roadmap](ROADMAP.md) own remaining
+platform and product gates. Category-spending/account/net-worth plots and a
+budgeting dashboard are the next reporting phase; existing Budget/Reports tables
+remain available.
+
+Run the retained suite and a focused terminal/worker check:
+
+```bash
+uv run --project client --no-env-file --frozen python -m pytest client/tests -q
+uv run --project client --no-env-file --frozen python -m pytest client/tests/test_main.py client/tests/test_terminal_entry.py client/tests/test_worker_entry.py -q -p no:cacheprovider
+```
+
+For native/synthetic journey checks and screenshots, use the commands in
+[the client guide](client/README.md#run-and-test). Client tests isolate profile
+paths and credentials; native Windows evidence does not establish Intel macOS
+acceptance. No automated test should launch the owner's daily profile.
+
+To audit recognition and import-review warnings without opening a profile, use
+the [read-only directory audit](devtools/local_statements/README.md). It uses
 the current recognition and warning policies with an explicitly supplied catalog
 or clearly labelled development definitions. Reports are local diagnostics, not
 account assignment, capture certification or journal posting. Select only authorized
 inputs; filenames and detailed reports are explicit options.
-
-To test retained 1.x plugins against a private fixture directory without importing:
-
-```bash
-cd ..
-uv run --project client --frozen --python 3.13.15 python \
-  devtools/local_statements/batch_plugin_tester.py /path/to/statements
-```
 
 See [the client guide](client/README.md) for architecture, parser tests, database
 migrations, release signing, and packaging.
@@ -304,7 +331,9 @@ uvx pre-commit run --all-files
 ## Native release prerequisites
 
 Normal feature work does not require these tools. Releases must start from the
-tagged clean commit and use the commands in [client/README.md](client/README.md).
+tagged clean commit and follow [the desktop release guide](docs/client-releases.md)
+and [native builder details](client/README.md#build-and-release-the-desktop-installer).
+Source cutover verification does not authorize production signing or publication.
 
 ### Windows x64
 
@@ -328,15 +357,23 @@ export OPENSSL_DIR="$(brew --prefix openssl@3)"
 ```
 
 The OpenSSL setting is a build input only; a released application must not require
-Homebrew at runtime. The release preflight will be strengthened further under the
-remaining reproducibility work in [the roadmap](ROADMAP.md#release-checklist).
+Homebrew at runtime. Native preflight and the packaged-library audit record actual
+inputs. Installed/offline and no-build-toolchain acceptance remain distinct gates
+in [the roadmap](ROADMAP.md#release-checklist).
 
 ## Private fixtures and server submissions
 
-Private fixture directories may be supplied to the local tools, but their files
-must remain outside Git. The server-submission devtool decrypts selected ciphertext
-only in process memory. Its exact configuration and commands are in
-[devtools/server_statements/README.md](devtools/server_statements/README.md).
+Private fixture directories may be supplied to authorized local tools, but their
+files must remain outside Git. Use synthetic/disposable profiles for ordinary
+development. Existing live profiles, statements and archives stay read-only
+unless the selected task explicitly authorizes otherwise.
+
+Server-contribution handling decrypts selected ciphertext only in process memory.
+The [backend guide](backend/README.md) and
+[privacy boundary](docs/privacy-and-data-flow.md) govern isolated service setup,
+contribution metadata and encrypted storage. The maintained desktop's server
+login/contribution interface is deferred; client source startup needs no backend
+environment or credentials.
 
 See [Privacy and data flow](docs/privacy-and-data-flow.md) before handling real
 financial documents, and [deployment.md](deployment.md) before changing a server.

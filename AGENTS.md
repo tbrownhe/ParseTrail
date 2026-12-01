@@ -78,8 +78,8 @@ wording for ongoing development; historical acceptance remains evidence.
 ## Performance and optimization
 
 Apply these rules when designing or optimizing data access, computation and UI
-journeys. The [transaction architecture](docs/client-v2-transaction-architecture.md)
-and [single-store contract](docs/client-v2-unified-store.md) give concrete desktop
+journeys. The [transaction architecture](docs/client-transaction-architecture.md)
+and [single-store contract](docs/client-unified-store.md) give concrete desktop
 examples; component contracts still govern verification and ownership boundaries.
 
 1. **Measure the complete journey.** Separate query, decoding, object construction,
@@ -126,7 +126,7 @@ examples; component contracts still govern verification and ownership boundaries
     result and use fresh discovery for substantial journey changes. Record latency,
     memory, query/decode counts and tested limits proportionately; protect live
     profiles and private data.
-12. **Fix structural waste at its source while preserving current work.** V2 schema
+12. **Fix structural waste at its source while preserving current work.** Profile schema
     34 is the Alembic migration baseline; small forward changes migrate existing
     profiles. Difficult restructuring or a reset requires explicit owner
     authorization. Earlier formats and 1.x remain outside this migration boundary.
@@ -148,6 +148,9 @@ every future native failure.
 3. **Distinguish reusable views from disposable dialogs.** Hiding a reusable
    view preserves its state. A completed one-shot dialog should schedule
    GUI-thread `deleteLater()`, after its result has been consumed.
+   Test owners also retain views until pending work finishes and close is
+   accepted, then explicitly dispose them on the GUI thread; requesting close
+   is not proof that native cleanup completed.
 4. **Keep worker operations outside GUI object graphs.** Pass data, paths,
    identifiers and snapshots. Avoid widget references, GUI-bound methods and
    closures that capture GUI owners. Create and close worker-owned database

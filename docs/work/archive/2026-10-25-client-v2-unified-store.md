@@ -1,4 +1,4 @@
-> Historical snapshot of `docs/client-v2-unified-store.md` at `d9dab3e`, archived October 25, 2026.
+> Historical snapshot of `docs/client-unified-store.md` at `d9dab3e`, archived October 25, 2026.
 > Original wording is retained; relative Markdown links are rebased for this location.
 > This snapshot does not select work or override [the current roadmap](../../../ROADMAP.md),
 > [current work](../../../TODO.md), or current component contracts.
@@ -108,5 +108,5 @@ bindings, including after a later pending decision, so a historical relation
 cannot silently reactivate under a changed account. Existing journal corrections
 remain available. Profile snapshots include this history automatically.
 Revision 10 disposable profiles are refused and recreated. See the
-[bounded occurrence-review contract](../../client-v2-source-overlap.md) for matching,
+[bounded occurrence-review contract](../../client-source-overlap.md) for matching,
 multiplicity, posted-conflict and report limits.

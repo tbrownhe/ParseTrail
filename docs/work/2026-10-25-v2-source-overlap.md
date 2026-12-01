@@ -15,7 +15,7 @@ Release authorization: not authorized.
 Provide read-only candidates and existing-allocation checks, then explicit
 repeat/distinct/pending review with a guard against new duplicate allocations.
 Preserve original occurrences, exact values, immutable evidence and correction
-history. The [occurrence contract](../client-v2-source-overlap.md) defines matching,
+history. The [occurrence contract](../client-source-overlap.md) defines matching,
 unknowns, account-binding locks and report limits.
 
 Primary owned contracts/records/integration; the ledger specialist owned the
@@ -46,7 +46,7 @@ It records the original checks, not new execution during this documentation pack
 Implemented the selected bounded V2-3/V2-4 packet on
 `feature/client-financial-insights`: read-only cross-source candidates, explicit
 distinct/repeat/pending history, and transaction-owned cash/card/transfer guards.
-The [occurrence-review contract](../client-v2-source-overlap.md) records the exact
+The [occurrence-review contract](../client-source-overlap.md) records the exact
 matcher, multiplicity rules, account-binding locks and remaining limits.
 Pre-release schema 11 refuses earlier disposable profiles without migration.
 

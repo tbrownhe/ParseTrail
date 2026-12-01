@@ -1,8 +1,8 @@
 # Sole-client cutover
 
 Date: 2026-11-30. Planning baseline: `c425026` on
-`feature/client-financial-insights`. Status: owner-approved implementation in
-progress. This owner-selected direction supersedes the
+`feature/client-financial-insights`. Status: source cutover implemented;
+final integration and daily-profile adoption in progress. This direction supersedes the
 retained V1 fallback requirement. Production release/signing/publication remain
 separate actions.
 
@@ -338,3 +338,141 @@ resource/artifact/signing extraction passed 48 checks. Client-only release tooli
 passed 129 checks with 2 platform skips; public signing protocol/key identifiers
 remain unchanged. No production signing, publication or private-data access was
 performed. These gates precede retirement and mechanical rename.
+
+### Source implementation and regression findings
+
+Committed checkpoints: terminal entry `205d9dd`, frozen identities `b70698c`,
+shared infrastructure `fa9ee7c`, client-only release tooling `622904a`, V1
+retirement `b23c841`, neutral module graph `26db492`, and malformed-preference
+refusal cleanup `43bea99`. Retirement removed 269 inventoried tracked files;
+the neutral graph includes fixed workers, actor allowlists, GUI classes, current
+tests/tools and migration resources. No forwarding modules or old CLI selector
+remain. The two reused filenames belong to current implementations.
+
+The first complete retained-client/parser/tool run finished with 4,896 passes,
+9 platform skips, six failures and one related Qt teardown error. Every finding
+was resolved and the affected combined batch passed 76 checks. Findings were
+stale migration filename assertions, a test-only module/local binding collision,
+an embedded retired-settings subprocess, the moved benchmark fixture, an old
+storage assertion missing the legitimate presentation-family text key, and a
+real presentation-refusal admission bug. Initial source scanning and collection
+are therefore not claimed as a clean complete-suite result.
+
+A delayed column-layout patch with an old generation correctly refused but
+unnecessarily revoked current admission, making a valid confirmed financial
+change appear stale. Capture the rejection proof after pinned file/data-version
+validation and before checking the stale expected token. Existing rollback,
+token, tag, file, preferences and outside-change checks still govern admission;
+financial expected-token and uncertain-commit guards are unchanged. A concurrent
+malformed-preferences check now fails closed without masking the original refusal.
+The deterministic real-preview/post regressions, 67 actor checks, and the
+previously failing bulk-review/card-review order pass. Independent integrity
+review and its 18-check recheck found no remaining scoped issue.
+
+Independent lexical analysis covered 730 retained Python modules and found only
+the two resolved binding collisions (GUI drilldown DTO/class and a test's
+workspace module/instance). Canonical/SQL literal comparison covered 230 renamed
+modules. The frozen profile and same-file retry probe pass unchanged after rename;
+the original 34/35/36 and new 37 fixture bytes/expectations remain unchanged.
+The JSON metadata file received repository-required line-ending normalization
+at its initial commit, without changing its captured values.
+
+### Packaging, platform and usability evidence
+
+The fresh locked editable test environment passed 81 startup, worker, migration,
+layout, clustering/freezer and frozen-identity checks. It contains no pandas,
+matplotlib, seaborn, psycopg or MKL. PyInstaller is a build/development extra;
+pydantic-settings remains development-only for isolated service-tool tests.
+The console and module commands both work without PYTHONPATH or a copied runtime.
+The unsigned wheel contains 267 entries, current Alembic resources and the console
+entry, with no retired application or generation-named modules. Production signing
+and installer publication were not performed. Native Windows/Intel installer and
+Intel execution acceptance remain separate.
+
+Five native Windows journeys passed with raw process exit 0 and normal GC;
+artifacts: `scratch/cutover-native`. A fresh UI-focused reviewer inspected ten
+stages at 1050x700 and 1280x800, finding readable review selection/required fields,
+clear atomic confirmation and qualified report/recovery scope. The computer-use
+tool refused interactive control with "product policy blocks this app: python.exe".
+Uncoached discovery, chooser screenshots and transfer contents therefore remain
+unverified; scripted screenshot inspection is not owner acceptance. Shutdown
+records show no remaining jobs/services and GUI-thread ownership checks pass.
+
+### Populated comparison
+
+Both public synthetic runs use 946 sources, 19,169 observations, 1,755 existing
+entries, a genuine 1,562-entry confirmation and 200 transfer pairs. The baseline
+uses an isolated `b23c841` worktree; both use the same clean interpreter/dependency
+set. One repeat with three read samples is a regression comparison, not a
+statistically established speed improvement. Native paint is measured separately.
+
+| Headless journey | Before | After |
+| --- | ---: | ---: |
+| Full initial audit/admission | 10.85s | 10.91s |
+| Review read, median | 0.517s | 0.534s |
+| Transfers read, median | 0.848s | 0.702s |
+| Review preview, median | 0.394s | 0.356s |
+| 1,562-entry post plus refresh | 2.131s | 1.992s |
+| 200-pair post plus refresh | 1.676s | 1.788s |
+
+Read SQL call counts remain 42/63/44 respectively; warm operations perform zero
+evidence decodes, extraction reconstructions or original-archive authorizations.
+Full admission retains its intentional 946 SQL reconstructions. Peak working
+sets through recovery remain approximately 535MiB on both runs. Machine evidence:
+`scratch/cutover-performance-before.json` and `scratch/cutover-performance-after.json`.
+Small timing differences are ordinary run variation; no material regression was
+observed. Exact money, retries, recovery and unchanged schema were asserted.
+
+The final complete-suite run is executing in the fresh dependency environment.
+The owner profile has not yet been mutated. Read-only catalog verification already
+confirms the existing signed release with the exact previously selected public
+trust. Same-profile adoption must recheck process absence and preserve current
+database/configuration/Originals identities; it never reuses old manifest counts
+as a substitute for the owner's latest saved work.
+
+### December 1 integration hold and preserving preparation
+
+The owner confirmed the normal app closed and explicitly authorized a verified
+private-profile backup plus external trust/instructions/control retirement.
+Automatic approval review initially required that concrete authorization; the
+authorized rerun succeeded. Recovery snapshot and original launch/configuration
+controls are preserved under
+`C:\Users\tbrow\Documents\ParseTrail\V2-Review\offline-backups\sole-client-before-20261201T083809Z-de5fd21b`.
+Current format-37 admission and backup verification pass; database bytes/file
+identity, catalog, preferences, sidecars and Originals match their before-state.
+No financial write, reset, migration or current-work replacement occurred.
+
+The clean combined full-suite process subsequently failed with Windows heap
+exception `0xc0000374` / raw exit `-1073740940` during GUI-thread garbage
+collection around review-height checks. It is not treated as a passing run;
+isolated successes do not waive it. The source cutover remains held for ownership/
+cleanup investigation before ordinary launch controls or the daily interpreter
+change. A fresh native 20-check journey/HSA run passes, but that evidence is
+separate from combined lifetime safety.
+
+One-shot control-update verification uses only a public synthetic golden profile:
+19 checks pass, one native symlink case is skipped because the Windows token
+lacks link-creation privilege; deterministic linked-file refusal passes. Stale
+inputs refuse before mutation, partial control moves roll back, later authored
+data survives failure, and a post-README rollback requires fresh preparation
+because atomic replacement changes that control file's identity. No recovery
+path copies a backup over current data. Independent review identified and fixed
+nonregular-file checks and owned-empty-directory cleanup. The owner apply has
+not yet run.
+
+The ownership investigation found seven parentless review-wrapper collections
+on actor threads after their test owners ended: five HSA views and two ordinary
+review views. The original destruction probe used automatic connections, so
+native destruction on the actor thread was inferred from unparented ownership,
+not separately attested before the fix. The diagnostic GUI prefix passed 988
+checks and one skip, but that instrumented result does not waive the flat crash.
+Commit `609a5a5` gives those test roots explicit strong ownership through accepted
+close, GUI-thread `deleteLater` and deferred deletion. Related direct test owners
+use the same contract. Forty-two combined checks pass with direct destruction
+signals asserting exactly one GUI-thread native deletion. No GC thresholds,
+collection policy, financial assertions or refused-close protection were relaxed.
+Independent review and a process exercising two refused closes before accepted
+disposal found no remaining scoped issue. Retained Python/runtime and all 882
+common native DLL/PYD hashes match the earlier environment exactly; removed
+dependencies do not introduce replacement native binaries. The original flat
+full suite is rerunning without diagnostic instrumentation.

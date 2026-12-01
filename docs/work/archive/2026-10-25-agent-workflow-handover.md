@@ -191,9 +191,9 @@ veto against improving shared models.
 ## First files and repeatable checks
 
 - Orientation: `README.md`, `development.md`, `client/README.md`.
-- Scope and decisions: `TODO.md`, `docs/client-v2-cutover.md`,
-  `docs/client-v2-parsing.md`, `docs/client-ledger-contract.md`,
-  `docs/client-v2-menu-inventory.md`.
+- Scope and decisions: `TODO.md`, `docs/client-cutover.md`,
+  `docs/client-parsing.md`, `docs/client-ledger-contract.md`,
+  `docs/client-menu-inventory.md`.
 - Current 2.0 implementation: `client/src/parsetrail/core/v2_profile_store.py`,
   `client/src/parsetrail/core/v2_source_import.py`,
   `client/src/parsetrail/core/v2_workspace.py`,
@@ -201,7 +201,7 @@ veto against improving shared models.
   `client/src/parsetrail/gui/v2_statement_coverage.py`,
   `client/src/parsetrail/gui/v2_reviewed_reports.py`.
 - Parser work: `client/src/parsetrail/core/v2_*`,
-  `devtools/parser_engine_pilot/`, `docs/client-v2-parser-inventory.md`.
+  `devtools/parser_engine_pilot/`, `docs/client-parser-inventory.md`.
 - Service work when separately authorized: `backend/README.md`,
   `frontend/README.md`, `docs/privacy-and-data-flow.md`.
 - Synthetic owner walkthrough from the repository root:

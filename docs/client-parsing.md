@@ -1,6 +1,6 @@
 # Client 2.0 parsing engine and declarative catalog
 
-This is the current parser/evidence contract for the fresh V2 workspace.
+This is the current parser/evidence contract for the maintained client workspace.
 The owner included engine simplification and a finite declarative catalog in
 2.0, including every current parser family and the recent Citi PDF layout.
 The [roadmap](../ROADMAP.md) owns P2 priorities, remaining gates and scope
@@ -8,9 +8,10 @@ selection; the [work records](work/README.md) own dated verification.
 The [archived design and pilot history](work/archive/2026-10-25-client-v2-parsing.md)
 retains the earlier proposal, comparisons and acceptance chronology.
 
-The [fresh-profile cutover contract](client-v2-cutover.md) supersedes automatic
-1.x database replay and category carry-forward. Archive comparisons are
-read-only parser evidence. Ordinary financial documents and analysis stay local.
+The [profile cutover contract](client-cutover.md) preserves the existing schema-37
+profile through direct checkout startup. It adds no 1.x database replay or category
+carry-forward. Historical archive comparisons are read-only parser evidence.
+Ordinary financial documents and analysis stay local.
 
 ## Target and distribution
 
@@ -30,11 +31,11 @@ refusal and cancellation clear the scope; no batch-wide or persistent decoded ca
 is introduced. Catalog/signature and complete evidence equality checks remain.
 
 The client ships a finite engine and accepts versioned parser definitions as
-signed data. Normal V2 parsing does not load the 1.x downloaded `.pyc` catalog.
+signed data. Normal client parsing does not load the 1.x downloaded `.pyc` catalog.
 Routine layout changes can use admitted definition revisions; new operations or
 client-built extraction handlers require a client release.
 
-The [catalog verifier/cache](../client/src/parsetrail/core/v2_data_catalog.py)
+The [catalog verifier/cache](../client/src/parsetrail/core/data_catalog.py)
 verifies exact snapshot bytes, embedded definition hashes, release sequence,
 engine/schema compatibility and strict declaration admission before activation.
 It switches the complete offline release through an atomic pointer write;
@@ -42,11 +43,11 @@ unsupported declarations, tampering, mixed releases and silent downgrade are
 refused. Explicit rollback and key rotation retain their separate trust rules.
 A failed or cancelled activation preserves the last good catalog.
 
-The [admission registry](../client/src/parsetrail/core/v2_catalog_admission.py)
+The [admission registry](../client/src/parsetrail/core/catalog_admission.py)
 selects fixed finite operations. Definitions carry their supplied revision and
 hash through parsing rather than requiring a new hard-coded hash allowlist for
 each admitted revision. A financial-rule change still requires fixture review.
-The [source pipeline](../client/src/parsetrail/core/v2_source_pipeline.py) admits
+The [source pipeline](../client/src/parsetrail/core/source_pipeline.py) admits
 only verified definitions. PDF requires one matching signed route; ambiguous or
 missing routes and explicitly mismatched selection refuse before a source write.
 CSV recognition fully parses installed CSV definitions, retains at most five
@@ -167,12 +168,12 @@ preview discloses before Import that changing the retained format afterward is
 not yet supported. Post-import format correction remains an incomplete recovery
 capability; this does not restrict existing reviewed category/date corrections.
 
-The [workspace](../client/src/parsetrail/core/v2_workspace.py) currently accepts
+The [workspace](../client/src/parsetrail/core/workspace.py) currently accepts
 CSV and PDF sources. The bounded XLSX decoder has synthetic evidence only and
 is not admitted to workspace imports. Catalog format support for a suffix or a
 successful decoder test does not itself authorize runtime support.
 
-The [catalog artifact builder](../client/scripts/v2_catalog_release.py) produces
+The [catalog artifact builder](../client/scripts/catalog_release.py) produces
 and verifies a deterministic signed snapshot in a new directory. Its encrypted
 private key remains outside the repository; the selected public key must be in
 the shipped trust store. The builder does not publish or activate artifacts.
@@ -183,12 +184,14 @@ Production starter-catalog packaging and installed/offline acceptance remain
 to separately scoped [P2-S](../ROADMAP.md#p2-s) work after the client handoff.
 [DEC-2](../ROADMAP.md#dec-2), resolved October 25, permits local signed-catalog
 installation for the first release and defers the service to separate later work.
-No server table design, publishing UI or deployment is authorized here. Preserve the independent
-1.4 bytecode catalog and installer trust contract for fallback.
+No server table design, publishing UI or deployment is authorized here. The retired
+1.4 executable-plugin catalog is historical evidence, not a current fallback or
+an admitted source of executable parsers. Existing signed data catalog/public-trust
+selection remains explicit during checkout startup.
 
 ## Initial code findings
 
-The [parser inventory](client-v2-parser-inventory.md) maps source families,
+The [parser inventory](client-parser-inventory.md) maps source families,
 fixture coverage and finite-operation needs. Earlier findings about 1.x readers,
 computed endpoints and candidate extraction are preserved in the
 [archived review](work/archive/2026-10-25-client-v2-parsing.md#initial-code-findings).
@@ -221,7 +224,7 @@ the family inventory and assess complexity across engine, definitions, tests and
 authoring/release tooling. Do not disguise a general programming language as JSON.
 
 PDF library decoding, text/metadata extraction, annotations and word/table finding
-run behind [fixed decoder workers](../client/src/parsetrail/core/v2_worker_limits.py).
+run behind [fixed decoder workers](../client/src/parsetrail/core/worker_limits.py).
 The boundary enforces source/output, page/row, wall-clock and OS memory limits,
 terminates cancelled or overdue work, and refuses when required resource controls
 are unavailable. XLSX ZIP/XML decoding uses the same boundary in its isolated
@@ -239,7 +242,7 @@ Emit immutable observations, not journals. Retain exact source signs, values,
 components, occurrence IDs and locations: PDF page/line/region, CSV row/column or
 XLSX sheet/cell. Retain original source bytes and digest, exact definition bytes,
 revision/digest, engine/extractor versions, normalization settings, output schema
-and diagnostics in the V2 evidence/profile boundary.
+and diagnostics in the client evidence/profile boundary.
 
 Observed, derived, assumed and unknown values remain distinguishable. Calculated
 balances never overwrite printed endpoints; unknown is not zero. Multi-account
@@ -249,7 +252,7 @@ unless a reviewed interpretation establishes a supporting relationship; parsing
 or account matching alone never authorizes postings. A separate standing
 loan-payment preference, shown in the first-import guide and enabled by default
 only for new unconfigured preferences, can post its narrowly supported future-import case under
-the [single-store contract](client-v2-unified-store.md), retaining the exact saved
+the [single-store contract](client-unified-store.md), retaining the exact saved
 evidence and distinguishing automatic authorization from manual review.
 
 For dates, `derived` means deterministic resolution from printed source facts,
@@ -472,7 +475,7 @@ Hashes alone do not guarantee replay parity across engine/library versions;
 restoring retained evidence remains distinct from reproducing the original parse.
 
 The [read-only directory audit](../devtools/local_statements/README.md) runs current
-V2 recognition and import-warning policy against explicitly selected local files.
+recognition and import-warning policy against explicitly selected local files.
 It opens no financial profile and makes no account assignment or journal entries.
 An explicitly supplied signed release follows catalog verification; development
 definitions are labelled as development inputs, not an installed release. Default
@@ -488,7 +491,7 @@ catalog trust, warning policy, report fields or account/posting claims.
 
 ## Small implementation chunks
 
-The sole ordered P2/V2 plan is [ROADMAP.md](../ROADMAP.md). P2-1/P2-2 cover the
+The sole ordered P2/client plan is [ROADMAP.md](../ROADMAP.md). P2-1/P2-2 cover the
 inventory and contract foundation; P2-3/P2-4 track family evidence, decoder limits
 and diagnostics; P2-5/P2-S track offline catalog and separate service work.
 Their completed pilots, commands and acceptance limits belong in

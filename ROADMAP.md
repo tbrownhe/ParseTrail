@@ -26,7 +26,7 @@ their explicit boundaries.
 - Finish usable daily imports, review/correction, reports, account positions,
   budgets, export and recovery before richer forecasts or new ML insights.
 - Target Windows x64 and Intel macOS. Preserve the [review policy](AGENTS.md#v2-development-and-human-review),
-  [cutover contract](docs/client-v2-cutover.md) and [release contract](docs/client-release-contract.md).
+  [cutover contract](docs/client-cutover.md) and [release contract](docs/client-release-contract.md).
   Version changes, production signing, daily-profile activation, deployment and
   publication require their specifically authorized release scope.
 
@@ -42,9 +42,8 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 The owner-selected [sole-client cutover plan](docs/work/2026-11-30-sole-client-cutover.md)
 defines checkout/terminal launch, V1 retirement and neutral Python module/API
-names while retaining current data and stored format identities. Its seven
-implementation chunks are planned; source removal/renaming and daily-profile
-adoption are now owner-approved and in progress. Earlier fallback requirements
+names while retaining current data and stored format identities. Source retirement and the neutral API graph are committed; integrated verification
+and preserving daily-profile adoption are in progress. Earlier fallback requirements
 are superseded; private V1 data remains outside this implementation.
 
 The next reporting phase will provide spending-by-category plots, account and
@@ -146,8 +145,8 @@ its dependencies allow; the table is not a requirement to restart completed slic
 
 | ID | Outcome and current state | Remaining work / dependencies |
 | --- | --- | --- |
-| <a id="v2-1"></a>V2-1 | **Implemented:** fresh-profile boundary and independent 1.x fallback. | Preserve [cutover rules](docs/client-v2-cutover.md); release validation belongs to V2-7. |
-| <a id="v2-2"></a>V2-2 | **Implemented pre-release:** one marked, verified profile; incompatible formats refused before writes. | Freeze the released schema/lifecycle after remaining workflows; follow [single-store rules](docs/client-v2-unified-store.md). |
+| <a id="v2-1"></a>V2-1 | **Implemented:** current profile lifecycle; the sole-client cutover retires 1.x to Git history. | Preserve [cutover rules](docs/client-cutover.md); release validation belongs to V2-7. |
+| <a id="v2-2"></a>V2-2 | **Implemented pre-release:** one marked, verified profile; incompatible formats refused before writes. | Freeze the released schema/lifecycle after remaining workflows; follow [single-store rules](docs/client-unified-store.md). |
 | <a id="v2-3"></a>V2-3 | **Implemented development within the bounded source policy:** signed-catalog selected-file/batch CSV/PDF imports with [automatic declared-format routing](docs/work/2026-11-07-v2-core-desktop-journey.md#november-8-automatic-declared-csv-routing-initial-focus-and-budgets), [account-first import/product defaults and atomic assignment](docs/work/2026-11-07-v2-core-desktop-journey.md#november-8-account-first-pdf-and-csv-import), [managed institutions/validated format previews](docs/work/2026-11-07-v2-core-desktop-journey.md#november-8-managed-institutions-and-csv-recognition), immutable snapshots, binding, retry/cancellation, [nearby-date/revised-description occurrence review](docs/work/2026-10-25-v2-wider-source-matching.md), [reviewed account-assignment correction](docs/work/2026-10-25-v2-binding-corrections.md) and [embedded-original recovery](docs/work/2026-10-25-v2-source-recovery.md). | Replacing an imported format remains an explicit recovery gap; pre-import preview/cancel and ordinary reviewed corrections are separate. Source-backed opening withdrawal under V2-4 is a prerequisite for correcting an anchored assignment. Changed amounts/signs and unknown dates stay outside candidate matching. Final integrated daily lifecycle belongs to V2-UX/7; managed originals use the owner-approved verified post-commit filing policy; embedded bytes remain authoritative. Coordinate with V2-4 and P2-4/5. |
 | <a id="v2-4"></a>V2-4 | **Implemented development within the bounded accounting policy:** accounts/categories/budgets, [explicit cash/card purposes and stable categories](docs/work/2026-10-25-v2-category-purposes.md), [openings/manual values and closure](docs/work/2026-10-25-v2-account-anchors.md), [source closing values, withdrawal and scoped review guards](docs/work/2026-10-25-v2-source-values.md), [ordinary withdrawal/posted-repeat repair](docs/work/2026-10-25-v2-source-interpretation-repair.md), [whole transfer review/correction](docs/work/2026-10-25-v2-transfer-corrections.md), [fees and partial/multiple-receipt settlements](docs/work/2026-10-25-v2-settlements.md), [HSA cash components and owned outflows awaiting receipts](docs/work/2026-10-25-v2-hsa-cash.md), [evidenced loan principal/interest payments](docs/work/2026-10-26-v2-loan-payments.md), [account-total loan registers](docs/work/2026-10-26-v2-liability-register.md), [durable reconciliation decisions](docs/work/2026-10-25-v2-reconciliation-history.md) and [posted unresolved payments with finite vehicle origination/valuation](docs/work/2026-11-16-origination-transfer-resolution.md). | Unsupported/incomplete historical cases stay visibly pending. DEC-1/3 constrain breadth; arbitrary manual journals are excluded. Integrated UX/platform/release gates remain separate. |
 | <a id="v2-5"></a>V2-5 | **Implemented development for admitted accounting shapes:** common reviewed spending/income, account movement, monthly budgets, journal workbook export, [explicit-scope cash movement](docs/work/2026-10-25-v2-cash-movement.md), [reviewed-entry drill-down](docs/work/2026-10-25-v2-reviewed-drilldown.md) and [inclusive as-of positions/history](docs/work/2026-10-25-v2-account-positions.md), with opening validity, pending scope and separate live/historical/current saved reconciliation cutoffs; HSA and both loan workflows integrate through V2-4. | Preserve explicit scope/unknown/coverage qualifications through V2-UX/7. Optional presentation remains deferred by DEC-3. |
@@ -297,7 +296,7 @@ The owner confirms false repeat detections are eliminated and accepts the new
 tab behavior. Immediate category return and filter/tab order are now fixed.
 Further latency research isolates missing join indexes, repeated evidence-model
 construction and hidden-page refresh competition. The owner has now agreed the
-[transaction architecture roadmap](docs/client-v2-transaction-architecture.md):
+[transaction architecture roadmap](docs/client-transaction-architecture.md):
 complete durable SQL facts and unposted candidates, separate balanced posted
 journals, set-based reads and profile-owned revision-bound memory. Source metadata
 needed downstream is materialized as typed SQL data at ingestion; each
@@ -396,7 +395,7 @@ the same reviewed accounting history and profile-scoped confirmation safeguards.
 
 ### Parser and catalog track
 
-The [parser contract](docs/client-v2-parsing.md) and [family inventory](docs/client-v2-parser-inventory.md)
+The [parser contract](docs/client-parsing.md) and [family inventory](docs/client-parser-inventory.md)
 define the technical scope. All current parser families, including recent Citi,
 remain required for the first 2.0 release.
 
@@ -415,7 +414,7 @@ remain required for the first 2.0 release.
   invalid journals and misleading financial claims block release. Incomplete
   historical reconstruction can remain visibly unresolved under the contracts.
 - Apply resolved DEC-1/2/3 and retain every remaining 1.x action's disposition in the
-  [action inventory](docs/client-v2-menu-inventory.md).
+  [action inventory](docs/client-menu-inventory.md).
 - Complete the required supported-family, signed-starter-catalog and installed
   offline checks, plus Windows/targeted Intel decoder, packaging and OS integration.
   Preserve the R2 no-build-toolchain environment check when that environment is available.
@@ -440,7 +439,7 @@ or permission to reconstruct that history.
 | --- | --- | --- |
 | <a id="dec-1"></a>DEC-1 | **Resolved October 25:** reviewed openings/dated values only; arbitrary manual journals are outside scope. Owner use cases are missing opening information on new loans and missing final statements on recently closed loans. [Decision record](docs/work/2026-10-25-v2-account-positions.md#scope-and-controlling-decisions). | V2-4/7; retain explicit origin/review and unknown settlement facts; closing metadata cannot invent a payment or zero a balance. |
 | <a id="dec-2"></a>DEC-2 | **Resolved October 25:** local signed-catalog installation suffices for first 2.0 release; the catalog service follows separately. [Decision record](docs/work/2026-10-25-v2-account-positions.md#scope-and-controlling-decisions). | P2-5/7 remain initial-release work; P2-S is later separate scope. Production signing/publication remain specifically authorized actions. |
-| <a id="dec-3"></a>DEC-3 | **Resolved October 25:** defer the listed legacy capabilities for now, preserving them as important future product work, preferably in a future context run. [Action dispositions](docs/client-v2-menu-inventory.md#approved-initial-release-deferrals). Account setup JSON is reopened by the approved November 29 task. | ML training, recurring detector, appreciation calculator, standalone backup test, export presets/pivots, dashboard charts, server sign-out/contribution. First-release omission approved; permanent removal is not approved. |
+| <a id="dec-3"></a>DEC-3 | **Resolved October 25:** defer the listed legacy capabilities for now, preserving them as important future product work, preferably in a future context run. [Action dispositions](docs/client-menu-inventory.md#approved-initial-release-deferrals). Account setup JSON is reopened by the approved November 29 task. | ML training, recurring detector, appreciation calculator, standalone backup test, export presets/pivots, dashboard charts, server sign-out/contribution. First-release omission approved; permanent removal is not approved. |
 
 ## Later local spending and cash planning
 
