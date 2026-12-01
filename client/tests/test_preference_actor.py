@@ -1,16 +1,17 @@
 """Preference publication shares the actor queue without financial side effects."""
 
-import hashlib
 import json
 import threading
 from dataclasses import replace
 
 import pytest
 from parsetrail.core import preferences as preference_files
-from parsetrail.core.preferences import load_preferences, preferences_bytes, save_preferences
+from parsetrail.core.preferences import load_preferences, save_preferences
 from parsetrail.core.profile_commands import PreferencesCommand, StoreCommand, profile_operations
 from parsetrail.core.profile_service import ProfileService, ProfileServiceError
 from parsetrail.core.profile_store import ProfileStore
+
+from .scoped_preferences_helpers import isolated_preferences
 
 
 @pytest.fixture
@@ -25,7 +26,9 @@ def actor(tmp_path):
         store.connection.set_trace_callback(traced.append)
         return store
 
-    service = ProfileService(profile, profile_operations(), preferences_path=preferences, store_factory=open_store)
+    service = ProfileService(
+        profile, profile_operations(), preferences_paths=isolated_preferences(preferences), store_factory=open_store
+    )
     service.test_trace = traced
     service.ready.result(5)
     yield service, preferences
@@ -66,16 +69,27 @@ def test_preferences_and_introduction_have_no_sql_writes_revision_or_extra_admis
     assert saved.committed and saved.current and saved.token.revision == initial.token.revision
     assert saved.token.generation == initial.token.generation + 1
     assert saved.token.preferences_sha256 != initial.token.preferences_sha256
-    assert saved.value.file_fingerprint == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert saved.value.file_fingerprint == preference_files.preferences_file_fingerprint(isolated_preferences(path))
     assert service.profile.read_bytes() == before
     assert not any(sql.startswith(("BEGIN", "COMMIT", "UPDATE", "INSERT", "DELETE")) for sql in traced)
     assert any("SELECT EXISTS(SELECT 1 FROM Sources)" in sql for sql in traced)
     assert snapshot(service).value.preferences.allow_assumed_posting_dates
 
 
-def test_older_explicit_file_defaults_are_preserved_and_exact_bytes_are_required(actor):
+def test_versioned_profile_values_are_preserved_and_exact_scoped_bytes_are_required(actor):
     service, path = actor
-    path.write_bytes(b'{"allow_abbreviated_account_matching": false}')
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "preferences": {
+                    "allow_abbreviated_account_matching": False,
+                    "auto_post_loan_payments": False,
+                    "auto_record_statement_values": False,
+                },
+            }
+        )
+    )
     initial = snapshot(service)
     assert not initial.value.preferences.auto_post_loan_payments
     assert not initial.value.preferences.auto_record_statement_values
@@ -130,7 +144,9 @@ def test_failed_staging_does_not_publish_generation_or_consume_introduction(acto
 def test_exact_file_basis_is_checked_after_fsync_immediately_before_replacement(actor, monkeypatch):
     service, path = actor
     initial = snapshot(service)
-    outside = preferences_bytes(replace(initial.value.preferences, import_preview_mode="always"))
+    outside = preference_files.preferences_scope_bytes(
+        "profile", replace(initial.value.preferences, allow_abbreviated_account_matching=True)
+    )
     original = preference_files.os.fsync
 
     def changed(descriptor):
@@ -141,7 +157,7 @@ def test_exact_file_basis_is_checked_after_fsync_immediately_before_replacement(
     with pytest.raises(OSError, match="preferences_file_changed"):
         patch(service, initial, allow_assumed_posting_dates=True)
     assert path.read_bytes() == outside
-    assert not load_preferences(path).allow_assumed_posting_dates
+    assert not load_preferences(isolated_preferences(path)).allow_assumed_posting_dates
 
 
 def test_atomic_replace_lost_acknowledgment_returns_known_saved_without_retry(actor, monkeypatch):
@@ -161,7 +177,7 @@ def test_atomic_replace_lost_acknowledgment_returns_known_saved_without_retry(ac
     assert result.committed and result.current
     assert result.publication_error == "preferences_save_acknowledgment_failed"
     assert replacements == [True]
-    assert load_preferences(path).allow_assumed_posting_dates
+    assert load_preferences(isolated_preferences(path)).allow_assumed_posting_dates
     assert snapshot(service).token == result.token
 
 
@@ -172,7 +188,7 @@ def test_known_saved_preferences_survive_later_outside_change_as_historical_ack(
     outside = replace(initial.value.preferences, auto_post_loan_payments=False)
 
     def publish(_token, _value):
-        save_preferences(path, outside)
+        save_preferences(isolated_preferences(path), outside)
 
     service._publish = publish
     result = patch(service, initial, allow_assumed_posting_dates=True)
@@ -211,7 +227,7 @@ def test_shared_preference_path_serializes_two_profile_owners_and_refuses_stale_
             profile = tmp_path / name
             with ProfileStore.create(profile):
                 pass
-            service = ProfileService(profile, profile_operations(), preferences_path=path)
+            service = ProfileService(profile, profile_operations(), preferences_paths=isolated_preferences(path))
             service.ready.result(5)
             services.append(service)
         before = [snapshot(service) for service in services]
@@ -232,8 +248,8 @@ def test_shared_preference_path_serializes_two_profile_owners_and_refuses_stale_
         with pytest.raises(ProfileServiceError, match="profile_command_stale|preferences_file_changed"):
             second.result(5)
         assert maximum == 1
-        assert load_preferences(path).allow_assumed_posting_dates
-        assert load_preferences(path).preparation_workers is None
+        assert load_preferences(isolated_preferences(path)).allow_assumed_posting_dates
+        assert load_preferences(isolated_preferences(path)).preparation_workers is None
     finally:
         release.set()
         for service in services:
@@ -251,7 +267,10 @@ def test_saved_preferences_keep_original_token_when_profile_changes_inside_publi
     service._publish = outside_commit
     result = patch(service, initial, allow_assumed_posting_dates=True)
     assert result.committed and not result.current
-    assert result.value.preferences.allow_assumed_posting_dates and load_preferences(path).allow_assumed_posting_dates
+    assert (
+        result.value.preferences.allow_assumed_posting_dates
+        and load_preferences(isolated_preferences(path)).allow_assumed_posting_dates
+    )
     assert result.token.revision == initial.token.revision
     assert result.publication_error == "preferences_saved_profile_changed"
     assert not service._admitted
@@ -276,7 +295,7 @@ def test_saved_preferences_remain_acknowledged_when_profile_becomes_unavailable_
     service._publish = lambda _token, _result: unavailable.append(True)
     result = patch(service, initial, allow_assumed_posting_dates=True)
     assert result.committed and not result.current and result.value.preferences.allow_assumed_posting_dates
-    assert load_preferences(path).allow_assumed_posting_dates
+    assert load_preferences(isolated_preferences(path)).allow_assumed_posting_dates
     assert result.publication_error == "preferences_saved_profile_changed"
     assert not service._admitted
 
@@ -285,7 +304,9 @@ def test_manual_import_can_change_queued_preferences_and_reauthorize_only_its_ex
     from .test_occu_batch_import import choose_occu, occu_workspace
 
     workspace, paths = occu_workspace(tmp_path)
-    service = ProfileService(workspace.profile_path, profile_operations(), preferences_path=workspace.preferences_path)
+    service = ProfileService(
+        workspace.profile_path, profile_operations(), preferences_paths=workspace.preferences_paths
+    )
     service.ready.result(5)
     forbid_readmission(service, monkeypatch)
     changed = []
@@ -300,7 +321,7 @@ def test_manual_import_can_change_queued_preferences_and_reauthorize_only_its_ex
         result = workspace.import_files(paths, review_import=review, service=service)
         assert len(result.files) == 2 and all(item.status == "imported" for item in result.files)
         assert changed[0].committed
-        assert load_preferences(workspace.preferences_path).allow_abbreviated_account_matching
+        assert load_preferences(workspace.preferences_paths).allow_abbreviated_account_matching
         assert len(service.submit("store.read", StoreCommand("financial_accounts")).result(5).value) == 2
     finally:
         service.close()
@@ -314,10 +335,10 @@ def test_gui_introduction_uses_admitted_snapshot_and_preserves_saved_ack_on_supe
     from .test_workspace import _workspace
 
     workspace = _workspace(tmp_path)
-    workspace.preferences_path = tmp_path / "preferences.json"
+    workspace.preferences_paths = isolated_preferences(tmp_path / "preferences.json")
     host = QWidget()
     qtbot.addWidget(host)
-    host.jobs = ProfileJobs(host, workspace.profile_path, preferences_path=workspace.preferences_path)
+    host.jobs = ProfileJobs(host, workspace.profile_path, preferences_paths=workspace.preferences_paths)
     host.jobs.service.ready.result(5)
     messages = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, message: messages.append((title, message)))
@@ -334,7 +355,7 @@ def test_gui_introduction_uses_admitted_snapshot_and_preserves_saved_ack_on_supe
     before = guide.expected_preferences
 
     def supersede(_token, _result):
-        save_preferences(workspace.preferences_path, replace(before, import_preview_mode="always"))
+        save_preferences(workspace.preferences_paths, replace(before, import_preview_mode="always"))
 
     host.jobs.service._publish = supersede
     guide.loan_payments.setChecked(False)
@@ -362,7 +383,7 @@ def test_confirmed_preference_write_enters_queue_before_return_and_survives_owne
     with ProfileStore.create(profile):
         pass
     host = QWidget()
-    jobs = ProfileJobs(host, profile, preferences_path=path)
+    jobs = ProfileJobs(host, profile, preferences_paths=isolated_preferences(path))
     delivered = []
     jobs.completed.connect(lambda _key, value: delivered.append(value))
     jobs.submit("basis", PreferencesCommand())
@@ -388,7 +409,7 @@ def test_confirmed_preference_write_enters_queue_before_return_and_survives_owne
         delete(host)
         release.set()
         qtbot.waitUntil(lambda: not _JOBS and profile.resolve() not in _SERVICES)
-        assert load_preferences(path).allow_assumed_posting_dates
+        assert load_preferences(isolated_preferences(path)).allow_assumed_posting_dates
         assert delivered == []
     finally:
         release.set()
@@ -407,7 +428,12 @@ def test_manual_loan_preview_is_reauthorized_after_standing_automation_change_wi
 
     path = tmp_path / "manual-loan.db"
     bank, rows = _profile(path)
-    work = Workspace(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json")
+    work = Workspace(
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
+    )
     view = LoanPaymentReview(work)
     qtbot.addWidget(view)
     wait_for_jobs(view)

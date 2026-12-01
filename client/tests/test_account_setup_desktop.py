@@ -10,6 +10,7 @@ from PySide6.QtCore import QPoint, Qt
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_asset_purchase_desktop import own_views as own_views
 
 
@@ -32,8 +33,10 @@ def target(tmp_path):
     with ProfileStore.create(path):
         pass
     preferences = tmp_path / "preferences.json"
-    save_preferences(preferences, Preferences())
-    return Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=preferences)
+    save_preferences(isolated_preferences(preferences), Preferences())
+    return Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(preferences)
+    )
 
 
 def test_preview_masks_numbers_imports_only_metadata_and_reimport_is_noop(

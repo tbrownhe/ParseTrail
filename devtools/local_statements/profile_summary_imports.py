@@ -251,7 +251,7 @@ def worker_check(profile, directory, index):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from parsetrail.core.data_catalog import key_id_for_public_key
     from parsetrail.core.import_accounts import ImportAccountChoice, prepare_import_accounts
-    from parsetrail.core.preferences import save_preferences
+    from parsetrail.core.preferences import PreferencesPaths, save_preferences
     from parsetrail.core.workspace import Workspace
     from scripts.catalog_release import signed_catalog_bytes
 
@@ -275,11 +275,15 @@ def worker_check(profile, directory, index):
         profile,
         directory / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=directory / "preferences.json",
+        preferences_paths=PreferencesPaths(
+            profile=directory / "preferences.json",
+            application=(directory / "preferences.json").with_name("app-settings.json"),
+            local=(directory / "preferences.json").with_name("machine-settings.json"),
+        ),
     )
     workspace.install_catalog_release(release)
     save_preferences(
-        workspace.preferences_path, Preferences(auto_post_loan_payments=False, auto_record_statement_values=True)
+        workspace.preferences_paths, Preferences(auto_post_loan_payments=False, auto_record_statement_values=True)
     )
     raw, _definition, _evidence = sample("van", index, brand=True)
     source = directory / "public-vanguard.pdf"

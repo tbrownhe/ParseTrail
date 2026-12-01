@@ -26,6 +26,7 @@ from .qt_journey_helpers import (
     enter_text,
 )
 from .qt_journey_scenarios import prepare_close
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_document_browser import _populated_workspace
 from .test_liability_register_dialog import profile as register_profile
@@ -163,7 +164,10 @@ def test_assumed_card_date_is_required_until_decided_and_invalid_edits_are_red(
     with ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     window, view = open_review(qtbot, workspace)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
@@ -209,7 +213,10 @@ def test_register_source_fixed_date_and_repayment_route_never_look_like_category
     path = tmp_path / "register.db"
     register_profile(path, (case.source, definition, evidence))
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     window, _initial = open_review(qtbot, workspace)
     choose_combo(qtbot, window.review_document_selector, evidence.source_sha256)

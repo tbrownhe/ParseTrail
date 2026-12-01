@@ -78,10 +78,10 @@ def _context(target):
 class OriginalNavigationManager(QObject):
     """GUI owner independent of origin dialogs, bounded to four source windows."""
 
-    def __init__(self, profile, preferences_path=None, parent=None):
+    def __init__(self, profile, preferences_paths=None, parent=None):
         super().__init__(parent or QApplication.instance())
         self.profile = Path(profile).resolve() if profile is not None else None
-        self.preferences_path = Path(preferences_path).resolve() if preferences_path is not None else None
+        self.preferences_paths = preferences_paths.resolved() if preferences_paths is not None else None
         self._closed = False
         self.operations = {}
         self.choices = set()
@@ -90,7 +90,7 @@ class OriginalNavigationManager(QObject):
         self._profile_scope = None
         self.jobs = None
         if self.profile is not None:
-            self.jobs = ProfileJobs(self, self.profile, preferences_path=self.preferences_path)
+            self.jobs = ProfileJobs(self, self.profile, preferences_paths=self.preferences_paths)
             self.jobs.completed.connect(self._resolved)
             self.jobs.failed.connect(self._failed)
         _MANAGERS.add(self)
@@ -390,7 +390,7 @@ class OriginalNavigationManager(QObject):
             profile=self.profile,
             source_sha256=expected_sha256 or key,
             selected_path=selected_path,
-            preferences_path=self.preferences_path,
+            preferences_paths=self.preferences_paths,
             saved=saved,
             independent=True,
             navigation_target=target,
@@ -440,14 +440,14 @@ class OriginalNavigationManager(QObject):
         self.deleteLater()
 
 
-def navigation_manager(owner, *, profile=None, preferences_path=None):
+def navigation_manager(owner, *, profile=None, preferences_paths=None):
     workspace_owner = _workspace_owner(owner)
     if workspace_owner is not None:
         workspace = workspace_owner.workspace
         profile = profile or workspace.profile_path
-        preferences_path = preferences_path or workspace.preferences_path
+        preferences_paths = preferences_paths or workspace.preferences_paths
     current = owner
-    while current is not None and (profile is None or preferences_path is None):
+    while current is not None and (profile is None or preferences_paths is None):
         workspace = getattr(current, "workspace", None)
         jobs = getattr(current, "jobs", None) or getattr(current, "profile_jobs", None)
         profile = (
@@ -456,8 +456,10 @@ def navigation_manager(owner, *, profile=None, preferences_path=None):
             or getattr(jobs, "profile", None)
             or getattr(current, "profile", None)
         )
-        preferences_path = (
-            preferences_path or getattr(workspace, "preferences_path", None) or getattr(jobs, "preferences_path", None)
+        preferences_paths = (
+            preferences_paths
+            or getattr(workspace, "preferences_paths", None)
+            or getattr(jobs, "preferences_paths", None)
         )
         current = current.parent() if hasattr(current, "parent") else None
     holder = workspace_owner or QApplication.instance()
@@ -467,7 +469,7 @@ def navigation_manager(owner, *, profile=None, preferences_path=None):
     key = Path(profile).resolve() if profile is not None else None
     manager = managers.get(key)
     if manager is None or manager._closed:
-        manager = managers[key] = OriginalNavigationManager(profile, preferences_path, holder)
+        manager = managers[key] = OriginalNavigationManager(profile, preferences_paths, holder)
     return manager
 
 
@@ -477,8 +479,8 @@ def close_original_navigation(owner):
     owner._original_navigation_managers = {}
 
 
-def navigate_to_original(owner, requests, *, profile=None, preferences_path=None):
-    navigation_manager(owner, profile=profile, preferences_path=preferences_path).navigate(owner, requests)
+def navigate_to_original(owner, requests, *, profile=None, preferences_paths=None):
+    navigation_manager(owner, profile=profile, preferences_paths=preferences_paths).navigate(owner, requests)
 
 
 def navigate_selected_original(owner, path, expected_sha256, targets):
@@ -493,7 +495,7 @@ class _OriginalContextMenu(QObject):
         request_for_index,
         *,
         profile=None,
-        preferences_path=None,
+        preferences_paths=None,
         context_for_index=None,
         extra_actions=None,
         selected_path=None,
@@ -504,7 +506,7 @@ class _OriginalContextMenu(QObject):
         self.table = table
         self.owner = weakref.ref(owner)
         self.request_for_index = request_for_index
-        self.profile, self.preferences_path = profile, preferences_path
+        self.profile, self.preferences_paths = profile, preferences_paths
         self.context_for_index, self.extra_actions = context_for_index, extra_actions
         self.selected_path, self.expected_sha256 = selected_path, expected_sha256
         self.saved = saved
@@ -574,7 +576,7 @@ class _OriginalContextMenu(QObject):
         def activate():
             if owner is None or not isValid(owner):
                 return
-            manager = navigation_manager(owner, profile=self.profile, preferences_path=self.preferences_path)
+            manager = navigation_manager(owner, profile=self.profile, preferences_paths=self.preferences_paths)
             manager.navigate(owner, requests, selected_path=selected_path, expected_sha256=expected_sha256, saved=saved)
 
         action.triggered.connect(activate)

@@ -47,7 +47,7 @@ def test_modal_import_evidence_and_report_combined_raw_exit(qapp, tmp_path, pend
         workspace, paths = occu_workspace(directory)
         owner = QWidget()
         owner.workspace = workspace
-        owner.jobs = ProfileJobs(owner, workspace.profile_path, preferences_path=workspace.preferences_path)
+        owner.jobs = ProfileJobs(owner, workspace.profile_path, preferences_paths=workspace.preferences_paths)
         watched, destroyed = [], []
 
         def watch(obj, label):
@@ -128,7 +128,7 @@ def test_modal_import_evidence_and_report_combined_raw_exit(qapp, tmp_path, pend
 
             ProfileStore.category_accounts = delayed
             ProfileStore.__exit__ = closed
-            tail = ProfileJobs(None, workspace.profile_path, preferences_path=workspace.preferences_path)
+            tail = ProfileJobs(None, workspace.profile_path, preferences_paths=workspace.preferences_paths)
             tail.submit('tail', StoreCommand('category_accounts'))
             wait(started.is_set)
             tail.close()

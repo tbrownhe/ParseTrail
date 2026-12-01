@@ -21,6 +21,7 @@ from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
 from parsetrail.core.workspace import Workspace
 from scripts.catalog_release import signed_catalog_bytes
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_profile_store import CSV_DEFINITION
 
@@ -46,7 +47,7 @@ def catalog_workspace(tmp_path):
         tmp_path / "fresh.db",
         tmp_path / "cache",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     ), release
 
 
@@ -58,7 +59,7 @@ def install_command(workspace, release):
             "profile_path": workspace.profile_path,
             "catalog_cache_path": workspace.catalog_cache.root,
             "trusted_keys": workspace.catalog_cache.trusted_keys,
-            "preferences_path": workspace.preferences_path,
+            "preferences_paths": workspace.preferences_paths,
         },
     )
 
@@ -122,7 +123,9 @@ def test_catalog_descriptor_for_another_profile_cannot_mutate_actor_or_activate_
     other_path = tmp_path / "other.db"
     with ProfileStore.create(other_path):
         pass
-    service = ProfileService(other_path, profile_operations(), preferences_path=workspace.preferences_path)
+    service = ProfileService(
+        other_path, profile_operations(), preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     try:
         before = service.submit("store.read", StoreCommand("institutions")).result(5)
         with pytest.raises(ValueError, match="profile_service_workspace_mismatch"):
@@ -156,7 +159,11 @@ def test_registration_failure_keeps_verified_activation_rolls_back_all_identitie
         assert store._normal_journal_index is None
         assert store._transfer_history_cache is None
 
-    service = ProfileService(workspace.profile_path, profile_operations(), preferences_path=workspace.preferences_path)
+    service = ProfileService(
+        workspace.profile_path,
+        profile_operations(),
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
+    )
     try:
         before = service.submit("store.read", StoreCommand("institutions")).result(5)
         monkeypatch.setattr(ProfileStore, "register_institution", register)

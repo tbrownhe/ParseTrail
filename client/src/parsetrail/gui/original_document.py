@@ -83,7 +83,7 @@ class OriginalDocumentOpen(QObject):
         initial_page=None,
         context="",
         embedded_target=None,
-        preferences_path=None,
+        preferences_paths=None,
         independent=False,
         navigation_target=None,
     ):
@@ -100,11 +100,11 @@ class OriginalDocumentOpen(QObject):
         self._reader = self._jobs = None
         self._profile, self._source_sha256 = profile, source_sha256
         current = parent
-        while preferences_path is None and current is not None:
+        while preferences_paths is None and current is not None:
             workspace = getattr(current, "workspace", None)
-            preferences_path = getattr(workspace, "preferences_path", None)
+            preferences_paths = getattr(workspace, "preferences_paths", None)
             current = current.parent()
-        self._preferences_path = preferences_path
+        self._preferences_paths = preferences_paths
         self.independent = independent
         self.navigation_target = navigation_target
         if parent is not None:
@@ -159,7 +159,7 @@ class OriginalDocumentOpen(QObject):
         if self._cancelled or _EXITING:
             return
         try:
-            self._jobs = ProfileJobs(self, self._profile, preferences_path=self._preferences_path)
+            self._jobs = ProfileJobs(self, self._profile, preferences_paths=self._preferences_paths)
             self._jobs.completed.connect(self._profile_read)
             self._jobs.failed.connect(self._profile_failed)
             if not self._jobs.submit("original", StoreCommand("load_original", args=(self._source_sha256,))):
@@ -311,7 +311,7 @@ class OriginalDocumentOpen(QObject):
 
 
 def open_original_document(
-    profile: Path, source_sha256: str, parent=None, *, initial_page=None, context="", preferences_path=None
+    profile: Path, source_sha256: str, parent=None, *, initial_page=None, context="", preferences_paths=None
 ):
     return OriginalDocumentOpen(
         profile=Path(profile),
@@ -319,7 +319,7 @@ def open_original_document(
         parent=parent,
         initial_page=initial_page,
         context=context,
-        preferences_path=preferences_path,
+        preferences_paths=preferences_paths,
     )
 
 

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainText
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, click_table_text, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_multirow_review import workspace_rows
 from .test_ordinary_review_async import wait_until
 
@@ -73,7 +74,7 @@ def test_mixed_saved_pending_retype_cancel_save_then_return_exact_set(
             workspace.profile_path,
             evidence.source_sha256,
             workspace=workspace,
-            preferences_path=workspace.preferences_path,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         )
     else:
         view = GlobalReview(workspace)
@@ -192,7 +193,7 @@ def test_saved_set_keep_types_hidden_rows_refused_preview_rename_reload_and_retr
             workspace.profile_path,
             evidence.source_sha256,
             workspace=workspace,
-            preferences_path=workspace.preferences_path,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         )
         if scope == "statement"
         else GlobalReview(workspace)
@@ -277,7 +278,10 @@ def test_saved_set_keep_types_hidden_rows_refused_preview_rename_reload_and_retr
 def test_statement_transient_reload_restores_exact_selection_focus_and_unstaged_draft(qtbot, tmp_path, monkeypatch):
     workspace, evidence, _raw = workspace_rows(tmp_path)
     view = CashActivityReview(
-        workspace.profile_path, evidence.source_sha256, workspace=workspace, preferences_path=workspace.preferences_path
+        workspace.profile_path,
+        evidence.source_sha256,
+        workspace=workspace,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     qtbot.addWidget(view, before_close_func=release_view)
     view.show()

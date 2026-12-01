@@ -24,7 +24,7 @@ def workspace(root):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from parsetrail.core.data_catalog import key_id_for_public_key
-    from parsetrail.core.preferences import Preferences, save_preferences
+    from parsetrail.core.preferences import Preferences, PreferencesPaths, save_preferences
     from parsetrail.core.profile_store import FinancialAccount, ProfileStore
     from parsetrail.core.workspace import Workspace
     from scripts.catalog_release import signed_catalog_bytes
@@ -49,7 +49,11 @@ def workspace(root):
         root / "review.db",
         root / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=root / "preferences.json",
+        preferences_paths=PreferencesPaths(
+            profile=root / "preferences.json",
+            application=(root / "preferences.json").with_name("app-settings.json"),
+            local=(root / "preferences.json").with_name("machine-settings.json"),
+        ),
     )
     release = root / "release"
     release.mkdir()
@@ -57,7 +61,7 @@ def workspace(root):
     (release / "catalog.sig").write_bytes(signature)
     result.install_catalog_release(release)
     save_preferences(
-        result.preferences_path,
+        result.preferences_paths,
         Preferences(
             allow_abbreviated_account_matching=True,
             allow_assumed_posting_dates=True,

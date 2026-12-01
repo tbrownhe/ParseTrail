@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainText
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_loan_payments import PREFERENCES, _post, _profile
 
@@ -35,8 +36,10 @@ def prepared(tmp_path, *, posted_bank):
                 reason="Bank transfer reviewed",
             )
     prefs = tmp_path / "prefs.json"
-    save_preferences(prefs, PREFERENCES)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs)
+    save_preferences(isolated_preferences(prefs), PREFERENCES)
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(prefs)
+    )
     return workspace, loan, bank
 
 
@@ -191,7 +194,7 @@ def test_lender_only_interest_drilldown_retains_loan_source_without_bank(qtbot, 
         "builtin:loan-interest",
         start=date(2026, 1, 1),
         end=date(2026, 2, 1),
-        preferences_path=workspace.preferences_path,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     qtbot.addWidget(dialog)
     assert dialog.model.rowCount() == 1

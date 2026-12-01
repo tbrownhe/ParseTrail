@@ -8,12 +8,13 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.core.workspace import Workspace
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_binding_corrections_dialog import _profile
 
 
 def _preferences(profile):
     path = profile.with_suffix(".preferences.json")
-    save_preferences(path, Preferences())
+    save_preferences(isolated_preferences(path), Preferences())
     return path
 
 
@@ -63,7 +64,9 @@ def test_printed_source_choices_and_assignment_summary_distinguish_scope(tmp_pat
 
     profile = tmp_path / "source-scope.db"
     evidence, _target = _scoped_profile(profile, "source")
-    workspace = Workspace.open(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=_preferences(profile))
+    workspace = Workspace.open(
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(_preferences(profile))
+    )
     dialog = SourceAccountReview(workspace, evidence.source_sha256)
     wait_for_jobs(dialog)
     try:
@@ -93,7 +96,9 @@ def test_accountless_choices_file_and_row_summaries_select_exact_scope_id(tmp_pa
 
     profile = tmp_path / f"{mode}-scope.db"
     evidence, _target = _scoped_profile(profile, mode)
-    dialog = AccountBindingReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
+    dialog = AccountBindingReview(
+        profile, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(profile))
+    )
     wait_for_jobs(dialog)
     try:
         total, component = _labels(dialog.account_combo)
@@ -135,7 +140,7 @@ def test_correction_scope_choices_preview_confirmation_and_history_remain_distin
         return QMessageBox.Yes
 
     monkeypatch.setattr(QMessageBox, "question", accept)
-    dialog = BindingCorrection(profile, target, preferences_path=_preferences(profile))
+    dialog = BindingCorrection(profile, target, preferences_paths=isolated_preferences(_preferences(profile)))
     wait_for_jobs(dialog)
     try:
         total, component = _labels(dialog.destination)

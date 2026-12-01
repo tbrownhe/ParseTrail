@@ -123,7 +123,7 @@ class ReviewedEntryDrilldown(QDialog):
         *,
         start: date,
         end: date,
-        preferences_path=None,
+        preferences_paths=None,
         expected_total_minor=None,
         parent=None,
         review_available=False,
@@ -131,8 +131,8 @@ class ReviewedEntryDrilldown(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile, self.account_id = profile, account_id
-        self.preferences_path = preferences_path
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.preferences_paths = preferences_paths
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.start, self.end = start, end
         self.expected_total_minor = expected_total_minor
         self._source_labels = {}
@@ -161,7 +161,7 @@ class ReviewedEntryDrilldown(QDialog):
         self.table.setTabKeyNavigation(False)
         self.table.setModel(self.model)
         install_original_navigation(
-            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+            self.table, self, self._original_request, profile=profile, preferences_paths=preferences_paths
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -190,7 +190,7 @@ class ReviewedEntryDrilldown(QDialog):
         self.show_details.toggled.connect(self.details.setVisible)
         splitter.setSizes([320, 200])
         layout.addWidget(splitter)
-        self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path)
+        self.tag_bar = TagReviewBar(self, profile, preferences_paths=preferences_paths)
         self.tag_bar.metadata_changed.connect(self.tags_changed.emit)
         self.tag_bar.filters.hide()
         self.tag_bar.snapshot_loaded.connect(self._tag_selection)
@@ -240,7 +240,7 @@ class ReviewedEntryDrilldown(QDialog):
                 self,
                 self.profile,
                 CompoundCommand("reviewed_entry_drilldown", (self.account_id,), {"start": self.start, "end": self.end}),
-                preferences_path=self.preferences_path,
+                preferences_paths=self.preferences_paths,
             )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             self.drilldown = None
@@ -468,7 +468,7 @@ class ReviewedEntryDrilldown(QDialog):
             return
         try:
             saved = run_profile_request(
-                self, self.profile, StoreCommand("load_import", (source_id,)), preferences_path=self.preferences_path
+                self, self.profile, StoreCommand("load_import", (source_id,)), preferences_paths=self.preferences_paths
             )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Source preview unavailable", str(exc))

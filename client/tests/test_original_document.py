@@ -28,6 +28,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from devtools.parser_engine_pilot import test_two_date_card_lines as yamaha
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_profile_store import CSV, CSV_DEFINITION
 
 
@@ -60,7 +61,7 @@ def profile(tmp_path, saved):
 @pytest.fixture
 def actor(profile, tmp_path):
     owner = QDialog()
-    jobs = ProfileJobs(owner, profile, preferences_path=tmp_path / "preferences.json")
+    jobs = ProfileJobs(owner, profile, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     _wait(jobs.service.ready.done)
     yield jobs
     finish_profile_jobs()
@@ -453,7 +454,8 @@ def test_process_shutdown_drains_original_read_without_launch(profile, saved, tm
         app=QApplication([])
         profile,root,marker=map(Path,sys.argv[1:4]);source=sys.argv[4];use_loop=sys.argv[5]=='True'
         gui._SESSION=OriginalDocumentSession(root)
-        owner=QWidget();jobs=ProfileJobs(owner,profile,preferences_path=root.parent/'preferences.json')
+        from client.tests.scoped_preferences_helpers import isolated_preferences
+        owner=QWidget();jobs=ProfileJobs(owner,profile,preferences_paths=isolated_preferences(root.parent/'preferences.json'))
         deadline=time.monotonic()+5
         while not jobs.service.ready.done() and time.monotonic()<deadline:
             app.processEvents();time.sleep(.005)

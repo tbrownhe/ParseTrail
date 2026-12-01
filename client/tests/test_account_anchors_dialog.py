@@ -10,6 +10,7 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, 
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_opening_corrections_dialog import _dialog as source_dialog
 from .test_opening_corrections_dialog import _initial, _review
 from .test_source_openings import _variant
@@ -45,7 +46,9 @@ def profile_host(app):
 
     def create(profile):
         host = QWidget()
-        host.jobs = ProfileJobs(host, profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+        host.jobs = ProfileJobs(
+            host, profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+        )
         hosts.append(host)
         return host
 
@@ -66,7 +69,9 @@ def _profile(profile, *, kind="liability", scope="principal_component"):
 def _dialog(profile, parent=None):
     from parsetrail.gui.account_anchors import AccountAnchors
 
-    view = AccountAnchors(profile, "loan", parent, preferences_path=profile.with_name("synthetic-preferences.json"))
+    view = AccountAnchors(
+        profile, "loan", parent, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     _settle(view)
     assert view.snapshot is not None, (view.status.text(), view.status.toolTip())
     return view
@@ -95,7 +100,9 @@ def test_empty_accounts_show_no_action_and_preserve_profile(tmp_path, app):
     with ProfileStore.create(profile):
         pass
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = AccountAnchors(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = AccountAnchors(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     _settle(dialog)
     try:
         dialog.show()
@@ -413,7 +420,9 @@ def test_manual_source_switching_requires_confirmation_and_retains_origin_histor
 
     profile = tmp_path / "switch.db"
     evidence = _initial(profile)
-    manual = AccountAnchors(profile, "cash", preferences_path=profile.with_name("synthetic-preferences.json"))
+    manual = AccountAnchors(
+        profile, "cash", preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     _settle(manual)
     try:
         _opening_form(manual, amount="90.00")
@@ -496,7 +505,9 @@ def test_manual_opening_cannot_bypass_earlier_known_activity(tmp_path, app, monk
     _initial(profile)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
-    dialog = AccountAnchors(profile, "cash", preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = AccountAnchors(
+        profile, "cash", preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     _settle(dialog)
     try:
         original = dialog.snapshot.opening
@@ -644,7 +655,9 @@ def test_empty_statement_history_boundary_is_not_activity_and_explains_cutoff(tm
             store.withdraw_reviewed_opening(
                 "cash", expected_decision_version=opening.version, reason="Withdraw source opening"
             )
-    dialog = AccountAnchors(profile, "cash", preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = AccountAnchors(
+        profile, "cash", preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     _settle(dialog)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))

@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, choose_combo, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_account_binding_review import DEFINITION, SOURCE
 
 
@@ -56,7 +57,9 @@ def test_accountless_choice_requires_confirmation_and_preserves_source(qtbot, qa
     with ProfileStore.create(profile) as store:
         store.import_source(SOURCE, DEFINITION, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("loan", "Synthetic loan", "liability", "mohela"))
-    dialog = AccountBindingReview(profile, evidence.source_sha256, preferences_path=tmp_path / "preferences.json")
+    dialog = AccountBindingReview(
+        profile, evidence.source_sha256, preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)
@@ -83,7 +86,7 @@ def test_category_and_optional_budget_drafts_become_saved(qtbot, qapp, tmp_path,
     profile = tmp_path / "synthetic.db"
     with ProfileStore.create(profile):
         pass
-    dialog = CategoryDialog(profile, preferences_path=tmp_path / "preferences.json")
+    dialog = CategoryDialog(profile, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)

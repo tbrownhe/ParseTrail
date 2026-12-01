@@ -19,6 +19,7 @@ from scripts.catalog_release import signed_catalog_bytes
 
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, activate, choose_combo, enter_text, select_file
 from .qt_journey_scenarios import prepare_close
+from .scoped_preferences_helpers import isolated_preferences
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +80,7 @@ def workspace(tmp_path, *, ambiguous=False, structure=False, accountless=False, 
         tmp_path / "review.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     result.catalog_cache.activate(catalog, signature)
     raw = ",".join(base["header"]) + "\n"
@@ -134,7 +135,9 @@ def assert_task_focus(qtbot, view, target):
 
 def create(qtbot, view, name, product="checking", institution=None):
     choose_combo(
-        qtbot, view.account_choice, view.account_choice.itemData(view.account_choice.findText("Create a new account…"))
+        qtbot,
+        view.account_choice,
+        view.account_choice.itemData(view.account_choice.findText("Create a new account…")),
     )
     assert_task_focus(qtbot, view, view.name)
     qtbot.keyClick(view.name, Qt.Key_A, Qt.ControlModifier)
@@ -331,7 +334,7 @@ def family_workspace(tmp_path, family):
         tmp_path / "review.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     model.catalog_cache.activate(catalog, signature)
     source = tmp_path / ("Known-document" + raw["suffix"])
@@ -346,7 +349,9 @@ def test_reliable_source_defaults_follow_identified_statement_sections(
     model, source = family_workspace(tmp_path, family)
     window, view = open_import(qtbot, model, source)
     choose_combo(
-        qtbot, view.account_choice, view.account_choice.itemData(view.account_choice.findText("Create a new account…"))
+        qtbot,
+        view.account_choice,
+        view.account_choice.itemData(view.account_choice.findText("Create a new account…")),
     )
     assert not view.institution.isEnabled() and view.institution.currentData() == family
     assert view.product.currentData().product_type == ("savings" if family == "occu" else "loan")
@@ -499,7 +504,9 @@ def test_known_pdf_and_component_csv_complete_interpretation_import_and_assignme
     expected = build_source_evidence(original, definition, suffix=source.suffix)
     window, view = open_import(qtbot, model, source)
     choose_combo(
-        qtbot, view.account_choice, view.account_choice.itemData(view.account_choice.findText("Create a new account…"))
+        qtbot,
+        view.account_choice,
+        view.account_choice.itemData(view.account_choice.findText("Create a new account…")),
     )
     enter_text(qtbot, view.name, f"My {family} loan")
     assert view.product.currentData().product_type == "loan" and view.product.currentData().tracking_scope == scope

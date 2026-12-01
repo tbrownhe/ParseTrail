@@ -35,6 +35,12 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from parsetrail.core.account_products import account_product
+from parsetrail.core.app_state import load_state, remember_profile, save_window_geometry
+from parsetrail.core.application_paths import (
+    default_profiles_directory,
+    default_state_path,
+    profile_display_name,
+)
 from parsetrail.core.cash_movement import cash_account_labels
 from parsetrail.core.liability_register import REGISTER_PARSER
 from parsetrail.core.loan_payments import LOAN_PARSERS
@@ -110,7 +116,7 @@ class ImportWorker(QThread):
         super().__init__(parent)
         self.workspace = workspace
         self._profile_owner = (
-            ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+            ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
             if service is None
             else None
         )
@@ -148,10 +154,19 @@ class WorkspaceWindow(QMainWindow):
 
     DOCUMENTS, ACCOUNTS, REVIEW, TRANSFERS, BUDGET, REPORTS = range(6)
 
-    def __init__(self, workspace: Workspace, parent=None, *, profile_jobs=None):
+    def __init__(self, workspace: Workspace, parent=None, *, profile_jobs=None, state_path=None, trust_path=None):
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
+        self.state_path = Path(state_path) if state_path is not None else default_state_path()
+        self.trust_path = trust_path
+        self._remembered_profile = None
+        self._state_error = None
+        try:
+            geometry = load_state(self.state_path).state.window_geometry
+        except (OSError, ValueError) as exc:
+            self._state_error = str(exc)
+            geometry = None
         self._original_navigation_session_owner = True
         self.import_worker: ImportWorker | BatchImportWorker | None = None
         self.progress: ImportProgress | None = None
@@ -211,11 +226,11 @@ class WorkspaceWindow(QMainWindow):
         self._close_retry_timer.timeout.connect(self._retry_close)
         self._profile_job_handlers = {}
         self.profile_jobs = profile_jobs or ProfileJobs(
-            self, workspace.profile_path, preferences_path=workspace.preferences_path
+            self, workspace.profile_path, preferences_paths=workspace.preferences_paths
         )
         if (
             self.profile_jobs.profile != workspace.profile_path.resolve()
-            or self.profile_jobs.preferences_path != workspace.preferences_path.resolve()
+            or self.profile_jobs.preferences_paths != workspace.preferences_paths.resolved()
         ):
             raise ValueError("profile_service_workspace_mismatch")
         self.profile_jobs.transfer_owner(self)
@@ -224,6 +239,12 @@ class WorkspaceWindow(QMainWindow):
         self.profile_jobs.busy_changed.connect(self._profile_job_busy)
         self.setWindowTitle("ParseTrail workspace")
         self.resize(1050, 700)
+        if geometry is not None:
+            x, y, width, height = geometry
+            available = self.screen().availableGeometry()
+            self.resize(min(max(width, 800), available.width()), min(max(height, 600), available.height()))
+            if available.contains(x, y):
+                self.move(x, y)
         profile_menu = self.menuBar().addMenu("Profile")
         self.new_profile_action = profile_menu.addAction("New profile…")
         self.new_profile_action.triggered.connect(self._new_profile)
@@ -319,6 +340,41 @@ class WorkspaceWindow(QMainWindow):
         )
         self.assumed_posting_action.toggled.connect(self._set_assumed_posting_dates)
         settings_menu.addAction(self.assumed_posting_action)
+        for action in settings_menu.actions():
+            settings_menu.removeAction(action)
+
+        def scope_heading(text):
+            heading = settings_menu.addAction(text)
+            heading.setObjectName("settingsScopeHeading")
+            heading.setEnabled(False)
+            font = heading.font()
+            font.setBold(True)
+            heading.setFont(font)
+            return heading
+
+        self.profile_settings_header = scope_heading("This profile — " + profile_display_name(workspace.profile_path))
+        settings_menu.addActions(
+            [
+                self.originals_folder_action,
+                self.abbreviated_matching_action,
+                self.auto_post_loan_action,
+                self.auto_record_statement_values_action,
+                self.assumed_posting_action,
+            ]
+        )
+        settings_menu.addSeparator()
+        scope_heading("Application — all profiles")
+        settings_menu.addActions(
+            [
+                self.full_startup_audit_action,
+                self.formats_action,
+                preview_menu.menuAction(),
+                self.show_original_action,
+            ]
+        )
+        settings_menu.addSeparator()
+        scope_heading("This computer")
+        settings_menu.addAction(workers_menu.menuAction())
         accounts_menu = self.menuBar().addMenu("Accounts")
         self.add_financial_account_action = accounts_menu.addAction("Add financial account…")
         self.add_financial_account_action.triggered.connect(self._add_account)
@@ -368,7 +424,7 @@ class WorkspaceWindow(QMainWindow):
         layout = QVBoxLayout(central)
         profile_row = QHBoxLayout()
         profile_row.addWidget(QLabel("Profile:"))
-        self.profile_name = QLabel(workspace.profile_path.stem)
+        self.profile_name = QLabel(profile_display_name(workspace.profile_path))
         self.profile_name.setTextFormat(Qt.PlainText)
         self.profile_name.setToolTip(str(workspace.profile_path))
         profile_row.addWidget(self.profile_name)
@@ -506,7 +562,7 @@ class WorkspaceWindow(QMainWindow):
             workspace,
             self,
             table=self.sources,
-            presentation_path=workspace.preferences_path.with_name("v2-documents-browser.json"),
+            presentation_path=workspace.presentation_path("documents-browser.json"),
         )
         self.documents_browser.review_requested.connect(self._review_documents_browser_source)
         self.documents_browser.review.hide()
@@ -726,7 +782,7 @@ class WorkspaceWindow(QMainWindow):
             workspace,
             self,
             compact=True,
-            presentation_path=workspace.preferences_path.with_name("v2-account-documents-browser.json"),
+            presentation_path=workspace.presentation_path("account-documents-browser.json"),
         )
         self.account_documents_browser.review_requested.connect(self._review_account_browser_source)
         self.account_documents_browser.import_requested.connect(self._choose_import)
@@ -1862,6 +1918,7 @@ class WorkspaceWindow(QMainWindow):
                 self.documents_browser.sync_selection()
             else:
                 self._inventory_revision = worker.revision
+                self._remember_current_profile(getattr(worker.jobs, "token", None))
                 self.inventory_status.setToolTip("")
                 self._apply_inventory(worker.result)
                 selected_id = self._inventory_account_selection
@@ -2450,7 +2507,7 @@ class WorkspaceWindow(QMainWindow):
                     "profile_path": workspace.profile_path,
                     "catalog_cache_path": workspace.catalog_cache.root,
                     "trusted_keys": workspace.catalog_cache.trusted_keys,
-                    "preferences_path": workspace.preferences_path,
+                    "preferences_paths": workspace.preferences_paths,
                 },
             ),
             installed,
@@ -2463,10 +2520,10 @@ class WorkspaceWindow(QMainWindow):
             return
         selected = choose_new_workspace(
             self,
-            self.workspace.profile_path.parent,
+            default_profiles_directory(),
             self.workspace.catalog_cache.root,
             trusted_keys=self.workspace.catalog_cache.trusted_keys,
-            preferences_path=self.workspace.preferences_path,
+            preferences_paths=self.workspace.preferences_paths,
         )
         if selected is not None:
             self._select_workspace(selected)
@@ -2502,13 +2559,18 @@ class WorkspaceWindow(QMainWindow):
             self.workspace = selected
             self.profile_label.setText(str(selected.profile_path))
             self.profile_label.setCursorPosition(0)
-            self.profile_name.setText(selected.profile_path.stem)
+            self.profile_name.setText(profile_display_name(selected.profile_path))
+            self.profile_settings_header.setText("This profile — " + profile_display_name(selected.profile_path))
             self.profile_name.setToolTip(str(selected.profile_path))
             self.sources.replace(())
             self._document_summaries = {}
             self.accounts_list.clear()
-            self.documents_browser.set_workspace(selected)
-            self.account_documents_browser.set_workspace(selected)
+            self.documents_browser.set_workspace(
+                selected, presentation_path=selected.presentation_path("documents-browser.json")
+            )
+            self.account_documents_browser.set_workspace(
+                selected, presentation_path=selected.presentation_path("account-documents-browser.json")
+            )
             self.refresh()
         except (ProfileFormatError, sqlite3.Error, OSError, ValueError) as exc:
             if str(exc) == "profile_request_cancelled":
@@ -2522,8 +2584,12 @@ class WorkspaceWindow(QMainWindow):
                 QMessageBox.warning(self, "Selected profile view unavailable", str(exc))
                 return
             self.workspace = previous
-            self.documents_browser.set_workspace(previous)
-            self.account_documents_browser.set_workspace(previous)
+            self.documents_browser.set_workspace(
+                previous, presentation_path=previous.presentation_path("documents-browser.json")
+            )
+            self.account_documents_browser.set_workspace(
+                previous, presentation_path=previous.presentation_path("account-documents-browser.json")
+            )
             try:
                 self.refresh(select_source=previous_source)
             except (ProfileFormatError, sqlite3.Error, OSError, ValueError):
@@ -2542,11 +2608,12 @@ class WorkspaceWindow(QMainWindow):
                 candidate.deleteLater()
         self.profile_label.setText(str(selected.profile_path))
         self.profile_label.setCursorPosition(0)
-        self.profile_name.setText(selected.profile_path.stem)
+        self.profile_name.setText(profile_display_name(selected.profile_path))
         self.profile_name.setToolTip(str(selected.profile_path))
         if self.navigation.currentRow() in (self.ACCOUNTS, self.BUDGET, self.REPORTS):
             self._ensure_report_view(self.navigation.currentRow())
         self.status.setText("Opened profile. Its path is shown above.")
+        self._remember_current_profile()
 
     def _switch_profile(self, path: Path) -> None:
         if self.import_worker is not None:
@@ -2556,7 +2623,7 @@ class WorkspaceWindow(QMainWindow):
                 path,
                 self.workspace.catalog_cache.root,
                 trusted_keys=self.workspace.catalog_cache.trusted_keys,
-                preferences_path=self.workspace.preferences_path,
+                preferences_paths=self.workspace.preferences_paths.for_profile(path),
             )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
             QMessageBox.warning(self, "Profile was not opened", str(exc))
@@ -2582,10 +2649,25 @@ class WorkspaceWindow(QMainWindow):
             self,
             self.workspace.profile_path,
             self.workspace.catalog_cache.root,
-            self.workspace.preferences_path,
+            self.workspace.preferences_paths,
             originals=self._managed_originals_root,
             import_settings=self.workspace.import_settings_path,
+            state=self.state_path,
+            trust=self.trust_path,
         )
+
+    def _remember_current_profile(self, token=None):
+        token = token or self.profile_jobs.token
+        if token is None:
+            return
+        identity = (self.workspace.profile_path, token.profile_id)
+        if identity == self._remembered_profile:
+            return
+        try:
+            remember_profile(self.state_path, *identity)
+            self._remembered_profile = identity
+        except (OSError, ValueError):
+            self.status.setText("Profile opened. Recent profiles could not be saved; check this computer's settings.")
 
     def _recover_source_original(self) -> None:
         source_id = self._selected_source()
@@ -2612,7 +2694,7 @@ class WorkspaceWindow(QMainWindow):
                         "profile_path": workspace.profile_path,
                         "catalog_cache_path": workspace.catalog_cache.root,
                         "trusted_keys": workspace.catalog_cache.trusted_keys,
-                        "preferences_path": workspace.preferences_path,
+                        "preferences_paths": workspace.preferences_paths,
                     },
                 ),
                 lambda saved: show_path_notice(
@@ -2942,7 +3024,7 @@ class WorkspaceWindow(QMainWindow):
                     self.import_preview = ImportAccountReview(
                         account_institutions(self),
                         self,
-                        presentation_path=self.workspace.preferences_path.with_name("v2-import-presentation.json"),
+                        presentation_path=self.workspace.presentation_path("import-presentation.json"),
                     )
                     self.import_preview.abbreviated_matching_changed.connect(self._set_abbreviated_matching)
                     self.import_preview.import_preview_mode_changed.connect(self._set_import_preview_mode)
@@ -3614,7 +3696,7 @@ class WorkspaceWindow(QMainWindow):
                 self,
                 self.workspace.profile_path,
                 StoreCommand("tag_snapshot"),
-                preferences_path=self.workspace.preferences_path,
+                preferences_paths=self.workspace.preferences_paths,
                 title="Loading tags and kinds",
             )
         except Exception as error:
@@ -3623,7 +3705,7 @@ class WorkspaceWindow(QMainWindow):
             QMessageBox.warning(self, "Tags are unavailable", message)
             return
         dialog = TagManager(
-            self.workspace.profile_path, snapshot, self, preferences_path=self.workspace.preferences_path
+            self.workspace.profile_path, snapshot, self, preferences_paths=self.workspace.preferences_paths
         )
         exec_disposable(dialog)
         if dialog.changed:
@@ -3756,5 +3838,10 @@ class WorkspaceWindow(QMainWindow):
             return
         super().closeEvent(event)
         if event.isAccepted():
+            try:
+                position, size = self.pos(), self.size()
+                save_window_geometry(self.state_path, (position.x(), position.y(), size.width(), size.height()))
+            except (OSError, ValueError):
+                self.status.setText("Window position could not be saved. Financial data is unchanged.")
             self._close_after_job = self._close_after_import = False
             self._close_retry_timer.stop()

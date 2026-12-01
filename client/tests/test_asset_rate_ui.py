@@ -16,6 +16,7 @@ from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_asset_purchase_desktop import own_views as own_views
 from .test_asset_purchase_desktop import select, workspace
 from .test_multirow_review import workspace_rows
@@ -59,7 +60,10 @@ def test_shared_draft_edit_cancel_hidden_reference_exact_confirmation_and_reopen
         GlobalReview(current)
         if scope == "profile"
         else CashActivityReview(
-            current.profile_path, evidence.source_sha256, workspace=current, preferences_path=current.preferences_path
+            current.profile_path,
+            evidence.source_sha256,
+            workspace=current,
+            preferences_paths=isolated_preferences(current.preferences_paths),
         )
     )
     view.resize(*size)

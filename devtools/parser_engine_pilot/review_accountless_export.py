@@ -27,6 +27,8 @@ SOURCE = (
 
 
 def main(argv: list[str] | None = None) -> int:
+    from parsetrail.core.preferences import PreferencesPaths
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", action="store_true", help="Open a disposable synthetic profile")
     args = parser.parse_args(argv)
@@ -42,7 +44,13 @@ def main(argv: list[str] | None = None) -> int:
             store.add_financial_account(FinancialAccount("loan-a", "Loan A", "liability", "mohela"))
             store.add_financial_account(FinancialAccount("loan-b", "Loan B", "liability", "mohela"))
         dialog = review_accountless_export(
-            profile, evidence.source_sha256, preferences_path=Path(temporary) / "preferences.json"
+            profile,
+            evidence.source_sha256,
+            preferences_paths=PreferencesPaths(
+                profile=Path(temporary) / "preferences.json",
+                application=(Path(temporary) / "preferences.json").with_name("app-settings.json"),
+                local=(Path(temporary) / "preferences.json").with_name("machine-settings.json"),
+            ),
         )
         try:
             exec_disposable(dialog)

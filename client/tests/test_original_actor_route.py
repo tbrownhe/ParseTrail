@@ -123,7 +123,8 @@ def test_native_shutdown_during_actor_original_read_never_constructs_viewer(tmp_
         profile=root/'profile.db'; saved=saved_original()
         with ProfileStore.create(profile) as store:
             store.import_source(saved.source,saved.definition,saved.evidence,suffix=saved.suffix)
-        owner=QWidget(); jobs=ProfileJobs(owner,profile,preferences_path=root/'preferences.json')
+        from client.tests.scoped_preferences_helpers import isolated_preferences
+        owner=QWidget(); jobs=ProfileJobs(owner,profile,preferences_paths=isolated_preferences(root/'preferences.json'))
         deadline=time.monotonic()+5
         while not jobs.service.ready.done() and time.monotonic()<deadline:
             app.processEvents();time.sleep(.005)

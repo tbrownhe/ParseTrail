@@ -15,6 +15,7 @@ from parsetrail.gui.document_browser import (
     record_presentation_change,
 )
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_transaction_tags import profile
 
 
@@ -40,7 +41,7 @@ def actor(tmp_path):
     operations = profile_operations()
     operations["synthetic.no_change"] = ProfileOperation(no_change_write, write=True)
     operations["synthetic.refusal"] = ProfileOperation(refused_write, write=True)
-    service = ProfileService(path, operations, preferences_path=tmp_path / "preferences.json")
+    service = ProfileService(path, operations, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     service.ready.result(15)
     try:
         yield path, service
@@ -173,7 +174,9 @@ def test_unknown_external_change_after_actor_before_delivery_remains_visible(act
 def test_same_bytes_new_file_instance_never_uses_old_presentation_proof(tmp_path):
     path, store, _, _ = profile(tmp_path)
     store.__exit__()
-    service = ProfileService(path, profile_operations(), preferences_path=tmp_path / "preferences.json")
+    service = ProfileService(
+        path, profile_operations(), preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     try:
         service.ready.result(15)
         saved = style(service, read(service), "#123456")

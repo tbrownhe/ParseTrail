@@ -127,7 +127,7 @@ class OpeningReview(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.workspace = workspace
-        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
         self.candidate: EarliestSourceOpening | None = None
         self.reviews = {}
         self.decision = None

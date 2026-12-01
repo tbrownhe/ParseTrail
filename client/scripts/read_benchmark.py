@@ -20,7 +20,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter
 
-from parsetrail.core.preferences import load_preferences
+from parsetrail.core.preferences import PreferencesPaths, load_preferences
 from parsetrail.core.profile_service import ProfileOperation, ProfileService
 from parsetrail.core.profile_store import SCHEMA_VERSION, ProfileStore
 from parsetrail.core.report_drilldown import reviewed_entry_drilldown_from_store
@@ -56,8 +56,8 @@ def peak_working_set():
     return counters.PeakWorkingSetSize
 
 
-def run(profile, preferences, *, samples=20, cold=5):
-    selected_preferences = load_preferences(preferences)
+def run(profile, preferences_paths, *, samples=20, cold=5):
+    selected_preferences = load_preferences(preferences_paths)
     counts = Counter()
 
     def handler(store, name, cancelled):
@@ -90,7 +90,7 @@ def run(profile, preferences, *, samples=20, cold=5):
         return ProfileService(
             profile,
             {"measure": ProfileOperation(handler)},
-            preferences_path=preferences,
+            preferences_paths=preferences_paths,
             store_factory=lambda path: ProfileStore.open(path, read_only=True, audit=False),
         )
 
@@ -145,14 +145,17 @@ def run(profile, preferences, *, samples=20, cold=5):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, required=True)
-    parser.add_argument("--preferences", type=Path, required=True)
+    parser.add_argument("--profile-settings", type=Path, required=True)
+    parser.add_argument("--app-settings", type=Path, required=True)
+    parser.add_argument("--machine-settings", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--cold", type=int, default=5)
     args = parser.parse_args()
-    if not args.profile.is_file() or not args.preferences.is_file() or args.samples < 1 or args.cold < 1:
-        parser.error("explicit existing profile/preferences and positive sample counts required")
-    result = run(args.profile.resolve(), args.preferences.resolve(), samples=args.samples, cold=args.cold)
+    if not args.profile.is_file() or args.samples < 1 or args.cold < 1:
+        parser.error("explicit existing profile, scoped settings paths and positive sample counts required")
+    preferences_paths = PreferencesPaths(args.profile_settings, args.app_settings, args.machine_settings).resolved()
+    result = run(args.profile.resolve(), preferences_paths, samples=args.samples, cold=args.cold)
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2)
     print(json.dumps({"schema": result["schema"], "cases": len(result["cases"]), "status": "complete"}))

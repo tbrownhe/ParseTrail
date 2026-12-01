@@ -18,6 +18,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from shiboken6 import isValid
 
 from .qt_journey_helpers import JourneyArtifacts, choose_combo
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_viewer import saved_original, synthetic_pdf
 from .test_occu_batch_import import choose_occu, occu_workspace
 
@@ -286,7 +287,9 @@ def test_password_and_read_failure_stay_inline(qtbot, tmp_path, monkeypatch):
     saved = saved_original(synthetic_pdf(password="public-password"))
     with ProfileStore.create(path) as store:
         store.import_source(saved.source, saved.definition, saved.evidence, suffix=".pdf")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     browser = StatementBrowser(workspace)
     qtbot.addWidget(browser)
     browser.show()
@@ -320,7 +323,9 @@ def test_narrow_account_preview_toolbar_remains_inside_pane(qtbot, qapp, tmp_pat
     saved = saved_original()
     with ProfileStore.create(path) as store:
         store.import_source(saved.source, saved.definition, saved.evidence, suffix=".pdf")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     browser = StatementBrowser(workspace, compact=True)
     qtbot.addWidget(browser)
     browser.resize(900, 700)

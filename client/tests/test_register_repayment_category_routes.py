@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from .job_wait import wait_for_jobs
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .scoped_preferences_helpers import isolated_preferences
 from .test_liability_register_dialog import dialog, form, profile
 from .test_liability_register_dialog import source as source_fixture
 
@@ -186,7 +187,9 @@ def test_shared_card_category_shortcut_preserves_explicit_corrected_date(tmp_pat
     with ProfileStore.open(path) as store:
         section = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     view = CardPurchaseReview(workspace, evidence.source_sha256)
     wait_for_jobs(view)
     view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
@@ -264,7 +267,9 @@ def test_repayment_posted_elsewhere_shows_history_and_no_pending_category(tmp_pa
 
     path = tmp_path / "reviewed-elsewhere.db"
     evidence, bank = profile(path, source)
-    ws = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    ws = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     payment = (
         evidence.payload.accounts[0]
         .rows[1]

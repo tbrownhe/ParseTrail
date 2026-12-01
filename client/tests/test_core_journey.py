@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .job_wait import wait_for_jobs
 from .ordinary_staging_helpers import stage_and_confirm
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import _populated_workspace, wait_for_inventory
 from .test_reports_responsiveness import wait_for_reports
 from .test_workspace_window import DEFINITION, SOURCE
@@ -198,7 +199,9 @@ def test_report_lender_route_opens_the_exact_owning_loan_event(tmp_path, monkeyp
     with ProfileStore.open(profile) as store:
         event = _post(store, bank, rows)
         lender_source = store.loan_source_links()[0].source_sha256
-    workspace = Workspace.open(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     window = WorkspaceWindow(workspace)
     seen = []
 

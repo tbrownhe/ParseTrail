@@ -99,7 +99,7 @@ def account_institutions(parent=None, profile=None, *, registered=None):
                     parent,
                     workspace.profile_path,
                     StoreCommand("institutions"),
-                    preferences_path=workspace.preferences_path,
+                    preferences_paths=workspace.preferences_paths,
                 )
             catalog = workspace.catalog_cache.load_current()
             return merge_institutions(registered, catalog_institutions(catalog) if catalog is not None else ())

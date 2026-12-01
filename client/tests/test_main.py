@@ -29,6 +29,11 @@ def test_runtime_smoke_test_exits_before_gui_startup(monkeypatch):
         ["--staging", "https://staging.example/api/v1"],
         ["--catalog-trust"],
         ["--catalog-trust", "missing-trust.json", "--unknown"],
+        ["--preferences", "old-settings.json"],
+        ["--app-settings"],
+        ["--machine-settings"],
+        ["--profile-settings"],
+        ["--profile-settings", "profile-settings.json"],
     ],
 )
 def test_unsupported_ordinary_arguments_are_rejected_before_gui_or_configuration_imports(tmp_path, args):

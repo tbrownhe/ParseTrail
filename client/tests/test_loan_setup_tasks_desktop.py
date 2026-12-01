@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QTableView
 from shiboken6 import isValid
 
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_account_anchors import manual
 from .test_loan_setup import preview, setup_profile
 from .test_origination import origination_profile
@@ -57,8 +58,10 @@ def own_view(qtbot, qapp):
 
 def workspace(path, tmp_path):
     preferences = tmp_path / "preferences.json"
-    save_preferences(preferences, Preferences())
-    return Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=preferences)
+    save_preferences(isolated_preferences(preferences), Preferences())
+    return Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(preferences)
+    )
 
 
 @pytest.mark.parametrize("kind", ["capital", "waiting", "ready", "blocked"])

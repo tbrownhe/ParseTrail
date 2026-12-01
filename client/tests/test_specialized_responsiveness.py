@@ -17,6 +17,7 @@ from shiboken6 import isValid
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_cash_movement import _profile as cash_profile
 from .test_loan_payments import _profile as loan_profile
 from .test_settlements import profile as settlement_profile
@@ -61,7 +62,7 @@ def workspace(path):
         path,
         path.parent / f"{path.stem}-catalog",
         trusted_keys={},
-        preferences_path=path.parent / f"{path.stem}-preferences.json",
+        preferences_paths=isolated_preferences(path.parent / f"{path.stem}-preferences.json"),
     )
 
 
@@ -101,7 +102,9 @@ def test_shell_and_close_remain_responsive_during_snapshot(tmp_path, app, own_di
     constructors = {
         "loan": lambda: LoanPaymentReview(workspace(path)),
         "settlement": lambda: SettlementReview(workspace(path)),
-        "coverage": lambda: StatementCoverageDialog(path, preferences_path=tmp_path / "prefs.json"),
+        "coverage": lambda: StatementCoverageDialog(
+            path, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+        ),
     }
     start = time.monotonic()
     view = own_dialog(constructors[kind]())
@@ -196,7 +199,7 @@ def test_cash_movement_date_edits_coalesce_to_latest_scope(tmp_path, app, own_di
 
     path = tmp_path / "cash.db"
     cash_profile(path)
-    view = own_dialog(module.CashMovementDialog(path, preferences_path=tmp_path / "prefs.json"))
+    view = own_dialog(module.CashMovementDialog(path, preferences_paths=isolated_preferences(tmp_path / "prefs.json")))
     wait_for_jobs(view)
     requests = []
     original = service.cash_movement_from_store
@@ -254,8 +257,10 @@ def test_working_font_layouts_and_discoverable_coverage_details(tmp_path, app, o
     views = [
         own_dialog(LoanPaymentReview(workspace(paths["loan"]))),
         own_dialog(SettlementReview(workspace(paths["settlement"]))),
-        own_dialog(StatementCoverageDialog(paths["coverage"], preferences_path=tmp_path / "prefs.json")),
-        own_dialog(CashMovementDialog(paths["cash"], preferences_path=tmp_path / "prefs.json")),
+        own_dialog(
+            StatementCoverageDialog(paths["coverage"], preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
+        ),
+        own_dialog(CashMovementDialog(paths["cash"], preferences_paths=isolated_preferences(tmp_path / "prefs.json"))),
     ]
     try:
         for view in views:

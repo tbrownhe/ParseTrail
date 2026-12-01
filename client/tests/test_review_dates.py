@@ -22,6 +22,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import DEFINITIO
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as table_evidence
 
 from .qt_owned_windows import owned_windows as owned_windows
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 
 
@@ -49,12 +50,12 @@ def test_printed_posting_and_assumed_card_dates_have_distinct_gates() -> None:
     assert permitted_posting_date(synchrony, on).provenance == "assumed"
 
 
-def test_assumed_date_choice_is_global_and_preserves_other_preference(tmp_path: Path) -> None:
+def test_assumed_date_choice_is_profile_scoped_and_preserves_other_preference(tmp_path: Path) -> None:
     workspace = Workspace.create(
         tmp_path / "profile.db",
         tmp_path / "catalog",
         trusted_keys={},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     assert workspace.preferences() == Preferences()
     workspace.set_allow_abbreviated_account_matching(True)
@@ -63,12 +64,12 @@ def test_assumed_date_choice_is_global_and_preserves_other_preference(tmp_path: 
     workspace.set_allow_abbreviated_account_matching(False)
     assert workspace.preferences().allow_assumed_posting_dates is True
 
-    workspace.preferences_path.write_text(json.dumps({"allow_abbreviated_account_matching": True}))
-    before = workspace.preferences_path.read_bytes()
-    assert load_preferences(workspace.preferences_path) == Preferences(
-        True, False, auto_post_loan_payments=False, auto_record_statement_values=False
+    workspace.preferences_paths.profile.write_text(
+        json.dumps({"schema_version": 1, "preferences": {"allow_abbreviated_account_matching": True}})
     )
-    assert workspace.preferences_path.read_bytes() == before
+    before = workspace.preferences_paths.profile.read_bytes()
+    assert load_preferences(isolated_preferences(workspace.preferences_paths)) == Preferences(True, False)
+    assert workspace.preferences_paths.profile.read_bytes() == before
 
 
 def test_assumed_date_menu_toggle_persists_across_windows(tmp_path: Path, monkeypatch, owned_windows) -> None:
@@ -81,7 +82,7 @@ def test_assumed_date_menu_toggle_persists_across_windows(tmp_path: Path, monkey
         tmp_path / "profile.db",
         tmp_path / "catalog",
         trusted_keys={},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     first = owned_windows(WorkspaceWindow(workspace))
     wait_for_inventory(first)

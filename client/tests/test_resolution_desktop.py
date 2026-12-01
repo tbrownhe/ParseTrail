@@ -30,6 +30,7 @@ from devtools.parser_engine_pilot.test_card_source_output import DEFINITION as C
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_import_automation import known_pdf as known_pdf
 from .test_import_automation import review_for
@@ -117,7 +118,7 @@ def profile_host(qtbot):
 
     def create(path):
         host = QWidget()
-        host.jobs = ProfileJobs(host, path, preferences_path=path.with_name("prefs.json"))
+        host.jobs = ProfileJobs(host, path, preferences_paths=isolated_preferences(path.with_name("prefs.json")))
         qtbot.addWidget(host)
         owners.append(host)
         return host
@@ -132,7 +133,9 @@ def test_loan_posts_with_counterpart_unresolved_and_reference_explained(
 ):
     path = tmp_path / "loan.db"
     _bank, rows = _profile(path)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     workspace.set_allow_assumed_posting_dates(True)
     view = LoanPaymentReview(workspace)
     qtbot.addWidget(view)
@@ -323,7 +326,9 @@ def test_resolve_from_loan_modal_closes_it_and_opens_transfers_workspace(qtbot, 
     with ProfileStore.open(path) as store:
         event = _post(store, None, rows)
         source = event.manifest.components[0].source_sha256
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     window = WorkspaceWindow(workspace)
     qtbot.addWidget(window, before_close_func=lambda owned: _prepare_teardown(qtbot, owned))
     window.show()
@@ -369,7 +374,9 @@ def test_card_zero_fee_needs_no_accounting_date_permission(qtbot, qapp, tmp_path
         store.add_category_account("expense:fees", "Fees", "expense")
         section = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     view = CardPurchaseReview(workspace, evidence.source_sha256)
     qtbot.addWidget(view, before_close_func=lambda owned: _prepare_teardown(qtbot, owned))
     view.resize(1050, 700)
@@ -421,7 +428,9 @@ def test_origination_landing_tracks_posted_and_withdrawn_acquisition(qtbot, tmp_
     _bank, row_id = origination_profile(path)
     with ProfileStore.open(path) as store:
         source = store.origination_snapshot().rows[0].source_sha256
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     view = LoanDocumentReview(workspace, source)
     qtbot.addWidget(view)
     view.show()
@@ -465,7 +474,9 @@ def test_matched_lender_only_manifest_displays_current_resolution_and_protects_c
             expected_basis_sha256=state.basis_sha256,
             reason="Matched selected bank payment",
         )
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     view = LoanPaymentReview(workspace, event_id=event.event_id)
     qtbot.addWidget(view)
     view.show()

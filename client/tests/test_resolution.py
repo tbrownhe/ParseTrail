@@ -3,6 +3,7 @@
 import pytest
 from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_loan_payments import PREFERENCES, _profile
 
 
@@ -16,8 +17,8 @@ def test_actor_lender_only_post_uses_admitted_scalar_facts(tmp_path):
     path = tmp_path / "actor-loan.db"
     _bank, rows = _profile(path)
     preferences = tmp_path / "preferences.json"
-    save_preferences(preferences, PREFERENCES)
-    service = ProfileService(path, profile_operations(), preferences_path=preferences)
+    save_preferences(isolated_preferences(preferences), PREFERENCES)
+    service = ProfileService(path, profile_operations(), preferences_paths=isolated_preferences(preferences))
     try:
         service.ready.result(10)
         read = StoreCommand("loan_review_snapshot", (PREFERENCES,))

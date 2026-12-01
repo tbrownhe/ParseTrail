@@ -9,6 +9,8 @@ from parsetrail.gui.form_state import install_initial_focus
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QComboBox, QDialog, QLineEdit, QMainWindow, QVBoxLayout
 
+from .scoped_preferences_helpers import isolated_preferences
+
 
 class _TaskDialog(QDialog):
     pass
@@ -64,7 +66,7 @@ def test_categories_open_at_first_choice_and_budget_is_discoverable(qtbot, qapp,
         pass
     from .job_wait import wait_for_jobs
 
-    dialog = CategoryDialog(profile, preferences_path=tmp_path / "preferences.json")
+    dialog = CategoryDialog(profile, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     qtbot.addWidget(dialog)
     dialog.show()
     dialog.activateWindow()

@@ -18,6 +18,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import SOURCE as
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as card_channels
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_reports_responsiveness import wait_for_reports
 from .test_reviewed_openings import _profile as opening_profile
 from .test_statement_journal_comparison import _profile as statement_profile
@@ -41,8 +42,8 @@ def _dialog(profile: Path):
     from parsetrail.gui.reviewed_reports import ReviewedReportsDialog
 
     preferences = profile.with_suffix(".preferences.json")
-    save_preferences(preferences, Preferences())
-    dialog = ReviewedReportsDialog(profile, preferences_path=preferences)
+    save_preferences(isolated_preferences(preferences), Preferences())
+    dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(preferences))
     wait_for_reports(dialog)
     dialog.tabs.setCurrentIndex(4)
     wait_for_reports(dialog)

@@ -94,6 +94,7 @@ def prepare(directory, count):
 
 
 def prepare_transfers(inputs):
+    from parsetrail.core.preferences import PreferencesPaths
     from parsetrail.core.profile_store import FinancialAccount, ProfileStore
     from parsetrail.core.source_pipeline import build_source_evidence
     from parsetrail.core.workspace import Workspace
@@ -106,12 +107,17 @@ def prepare_transfers(inputs):
     assert not (source / "fresh.db-wal").exists()
     shutil.copy2(source / "fresh.db", directory / "fresh.db")
     shutil.copy2(source / "preferences.json", directory / "preferences.json")
+    for filename in ("app-settings.json", "machine-settings.json"):
+        if (source / filename).exists():
+            shutil.copy2(source / filename, directory / filename)
     metadata = json.loads((source / "fixture.json").read_text())
     workspace = Workspace(
         directory / "fresh.db",
         source / "catalog",
         trusted_keys={key: bytes.fromhex(value) for key, value in metadata["trusted_keys"].items()},
-        preferences_path=directory / "preferences.json",
+        preferences_paths=PreferencesPaths(
+            directory / "preferences.json", directory / "app-settings.json", directory / "machine-settings.json"
+        ),
     )
     raw = (
         b"Date,Account,Description,Amount,ReportedBalance\n"
@@ -257,6 +263,8 @@ def process_memory():
 
 
 def run(case, template, directory, samples, size):
+    from parsetrail.core.preferences import PreferencesPaths
+
     source_fingerprint = runtime_fingerprint()
     from parsetrail.core.profile_store import ProfileStore
     from parsetrail.core.workspace import Workspace
@@ -277,13 +285,20 @@ def run(case, template, directory, samples, size):
     assert not (template / "fresh.db-wal").exists()
     shutil.copy2(template / "fresh.db", directory / "fresh.db")
     shutil.copy2(template / "preferences.json", directory / "preferences.json")
-    (directory / "v2-review-descriptions.json").write_text(json.dumps({"mode": "exact", "preset": "standard"}))
+    for filename in ("app-settings.json", "machine-settings.json"):
+        if (template / filename).exists():
+            shutil.copy2(template / filename, directory / filename)
     descriptor_started = time.perf_counter()
     workspace = Workspace(
         directory / "fresh.db",
         located(metadata.get("catalog_dir", template / "catalog")),
         trusted_keys={key: bytes.fromhex(value) for key, value in metadata["trusted_keys"].items()},
-        preferences_path=directory / "preferences.json",
+        preferences_paths=PreferencesPaths(
+            directory / "preferences.json", directory / "app-settings.json", directory / "machine-settings.json"
+        ),
+    )
+    workspace.presentation_path("review-descriptions.json").write_text(
+        json.dumps({"mode": "exact", "preset": "standard"})
     )
     workspace.verify_local_configuration()
     descriptor_ms = (time.perf_counter() - descriptor_started) * 1000

@@ -96,11 +96,11 @@ class BindingCorrection(QDialog):
         "binding_unchanged": "The selected assignment is unchanged. Choose a different account or Unassign.",
     }
 
-    def __init__(self, profile: Path, target: BindingCorrectionTarget, parent=None, *, preferences_path=None):
+    def __init__(self, profile: Path, target: BindingCorrectionTarget, parent=None, *, preferences_paths=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile, self.target = profile, target
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._update_action)
@@ -137,7 +137,7 @@ class BindingCorrection(QDialog):
         review_layout.addWidget(self.summary)
         self.rows_table = QTableWidget(0, 4)
         install_original_navigation(
-            self.rows_table, self, self._row_original_request, profile=profile, preferences_path=preferences_path
+            self.rows_table, self, self._row_original_request, profile=profile, preferences_paths=preferences_paths
         )
         self.rows_table.setHorizontalHeaderLabels(("Source date", "Description", "Amount", "Current account"))
         self.rows_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -181,7 +181,7 @@ class BindingCorrection(QDialog):
             self,
             self._affected_original_requests,
             profile=profile,
-            preferences_path=preferences_path,
+            preferences_paths=preferences_paths,
         )
         self.affected_table.setHorizontalHeaderLabels(
             (

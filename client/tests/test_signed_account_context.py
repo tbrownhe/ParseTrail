@@ -19,6 +19,7 @@ from scripts.catalog_release import signed_catalog_bytes
 from devtools.parser_engine_pilot.test_synchrony_source_output import DEFINITION, SOURCE, channels
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 
 
@@ -38,7 +39,7 @@ def _workspace(tmp_path: Path, *, context: bool = True, kind: str = "liability")
         tmp_path / "fresh.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(snapshot, signature)
     evidence = from_synchrony_table(DEFINITION, *channels())
@@ -52,7 +53,7 @@ def test_signed_context_controls_effective_binding_and_explicit_override(tmp_pat
     workspace = _workspace(tmp_path)
     source_id = workspace.source_ids()[0]
     assert workspace.account_bindings(source_id)[0].ledger_account_id is None
-    assert load_preferences(workspace.preferences_path) == Preferences()
+    assert load_preferences(isolated_preferences(workspace.preferences_paths)) == Preferences()
     workspace.set_allow_abbreviated_account_matching(True)
     assert [(item.ledger_account_id, item.basis) for item in workspace.account_bindings(source_id)] == [
         ("card-a", "automatic")

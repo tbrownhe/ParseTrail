@@ -20,6 +20,7 @@ from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_reports_responsiveness import wait_for_reports
 
@@ -52,8 +53,13 @@ def prepared(tmp_path, *, bound=True, second=False):
                 )
             sources.append(evidence.source_sha256)
     preferences = tmp_path / "preferences.json"
-    save_preferences(preferences, Preferences(auto_post_loan_payments=False, auto_record_statement_values=False))
-    return Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=preferences), sources
+    save_preferences(
+        isolated_preferences(preferences),
+        Preferences(auto_post_loan_payments=False, auto_record_statement_values=False),
+    )
+    return Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(preferences)
+    ), sources
 
 
 def dispose(qtbot, view):

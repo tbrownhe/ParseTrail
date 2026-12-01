@@ -205,7 +205,7 @@ def test_modes_and_strength_are_local_and_failure_falls_back_without_hiding_rows
 
     workspace = merchant_workspace(tmp_path)
     window, view = open_global(qtbot, workspace)
-    preferences = workspace.preferences_path.read_bytes()
+    preferences = workspace.preferences_paths.profile.read_bytes()
     expected = {row.row_id for row in view._visible_items()}
 
     def failed(future, _inputs, _preset, _cancellation):
@@ -217,7 +217,7 @@ def test_modes_and_strength_are_local_and_failure_falls_back_without_hiding_rows
     assert "Exact matches are shown" in view.grouping_notice.text()
     assert {row.row_id for row in view._visible_items()} == expected
     assert view.grouping_action.text() == "Retry grouping"
-    assert workspace.preferences_path.read_bytes() == preferences
+    assert workspace.preferences_paths.profile.read_bytes() == preferences
     state = json.loads(view._description_presentation.read_bytes())
     assert state == {"mode": "similar", "preset": "standard"}
     close_window(window, qtbot)
@@ -371,7 +371,7 @@ def test_scope_and_applied_strength_refit_but_never_restore_hidden_selection(
     workspace = merchant_workspace(tmp_path)
     window, view = open_global(qtbot, workspace, size)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
-    before_preferences = workspace.preferences_path.read_bytes()
+    before_preferences = workspace.preferences_paths.profile.read_bytes()
     first = next(row for row in view.snapshot.rows if row.description == "Orchard Market ref 100001")
     view._select_ids({first.row_id})
     view.purpose.setCurrentIndex(view.purpose.findData("expense"))
@@ -425,7 +425,7 @@ def test_scope_and_applied_strength_refit_but_never_restore_hidden_selection(
     qtbot.waitUntil(lambda: view._cluster_result is not None and not view.cluster_jobs.pending)
     assert view._matching_preset == "stricter" and view._cluster_key != previous
     assert not view.selected_items() and set(view.staged) == {first.row_id}
-    assert workspace.preferences_path.read_bytes() == before_preferences
+    assert workspace.preferences_paths.profile.read_bytes() == before_preferences
     assert json.loads(view._description_presentation.read_bytes()) == {"mode": "similar", "preset": "stricter"}
     artifacts.capture("08-applied-strength-retains-staged-set", window)
     view.staged.clear()

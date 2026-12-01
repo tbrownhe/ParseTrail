@@ -15,6 +15,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 from shiboken6 import delete, isValid
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_viewer import saved_original, synthetic_pdf
 from .test_profile_store import CSV, CSV_DEFINITION
 
@@ -74,7 +75,7 @@ def test_repeated_profile_original_opens_release_reader_viewer_and_host_callback
     with ProfileStore.create(profile) as store:
         store.import_source(saved.source, saved.definition, saved.evidence, suffix=saved.suffix)
     parent = QDialog()
-    owner = ProfileJobs(parent, profile, preferences_path=tmp_path / "preferences.json")
+    owner = ProfileJobs(parent, profile, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     for _ in range(3):
         action = gui.open_original_document(profile, saved.evidence.source_sha256, parent)
         qtbot.waitUntil(lambda action=action: not action.pending)

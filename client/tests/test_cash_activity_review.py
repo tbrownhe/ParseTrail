@@ -18,6 +18,7 @@ from devtools.parser_engine_pilot.test_table_bank_source_output import evidence 
 from .institution_helpers import add_test_financial_account
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
 from .qt_owned_windows import owned_windows as owned_windows
+from .scoped_preferences_helpers import isolated_preferences
 from .test_ordinary_review_async import wait_for_review
 
 DEFINITION = (
@@ -32,7 +33,7 @@ SOURCE = (
 
 def _preferences(profile):
     path = profile.with_suffix(".preferences.json")
-    save_preferences(path, Preferences())
+    save_preferences(isolated_preferences(path), Preferences())
     return path
 
 
@@ -51,7 +52,11 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:travel", "Travel", "expense")
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
-    dialog = owned_windows(CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile)))
+    dialog = owned_windows(
+        CashActivityReview(
+            profile, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(profile))
+        )
+    )
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
@@ -157,7 +162,11 @@ def test_cash_activity_dialog_explicitly_posts_and_corrects_income(tmp_path: Pat
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = owned_windows(CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile)))
+    dialog = owned_windows(
+        CashActivityReview(
+            profile, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(profile))
+        )
+    )
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
@@ -216,7 +225,11 @@ def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, mon
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = owned_windows(CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile)))
+    dialog = owned_windows(
+        CashActivityReview(
+            profile, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(profile))
+        )
+    )
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:

@@ -13,6 +13,7 @@ from parsetrail.gui.transfer_review import TransferReview
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTableWidget
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_transfers import _profile
 
 
@@ -36,7 +37,9 @@ def app(monkeypatch):
 def _workspace(tmp_path):
     path = tmp_path / "transfers.db"
     outgoing, incoming = _profile(path, bank_date="01/03/2026")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     return workspace, outgoing, incoming
 
 
@@ -337,7 +340,9 @@ def test_assumed_dates_are_qualified_in_candidates_and_final_manifest(tmp_path, 
         store.bind_source_account(cash.source_sha256, "Checking A", "opaque", "checking")
         account = card.payload.accounts[0]
         store.bind_source_account(card.source_sha256, account.source_identity, account.source_identity_form, "card")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     workspace.set_allow_assumed_posting_dates(True)
     dialog = TransferReview(workspace)
     try:

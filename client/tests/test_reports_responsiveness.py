@@ -22,6 +22,7 @@ from PySide6.QtCore import QDate, QTimer
 from PySide6.QtWidgets import QApplication
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 
 
 def wait_for_reports(dialog, timeout=5000):
@@ -76,7 +77,9 @@ def test_shell_opens_and_remains_interactive_while_only_selected_view_reads(prof
     monkeypatch.setattr(ProfileStore, "monthly_budget_summary", unexpected)
     monkeypatch.setattr(ProfileStore, "account_positions", unexpected)
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     try:
         assert dialog.spending_report is None
         assert "Loading" in dialog.total.text()
@@ -113,7 +116,9 @@ def test_filter_edits_coalesce_and_superseded_read_cannot_publish(profile, monke
         return original(store, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "reviewed_category_summary", delayed)
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     try:
         _wait_until(started.is_set)
         dialog.start.setDate(QDate(2026, 3, 1))
@@ -137,7 +142,9 @@ def test_filter_edits_coalesce_and_superseded_read_cannot_publish(profile, monke
 def test_tab_dates_compact_positions_details_and_history(profile):
     with ProfileStore.open(profile) as store:
         add_test_financial_account(store, FinancialAccount("card", "Synthetic checking", "liability", "synthetic"))
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     try:
         wait_for_reports(dialog)
         assert not dialog.period_controls.isHidden()
@@ -189,7 +196,9 @@ def test_profile_switch_closes_previous_owner_and_opens_new_session(profile, tmp
         return original(store, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "reviewed_category_summary", delayed)
-    previous = ReviewedReportsDialog(profile, preferences_path=tmp_path / "first-preferences.json")
+    previous = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(tmp_path / "first-preferences.json")
+    )
     first_service = previous.read_jobs.service
     current = None
     try:
@@ -199,7 +208,9 @@ def test_profile_switch_closes_previous_owner_and_opens_new_session(profile, tmp
         release.set()
         _wait_until(lambda: not first_service._thread.is_alive())
         assert previous.spending_report is None
-        current = ReviewedReportsDialog(other, preferences_path=tmp_path / "second-preferences.json")
+        current = ReviewedReportsDialog(
+            other, preferences_paths=isolated_preferences(tmp_path / "second-preferences.json")
+        )
         wait_for_reports(current)
         assert {row.name for row in current.model.rows} == {"Other profile category", "Loan interest"}
         assert current._loaded[0][0] == str(other)
@@ -212,7 +223,9 @@ def test_profile_switch_closes_previous_owner_and_opens_new_session(profile, tmp
 
 
 def test_failed_read_clears_shared_success_and_can_retry(profile, monkeypatch):
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     try:
         wait_for_reports(dialog)
         assert dialog.spending_report is not None
@@ -248,7 +261,9 @@ def test_closing_during_read_is_nonblocking_and_worker_finishes_safely(profile, 
         return original(store, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "reviewed_category_summary", delayed)
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     dialog.show()
     try:
         _wait_until(started.is_set)
@@ -295,7 +310,8 @@ def test_application_exit_drains_python_read_before_interpreter_teardown(profile
 
         ProfileStore.reviewed_category_summary = delayed
         ProfileStore.__exit__ = connection_exit
-        dialog = ReviewedReportsDialog(Path(sys.argv[1]), preferences_path=Path(sys.argv[1]).with_name("synthetic-preferences.json"))
+        from client.tests.scoped_preferences_helpers import isolated_preferences
+        dialog = ReviewedReportsDialog(Path(sys.argv[1]), preferences_paths=isolated_preferences(Path(sys.argv[1]).with_name("synthetic-preferences.json")))
         dialog.show()
         result = {}
 
@@ -368,7 +384,8 @@ def test_hidden_dialog_close_and_exit_without_app_exec(profile, tmp_path, start_
 
         ProfileStore.reviewed_category_summary = delayed
         ProfileStore.__exit__ = connection_exit
-        dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+        from client.tests.scoped_preferences_helpers import isolated_preferences
+        dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json")))
         assert not dialog.isVisible()
         if start_read:
             deadline = time.monotonic() + 5

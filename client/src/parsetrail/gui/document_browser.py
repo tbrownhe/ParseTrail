@@ -93,7 +93,7 @@ class DocumentInventoryWorker(QObject):
 
     finished = Signal()
 
-    def __init__(self, profile: Path, generation: int, parent=None, *, preferences_path=None):
+    def __init__(self, profile: Path, generation: int, parent=None, *, preferences_paths=None):
         # Registry retention owns this adapter through GUI-thread delivery even
         # when its requesting view has already been destroyed.
         super().__init__()
@@ -107,11 +107,11 @@ class DocumentInventoryWorker(QObject):
         self._cancel_requested = self._delivered = False
         self.jobs = None
         current = parent
-        while preferences_path is None and current is not None:
+        while preferences_paths is None and current is not None:
             workspace = getattr(current, "workspace", None)
-            preferences_path = getattr(workspace, "preferences_path", None)
+            preferences_paths = getattr(workspace, "preferences_paths", None)
             current = current.parent()
-        self.preferences_path = preferences_path
+        self.preferences_paths = preferences_paths
 
     def start(self) -> None:
         _INVENTORY_READERS.add(self)
@@ -126,7 +126,7 @@ class DocumentInventoryWorker(QObject):
             self._failed("inventory", ProfileCommandCancelled("inventory_cancelled"))
             return
         try:
-            self.jobs = ProfileJobs(self, self.profile, preferences_path=self.preferences_path)
+            self.jobs = ProfileJobs(self, self.profile, preferences_paths=self.preferences_paths)
             self.jobs.completed.connect(self._completed)
             self.jobs.failed.connect(self._failed)
             self.jobs.busy_changed.connect(self._busy_changed)

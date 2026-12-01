@@ -15,12 +15,13 @@ from parsetrail.core.profile_commands import (
 from parsetrail.core.profile_service import ProfileService, ProfileServiceError
 from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_statement_summary_review import prepared
 from .test_transaction_store import _tamper
 
 
 def service(path, preferences):
-    return ProfileService(path, profile_operations(), preferences_path=preferences)
+    return ProfileService(path, profile_operations(), preferences_paths=isolated_preferences(preferences))
 
 
 def request(actor, command):
@@ -50,9 +51,9 @@ def test_default_on_and_explicit_startup_policy(tmp_path, monkeypatch, configura
     path, preferences = tmp_path / "profile.db", tmp_path / "prefs.json"
     prepared(path)
     if configuration == "omitted":
-        preferences.write_text(json.dumps({"allow_abbreviated_account_matching": False}))
+        preferences.write_text(json.dumps({"schema_version": 1, "preferences": {}}))
     elif configuration != "missing":
-        save_preferences(preferences, Preferences(full_startup_audit=configuration == "on"))
+        save_preferences(isolated_preferences(preferences), Preferences(full_startup_audit=configuration == "on"))
     seen = observe_checks(monkeypatch)
     actor = service(path, preferences)
     try:
@@ -66,17 +67,19 @@ def test_default_on_and_explicit_startup_policy(tmp_path, monkeypatch, configura
 @pytest.mark.parametrize("value", [None, 0, 1, "false", []])
 def test_startup_choice_requires_a_boolean(tmp_path, value):
     preferences = tmp_path / "prefs.json"
-    preferences.write_text(json.dumps({"allow_abbreviated_account_matching": False, "full_startup_audit": value}))
-    with pytest.raises(ValueError, match="v2_preferences_shape"):
-        load_preferences(preferences)
-    with pytest.raises(ValueError, match="v2_preferences_shape"):
+    application = isolated_preferences(preferences).application
+    application.parent.mkdir(parents=True, exist_ok=True)
+    application.write_text(json.dumps({"schema_version": 1, "preferences": {"full_startup_audit": value}}))
+    with pytest.raises(ValueError, match="preferences_shape"):
+        load_preferences(isolated_preferences(preferences))
+    with pytest.raises(ValueError, match="preferences_shape"):
         preferences_bytes(replace(Preferences(), full_startup_audit=value))
 
 
 def test_setting_patch_is_owned_and_takes_effect_on_next_open(tmp_path, monkeypatch):
     path, preferences = tmp_path / "profile.db", tmp_path / "prefs.json"
     prepared(path)
-    save_preferences(preferences, Preferences(full_startup_audit=False))
+    save_preferences(isolated_preferences(preferences), Preferences(full_startup_audit=False))
     seen = observe_checks(monkeypatch)
     actor = service(path, preferences)
     try:
@@ -89,7 +92,7 @@ def test_setting_patch_is_owned_and_takes_effect_on_next_open(tmp_path, monkeypa
         ).result(10)
         assert saved.current and saved.committed and saved.value.preferences.full_startup_audit
         assert saved.token.revision == initial.revision and seen == ["structure"]
-        assert load_preferences(preferences).full_startup_audit
+        assert load_preferences(isolated_preferences(preferences)).full_startup_audit
     finally:
         assert actor.close(10)
     reopened = service(path, preferences)
@@ -103,12 +106,12 @@ def test_setting_patch_is_owned_and_takes_effect_on_next_open(tmp_path, monkeypa
 def test_policy_change_during_fast_admission_never_publishes_ready(tmp_path, monkeypatch):
     path, preferences = tmp_path / "profile.db", tmp_path / "prefs.json"
     prepared(path)
-    save_preferences(preferences, Preferences(full_startup_audit=False))
+    save_preferences(isolated_preferences(preferences), Preferences(full_startup_audit=False))
     structure = ProfileStore.check_profile_structure
 
     def changed(store, **kwargs):
         structure(store, **kwargs)
-        save_preferences(preferences, Preferences(full_startup_audit=True))
+        save_preferences(isolated_preferences(preferences), Preferences(full_startup_audit=True))
 
     monkeypatch.setattr(ProfileStore, "check_profile_structure", changed)
     actor = service(path, preferences)
@@ -123,7 +126,7 @@ def test_policy_change_during_fast_admission_never_publishes_ready(tmp_path, mon
 def test_outside_commit_readmission_is_full_even_with_startup_audit_off(tmp_path, monkeypatch):
     path, preferences = tmp_path / "profile.db", tmp_path / "prefs.json"
     prepared(path)
-    save_preferences(preferences, Preferences(full_startup_audit=False))
+    save_preferences(isolated_preferences(preferences), Preferences(full_startup_audit=False))
     seen = observe_checks(monkeypatch)
     actor = service(path, preferences)
     try:
@@ -139,7 +142,7 @@ def test_outside_commit_readmission_is_full_even_with_startup_audit_off(tmp_path
 def test_fast_open_defers_archive_parity_but_detail_and_backup_still_refuse_corruption(tmp_path, monkeypatch):
     path, preferences = tmp_path / "profile.db", tmp_path / "prefs.json"
     prepared(path)
-    save_preferences(preferences, Preferences(full_startup_audit=False))
+    save_preferences(isolated_preferences(preferences), Preferences(full_startup_audit=False))
     with sqlite3.connect(path, isolation_level=None) as outside:
         _tamper(outside, "SourceOriginals", "UPDATE SourceOriginals SET content=x'00'")
     seen = observe_checks(monkeypatch)

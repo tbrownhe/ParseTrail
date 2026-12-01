@@ -20,6 +20,8 @@ from scripts.catalog_release import signed_catalog_bytes
 from devtools.parser_engine_pilot import test_plan_label_summary as fidelity
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources, pdf_document, text_page
 
+from .scoped_preferences_helpers import isolated_preferences
+
 
 def statement_account():
     return FinancialAccount("retirement", "My retirement", "asset", "fidelity", product_type="investment")
@@ -45,7 +47,7 @@ def statement_workspace(tmp_path, *, existing_account=True):
         tmp_path / "review.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     release = tmp_path / "release"
     release.mkdir()
@@ -91,17 +93,29 @@ def _assert_only_value(store, source, expected_count):
     assert store.load_import(source).evidence.parser_id == "pdf_fidelity401k_201810"
 
 
-def test_preference_default_old_file_strict_validation_and_preservation(tmp_path):
+def test_preference_scoped_defaults_strict_validation_and_preservation(tmp_path):
     path = tmp_path / "prefs.json"
-    assert load_preferences(path).auto_record_statement_values
-    path.write_text('{"allow_abbreviated_account_matching":false,"auto_post_loan_payments":true}')
-    assert not load_preferences(path).auto_record_statement_values and load_preferences(path).auto_post_loan_payments
+    assert load_preferences(isolated_preferences(path)).auto_record_statement_values
+    path.write_text(
+        '{"schema_version":1,"preferences":{"allow_abbreviated_account_matching":false,"auto_post_loan_payments":true}}'
+    )
+    assert (
+        load_preferences(isolated_preferences(path)).auto_record_statement_values
+        and load_preferences(isolated_preferences(path)).auto_post_loan_payments
+    )
     for bad in (1, "true", None):
-        path.write_text(json.dumps({"allow_abbreviated_account_matching": False, "auto_record_statement_values": bad}))
-        with pytest.raises(ValueError, match="v2_preferences_shape"):
-            load_preferences(path)
-        with pytest.raises(ValueError, match="v2_preferences_shape"):
-            save_preferences(path, Preferences(auto_record_statement_values=bad))
+        path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "preferences": {"allow_abbreviated_account_matching": False, "auto_record_statement_values": bad},
+                }
+            )
+        )
+        with pytest.raises(ValueError, match="preferences_shape"):
+            load_preferences(isolated_preferences(path))
+        with pytest.raises(ValueError, match="preferences_shape"):
+            save_preferences(isolated_preferences(path), Preferences(auto_record_statement_values=bad))
     workspace, _ = statement_workspace(tmp_path / "workspace")
     workspace.set_auto_record_statement_values(True)
     workspace.set_allow_abbreviated_account_matching(True)
@@ -303,7 +317,9 @@ def test_committed_manual_history_before_automation_is_retained_without_duplicat
     workspace.set_auto_record_statement_values(True)
     operations = profile_operations()
     operations["test.manual_value"] = ProfileOperation(_commit_manual_history, write=True)
-    service = ProfileService(workspace.profile_path, operations, preferences_path=workspace.preferences_path)
+    service = ProfileService(
+        workspace.profile_path, operations, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     submit = service.submit
     interposed = []
 

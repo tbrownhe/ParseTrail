@@ -16,6 +16,7 @@ from shiboken6 import isValid
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps
+from .scoped_preferences_helpers import isolated_preferences
 from .test_asset_purchase_desktop import own_views as own_views
 from .test_document_browser import wait_for_inventory
 from .test_reports_responsiveness import wait_for_reports
@@ -111,7 +112,7 @@ def test_accounts_context_action_uses_product_metadata_and_exact_selected_id(
             assert {item.data(Qt.UserRole + 1) for item in dialog.table.selectedItems()} == {"tangible:second"}
             assert dialog._values["tangible:second"].amount_minor == 4000
             assert dialog._values["tangible:second"].annual_rate_basis_points == -1000
-            assert dialog.jobs.preferences_path == current.preferences_path.resolve()
+            assert dialog.jobs.preferences_paths == current.preferences_paths.resolved()
             dialog.resize(*size)
             artifacts.capture("02-account-action-opens-exact-saved-asset", dialog)
             close_modal(qtbot, dialog)
@@ -161,7 +162,7 @@ def test_report_to_empty_observations_to_tangible_estimate_preserves_as_of_zero_
         wait_for_jobs(dialog)
         assert dialog.snapshot.account.id == "tangible:second"
         assert dialog._as_of == date(2026, 10, 15)
-        assert dialog.preferences_path == current.preferences_path.resolve()
+        assert dialog.preferences_paths == current.preferences_paths.resolved()
         dialog.resize(*size)
         dialog.tabs.setCurrentIndex(1)
         assert dialog.value_history.rowCount() == 0 and dialog.snapshot.dated_values == ()
@@ -210,7 +211,12 @@ def test_plain_account_observations_hide_tangible_action_and_profile_entry_requi
     with pytest.raises(ValueError, match="preferences path"):
         TangibleAssets(profile_path=current.profile_path)
     view = own_views(
-        AccountAnchors(current.profile_path, "cash", initial_tab="values", preferences_path=current.preferences_path)
+        AccountAnchors(
+            current.profile_path,
+            "cash",
+            initial_tab="values",
+            preferences_paths=isolated_preferences(current.preferences_paths),
+        )
     )
     view.show()
     wait_for_jobs(view)
@@ -230,7 +236,9 @@ def test_historical_scope_before_saved_point_is_explicitly_unknown(tmp_path, own
     before = current.profile_path.read_bytes()
     manager = own_views(
         TangibleAssets(
-            profile_path=current.profile_path, preferences_path=current.preferences_path, as_of=date(2026, 10, 1)
+            profile_path=current.profile_path,
+            preferences_paths=isolated_preferences(current.preferences_paths),
+            as_of=date(2026, 10, 1),
         )
     )
     manager.selected_account_id = "tangible:second"

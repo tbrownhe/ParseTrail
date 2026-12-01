@@ -18,6 +18,7 @@ from parsetrail.core.workspace import Workspace
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs as _wait_for_jobs
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_cash_activity_review import DEFINITION, SOURCE
 from .test_source_overlap_dialog import _profile as overlap_profile
@@ -125,7 +126,10 @@ def _cash(profile, *, row_index=0, posted=True, corrected=False):
 
 def _workspace(profile):
     return Workspace.open(
-        profile, profile.parent / "catalog", trusted_keys={}, preferences_path=profile.parent / "preferences.json"
+        profile,
+        profile.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(profile.parent / "preferences.json"),
     )
 
 
@@ -185,7 +189,9 @@ def test_corrected_cash_withdrawal_uses_active_entry_then_reposts_fresh(tmp_path
         return QMessageBox.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
+    dialog = CashActivityReview(
+        profile, evidence.source_sha256, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     wait_for_jobs(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     wait_for_jobs(dialog)
@@ -298,7 +304,9 @@ def test_cancel_withdrawal_and_failed_snapshot_preserve_books_and_clear_actions(
     before = books_digest(profile)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.No)
     dialog = (
-        CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
+        CashActivityReview(
+            profile, evidence.source_sha256, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+        )
         if kind == "cash"
         else CardPurchaseReview(_workspace(profile), evidence.source_sha256)
     )
@@ -337,7 +345,9 @@ def test_stale_cash_context_cannot_post_correct_or_withdraw(tmp_path, app, monke
     warnings = []
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
-    dialog = CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
+    dialog = CashActivityReview(
+        profile, evidence.source_sha256, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     wait_for_jobs(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     wait_for_jobs(dialog)
@@ -383,7 +393,7 @@ def test_single_row_review_never_withdraws_a_transfer_leg(tmp_path, app):
     with ProfileStore.open(profile) as store:
         store.post_reviewed_transfer(outgoing, incoming, preferences=Preferences(), reason="Confirmed whole event")
         source_id = decode_source_allocation(outgoing).source_sha256
-    dialog = CashActivityReview(profile, source_id, preferences_path=tmp_path / "prefs.json")
+    dialog = CashActivityReview(profile, source_id, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     wait_for_jobs(dialog)
@@ -421,7 +431,7 @@ def test_posted_repeat_repair_retains_one_corrected_interpretation_and_reopen_ne
     monkeypatch.setattr(QMessageBox, "question", answer)
     before = books_digest(profile)
     monkeypatch.setattr("parsetrail.gui.source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -468,7 +478,7 @@ def test_posted_repeat_repair_stale_preview_refuses_without_book_changes(tmp_pat
     _double_posted(profile)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr("parsetrail.gui.source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -564,7 +574,7 @@ def test_validated_repair_can_reconfirm_repeat_after_later_evidence_review_witho
         journal_count = store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone()[0]
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr("parsetrail.gui.source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -606,7 +616,7 @@ def test_unproven_inactive_journal_history_cannot_be_excluded_by_ordinary_repeat
             expected_basis_sha256=snapshot.basis_sha256,
             reason="Ordinary withdrawal supplies no repeat-repair proof",
         )
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:
@@ -635,7 +645,9 @@ def test_prior_withdrawal_retry_after_fresh_repost_reports_current_state_truthfu
     evidence, old_key = _cash(profile, corrected=True) if kind == "cash" else _card(profile)
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     dialog = (
-        CashActivityReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
+        CashActivityReview(
+            profile, evidence.source_sha256, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+        )
         if kind == "cash"
         else CardPurchaseReview(_workspace(profile), evidence.source_sha256)
     )
@@ -695,7 +707,7 @@ def test_prior_repair_retry_after_retained_withdrawal_does_not_claim_one_active_
     )
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     monkeypatch.setattr("parsetrail.gui.source_overlap_review.exec_disposable", _accept_occurrence_preview)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:

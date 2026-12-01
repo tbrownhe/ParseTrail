@@ -8,6 +8,7 @@ from parsetrail.core.profile_store import ProfileStore
 from parsetrail.core.source_evidence import SourceEvidence
 from parsetrail.core.source_facts import read_source_facts
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_profile_review import prepared
 
 
@@ -118,9 +119,9 @@ def test_lost_commit_acknowledgment_uses_audited_receipt_without_reposting(
 
     path = tmp_path / "commit-ack.db"
     card, cash = prepared(path)
-    preferences_path = tmp_path / "preferences.json"
+    preferences_paths = tmp_path / "preferences.json"
     preferences = Preferences(full_startup_audit=startup_audit)
-    save_preferences(preferences_path, preferences)
+    save_preferences(isolated_preferences(preferences_paths), preferences)
     monkeypatch.setattr(review, "Preferences", lambda: preferences)
     with ProfileStore.open(path) as store:
         proposal = review.preview(store, card, cash)
@@ -154,7 +155,9 @@ def test_lost_commit_acknowledgment_uses_audited_receipt_without_reposting(
             store.connection = LostAcknowledgment(store.connection)
         return store
 
-    service = ProfileService(path, profile_operations(), store_factory=factory, preferences_path=preferences_path)
+    service = ProfileService(
+        path, profile_operations(), store_factory=factory, preferences_paths=isolated_preferences(preferences_paths)
+    )
     try:
         token = service.ready.result(10)
         armed[0] = True

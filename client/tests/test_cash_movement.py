@@ -15,6 +15,7 @@ from parsetrail.core.source_pipeline import build_source_evidence
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_document_browser import wait_for_inventory
 from .test_report_drilldown import END, START, _profile
@@ -300,7 +301,9 @@ def test_dialog_requires_scope_previews_saved_sources_inspects_common_entries_an
     monkeypatch.setattr("parsetrail.gui.cash_movement.EvidencePreview", Preview)
     monkeypatch.setattr(ReviewedEntryDrilldown, "exec", lambda dialog: inspected.append(dialog.drilldown) or 0)
     before = profile.read_bytes()
-    dialog = CashMovementDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = CashMovementDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     wait_for_jobs(dialog)
     try:
         assert dialog.report is None and not dialog.inspect.isEnabled() and not dialog.preview.isEnabled()
@@ -380,7 +383,9 @@ def test_duplicate_account_names_remain_distinguishable_in_scope_and_inspection(
             "income:pay",
             reason="Reviewed second account income",
         )
-    dialog = CashMovementDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = CashMovementDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     wait_for_jobs(dialog)
     try:
         dialog.start.setDate(QDate(2026, 10, 1))

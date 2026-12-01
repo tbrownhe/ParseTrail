@@ -17,6 +17,7 @@ from devtools.parser_engine_pilot import test_wells_loan_lines as wells
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_loan_payments import PREFERENCES, _post, _profile
 
@@ -29,7 +30,9 @@ def test_loan_landing_uses_one_coherent_read_without_claiming_unsearched_funding
 
     path = tmp_path / "coherent-loan.db"
     source, _ = setup_profile(path, bank=bank)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     original = ProfileStore.loan_document_snapshot
     results = []
 
@@ -69,7 +72,10 @@ def test_printed_components_and_exact_source_handoff_without_date_permission(
     path = tmp_path / "loan.db"
     _bank, rows = _profile(path)
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     source = decode_source_allocation(rows[0]).source_sha256
     before = path.read_bytes()
@@ -124,7 +130,9 @@ def test_printed_components_and_exact_source_handoff_without_date_permission(
 def test_missing_equal_bank_outflow_explains_waiting_without_hiding_components(qtbot, tmp_path):
     path = tmp_path / "waiting.db"
     _, rows = _profile(path, amount=12345)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     source = decode_source_allocation(rows[0]).source_sha256
     view = LoanDocumentReview(workspace, source)
     qtbot.addWidget(view)
@@ -149,8 +157,10 @@ def test_source_history_retains_whole_event_siblings_and_excludes_other_sources(
         section = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "loan")
     prefs = tmp_path / "prefs.json"
-    save_preferences(prefs, PREFERENCES)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs)
+    save_preferences(isolated_preferences(prefs), PREFERENCES)
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(prefs)
+    )
     before = path.read_bytes()
     view = LoanPaymentReview(workspace, source_sha256=source, event_id=event.event_id)
     qtbot.addWidget(view)

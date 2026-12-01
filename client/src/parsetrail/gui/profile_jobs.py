@@ -13,6 +13,7 @@ from threading import Thread
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal, Slot
 from shiboken6 import isValid
 
+from parsetrail.core.preferences import default_preferences_paths
 from parsetrail.core.profile_commands import ExternalCommand, command_operation, execute_external, profile_operations
 from parsetrail.core.profile_service import CommandFuture, ProfileService, _data
 from parsetrail.gui.gui_lifetime import clear_exception_tracebacks
@@ -55,7 +56,7 @@ def cancel_profile_admission(controller):
     return False
 
 
-def _acquire(profile, preferences_path):
+def _acquire(profile, preferences_paths):
     entry = _SERVICES.get(profile)
     if entry is not None and entry[1] == 0:
         if not entry[0].close(timeout=0):
@@ -63,12 +64,16 @@ def _acquire(profile, preferences_path):
         _forget_service(profile, entry[0])
         entry = None
     if entry is None:
-        if preferences_path is None:
-            raise ValueError("profile_service_preferences_path_required")
-        entry = [ProfileService(profile, profile_operations(), preferences_path=preferences_path), 0, preferences_path]
+        if preferences_paths is None:
+            raise ValueError("profile_service_preferences_paths_required")
+        entry = [
+            ProfileService(profile, profile_operations(), preferences_paths=preferences_paths),
+            0,
+            preferences_paths,
+        ]
         _SERVICES[profile] = entry
-    elif preferences_path is not None and entry[2] != preferences_path:
-        raise ValueError("profile_service_preferences_path_mismatch")
+    elif preferences_paths is not None and entry[2] != preferences_paths:
+        raise ValueError("profile_service_preferences_paths_mismatch")
     entry[1] += 1
     return entry[0]
 
@@ -196,7 +201,7 @@ class _ProfileJob(QObject):
         self.service = None
         try:
             if not controller._file_only:
-                self.service = _acquire(self.profile, controller.preferences_path)
+                self.service = _acquire(self.profile, controller.preferences_paths)
             if type(command) is ExternalCommand:
                 self.future = CommandFuture(write=write)
                 self._external_thread = Thread(
@@ -276,20 +281,24 @@ class ProfileJobs(QObject):
     failed = Signal(object, object)
     busy_changed = Signal(bool)
 
-    def __init__(self, parent, profile: Path, *, preferences_path=None, _file_only=False):
+    def __init__(self, parent, profile: Path, *, preferences_paths=None, _file_only=False):
         super().__init__(parent)
         self.profile = Path(profile).resolve()
         self._file_only = _file_only
         current = parent
-        while preferences_path is None and current is not None:
+        while preferences_paths is None and current is not None:
             workspace = getattr(current, "workspace", None)
-            preferences_path = getattr(workspace, "preferences_path", None)
+            preferences_paths = getattr(workspace, "preferences_paths", None)
             current = current.parent()
-        self.preferences_path = Path(preferences_path).resolve() if preferences_path is not None else None
+        if preferences_paths is None and self.profile in _SERVICES:
+            preferences_paths = _SERVICES[self.profile][2]
+        self.preferences_paths = (
+            preferences_paths.resolved() if preferences_paths is not None else default_preferences_paths(self.profile)
+        )
         self.service = None
         if not _file_only:
             try:
-                self.service = _acquire(self.profile, self.preferences_path)
+                self.service = _acquire(self.profile, self.preferences_paths)
             except BaseException:
                 self.deleteLater()
                 raise
@@ -299,7 +308,7 @@ class ProfileJobs(QObject):
         if self.service is not None:
             self._lease = [self.profile, False, weakref.ref(self.service)]
             self.destroyed.connect(partial(_release_lease, self._lease))
-            self.preferences_path = _SERVICES[self.profile][2]
+            self.preferences_paths = _SERVICES[self.profile][2]
         _CONTROLLERS.add(self)
         self.token = self.last_outcome = None
         self.commit_count = 0

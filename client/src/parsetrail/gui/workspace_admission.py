@@ -7,7 +7,7 @@ from parsetrail.gui.profile_request import run_profile_request
 
 def admit_workspace(workspace, parent=None):
     workspace.verify_local_configuration()
-    controller = ProfileJobs(parent, workspace.profile_path, preferences_path=workspace.preferences_path)
+    controller = ProfileJobs(parent, workspace.profile_path, preferences_paths=workspace.preferences_paths)
     try:
         run_profile_request(
             parent,

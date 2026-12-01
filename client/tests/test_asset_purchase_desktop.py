@@ -17,6 +17,7 @@ from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_ordinary_batch import _profile
 
 
@@ -62,8 +63,10 @@ def workspace(tmp_path):
     path = tmp_path / "profile.db"
     evidence = _profile(path)
     preferences = tmp_path / "preferences.json"
-    save_preferences(preferences, Preferences())
-    return Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=preferences), evidence
+    save_preferences(isolated_preferences(preferences), Preferences())
+    return Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(preferences)
+    ), evidence
 
 
 def select(view, row_id):
@@ -105,7 +108,10 @@ def test_draft_cancel_confirm_and_linked_return_preserve_cost_budget_and_unknown
         GlobalReview(current)
         if scope == "profile"
         else CashActivityReview(
-            current.profile_path, evidence.source_sha256, workspace=current, preferences_path=current.preferences_path
+            current.profile_path,
+            evidence.source_sha256,
+            workspace=current,
+            preferences_paths=isolated_preferences(current.preferences_paths),
         )
     )
     view.resize(*size)
@@ -199,8 +205,10 @@ def test_card_acquisition_then_expense_correction_preserves_debt_and_budget(
             FinancialAccount("tangible:watch", "Watch", "asset", None, product_type="tangible_asset")
         )
     preferences = tmp_path / "prefs.json"
-    save_preferences(preferences, Preferences(allow_assumed_posting_dates=True))
-    current = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=preferences)
+    save_preferences(isolated_preferences(preferences), Preferences(allow_assumed_posting_dates=True))
+    current = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(preferences)
+    )
     view = own_views(
         GlobalReview(current) if scope == "profile" else CardPurchaseReview(current, evidence.source_sha256)
     )
@@ -276,7 +284,10 @@ def test_separate_same_name_asset_drafts_remain_distinct_in_one_confirmed_set(
         GlobalReview(current)
         if scope == "profile"
         else CashActivityReview(
-            current.profile_path, evidence.source_sha256, workspace=current, preferences_path=current.preferences_path
+            current.profile_path,
+            evidence.source_sha256,
+            workspace=current,
+            preferences_paths=isolated_preferences(current.preferences_paths),
         )
     )
     view.resize(1050, 700)

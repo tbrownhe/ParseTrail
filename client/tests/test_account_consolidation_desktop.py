@@ -17,13 +17,14 @@ from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo
+from .scoped_preferences_helpers import isolated_preferences
 from .test_account_consolidation import _confirm, _profile
 from .test_document_browser import wait_for_inventory
 
 
 def _preferences(tmp_path):
     path = tmp_path / "prefs.json"
-    save_preferences(path, Preferences(False, True))
+    save_preferences(isolated_preferences(path), Preferences(False, True))
     return path
 
 
@@ -59,7 +60,9 @@ def test_accounts_entrypoint_previews_confirms_and_selects_kept_record(qtbot, qa
                 )
             )
         before = store.connection.execute("SELECT * FROM JournalEntries ORDER BY key").fetchall()
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=_preferences(tmp_path))
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(_preferences(tmp_path))
+    )
     window = WorkspaceWindow(workspace)
     qtbot.addWidget(window)
     window.resize(*size)
@@ -126,7 +129,7 @@ def test_duplicate_openings_block_confirmation_and_show_recovery(qtbot, qapp, tm
                 expected_basis_sha256=frame.basis_sha256,
                 expected_decision_version=None,
             )
-    dialog = AccountConsolidation(path, "kept", preferences_path=_preferences(tmp_path))
+    dialog = AccountConsolidation(path, "kept", preferences_paths=isolated_preferences(_preferences(tmp_path)))
     qtbot.addWidget(dialog)
     dialog.show()
     settled(qtbot, dialog)
@@ -158,7 +161,9 @@ def test_combined_history_and_old_member_value_withdrawal_remain_available(
             expected_basis_sha256=frame.basis_sha256,
         )
         _confirm(store)
-    view = AccountAnchors(path, "old", initial_tab="values", preferences_path=_preferences(tmp_path))
+    view = AccountAnchors(
+        path, "old", initial_tab="values", preferences_paths=isolated_preferences(_preferences(tmp_path))
+    )
     try:
         view.show()
         wait_for_jobs(view)
@@ -187,7 +192,7 @@ def test_combined_history_and_old_member_value_withdrawal_remain_available(
 def test_changed_basis_requires_reload_and_confirmed_close_waits(qtbot, tmp_path, monkeypatch):
     path = tmp_path / "stale.db"
     _profile(path)
-    dialog = AccountConsolidation(path, "kept", preferences_path=_preferences(tmp_path))
+    dialog = AccountConsolidation(path, "kept", preferences_paths=isolated_preferences(_preferences(tmp_path)))
     qtbot.addWidget(dialog)
     dialog.show()
     settled(qtbot, dialog)

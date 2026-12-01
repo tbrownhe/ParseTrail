@@ -16,7 +16,7 @@ from parsetrail.gui.profile_jobs import FileJobs, ProfileJobs, cancel_profile_ad
 
 
 class _RequestProgress(QDialog):
-    def __init__(self, parent, profile, *, write, expected, preferences_path, title, controller=None):
+    def __init__(self, parent, profile, *, write, expected, preferences_paths, title, controller=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setWindowModality(Qt.WindowModal)
@@ -35,7 +35,9 @@ class _RequestProgress(QDialog):
         self._owns_controller = controller is None
         try:
             self.jobs = (
-                controller if controller is not None else ProfileJobs(self, profile, preferences_path=preferences_path)
+                controller
+                if controller is not None
+                else ProfileJobs(self, profile, preferences_paths=preferences_paths)
             )
             if self.jobs.profile != profile.resolve() or self.jobs.pending:
                 raise ValueError("profile_request_controller_unavailable")
@@ -116,7 +118,7 @@ def run_profile_request(
     *,
     write=False,
     expected=None,
-    preferences_path=None,
+    preferences_paths=None,
     title="Checking profile",
     return_outcome=False,
     controller=None,
@@ -138,7 +140,7 @@ def run_profile_request(
         profile,
         write=write,
         expected=expected,
-        preferences_path=preferences_path,
+        preferences_paths=preferences_paths,
         title=title,
         controller=controller,
     )

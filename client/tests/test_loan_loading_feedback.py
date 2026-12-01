@@ -12,6 +12,7 @@ from parsetrail.gui.loan_setup_tasks import LoanSetupTasks
 from PySide6.QtCore import QTimer
 
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_loan_setup import setup_profile
 
 
@@ -24,7 +25,9 @@ def test_delayed_loan_read_shows_busy_feedback_without_blocking_gui(
     with ProfileStore.open(path, read_only=True) as store:
         setup_id = store.loan_setup_snapshot().rows[0].setup_id
     workspace = SimpleNamespace(
-        profile_path=path, preferences=Preferences, preferences_path=tmp_path / "preferences.json"
+        profile_path=path,
+        preferences=Preferences,
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     method = {
         "landing": "loan_document_snapshot",

@@ -20,6 +20,7 @@ from parsetrail.gui import transfer_review
 from parsetrail.gui.transfer_plan import TransferManualReview
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_transfer_planning import _profile
 from .test_transfer_review_async import wait_for_transfers
 
@@ -60,7 +61,9 @@ def _dialog(tmp_path, state="pending"):
                 preferences=Preferences(),
                 reason="Earlier planned review",
             )
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     dialog = transfer_review.TransferReview(workspace)
     wait_for_transfers(dialog)
     return dialog

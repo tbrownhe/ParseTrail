@@ -8,6 +8,7 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.profile_store import ProfileStore
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_statement_journal_comparison import _dispose_gui_dialog, _profile
 from .test_statement_source_review import _later_source
 
@@ -100,7 +101,9 @@ def test_coverage_dialog_shows_reconciliation_blockers_and_exact_positions(tmp_p
     app = QApplication.instance() or QApplication([])
     path = tmp_path / "reconciliation-ui.db"
     _profile(path)
-    dialog = StatementCoverageDialog(path, preferences_path=tmp_path / "isolated-preferences.json")
+    dialog = StatementCoverageDialog(
+        path, preferences_paths=isolated_preferences(tmp_path / "isolated-preferences.json")
+    )
     wait_for_jobs(dialog)
     try:
         dialog.show()

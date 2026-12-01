@@ -445,7 +445,7 @@ def import_paths(
     owns = service is None
     if owns:
         service = ProfileService(
-            workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+            workspace.profile_path, profile_import_operations(), preferences_paths=workspace.preferences_paths
         )
     batch_id = None
     organizers = {}

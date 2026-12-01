@@ -64,7 +64,7 @@ class ReviewPresentationController(QObject):
     saved = Signal(object)
     discarded = Signal()
 
-    def __init__(self, parent, profile, *, preferences_path=None):
+    def __init__(self, parent, profile, *, preferences_paths=None):
         super().__init__(parent)
         self.profile = Path(profile).resolve()
         self.snapshot = None
@@ -73,7 +73,7 @@ class ReviewPresentationController(QObject):
         self._pending_patch = self._saving_patch = self._uncertain_patch = None
         self._retry = self._blocked = False
         self._profile_replaced = False
-        self.jobs = ProfileJobs(self, self.profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, self.profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         _CONTROLLERS.add(self)

@@ -31,6 +31,7 @@ from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
 from .ordinary_staging_helpers import choose_review_menu
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, activate, choose_combo, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_liability_register_dialog import profile as register_profile
 from .test_multirow_review import workspace_rows
@@ -424,7 +425,10 @@ def test_card_date_correction_requires_new_reason_and_preserves_date_policy(qtbo
         )
         original = store.load_import(evidence.source_sha256)
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     window, view = open_review(qtbot, workspace)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
@@ -497,7 +501,10 @@ def test_register_category_correction_keeps_fixed_date_and_new_reason(qtbot, qap
         )
         original = store.load_import(evidence.source_sha256)
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     window, _initial = open_review(qtbot, workspace)
     choose_combo(qtbot, window.review_document_selector, evidence.source_sha256)

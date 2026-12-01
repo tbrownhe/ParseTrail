@@ -15,6 +15,8 @@ from scripts.catalog_release import signed_catalog_bytes
 
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources, pdf_document, text_page
 
+from .scoped_preferences_helpers import isolated_preferences
+
 
 def occu_workspace(tmp_path, *, inactive_savings=False, count=2, active_savings_indexes=()):
     pilot = Path(__file__).resolve().parents[2] / "devtools/parser_engine_pilot"
@@ -34,7 +36,7 @@ def occu_workspace(tmp_path, *, inactive_savings=False, count=2, active_savings_
         tmp_path / "review.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     release = tmp_path / "release"
     release.mkdir()

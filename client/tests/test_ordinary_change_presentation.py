@@ -24,6 +24,7 @@ from PySide6.QtCore import Qt
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 
 
 def item(identifier, *, saved=False):
@@ -304,10 +305,12 @@ def test_manage_categories_exposes_custom_rename_and_fixed_builtin_without_openi
     qtbot, qapp, tmp_path, journey_artifacts, size
 ):
     profile, preferences = tmp_path / "categories.db", tmp_path / "preferences.json"
-    save_preferences(preferences, Preferences())
+    save_preferences(isolated_preferences(preferences), Preferences())
     with ProfileStore.create(profile) as store:
         store.add_category_account("expense:food", "Food", "expense")
-    dialog = CategoryDialog(profile, selected_category_id="expense:food", preferences_path=preferences)
+    dialog = CategoryDialog(
+        profile, selected_category_id="expense:food", preferences_paths=isolated_preferences(preferences)
+    )
     qtbot.addWidget(dialog)
     dialog.resize(*size)
     dialog.show()

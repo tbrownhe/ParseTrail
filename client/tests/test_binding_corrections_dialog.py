@@ -16,6 +16,7 @@ from parsetrail.core.workspace import Workspace
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_cash_activity_review import DEFINITION, SOURCE
 from .test_reviewed_openings import _profile as opening_profile
 from .test_source_overlap_dialog import _profile as overlap_profile
@@ -105,13 +106,18 @@ def test_transfer_suggestion_history_alone_disables_ordinary_reassignment(tmp_pa
         assert not store.source_overlap_history_row_ids(evidence.source_sha256)
     if mode == "source":
         workspace = Workspace.open(
-            profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+            profile,
+            tmp_path / "catalog",
+            trusted_keys={},
+            preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
         )
         dialog = _ready_gui(SourceAccountReview(workspace, evidence.source_sha256))
     else:
         dialog = _ready_gui(
             AccountBindingReview(
-                profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+                profile,
+                evidence.source_sha256,
+                preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
             )
         )
         dialog.table.selectRow(0)
@@ -135,7 +141,11 @@ def test_transfer_suggestion_history_alone_disables_ordinary_reassignment(tmp_pa
 def _dialog(profile, target):
     from parsetrail.gui.binding_correction import BindingCorrection
 
-    return _ready_gui(BindingCorrection(profile, target, preferences_path=(profile).with_name("preferences.json")))
+    return _ready_gui(
+        BindingCorrection(
+            profile, target, preferences_paths=isolated_preferences((profile).with_name("preferences.json"))
+        )
+    )
 
 
 def _destination(dialog, account_id):
@@ -410,13 +420,18 @@ def test_parent_entrypoints_keep_ordinary_history_locks_and_launch_explicit_scop
         evidence, target, _key = _profile(profile, mode, posted=True)
         if mode == "source":
             workspace = Workspace.open(
-                profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+                profile,
+                tmp_path / "catalog",
+                trusted_keys={},
+                preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
             )
             parent = _ready_gui(SourceAccountReview(workspace, evidence.source_sha256))
         else:
             parent = _ready_gui(
                 AccountBindingReview(
-                    profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+                    profile,
+                    evidence.source_sha256,
+                    preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
                 )
             )
             parent.table.selectRow(0)
@@ -557,13 +572,18 @@ def test_parent_read_failure_disables_ordinary_and_correction_controls(tmp_path,
     evidence, _target, _key = _profile(profile, mode)
     if mode == "source":
         workspace = Workspace.open(
-            profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+            profile,
+            tmp_path / "catalog",
+            trusted_keys={},
+            preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
         )
         dialog = _ready_gui(SourceAccountReview(workspace, evidence.source_sha256))
     else:
         dialog = _ready_gui(
             AccountBindingReview(
-                profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+                profile,
+                evidence.source_sha256,
+                preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
             )
         )
         dialog.table.selectRow(0)
@@ -612,13 +632,18 @@ def test_parent_ordinary_controls_respect_correction_history_without_journal_his
         assert not store.journal_history_row_ids(evidence.source_sha256)
     if mode == "source":
         workspace = Workspace.open(
-            profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+            profile,
+            tmp_path / "catalog",
+            trusted_keys={},
+            preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
         )
         dialog = _ready_gui(SourceAccountReview(workspace, evidence.source_sha256))
     else:
         dialog = _ready_gui(
             AccountBindingReview(
-                profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+                profile,
+                evidence.source_sha256,
+                preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
             )
         )
         dialog.table.selectRow(0)

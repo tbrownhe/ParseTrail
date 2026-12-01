@@ -47,6 +47,7 @@ def new_workspace(root: Path):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from parsetrail.core.data_catalog import key_id_for_public_key
+    from parsetrail.core.preferences import PreferencesPaths
     from parsetrail.core.workspace import Workspace
     from scripts.catalog_release import signed_catalog_bytes
 
@@ -68,7 +69,11 @@ def new_workspace(root: Path):
         root / "review.db",
         root / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=root / "preferences.json",
+        preferences_paths=PreferencesPaths(
+            profile=root / "preferences.json",
+            application=(root / "preferences.json").with_name("app-settings.json"),
+            local=(root / "preferences.json").with_name("machine-settings.json"),
+        ),
     )
     release = root / "release"
     release.mkdir()

@@ -21,6 +21,21 @@ for _name, _relative in (("APPDATA", "AppData/Roaming"), ("LOCALAPPDATA", "AppDa
 os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
 
 
+@pytest.fixture(autouse=True)
+def isolated_application_defaults(tmp_path_factory, monkeypatch):
+    """Default app settings/state must never leak between synthetic journeys."""
+    root = tmp_path_factory.mktemp("scoped-settings")
+    for name, relative in (
+        ("APPDATA", "roaming"),
+        ("LOCALAPPDATA", "local"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_CACHE_HOME", "cache"),
+    ):
+        monkeypatch.setenv(name, str(root / relative))
+
+
 def pytest_addoption(parser):
     group = parser.getgroup("Qt journey verification")
     group.addoption(

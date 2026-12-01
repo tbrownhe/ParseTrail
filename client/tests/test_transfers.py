@@ -23,6 +23,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import SOURCE as
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as card_channels
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 
 BANK_DEFINITION = (
     Path(__file__).parents[2] / "devtools" / "source_fixtures" / "synthetic-posted-cash-definition.json"
@@ -189,7 +190,9 @@ def test_transfer_dialog_requires_selection_and_confirmation(tmp_path: Path, mon
     app = QApplication.instance() or QApplication([])
     path = tmp_path / "transfer.db"
     cash_id, card_id = _profile(path, bank_date="01/03/2026")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     questions = []
 
     def answer(_parent, _title, message):

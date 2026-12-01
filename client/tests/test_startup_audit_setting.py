@@ -15,6 +15,7 @@ from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import QMessageBox, QToolTip
 
 from .qt_journey_helpers import JourneyArtifacts, click_menu
+from .scoped_preferences_helpers import isolated_preferences
 from .test_account_documents_browser import close_window
 from .test_document_browser import wait_for_inventory
 from .test_occu_batch_import import occu_workspace
@@ -43,7 +44,7 @@ def close_actor(qtbot, window):
 @pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
 def test_settings_default_on_is_discoverable_and_applies_on_next_open(qtbot, qapp, tmp_path, journey_artifacts, size):
     workspace = workspace_at(tmp_path)
-    assert not workspace.preferences_path.exists()
+    assert not workspace.preferences_paths.application.exists()
     window = open_window(qtbot, workspace, size)
     action = window.full_startup_audit_action
     assert action.isCheckable() and action.isChecked()
@@ -117,7 +118,7 @@ def test_failed_setting_save_restores_actual_checked_state(qtbot, tmp_path, monk
     window = open_window(qtbot, workspace)
     messages = []
     original = preference_files.os.replace
-    destination_path = workspace.preferences_path
+    destination_path = workspace.preferences_paths.application
 
     def failed(source, destination):
         if Path(destination) == destination_path:
@@ -130,7 +131,7 @@ def test_failed_setting_save_restores_actual_checked_state(qtbot, tmp_path, monk
     assert window.full_startup_audit_action.isChecked() and workspace.preferences().full_startup_audit
     assert messages and messages[0][0] == "Setting was not saved"
     assert "synthetic setting publication failed" in messages[0][1]
-    assert not workspace.preferences_path.exists()
+    assert not workspace.preferences_paths.application.exists()
     close_actor(qtbot, window)
 
 
@@ -142,7 +143,9 @@ def test_known_saved_superseded_setting_resyncs_current_file_without_false_failu
 
     def supersede(_token, _result):
         published.append(True)
-        preference_files.save_preferences(workspace.preferences_path, replace(original, full_startup_audit=True))
+        preference_files.save_preferences(
+            isolated_preferences(workspace.preferences_paths), replace(original, full_startup_audit=True)
+        )
 
     window.profile_jobs.service._publish = supersede
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, message: messages.append((title, message)))
@@ -159,7 +162,7 @@ def test_close_during_confirmed_setting_save_preserves_saved_choice(qtbot, tmp_p
     window = open_window(qtbot, workspace)
     entered, release = Event(), Event()
     original = preference_files.os.replace
-    preference_path = workspace.preferences_path
+    preference_path = workspace.preferences_paths.application
     attempts = []
 
     def blocked(source, destination):

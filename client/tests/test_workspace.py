@@ -15,6 +15,8 @@ from parsetrail.core.source_import import ImportCancelled
 from parsetrail.core.workspace import Workspace, WorkspaceError, folder_source_files
 from scripts.catalog_release import signed_catalog_bytes
 
+from .scoped_preferences_helpers import isolated_preferences
+
 DEFINITION = (
     Path(__file__).parents[2] / "devtools" / "source_fixtures" / "synthetic-posted-cash-definition.json"
 ).read_bytes()
@@ -32,7 +34,7 @@ def _workspace(tmp_path: Path) -> Workspace:
         tmp_path / "fresh.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(snapshot, signature)
     return workspace
@@ -57,7 +59,7 @@ def test_verified_file_import_reopens_with_exact_embedded_and_managed_original(t
         workspace.profile_path,
         workspace.catalog_cache.root,
         trusted_keys=workspace.catalog_cache.trusted_keys,
-        preferences_path=workspace.preferences_path,
+        preferences_paths=workspace.preferences_paths,
     )
     assert reopened.source_ids() == (first.source_sha256,)
     assert reopened.saved_import(first.source_sha256).evidence == first.evidence

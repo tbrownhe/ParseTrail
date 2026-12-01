@@ -56,9 +56,9 @@ class _TaggedPostingModel(QAbstractTableModel):
 
 
 class TaggedReportDrilldown(QDialog):
-    def __init__(self, profile, report, parent=None, *, preferences_path=None, category_id=None):
+    def __init__(self, profile, report, parent=None, *, preferences_paths=None, category_id=None):
         super().__init__(parent)
-        self.profile, self.report, self.preferences_path = profile, report, preferences_path
+        self.profile, self.report, self.preferences_paths = profile, report, preferences_paths
         self.category_id = category_id
         self.changed = False
         self.setWindowTitle("Tag-filtered reviewed entries")
@@ -91,10 +91,10 @@ class TaggedReportDrilldown(QDialog):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.setColumnWidth(4, 240)
         install_original_navigation(
-            self.table, self, self._original, profile=profile, preferences_path=preferences_path
+            self.table, self, self._original, profile=profile, preferences_paths=preferences_paths
         )
         layout.addWidget(self.table, 1)
-        self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path)
+        self.tag_bar = TagReviewBar(self, profile, preferences_paths=preferences_paths)
         self.tag_bar.filters.hide()
         self.tag_bar.snapshot_loaded.connect(self._selection)
         self.tag_bar.selection_requested.connect(self._selection)
@@ -151,7 +151,7 @@ class TaggedReportDrilldown(QDialog):
                         "category_id": self.category_id,
                     },
                 ),
-                preferences_path=self.preferences_path,
+                preferences_paths=self.preferences_paths,
             )
             self.model.beginResetModel()
             self.model.report = self.report

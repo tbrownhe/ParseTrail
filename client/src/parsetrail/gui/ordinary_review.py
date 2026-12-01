@@ -51,7 +51,7 @@ class OrdinaryReviewMixin:
             for row in snapshot.rows
         )
 
-    def _setup_jobs(self, profile, *, embedded=False, preferences_path=None):
+    def _setup_jobs(self, profile, *, embedded=False, preferences_paths=None):
         install_form_styles(self)
         self.decision_group.setProperty("formRole", "decision")
         self.decision_group.setStyleSheet('QGroupBox[formRole="decision"] { padding-top: 2px; }')
@@ -105,9 +105,9 @@ class OrdinaryReviewMixin:
         self.setTabOrder(getattr(self, "accounting_date", self.manage_categories_button), self.saved_review_note)
         self.setTabOrder(self.saved_review_note, self.reason)
         install_original_navigation(
-            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+            self.table, self, self._original_request, profile=profile, preferences_paths=preferences_paths
         )
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.jobs.busy_changed.connect(self._job_busy)
@@ -197,7 +197,9 @@ class OrdinaryReviewMixin:
                     button.deleteLater()
             button_box.addButton(self.preview_source_button, QDialogButtonBox.ActionRole)
             button_box.addButton(self.secondary_button, QDialogButtonBox.ActionRole)
-        self.tag_bar = TagReviewBar(self, profile, preferences_path=preferences_path, source_sha256=self.source_sha256)
+        self.tag_bar = TagReviewBar(
+            self, profile, preferences_paths=preferences_paths, source_sha256=self.source_sha256
+        )
         # Tag metadata shares the existing navigation row instead of taking a
         # transaction row from compact correction and saved-note workflows.
         self.navigation.layout().setStretch(0, 2)
@@ -210,7 +212,7 @@ class OrdinaryReviewMixin:
         self.tag_bar.snapshot_loaded.connect(self._tag_selection)
         self.tag_bar.snapshot_loaded.connect(self._tag_snapshot_loaded)
         self.columns = ReviewColumnsController(
-            self, self.table, self.model, profile, family="statement", preferences_path=preferences_path
+            self, self.table, self.model, profile, family="statement", preferences_paths=preferences_paths
         )
         self._deferred_review_close = False
         self._review_close_active = False

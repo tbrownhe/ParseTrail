@@ -94,7 +94,7 @@ def test_sql_failure_after_insert_never_files_or_removes_input(tmp_path, monkeyp
 
     operations["import.commit"] = replace(original, handler=refuse)
     monkeypatch.setattr(managed.ManagedOriginals, "organize", lambda *_a, **_k: pytest.fail("premature filing"))
-    service = ProfileService(workspace.profile_path, operations, preferences_path=workspace.preferences_path)
+    service = ProfileService(workspace.profile_path, operations, preferences_paths=workspace.preferences_paths)
     try:
         result = workspace.import_files((source,), service=service)
         assert result.files[0].status == "failed"
@@ -150,7 +150,7 @@ def test_lost_commit_acknowledgment_reconciles_source_before_filing(tmp_path, co
     service = ProfileService(
         workspace.profile_path,
         profile_import_operations(),
-        preferences_path=workspace.preferences_path,
+        preferences_paths=workspace.preferences_paths,
         store_factory=factory,
     )
     try:
@@ -225,7 +225,7 @@ def test_lost_ack_then_restart_refusal_never_claims_no_source_was_saved(tmp_path
     service = ProfileService(
         workspace.profile_path,
         profile_import_operations(),
-        preferences_path=workspace.preferences_path,
+        preferences_paths=workspace.preferences_paths,
         store_factory=factory,
     )
     try:
@@ -325,7 +325,7 @@ def test_import_settings_compare_and_save_refuses_stale_or_invalid_values(tmp_pa
         )
     assert load_import_settings(path) == changed
     with pytest.raises(ValueError, match="import_settings_invalid"):
-        save_import_settings(path, ManagedImportSettings("relative"))
+        save_import_settings(path, ManagedImportSettings("../outside"))
 
 
 def test_changed_discovered_directory_refuses_before_any_speculative_source_read(tmp_path, monkeypatch):
@@ -387,19 +387,19 @@ def test_concurrent_settings_threads_cannot_both_save_the_same_version(tmp_path,
     from threading import Barrier
     from time import sleep
 
-    from parsetrail.core import import_settings
+    from parsetrail.core import settings_io
 
     path = tmp_path / "profile.import-settings.json"
     first = save_import_settings(path, ManagedImportSettings())
     barrier = Barrier(2)
-    replace_file = import_settings.os.replace
+    replace_file = settings_io.os.replace
 
     def slow_replace(source, destination):
         if destination == path:
             sleep(0.05)
         return replace_file(source, destination)
 
-    monkeypatch.setattr(import_settings.os, "replace", slow_replace)
+    monkeypatch.setattr(settings_io.os, "replace", slow_replace)
 
     def save(name):
         barrier.wait(5)
@@ -522,7 +522,7 @@ def test_borrowed_actor_releases_preparation_before_scope_even_when_preferences_
         workspace.preferences_path.write_text("invalid synthetic preferences", encoding="utf-8")
 
     service = ProfileService(
-        workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+        workspace.profile_path, profile_import_operations(), preferences_paths=workspace.preferences_paths
     )
     try:
         result = workspace.import_files(
@@ -559,9 +559,9 @@ def test_batch_created_before_failed_begin_delivery_is_still_released_by_its_own
         return result
 
     operations["import.begin"] = replace(original, handler=corrupt_after_begin)
-    service = ProfileService(workspace.profile_path, operations, preferences_path=workspace.preferences_path)
+    service = ProfileService(workspace.profile_path, operations, preferences_paths=workspace.preferences_paths)
     try:
-        with pytest.raises(ValueError, match="v2_preferences_shape"):
+        with pytest.raises(ValueError, match="preferences_shape"):
             workspace.import_files(discovery.paths, discovery=discovery, service=service)
         assert batches and all(batch.queue._closed and batch.queue._executor is None for batch in batches)
         assert service._store._import_batch is None
@@ -580,7 +580,7 @@ def test_actor_closed_during_cancel_is_joined_before_directory_scope_release(tmp
     discovery = managed.discover_imports(root)
     completed = []
     service = ProfileService(
-        workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+        workspace.profile_path, profile_import_operations(), preferences_paths=workspace.preferences_paths
     )
 
     def progress(_count, item):

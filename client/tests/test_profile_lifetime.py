@@ -15,6 +15,8 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QWidget
 from shiboken6 import delete, isValid
 
+from .scoped_preferences_helpers import isolated_preferences
+
 _STATES = {}
 _ORIGINAL_READ = ProfileStore.financial_accounts
 _ORIGINAL_WRITE = ProfileStore.add_category_account
@@ -89,7 +91,7 @@ def command_jobs(qtbot, tmp_path, monkeypatch):
         marker = uuid4().hex
         state = _State(threading.Event(), threading.Event(), [], failure=failure)
         _STATES[marker] = state
-        controller = ProfileJobs(parent, path, preferences_path=tmp_path / "preferences.json")
+        controller = ProfileJobs(parent, path, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
         controller.submit("initial", StoreCommand("category_accounts"))
         qtbot.waitUntil(lambda: not controller.pending)
         jobs.append(controller)
@@ -220,7 +222,7 @@ def test_reentrant_shutdown_keeps_live_callback_and_refuses_new_work(qtbot, comm
         finish_profile_jobs()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         assert not state.released
-        other = ProfileJobs(None, jobs.profile, preferences_path=jobs.preferences_path)
+        other = ProfileJobs(None, jobs.profile, preferences_paths=isolated_preferences(jobs.preferences_paths))
         created.append(other)
         assert not other.submit("late", StoreCommand("category_accounts"))
 

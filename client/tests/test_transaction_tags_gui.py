@@ -31,6 +31,7 @@ from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, activate, choose_combo, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_multirow_review import choices as financial_choices
 from .test_multirow_review import select, workspace_rows
 from .test_report_drilldown import _profile
@@ -91,9 +92,13 @@ def test_editor_exact_members_coverage_cancel_add_remove_and_gui_disposal(
     snapshot, japan, aiku = seed(workspace.profile_path)
     ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
-    dialog = EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    dialog = EditTransactionTags(
+        workspace.profile_path, snapshot, ids, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     # The actual entry point has a persistent review-bar service lease.
-    lease = ProfileJobs(dialog, workspace.profile_path, preferences_path=workspace.preferences_path)
+    lease = ProfileJobs(
+        dialog, workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(dialog)
     dialog.resize(*size)
     dialog.show()
@@ -120,7 +125,9 @@ def test_editor_exact_members_coverage_cancel_add_remove_and_gui_disposal(
     current = dialog.snapshot
     assert {row.transaction_id for row in current.transactions if row.tag_ids} == set(ids)
     assert all(set(row.tag_ids) == {japan, aiku} for row in current.transactions if row.transaction_id in ids)
-    second = EditTransactionTags(workspace.profile_path, current, ids, preferences_path=workspace.preferences_path)
+    second = EditTransactionTags(
+        workspace.profile_path, current, ids, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(second)
     second.show()
     choose_combo(qtbot, second.choices[japan], "remove")
@@ -143,11 +150,15 @@ def test_manager_validation_archive_restore_move_and_stale_editor_recovery(qtbot
     with ProfileStore.open(workspace.profile_path) as store:
         preview = store.preview_transaction_tags(ids, add_tag_ids=(japan,), expected_basis_sha256=snapshot.basis_sha256)
         snapshot = store.apply_transaction_tags(preview, request_id=uuid4().hex).snapshot
-    editor = EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    editor = EditTransactionTags(
+        workspace.profile_path, snapshot, ids, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(editor)
     editor.show()
     choose_combo(qtbot, editor.choices[japan], "remove")
-    manager = TagManager(workspace.profile_path, snapshot, preferences_path=workspace.preferences_path)
+    manager = TagManager(
+        workspace.profile_path, snapshot, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(manager)
     manager.show()
     manager._new("kind")
@@ -294,7 +305,7 @@ def test_tagged_report_filters_do_not_affect_budgets_and_frozen_drilldown(
         )
         store.apply_transaction_tags(preview, request_id=uuid4().hex)
     preferences = tmp_path / "synthetic-preferences.json"
-    dialog = ReviewedReportsDialog(profile, preferences_path=preferences)
+    dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(preferences))
     qtbot.addWidget(dialog)
     dialog.resize(900, 670)
     dialog.show()
@@ -407,7 +418,7 @@ def test_tagged_drilldown_sorts_money_numerically_and_keeps_explicit_scope(qtbot
         )
     )
     report = replace(report, rows=rows, total_minor=sum(row.amount_minor for row in rows))
-    dialog = TaggedReportDrilldown(profile, report, preferences_path=tmp_path / "prefs.json")
+    dialog = TaggedReportDrilldown(profile, report, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     qtbot.addWidget(dialog)
     dialog.show()
     dialog.table.sortByColumn(3, Qt.AscendingOrder)
@@ -433,7 +444,10 @@ def test_committed_noncurrent_tag_save_reconciles_before_publishing(qtbot, tmp_p
     snapshot, japan, _aiku = seed(workspace.profile_path)
     identifiers = tuple(row.transaction_id for row in snapshot.transactions[:2])
     dialog = EditTransactionTags(
-        workspace.profile_path, snapshot, identifiers, preferences_path=workspace.preferences_path
+        workspace.profile_path,
+        snapshot,
+        identifiers,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     qtbot.addWidget(dialog)
     dialog.show()
@@ -528,7 +542,9 @@ def test_inline_tag_creation_replaces_empty_editor_guidance(qtbot, tmp_path):
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         snapshot = store.tag_snapshot()
     ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
-    editor = EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    editor = EditTransactionTags(
+        workspace.profile_path, snapshot, ids, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(editor)
     editor.show()
     assert "No assignable tags" in editor.status.text()
@@ -557,7 +573,9 @@ def test_direct_create_requires_explicit_add_and_independent_save_confirmation(q
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         snapshot = store.tag_snapshot()
     ids = tuple(row.transaction_id for row in snapshot.transactions[:2])
-    editor = EditTransactionTags(workspace.profile_path, snapshot, ids, preferences_path=workspace.preferences_path)
+    editor = EditTransactionTags(
+        workspace.profile_path, snapshot, ids, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(editor)
     editor.show()
     modals = ModalSteps(qtbot)
@@ -620,7 +638,9 @@ def test_kind_color_updates_open_review_views_reopens_and_preserves_financial_an
         tag_state = store.connection.execute("SELECT * FROM TagState").fetchall()
         profile_state = store.connection.execute("SELECT * FROM ProfileState").fetchall()
         receipts = store.connection.execute("SELECT COUNT(*) FROM TagMutationReceipts").fetchone()
-    manager = TagManager(workspace.profile_path, snapshot, statement, preferences_path=workspace.preferences_path)
+    manager = TagManager(
+        workspace.profile_path, snapshot, statement, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(manager)
     manager.show()
     qtbot.waitUntil(
@@ -676,7 +696,9 @@ def test_kind_color_updates_open_review_views_reopens_and_preserves_financial_an
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
     artifacts.capture("kind-color-manager-preserves-unsaved-definition", manager)
     manager.reject()
-    reset = TagManager(workspace.profile_path, snapshot, statement, preferences_path=workspace.preferences_path)
+    reset = TagManager(
+        workspace.profile_path, snapshot, statement, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(reset)
     reset.show()
     qtbot.waitUntil(lambda: reset.presentation.snapshot is not None and not reset.presentation.pending, timeout=15000)

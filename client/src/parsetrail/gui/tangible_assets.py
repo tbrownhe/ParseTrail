@@ -45,17 +45,17 @@ class TangibleAssets(QDialog):
     """One-shot dialog, disposed by its caller; financial mutations stay in services."""
 
     def __init__(
-        self, workspace=None, parent=None, *, profile_path=None, preferences_path=None, value_date=None, as_of=None
+        self, workspace=None, parent=None, *, profile_path=None, preferences_paths=None, value_date=None, as_of=None
     ):
         if (workspace is None) == (profile_path is None):
             raise ValueError("Provide a workspace or an explicit profile path.")
-        if workspace is None and preferences_path is None:
+        if workspace is None and preferences_paths is None:
             raise ValueError("An explicit profile path requires its preferences path.")
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
         self.profile_path = Path(workspace.profile_path if workspace is not None else profile_path)
-        self.preferences_path = workspace.preferences_path if workspace is not None else preferences_path
+        self.preferences_paths = workspace.preferences_paths if workspace is not None else preferences_paths
         self._as_of = as_of
         self.selected_account_id = None
         self._accounts = {}
@@ -65,7 +65,7 @@ class TangibleAssets(QDialog):
         self._saving_estimate = False
         self._rendering = False
         self._acquisitions = None
-        self.jobs = ProfileJobs(self, self.profile_path, preferences_path=self.preferences_path)
+        self.jobs = ProfileJobs(self, self.profile_path, preferences_paths=self.preferences_paths)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy)
@@ -303,7 +303,7 @@ class TangibleAssets(QDialog):
 
         exec_disposable(
             AssetAcquisitionHistory(
-                self.profile_path, self, asset_account_id=account_id, preferences_path=self.preferences_path
+                self.profile_path, self, asset_account_id=account_id, preferences_paths=self.preferences_paths
             )
         )
 

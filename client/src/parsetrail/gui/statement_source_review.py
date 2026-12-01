@@ -28,12 +28,12 @@ from parsetrail.gui.profile_jobs import ProfileJobs
 class StatementSourceReview(QDialog):
     """An assertion about a source, never a journal or reconciliation decision."""
 
-    def __init__(self, profile: Path, section: StatementCoverageRow, parent=None, *, preferences_path=None):
+    def __init__(self, profile: Path, section: StatementCoverageRow, parent=None, *, preferences_paths=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
         self.section = section
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         self._context_valid = False

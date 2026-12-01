@@ -8,6 +8,8 @@ from parsetrail.core.profile_commands import StoreCommand, profile_operations
 from parsetrail.core.profile_service import AuthorizationState, ProfileOperation, ProfileService
 from parsetrail.core.profile_store import ProfileStore
 
+from .scoped_preferences_helpers import isolated_preferences
+
 
 def controlled_change(store, preferences, control):
     control.configure(preferences, changed="needs_review", cancelled="cancelled")
@@ -23,7 +25,7 @@ def service_for(tmp_path, **kwargs):
         pass
     operations = profile_operations()
     operations["import.automate"] = ProfileOperation(controlled_change, write=True, supports_checkpoints=True)
-    service = ProfileService(profile, operations, preferences_path=preferences, **kwargs)
+    service = ProfileService(profile, operations, preferences_paths=isolated_preferences(preferences), **kwargs)
     service.ready.result(5)
     return service
 
@@ -121,7 +123,9 @@ def test_import_cancellation_probe_runs_only_on_the_caller_thread(tmp_path):
         return False
 
     service = ProfileService(
-        workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+        workspace.profile_path,
+        profile_import_operations(),
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     try:
         result = workspace.import_file(path, review_import=choose_loan, cancelled=cancelled, service=service)
@@ -184,7 +188,9 @@ def test_import_caller_cancels_optional_validation_between_policy_checkpoints(tm
     monkeypatch.setattr(ProfileStore, "audit_profile", audit)
     observer = threading.Thread(target=cancel_after_validation_starts)
     service = ProfileService(
-        workspace.profile_path, profile_import_operations(), preferences_path=workspace.preferences_path
+        workspace.profile_path,
+        profile_import_operations(),
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     optional_futures = []
     original_submit = service.submit
@@ -228,7 +234,9 @@ def test_owned_file_revocation_cannot_be_overridden_by_a_stale_caller_reply(tmp_
         future = service.submit("import.automate", Preferences(), checkpoint_monitor=True)
         approve(service, future)
         pending = probe_for(future)
-        save_preferences(service.preferences_path, replace(Preferences(), auto_post_loan_payments=False))
+        save_preferences(
+            isolated_preferences(service.preferences_paths), replace(Preferences(), auto_post_loan_payments=False)
+        )
         future.control.respond(pending, AuthorizationState(False, Preferences(), service.profile))
         outcome = future.result(5)
         assert outcome.value == "needs_review" and not outcome.committed
@@ -258,7 +266,7 @@ def test_close_during_initial_audit_does_not_restart_admission_for_cancelled_opt
 
     monkeypatch.setattr(ProfileStore, "audit_profile", audit)
     operations = {"import.automate": ProfileOperation(controlled_change, write=True, supports_checkpoints=True)}
-    service = ProfileService(profile, operations, preferences_path=tmp_path / "preferences.json")
+    service = ProfileService(profile, operations, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     try:
         assert started.wait(5)
         future = service.submit("import.automate", Preferences())

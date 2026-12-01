@@ -567,7 +567,7 @@ class GlobalReview(QWidget):
         self._saved_notice = ""
         self._outcome_notice = ""
         self._initial_queue = True
-        self._description_presentation = workspace.preferences_path.with_name("v2-review-descriptions.json")
+        self._description_presentation = workspace.presentation_path("review-descriptions.json")
         self._description_mode, self._matching_preset = self._read_description_presentation()
         self._cluster_key = self._cluster_result = self._cluster_blocked = None
         self._cluster_scope_ids = frozenset()
@@ -748,7 +748,7 @@ class GlobalReview(QWidget):
         self.selection_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.selection_status.setAccessibleName("Selected transaction kind and review status")
         layout.addWidget(self.selection_status)
-        self.tag_bar = TagReviewBar(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self.tag_bar = TagReviewBar(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
         self.tag_bar.filter_changed.connect(self._filter)
         self.tag_bar.selection_requested.connect(self._tag_selection)
         self.tag_bar.snapshot_loaded.connect(self._tag_selection)
@@ -759,7 +759,7 @@ class GlobalReview(QWidget):
             self.model,
             workspace.profile_path,
             family="profile",
-            preferences_path=workspace.preferences_path,
+            preferences_paths=workspace.preferences_paths,
         )
         grouping.insertWidget(grouping.count() - 1, self.columns.button)
         layout.insertWidget(layout.indexOf(self.queue_tabs), self.tag_bar)

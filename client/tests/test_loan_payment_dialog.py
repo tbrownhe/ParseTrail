@@ -17,6 +17,7 @@ from devtools.parser_engine_pilot.test_wells_loan_lines import parse as wells_ev
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_loan_payments import _profile
 
@@ -36,7 +37,10 @@ def app(monkeypatch):
 
 def workspace(path):
     return Workspace.open(
-        path, path.parent / "catalog", trusted_keys={}, preferences_path=path.parent / "preferences.json"
+        path,
+        path.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(path.parent / "preferences.json"),
     )
 
 

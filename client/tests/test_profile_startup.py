@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 from parsetrail.core.profile_store import ProfileStore
@@ -13,7 +14,24 @@ from parsetrail.gui.profile_startup import (
     choose_restored_workspace,
 )
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
+
+
+@pytest.fixture(autouse=True)
+def selected_new_destination(monkeypatch):
+    """These tests exercise admission; the named destination form is tested separately."""
+    from parsetrail.gui import profile_startup
+    from PySide6.QtWidgets import QFileDialog
+
+    def destination(parent, directory):
+        selected, _ = QFileDialog.getSaveFileName(parent, "Create a profile", str(directory / "profile.db"))
+        if not selected:
+            return None
+        path = Path(selected)
+        return path if path.suffix else path.with_suffix(".db")
+
+    monkeypatch.setattr(profile_startup, "_new_profile_destination", destination)
 
 
 @pytest.fixture
@@ -36,12 +54,18 @@ def test_new_profile_cancel_and_existing_destination_leave_files_unchanged(tmp_p
 
     catalog, prefs = tmp_path / "catalog", tmp_path / "prefs.json"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: ("", ""))
-    assert choose_new_workspace(None, tmp_path, catalog, trusted_keys={}, preferences_path=prefs) is None
+    assert (
+        choose_new_workspace(None, tmp_path, catalog, trusted_keys={}, preferences_paths=isolated_preferences(prefs))
+        is None
+    )
     assert not catalog.exists() and not prefs.exists()
     existing = tmp_path / "existing.db"
     existing.write_bytes(b"Keep existing bytes")
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(existing), ""))
-    assert choose_new_workspace(None, tmp_path, catalog, trusted_keys={}, preferences_path=prefs) is None
+    assert (
+        choose_new_workspace(None, tmp_path, catalog, trusted_keys={}, preferences_paths=isolated_preferences(prefs))
+        is None
+    )
     assert existing.read_bytes() == b"Keep existing bytes"
     assert "never overwritten" in warnings[-1]
 
@@ -52,7 +76,7 @@ def test_startup_create_and_open_are_explicit_without_catalog_or_preferences_wri
     selected = tmp_path / "new-profile"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(selected), ""))
     catalog, prefs = tmp_path / "catalog", tmp_path / "prefs.json"
-    dialog = ProfileStartupDialog(catalog, trusted_keys={}, preferences_path=prefs)
+    dialog = ProfileStartupDialog(catalog, trusted_keys={}, preferences_paths=isolated_preferences(prefs))
     try:
         assert dialog.workspace is None
         dialog.create_button.click()
@@ -64,7 +88,9 @@ def test_startup_create_and_open_are_explicit_without_catalog_or_preferences_wri
         app.processEvents()
     before = profile.read_bytes()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(profile), ""))
-    opened = choose_open_workspace(None, tmp_path, catalog, trusted_keys={}, preferences_path=prefs)
+    opened = choose_open_workspace(
+        None, tmp_path, catalog, trusted_keys={}, preferences_paths=isolated_preferences(prefs)
+    )
     assert opened.profile_path == profile.resolve()
     assert profile.read_bytes() == before
     assert not catalog.exists() and not prefs.exists()
@@ -80,7 +106,9 @@ def test_legacy_choice_is_refused_read_only_and_dialog_can_retry(tmp_path, app, 
     before = legacy.read_bytes()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(legacy), ""))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(fresh), ""))
-    dialog = ProfileStartupDialog(tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    dialog = ProfileStartupDialog(
+        tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     try:
         dialog.open_button.click()
         assert dialog.workspace is None and dialog.result() != QDialog.Accepted
@@ -106,7 +134,11 @@ def test_restore_startup_preserves_backup_and_authored_data(tmp_path, monkeypatc
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(backup), ""))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(restored), ""))
     selected = choose_restored_workspace(
-        None, tmp_path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+        None,
+        tmp_path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "prefs.json"),
     )
     assert selected.profile_path == restored.resolve()
     with ProfileStore.open(restored, read_only=True) as store:
@@ -128,7 +160,9 @@ def test_restore_destination_cancel_or_conflict_never_switches(tmp_path, app, wa
         monkeypatch.setattr(
             QFileDialog, "getSaveFileName", lambda *_args, _target=destination, **_kwargs: (_target, "")
         )
-        dialog = ProfileStartupDialog(tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+        dialog = ProfileStartupDialog(
+            tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+        )
         try:
             dialog.restore_button.click()
             assert dialog.workspace is None
@@ -146,7 +180,7 @@ def test_explicit_entry_cancel_does_not_create_profile_catalog_or_preferences(tm
 
     catalog, prefs = tmp_path / "catalog", tmp_path / "prefs.json"
     monkeypatch.setattr(ProfileStartupDialog, "exec", lambda _self: QDialog.Rejected)
-    assert run_workspace(["--catalog-cache", str(catalog), "--preferences", str(prefs)]) == 0
+    assert run_workspace(["--catalog-cache", str(catalog), "--app-settings", str(prefs)]) == 0
     assert list(tmp_path.iterdir()) == []
 
 
@@ -168,7 +202,7 @@ def test_explicit_entry_chooser_creates_selected_profile_then_opens_window(tmp_p
     shown = []
     monkeypatch.setattr(WorkspaceWindow, "show", lambda window: shown.append(window.workspace.profile_path))
     assert (
-        run_workspace(["--catalog-cache", str(tmp_path / "catalog"), "--preferences", str(tmp_path / "prefs.json")])
+        run_workspace(["--catalog-cache", str(tmp_path / "catalog"), "--app-settings", str(tmp_path / "prefs.json")])
         == 37
     )
     assert shown == [profile.resolve()]
@@ -198,7 +232,7 @@ def test_existing_explicit_cli_profile_paths_do_not_show_startup(tmp_path, monke
         str(profile),
         "--catalog-cache",
         str(tmp_path / "catalog"),
-        "--preferences",
+        "--profile-settings",
         str(tmp_path / "prefs.json"),
     ]
     if create:
@@ -241,7 +275,7 @@ def test_ordinary_main_chooser_new_open_restore_preserves_sources_and_separate_p
     monkeypatch.setattr(WorkspaceWindow, "show", lambda window: shown.append(window.workspace.profile_path))
     monkeypatch.setattr(QApplication, "exec", lambda *_args: 31)
     catalog, prefs = tmp_path / "catalog", tmp_path / "preferences.json"
-    monkeypatch.setattr(sys, "argv", ["parsetrail", "--catalog-cache", str(catalog), "--preferences", str(prefs)])
+    monkeypatch.setattr(sys, "argv", ["parsetrail", "--catalog-cache", str(catalog), "--app-settings", str(prefs)])
     assert runtime.main() == 31
     expected = original if selection == "open" else destination
     assert shown == [expected.resolve()] and not catalog.exists() and not prefs.exists()
@@ -272,7 +306,7 @@ def test_splash_and_safe_icon_precede_default_modal_chooser(tmp_path, app, monke
     monkeypatch.setattr(
         sys,
         "argv",
-        ["parsetrail", "--catalog-cache", str(tmp_path / "catalog"), "--preferences", str(tmp_path / "prefs")],
+        ["parsetrail", "--catalog-cache", str(tmp_path / "catalog"), "--app-settings", str(tmp_path / "prefs")],
     )
     assert runtime.main() == 0 and order == ["splash_closed", "chooser_entered"]
     assert list(tmp_path.iterdir()) == []
@@ -296,7 +330,7 @@ def test_invalid_explicit_ordinary_profile_is_unchanged_before_gui(tmp_path, mon
             str(profile),
             "--catalog-cache",
             str(tmp_path / "catalog"),
-            "--preferences",
+            "--profile-settings",
             str(tmp_path / "prefs"),
         ],
     )
@@ -311,7 +345,7 @@ def test_new_profile_menu_preserves_old_profile_and_is_disabled_during_import(tm
 
     current, new = tmp_path / "current.db", tmp_path / "new.db"
     workspace = Workspace.create(
-        current, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+        current, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
     )
     with ProfileStore.open(current) as store:
         store.add_category_account("expense:food", "Food", "expense")
@@ -347,16 +381,18 @@ def test_invalid_preferences_refuse_before_creating_or_switching_profiles(tmp_pa
     profile, output, prefs = (tmp_path / name for name in ("profile.db", "new.db", "prefs.json"))
     with ProfileStore.create(profile):
         pass
+    paths = isolated_preferences(prefs).for_profile(profile if mode == "open" else output)
+    prefs = paths.profile
     prefs.write_bytes(b"invalid preferences; preserve these bytes")
     before = profile.read_bytes()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(profile), ""))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(output), ""))
     chooser = {"new": choose_new_workspace, "open": choose_open_workspace, "restore": choose_restored_workspace}[mode]
-    assert chooser(None, tmp_path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs) is None
+    assert chooser(None, tmp_path, tmp_path / "catalog", trusted_keys={}, preferences_paths=paths) is None
     assert not output.exists()
     assert profile.read_bytes() == before
     assert prefs.read_bytes() == b"invalid preferences; preserve these bytes"
-    assert "preferences file could not be read" in warnings[-1]
+    assert "settings file could not be read" in warnings[-1]
 
 
 @pytest.mark.usefixtures("app")
@@ -366,7 +402,9 @@ def test_invalid_catalog_new_choice_keeps_current_workspace_and_does_not_create_
     from PySide6.QtWidgets import QFileDialog
 
     current, target, catalog = tmp_path / "current.db", tmp_path / "new.db", tmp_path / "catalog"
-    workspace = Workspace.create(current, catalog, trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.create(
+        current, catalog, trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     window = WorkspaceWindow(workspace)
     wait_for_inventory(window)
     before = current.read_bytes()
@@ -399,7 +437,7 @@ def test_failed_view_refresh_keeps_selected_profile_and_matching_service_authori
         tmp_path / "new.db",
         workspace.catalog_cache.root,
         trusted_keys=workspace.catalog_cache.trusted_keys,
-        preferences_path=workspace.preferences_path,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     before = workspace.profile_path.read_bytes()
     window = WorkspaceWindow(workspace)
@@ -444,7 +482,9 @@ def test_candidate_admission_is_responsive_and_handed_to_window_without_second_a
     profile = tmp_path / "candidate.db"
     with ProfileStore.create(profile):
         pass
-    descriptor = Workspace(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    descriptor = Workspace(
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     audits, heartbeat = [], []
     original = ProfileStore.audit_profile
     gui_thread = threading.get_ident()
@@ -460,7 +500,9 @@ def test_candidate_admission_is_responsive_and_handed_to_window_without_second_a
     monkeypatch.setattr(Workspace, "open", forbidden)
     QTimer.singleShot(0, lambda: heartbeat.append(True))
     startup = ProfileStartupDialog(
-        descriptor.catalog_cache.root, trusted_keys={}, preferences_path=descriptor.preferences_path
+        descriptor.catalog_cache.root,
+        trusted_keys={},
+        preferences_paths=isolated_preferences(descriptor.preferences_paths),
     )
     startup.profile_jobs = admit_workspace(descriptor, startup)
     controller = startup.take_profile_jobs()
@@ -497,7 +539,9 @@ def test_cancel_candidate_check_then_reopen_uses_a_new_single_owner(tmp_path, qt
     profile = tmp_path / "cancel-admission.db"
     with ProfileStore.create(profile):
         pass
-    descriptor = Workspace(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    descriptor = Workspace(
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     started, cancelled = threading.Event(), threading.Event()
     original = ProfileStore.audit_profile
     attempts = []
@@ -547,13 +591,16 @@ def test_confirmed_write_arriving_during_candidate_admission_prevents_switch(tmp
     from parsetrail.gui.profile_jobs import finish_profile_jobs
 
     workspace = Workspace.create(
-        tmp_path / "current.db", tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+        tmp_path / "current.db",
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "prefs.json"),
     )
     target = Workspace.create(
         tmp_path / "target.db",
         tmp_path / "target-catalog",
         trusted_keys={},
-        preferences_path=tmp_path / "target-prefs.json",
+        preferences_paths=isolated_preferences(tmp_path / "target-prefs.json"),
     )
     window = window_module.WorkspaceWindow(workspace)
     qtbot.addWidget(window)
@@ -592,7 +639,10 @@ def test_confirmed_write_arriving_during_discard_prevents_window_close(tmp_path,
     from PySide6.QtGui import QCloseEvent
 
     workspace = Workspace.create(
-        tmp_path / "current.db", tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+        tmp_path / "current.db",
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "prefs.json"),
     )
     window = WorkspaceWindow(workspace)
     qtbot.addWidget(window)

@@ -23,7 +23,7 @@ from types import MappingProxyType
 from uuid import uuid4
 
 from parsetrail.core.command_serialization import command_field_descriptors
-from parsetrail.core.preferences import Preferences
+from parsetrail.core.preferences import Preferences, PreferencesPaths
 
 _SCALAR_TYPES = frozenset((bool, int, str, bytes))
 # One actor owns one on-demand page cache. Keep durability/spill policy intact.
@@ -58,9 +58,9 @@ class AuthorizationState:
 class CancellationControl:
     """Owned checkpoint channel; only frozen caller observations cross it."""
 
-    def __init__(self, cancellation, profile, preferences_path, *, monitored):
+    def __init__(self, cancellation, profile, preferences_paths, *, monitored):
         self.cancellation = cancellation
-        self.profile, self.preferences_path = profile, preferences_path
+        self.profile, self.preferences_paths = profile, preferences_paths
         self.monitored = monitored
         self.activity = Event()
         self._requests = Queue()
@@ -91,11 +91,11 @@ class CancellationControl:
 
         if self.cancellation.is_set() or self._closed:
             self._refuse("cancelled")
-        if self._preferences is None or self.preferences_path is None:
+        if self._preferences is None or self.preferences_paths is None:
             self._refuse("changed")
         try:
             if (
-                load_preferences(self.preferences_path) != self._preferences
+                load_preferences(self.preferences_paths) != self._preferences
                 or _file_instance(self.profile) != self._instance
             ):
                 self._refuse("changed")
@@ -421,12 +421,12 @@ class ProfileService:
         profile: Path,
         operations: Mapping[str, ProfileOperation],
         *,
-        preferences_path: Path | None = None,
+        preferences_paths: PreferencesPaths | None = None,
         store_factory=_open_store,
         publish: Callable | None = None,
     ):
         self.profile = Path(profile).resolve()
-        self.preferences_path = Path(preferences_path).resolve() if preferences_path is not None else None
+        self.preferences_paths = preferences_paths.resolved() if preferences_paths is not None else None
         self._operations = dict(operations)
         if any(type(name) is not str or type(item) is not ProfileOperation for name, item in self._operations.items()):
             raise TypeError("profile_operations_invalid")
@@ -457,7 +457,7 @@ class ProfileService:
         future = CommandFuture(write=operation.write)
         if operation.supports_checkpoints:
             future.control = CancellationControl(
-                future.cancellation, self.profile, self.preferences_path, monitored=checkpoint_monitor
+                future.cancellation, self.profile, self.preferences_paths, monitored=checkpoint_monitor
             )
             future.add_done_callback(future.control.completed)
         consent = set()
@@ -524,7 +524,7 @@ class ProfileService:
         self._dispose()
         if cancelled():
             raise ProfileCommandCancelled("profile_admission_cancelled")
-        preferences = load_preferences_snapshot(self.preferences_path) if self.preferences_path is not None else None
+        preferences = load_preferences_snapshot(self.preferences_paths) if self.preferences_paths is not None else None
         full_audit = not startup or preferences is None or preferences.preferences.full_startup_audit
         instance = _file_instance(self.profile)
         store = (
@@ -551,7 +551,7 @@ class ProfileService:
         if before != after or instance != _file_instance(self.profile):
             raise ProfileServiceError("profile_changed_during_admission")
         if preferences is not None and (
-            preferences_file_fingerprint(self.preferences_path) != preferences.file_fingerprint
+            preferences_file_fingerprint(self.preferences_paths) != preferences.file_fingerprint
         ):
             raise ProfileServiceError("preferences_changed_during_admission")
         self._instance, self._version = instance, after
@@ -581,7 +581,7 @@ class ProfileService:
             or self._store.connection.execute("PRAGMA data_version").fetchone()[0] != self._version
         ):
             self._admit(cancelled)
-        preferences = load_preferences(self.preferences_path) if self.preferences_path is not None else Preferences()
+        preferences = load_preferences(self.preferences_paths) if self.preferences_paths is not None else Preferences()
         fingerprint = _preferences_digest(preferences)
         if fingerprint != self._preferences_sha256:
             self._preferences_sha256 = fingerprint
@@ -623,13 +623,14 @@ class ProfileService:
             load_preferences_snapshot,
             preferences_bytes,
             preferences_file_fingerprint,
+            preferences_target_fingerprint,
             save_preferences,
         )
 
-        if self.preferences_path is None:
-            raise ProfileServiceError("profile_service_preferences_path_required")
+        if self.preferences_paths is None:
+            raise ProfileServiceError("profile_service_preferences_paths_required")
         cancelled = (lambda: False) if operation.write else request.future.cancellation.is_set
-        with _preferences_lock(self.preferences_path):
+        with _preferences_lock(self.preferences_paths):
             if cancelled():
                 raise ProfileCommandCancelled("profile_command_cancelled")
             self._ensure_admitted(cancelled)
@@ -655,11 +656,11 @@ class ProfileService:
             if not profile_current():
                 self._admitted = False
                 raise ProfileServiceError("profile_snapshot_not_admitted")
-            snapshot = load_preferences_snapshot(self.preferences_path)
+            snapshot = load_preferences_snapshot(self.preferences_paths)
             remember(snapshot.preferences)
             if operation.write and request.expected is not None and request.expected != self._token():
                 raise ProfileServiceError("profile_command_stale")
-            identity = hashlib.sha256(f"{self.profile}:{self._instance[0]}:{self._instance[1]}".encode()).hexdigest()
+            identity = hashlib.sha256(self._store.profile_identity().encode()).hexdigest()
             if getattr(request.arguments, "kind", None) == "introduction":
                 has_sources = bool(connection.execute("SELECT EXISTS(SELECT 1 FROM Sources)").fetchone()[0])
                 snapshot = replace(
@@ -678,28 +679,28 @@ class ProfileService:
                 if not profile_current():
                     self._admitted = False
                     raise ProfileServiceError("profile_read_obsolete")
-                if preferences_file_fingerprint(self.preferences_path) != snapshot.file_fingerprint:
+                if preferences_file_fingerprint(self.preferences_paths) != snapshot.file_fingerprint:
                     raise ProfileServiceError("preferences_file_changed")
                 return ProfileOutcome(value, self._token())
             # The handler only computes validated data. Only this queue boundary
             # can publish it, against the exact file observed by the caller.
-            content = preferences_bytes(value)
+            preferences_bytes(value)
             if not profile_current():
                 self._admitted = False
                 raise ProfileServiceError("profile_snapshot_not_admitted")
             if value == snapshot.preferences:
-                if preferences_file_fingerprint(self.preferences_path) != snapshot.file_fingerprint:
+                if preferences_file_fingerprint(self.preferences_paths) != snapshot.file_fingerprint:
                     raise ProfileServiceError("preferences_file_changed")
                 return ProfileOutcome(PreferencesSnapshot(value, snapshot.file_fingerprint), self._token())
-            target_fingerprint = hashlib.sha256(content).hexdigest()
+            target_fingerprint = preferences_target_fingerprint(self.preferences_paths, value)
             saved, save_error = False, None
             try:
-                save_preferences(self.preferences_path, value, expected_fingerprint=snapshot.file_fingerprint)
+                save_preferences(self.preferences_paths, value, expected_fingerprint=snapshot.file_fingerprint)
                 saved = True
             except Exception as exc:
                 save_error = exc
             try:
-                latest = load_preferences_snapshot(self.preferences_path)
+                latest = load_preferences_snapshot(self.preferences_paths)
             except (OSError, ValueError):
                 latest = None
             if not saved:
@@ -732,7 +733,7 @@ class ProfileService:
                     current, publication_error = False, "preferences_memory_publication_failed"
             if current:
                 try:
-                    latest = load_preferences_snapshot(self.preferences_path)
+                    latest = load_preferences_snapshot(self.preferences_paths)
                     if latest.file_fingerprint != target_fingerprint:
                         remember(latest.preferences)
                         current, publication_error = False, "preferences_saved_current_settings_changed"
@@ -843,7 +844,7 @@ class ProfileService:
                 raise ProfileCommandCancelled("profile_command_cancelled")
             if control is not None:
                 control._check_owned_inputs()
-            elif _preferences(self.preferences_path) != self._preferences_sha256:
+            elif _preferences(self.preferences_paths) != self._preferences_sha256:
                 raise ProfileServiceError("profile_preferences_changed")
             token = self._token()
             if operation.write:
@@ -898,7 +899,7 @@ class ProfileService:
                         self._instance == _file_instance(self.profile)
                         and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
                     )
-                    preferences = _preferences(self.preferences_path)
+                    preferences = _preferences(self.preferences_paths)
                     if current and preferences != self._preferences_sha256:
                         self._preferences_sha256 = preferences
                         self._generation += 1
@@ -927,7 +928,7 @@ class ProfileService:
                     (not operation.write or stable_presentation_rejection)
                     and self._instance == _file_instance(self.profile)
                     and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
-                    and _preferences(self.preferences_path) == self._preferences_sha256
+                    and _preferences(self.preferences_paths) == self._preferences_sha256
                 )
             except (OSError, ValueError, sqlite3.Error):
                 stable_read = False
@@ -995,7 +996,7 @@ class ProfileService:
 
         def preferences_current():
             try:
-                return _preferences(self.preferences_path) == authorization
+                return _preferences(self.preferences_paths) == authorization
             except (OSError, ValueError):
                 return False
 

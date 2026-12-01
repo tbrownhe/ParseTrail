@@ -13,6 +13,7 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_reports_responsiveness import wait_for_reports
 
 DEFINITION = (
@@ -63,7 +64,9 @@ def test_spending_dialog_reads_posted_totals_without_changing_profile(tmp_path: 
             reason="Reviewed coffee",
         )
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     wait_for_reports(dialog)
     try:
         dialog.start.setDate(QDate(2026, 10, 1))
@@ -134,7 +137,9 @@ def test_report_dialog_exports_reviewed_rows_without_changing_profile(tmp_path: 
         "parsetrail.gui.reviewed_reports.show_path_notice",
         lambda _parent, _title, summary, path, detail: notices.append((summary, path, detail)),
     )
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     wait_for_reports(dialog)
     try:
         dialog.start.setDate(QDate(2026, 10, 1))
@@ -178,7 +183,9 @@ def test_income_tab_shows_only_reviewed_income_and_coverage(tmp_path: Path) -> N
             reason="Confirmed income",
         )
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     wait_for_reports(dialog)
     try:
         dialog.start.setDate(QDate(2026, 10, 1))

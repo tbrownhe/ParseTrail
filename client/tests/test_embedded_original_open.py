@@ -20,6 +20,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from shiboken6 import delete
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_account_creation_context import _catalog, _evidence, _suggest
 from .test_document_viewer import saved_original, synthetic_pdf
 
@@ -44,7 +45,7 @@ def profile(tmp_path, app):
     with ProfileStore.create(path) as store:
         store.import_source(saved.source, saved.definition, saved.evidence, suffix=saved.suffix)
     owner = QDialog()
-    jobs = ProfileJobs(owner, path, preferences_path=tmp_path / "preferences.json")
+    jobs = ProfileJobs(owner, path, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     _wait(app, jobs.service.ready.done)
     yield path, saved
     finish_profile_jobs()

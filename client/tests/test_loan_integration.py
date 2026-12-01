@@ -16,6 +16,7 @@ from devtools.parser_engine_pilot import test_wells_loan_lines as wells
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_loan_payments import INTEREST, PREFERENCES, _post, _profile
 
 JAN, FEB = date(2026, 1, 1), date(2026, 2, 1)
@@ -71,7 +72,7 @@ def test_cash_principal_and_interest_purposes_export_distinct_evidence_dimension
     from parsetrail.gui.cash_movement import CashMovementDialog
     from PySide6.QtCore import QDate, Qt
 
-    dialog = CashMovementDialog(profile, preferences_path=tmp_path / "preferences.json")
+    dialog = CashMovementDialog(profile, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
     wait_for_jobs(dialog)
     dialog.start.setDate(QDate(2026, 1, 1))
     wait_for_jobs(dialog)
@@ -147,7 +148,7 @@ def test_interest_only_has_source_preview_without_fake_financial_observation_or_
     from parsetrail.gui.report_drilldown import ReviewedEntryDrilldown
 
     dialog = ReviewedEntryDrilldown(
-        profile, INTEREST, start=JAN, end=FEB, preferences_path=tmp_path / "preferences.json"
+        profile, INTEREST, start=JAN, end=FEB, preferences_paths=isolated_preferences(tmp_path / "preferences.json")
     )
     wait_for_jobs(dialog)
     app.processEvents()

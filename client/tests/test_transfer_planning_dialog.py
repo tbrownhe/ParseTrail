@@ -17,6 +17,7 @@ from parsetrail.gui.transfer_plan import TransferPlanPage, TransferSelectionMani
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_transfer_planning import _movement, _profile, _snapshot
 from .test_transfer_review_async import wait_for_transfers
 
@@ -30,7 +31,9 @@ def app(monkeypatch, qapp):
 def _dialog(tmp_path):
     path = tmp_path / "plan.db"
     _profile(path)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     dialog = transfer_review.TransferReview(workspace)
     wait_for_transfers(dialog)
     return dialog
@@ -320,7 +323,9 @@ def test_unused_alternative_does_not_inflate_separate_unresolved_group_count(tmp
         store.import_source(source, BANK_DEFINITION, evidence, suffix=".csv")
         store.bind_source_account(evidence.source_sha256, "Account A", "opaque", "a")
         store.bind_source_account(evidence.source_sha256, "Account C", "opaque", "c")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     dialog = transfer_review.TransferReview(workspace)
     try:
         wait_for_transfers(dialog)
@@ -349,7 +354,9 @@ def test_focused_unmatched_movement_shows_manual_recovery_instead_of_unrelated_p
     with ProfileStore.open(path) as store:
         store.import_source(source, BANK_DEFINITION, evidence, suffix=".csv")
         store.bind_source_account(evidence.source_sha256, "Account A", "opaque", "a")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     dialog = transfer_review.TransferReview(workspace, focus_row_id=evidence.payload.rows[0].row_id)
     try:
         wait_for_transfers(dialog)

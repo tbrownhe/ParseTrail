@@ -204,7 +204,7 @@ class CashActivityReview(OrdinaryReviewMixin, QDialog):
     transfers_requested = Signal(str)
 
     def __init__(
-        self, profile: Path, source_sha256: str, parent=None, *, workspace=None, embedded=False, preferences_path=None
+        self, profile: Path, source_sha256: str, parent=None, *, workspace=None, embedded=False, preferences_paths=None
     ):
         super().__init__(parent)
         self.profile = profile
@@ -309,7 +309,7 @@ class CashActivityReview(OrdinaryReviewMixin, QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.categories = ()
-        self._setup_jobs(profile, embedded=embedded, preferences_path=preferences_path)
+        self._setup_jobs(profile, embedded=embedded, preferences_paths=preferences_paths)
         self.refresh()
 
     def _preview_source(self) -> None:

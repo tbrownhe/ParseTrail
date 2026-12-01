@@ -12,7 +12,7 @@ def preference_snapshot(workspace, parent=None, *, introduction=False, return_ou
         parent,
         workspace.profile_path,
         PreferencesCommand("introduction" if introduction else "snapshot"),
-        preferences_path=workspace.preferences_path,
+        preferences_paths=workspace.preferences_paths,
         title="Checking current settings",
         return_outcome=return_outcome,
     )
@@ -39,7 +39,7 @@ def update_preferences(workspace, parent=None, *, changes, expected_snapshot=Non
         command,
         write=True,
         expected=basis.token,
-        preferences_path=workspace.preferences_path,
+        preferences_paths=workspace.preferences_paths,
         title="Saving settings",
         return_outcome=True,
     )

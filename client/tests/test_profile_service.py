@@ -12,6 +12,8 @@ from parsetrail.core.profile_service import (
     ProfileServiceError,
 )
 
+from .scoped_preferences_helpers import isolated_preferences, seed_preferences
+
 
 class Store:
     def __init__(self, path, audits, owners):
@@ -273,18 +275,21 @@ def test_current_token_cannot_authorize_preview_carrying_old_preferences(tmp_pat
 
     preferences = tmp_path / "preferences.json"
     old = Preferences()
-    save_preferences(preferences, old)
+    save_preferences(isolated_preferences(preferences), old)
     service, _, _ = make_service(
         profile(tmp_path),
         {
             "read": ProfileOperation(read),
             "write": ProfileOperation(lambda store, args, stop: write(store, args[1], stop), write=True),
         },
-        preferences_path=preferences,
+        preferences_paths=isolated_preferences(preferences),
     )
     try:
         first = service.submit("read").result(5)
-        save_preferences(preferences, replace(old, allow_assumed_posting_dates=not old.allow_assumed_posting_dates))
+        save_preferences(
+            isolated_preferences(preferences),
+            replace(old, allow_assumed_posting_dates=not old.allow_assumed_posting_dates),
+        )
         refreshed = service.submit("read").result(5)
         assert refreshed.token.preferences_sha256 != first.token.preferences_sha256
         with pytest.raises(ProfileServiceError, match="authorization_preferences_stale"):
@@ -302,7 +307,7 @@ def test_known_commit_keeps_original_ack_when_preferences_change_inside_publicat
 
     path, preferences = profile(tmp_path), tmp_path / "preferences.json"
     initial = Preferences()
-    save_preferences(preferences, initial)
+    save_preferences(isolated_preferences(preferences), initial)
     published = []
 
     def publish(token, value):
@@ -310,9 +315,9 @@ def test_known_commit_keeps_original_ack_when_preferences_change_inside_publicat
         if malformed:
             preferences.write_bytes(b"invalid replacement after commit")
         else:
-            save_preferences(preferences, replace(initial, allow_assumed_posting_dates=True))
+            save_preferences(isolated_preferences(preferences), replace(initial, allow_assumed_posting_dates=True))
 
-    service, audits, _owners = make_service(path, preferences_path=preferences, publish=publish)
+    service, audits, _owners = make_service(path, preferences_paths=isolated_preferences(preferences), publish=publish)
     try:
         basis = service.submit("read").result(5)
         outcome = service.submit("write", 20, expected=basis.token).result(5)
@@ -324,7 +329,7 @@ def test_known_commit_keeps_original_ack_when_preferences_change_inside_publicat
         with sqlite3.connect(path) as verify:
             assert verify.execute("SELECT amount FROM Facts").fetchone() == (20,)
         if malformed:
-            save_preferences(preferences, replace(initial, allow_assumed_posting_dates=True))
+            seed_preferences(isolated_preferences(preferences), replace(initial, allow_assumed_posting_dates=True))
         current = service.submit("read").result(5)
         assert current.value[0] == 20 and current.token.preferences_sha256 != outcome.token.preferences_sha256
         assert len(audits) == 1

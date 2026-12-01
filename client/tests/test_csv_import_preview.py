@@ -29,6 +29,7 @@ from .qt_journey_helpers import (
     select_file,
 )
 from .qt_journey_scenarios import SOURCE, prepare_close
+from .scoped_preferences_helpers import isolated_preferences
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +61,7 @@ def workspace_for(tmp_path, *, ambiguous=False):
         tmp_path / "review.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(catalog, signature)
     source = tmp_path / "Checking-October.csv"

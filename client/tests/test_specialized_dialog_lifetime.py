@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QDialog, QStackedWidget, QTableView, QWidget
 from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def workspace(tmp_path):
         tmp_path / "synthetic.db",
         tmp_path / "catalog",
         trusted_keys={},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
 
 
@@ -61,7 +62,7 @@ def test_parentless_one_shot_is_natively_deleted_before_later_worker_gc(qapp, wo
         dialog = SettlementReview(workspace)
     else:
         cls = StatementCoverageDialog if kind == "coverage" else CashMovementDialog
-        dialog = cls(workspace.profile_path, preferences_path=workspace.preferences_path)
+        dialog = cls(workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths))
     assert dialog.thread() == qapp.thread()
     watched = watch(dialog)
     try:

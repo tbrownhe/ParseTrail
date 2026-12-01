@@ -19,6 +19,7 @@ from devtools.parser_engine_pilot.test_synchrony_source_output import channels a
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 
 CASH_DEFINITION = (
@@ -204,7 +205,9 @@ def test_statement_overlap_uses_explicit_account_and_printed_period(tmp_path: Pa
     from PySide6.QtWidgets import QLabel, QTabWidget
 
     app = qapp
-    workspace = Workspace.open(path, tmp_path / "catalog", preferences_path=tmp_path / "preferences.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     window = WorkspaceWindow(workspace)
     wait_for_inventory(window)
     try:
@@ -257,7 +260,9 @@ def test_source_account_review_assigns_and_clears_without_posting(tmp_path: Path
     with ProfileStore.create(path) as store:
         store.import_source(CASH_SOURCE, CASH_DEFINITION, evidence, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("checking-a", "Checking A", "asset", "synthetic"))
-    workspace = Workspace.open(path, tmp_path / "catalog", preferences_path=tmp_path / "preferences.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     dialog = SourceAccountReview(workspace, evidence.source_sha256)
     wait_for_jobs(dialog)
     try:
@@ -296,7 +301,9 @@ def test_source_account_review_explains_posted_assignment_lock(tmp_path: Path, m
         add_test_financial_account(store, FinancialAccount("checking-a", "Checking A", "asset", "synthetic"))
         store.add_category_account("expense:food", "Food", "expense")
         store.bind_source_account(evidence.source_sha256, row.source_account, row.source_account_form, "checking-a")
-    workspace = Workspace.open(path, tmp_path / "catalog", preferences_path=tmp_path / "preferences.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     stale_dialog = SourceAccountReview(workspace, evidence.source_sha256)
     wait_for_jobs(stale_dialog)
     assert stale_dialog.clear_button.isEnabled()

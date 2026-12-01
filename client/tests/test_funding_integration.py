@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainText
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps
+from .scoped_preferences_helpers import isolated_preferences
 from .test_core_journey import cleanup
 from .test_document_browser import wait_for_inventory
 from .test_flexible_funding import deposit, funding, signed_card_profile
@@ -21,8 +22,8 @@ from .test_review_advance import save_staged
 
 def workspace_for(path, tmp_path):
     prefs = tmp_path / "prefs.json"
-    save_preferences(prefs, PREFERENCES)
-    return Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs)
+    save_preferences(isolated_preferences(prefs), PREFERENCES)
+    return Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(prefs))
 
 
 def test_negative_card_transfer_is_selectable_and_saves_intent_without_posting(

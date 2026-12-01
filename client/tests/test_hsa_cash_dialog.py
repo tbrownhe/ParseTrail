@@ -15,6 +15,7 @@ from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
 from .qt_owned_windows import owned_windows as owned_windows
+from .scoped_preferences_helpers import isolated_preferences
 from .test_settlement_review_dialog import _check
 from .test_transfers import BANK_DEFINITION
 
@@ -59,7 +60,10 @@ def profile(path, hsa_source, *, scope="cash_component"):
 
 def workspace(path):
     return Workspace.open(
-        path, path.parent / "catalog", trusted_keys={}, preferences_path=path.parent / "preferences.json"
+        path,
+        path.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(path.parent / "preferences.json"),
     )
 
 
@@ -74,7 +78,9 @@ def test_hsa_source_opening_review_is_component_only_cancel_and_withdraw(
     evidence = profile(path, hsa_source)
     with ProfileStore.open(path, read_only=True) as store:
         section = store.statement_source_review_snapshot("hsa", evidence.source_sha256).section
-    review = owned_windows(StatementSourceReview(path, section, preferences_path=path.parent / "preferences.json"))
+    review = owned_windows(
+        StatementSourceReview(path, section, preferences_paths=isolated_preferences(path.parent / "preferences.json"))
+    )
     wait_for_jobs(review)
     assert any("Cash-component assertions" in label.text() for label in review.findChildren(QLabel))
     review.opening.setCurrentIndex(review.opening.findData("reported"))
@@ -128,7 +134,9 @@ def test_hsa_cash_purpose_explicit_unknown_source_text_and_withdrawal(
     path = tmp_path / "cash.db"
     evidence = profile(path, hsa_source)
     view = owned_windows(
-        CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+        CashActivityReview(
+            path, evidence.source_sha256, preferences_paths=isolated_preferences(path.parent / "preferences.json")
+        )
     )
     wait_for_jobs(view)
     view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
@@ -185,7 +193,9 @@ def test_hsa_whole_account_scope_is_refused_for_cash_and_source_opening(tmp_path
     path = tmp_path / "wrong-scope.db"
     evidence = profile(path, hsa_source, scope="account_total")
     cash = owned_windows(
-        CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+        CashActivityReview(
+            path, evidence.source_sha256, preferences_paths=isolated_preferences(path.parent / "preferences.json")
+        )
     )
     wait_for_jobs(cash)
     cash.navigation.status_filter.setCurrentIndex(cash.navigation.status_filter.findData("all"))
@@ -216,7 +226,9 @@ def test_unbound_cash_row_has_unknown_scope_and_no_interpretation_controls(tmp_p
             evidence.source_sha256, section.source_identity, section.source_identity_form
         )
     view = owned_windows(
-        CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+        CashActivityReview(
+            path, evidence.source_sha256, preferences_paths=isolated_preferences(path.parent / "preferences.json")
+        )
     )
     wait_for_jobs(view)
     view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
@@ -472,7 +484,9 @@ def test_reconciliation_live_confirmation_and_saved_history_are_explicit_cash_co
             expected_basis_sha256=frame.basis_sha256,
             reason="Source cash outflow only; retain unresolved clearing",
         )
-    view = owned_windows(StatementCoverageDialog(path, preferences_path=path.parent / "preferences.json"))
+    view = owned_windows(
+        StatementCoverageDialog(path, preferences_paths=isolated_preferences(path.parent / "preferences.json"))
+    )
     wait_for_jobs(view)
     view.table.selectRow(0)
     assert "Cash component only" in view.coverage_details.toPlainText()
@@ -497,7 +511,9 @@ def test_reconciliation_live_confirmation_and_saved_history_are_explicit_cash_co
     assert "only to the cash component" in view.reconciliation_history_details.text()
     view.close()
     _wait_closed(path)
-    reopened = owned_windows(StatementCoverageDialog(path, preferences_path=path.parent / "preferences.json"))
+    reopened = owned_windows(
+        StatementCoverageDialog(path, preferences_paths=isolated_preferences(path.parent / "preferences.json"))
+    )
     wait_for_jobs(reopened)
     assert "tracked account scope: cash component" in reopened.reconciliation_history_details.text()
     reopened.close()

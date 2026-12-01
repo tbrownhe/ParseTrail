@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QDialog, QMessageBox
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_source_overlap_dialog import DEFINITION
 
 
@@ -90,7 +91,7 @@ def test_same_day_roles_are_qualified_and_cross_day_purchases_are_not_candidates
     rows = _profile(
         profile, ("01/01/2026", "01/01/2026", "01/02/2026"), roles=("posting_date", "activity_date", "posting_date")
     )
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     try:
         assert dialog.table.rowCount() == 1
@@ -113,7 +114,7 @@ def test_implicit_group_is_inspectable_but_only_direct_relationship_can_be_clear
     root, first, second = _profile(profile, ("01/01/2026",) * 3)
     _review(profile, root, first, "repeat", root)
     _review(profile, root, second, "repeat", root)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     monkeypatch.setattr("parsetrail.gui.source_overlap_review.exec_disposable", _accept)
@@ -155,7 +156,7 @@ def test_saved_edge_opens_without_inventory_display_cap(tmp_path, app, monkeypat
         return replace(result, candidates=(pair,), truncated=True)
 
     monkeypatch.setattr(ProfileStore, "source_overlap_inventory", capped)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     try:
         assert dialog.table.rowCount() == 1 and "Display limit" in dialog.summary.text()
@@ -186,7 +187,7 @@ def test_posted_repeat_monetary_repair_stays_individual_and_preserves_history(tm
         return QMessageBox.Yes if accept else QMessageBox.No
 
     monkeypatch.setattr(QMessageBox, "question", answer)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     dialog.state_filter.setCurrentIndex(dialog.state_filter.findData("all"))
     try:

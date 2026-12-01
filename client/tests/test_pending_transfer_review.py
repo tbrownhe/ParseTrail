@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainText
 
 from .institution_helpers import add_test_financial_account
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_multirow_review import select
 from .test_review_cues import open_review
@@ -309,7 +310,9 @@ def test_card_designation_preserves_source_date_and_separates_financial_date_per
     with ProfileStore.open(path) as store:
         source = evidence.payload.accounts[0]
         store.bind_source_account(evidence.source_sha256, source.source_identity, source.source_identity_form, "card")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     view = CardPurchaseReview(workspace, evidence.source_sha256)
 
     def release(widget):

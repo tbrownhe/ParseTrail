@@ -2,48 +2,89 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+)
 
+from parsetrail.core.preferences import PreferencesPaths
 from parsetrail.gui.gui_lifetime import exec_disposable
+
+
+def _copy_path(path: str, _checked=False) -> None:
+    QApplication.clipboard().setText(path)
 
 
 def show_data_locations(
     parent,
     profile: Path,
     catalog: Path,
-    preferences: Path,
+    preferences: PreferencesPaths,
     *,
     originals: Path | None = None,
     import_settings: Path | None = None,
+    state: Path | None = None,
+    trust: Path | None = None,
 ) -> None:
     """Show local data and independent managed files with copyable paths."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle("data locations and privacy")
+    dialog.setWindowTitle("Data locations and privacy")
+    dialog.resize(780, 580)
     layout = QVBoxLayout(dialog)
     locations = QFormLayout()
+    locations.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+    locations.setRowWrapPolicy(QFormLayout.WrapLongRows)
     paths = (
         ("Active financial profile", profile),
-        ("Signed catalog cache", catalog),
-        ("Global preferences", preferences),
+        ("Profile settings", preferences.profile),
+        ("Application settings", preferences.application),
+        ("This computer's settings", preferences.local),
+        ("Installed statement formats", catalog),
     )
     if originals is not None:
         paths += (("Managed Originals folder", originals),)
-    if import_settings is not None:
-        paths += (("Local import settings", import_settings),)
+    if import_settings is not None and import_settings != preferences.profile:
+        paths += (("Profile filing settings", import_settings),)
+    if state is not None:
+        paths += (("Recent profiles and window position", state),)
+    if trust is not None:
+        paths += (("Catalog public trust", trust),)
     for label, path in paths:
-        field = QLineEdit(str(path))
+        full_path = str(path)
+        field = QLineEdit(full_path)
         field.setReadOnly(True)
-        field.setCursorPosition(0)
-        field.setMinimumWidth(480)
-        locations.addRow(label, field)
+        field.setCursorPosition(len(full_path))
+        field.setMinimumWidth(0)
+        field.setAccessibleName(label + " path")
+        field.setToolTip(full_path)
+        copy = QPushButton("Copy path")
+        copy.setObjectName("copyPathButton")
+        copy.setAccessibleName("Copy " + label + " path")
+        copy.setToolTip("Copy the complete path, including any hidden portion.")
+        copy.clicked.connect(partial(_copy_path, full_path))
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(field, 1)
+        row.addWidget(copy)
+        locations.addRow(label, row)
     layout.addLayout(locations)
     details = QLabel(
         "The profile contains copies of imported source bytes, extracted evidence, accounts, categories, "
         "budgets and reviewed journal entries. ParseTrail does not encrypt the profile or its backups. "
-        "A profile backup includes those stored source bytes, but not the separate signed catalog cache "
-        "or preferences and local import settings. Separate managed original files are not part of the profile backup, and "
+        "A profile backup includes those stored source bytes, but not the separate installed statement formats "
+        "or settings files. With ParseTrail closed, copy the complete profile folder to retain its settings "
+        "and managed Originals too. "
+        "Separate managed original files are not part of the database backup, and "
         "the embedded source bytes remain available even if those files move or disappear. Successful imports "
         "organize verified originals separately; failed, unsupported and skipped inputs stay untouched. "
         "Restoring a backup never replays intake-file deletion."

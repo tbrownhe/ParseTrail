@@ -14,6 +14,7 @@ from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
 from .institution_helpers import add_test_financial_account
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_ordinary_review_async import wait_for_review, wait_until
 from .test_transfer_review_async import wait_for_transfers
@@ -76,7 +77,10 @@ def profile(path, source, *, kind="liability", scope="account_total", bind=True)
 
 def workspace(path):
     return Workspace.open(
-        path, path.parent / "catalog", trusted_keys={}, preferences_path=path.parent / "preferences.json"
+        path,
+        path.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(path.parent / "preferences.json"),
     )
 
 

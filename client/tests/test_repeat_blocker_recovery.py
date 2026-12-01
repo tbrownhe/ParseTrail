@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
 from .job_wait import wait_for_jobs
 from .ordinary_staging_helpers import review_reason
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo, close_dialog, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_multirow_review import choices, select, workspace_rows
 from .test_review_cues import open_review
 from .test_source_overlap import setup, source
@@ -141,7 +142,9 @@ def test_focus_follows_indirect_group_blocker_and_support_cannot_post(qtbot, tmp
         a, b, c = map(row, (first, support, outsider))
         decide(store, a, c, "distinct")
         decide(store, a, b, retained=a)
-    dialog = SourceOverlapReview(profile, focus_row_id=a, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(
+        profile, focus_row_id=a, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)
@@ -178,7 +181,9 @@ def test_capped_missing_focus_does_not_select_unrelated_pair(qtbot, tmp_path, mo
         return replace(inventory, candidates=(inventory.candidates[0],), truncated=True)
 
     monkeypatch.setattr(ProfileStore, "source_overlap_inventory", capped)
-    dialog = SourceOverlapReview(profile, focus_row_id=focus, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(
+        profile, focus_row_id=focus, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)

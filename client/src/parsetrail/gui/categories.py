@@ -46,12 +46,12 @@ class CategoryDialog(QDialog):
         *,
         initial_month: date | None = None,
         selected_category_id: str | None = None,
-        preferences_path=None,
+        preferences_paths=None,
     ):
         super().__init__(parent)
         install_form_styles(self)
         self.profile = profile
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy_changed)

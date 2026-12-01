@@ -13,6 +13,7 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.profile_store import ProfileStore, ReconciliationSnapshot
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_reconciliation_history import _add_ambiguous_source
 from .test_reports_responsiveness import wait_for_reports
 from .test_source_openings import _variant
@@ -64,7 +65,9 @@ def _dialog(profile: Path):
     from parsetrail.gui.statement_coverage import StatementCoverageDialog
 
     _wait_closing_service(profile)
-    dialog = StatementCoverageDialog(profile, preferences_path=profile.parent / "preferences.json")
+    dialog = StatementCoverageDialog(
+        profile, preferences_paths=isolated_preferences(profile.parent / "preferences.json")
+    )
     _OWNED_VIEWS.append(dialog)
     wait_for_jobs(dialog)
     dialog.tabs.setCurrentIndex(3)
@@ -147,7 +150,9 @@ def test_save_reopen_stale_history_and_position_cutoffs(tmp_path: Path, app, mon
         dialog.close()
         app.processEvents()
     _wait_closing_service(profile)
-    positions = ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    positions = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.parent / "preferences.json")
+    )
     _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:
@@ -172,7 +177,9 @@ def test_save_reopen_stale_history_and_position_cutoffs(tmp_path: Path, app, mon
         )
         store.correct_reviewed_cash_category(original, "expense:travel", reason="Correct reviewed category")
     _wait_closing_service(profile)
-    positions = ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    positions = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.parent / "preferences.json")
+    )
     _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:
@@ -251,7 +258,9 @@ def test_stale_save_refuses_and_refreshes_current_check_then_failed_check_disabl
         dialog.close()
         app.processEvents()
     _wait_closing_service(profile)
-    positions = ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    positions = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.parent / "preferences.json")
+    )
     _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:
@@ -394,7 +403,7 @@ def test_constructor_and_refresh_use_one_coherent_snapshot_despite_concurrent_ch
     active_connection = []
     from parsetrail.gui.profile_jobs import ProfileJobs
 
-    owner = ProfileJobs(None, profile, preferences_path=profile.parent / "preferences.json")
+    owner = ProfileJobs(None, profile, preferences_paths=isolated_preferences(profile.parent / "preferences.json"))
     _OWNED_VIEWS.append(owner)
     owner.service.ready.result(10)
 
@@ -475,7 +484,9 @@ def test_multiple_bound_sections_keep_history_visible_and_positions_qualified(tm
         dialog.close()
         app.processEvents()
     _wait_closing_service(profile)
-    positions = ReviewedReportsDialog(profile, preferences_path=profile.parent / "preferences.json")
+    positions = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.parent / "preferences.json")
+    )
     _OWNED_VIEWS.append(positions)
     wait_for_reports(positions)
     try:

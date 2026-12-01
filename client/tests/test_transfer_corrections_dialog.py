@@ -14,6 +14,7 @@ from parsetrail.core.source_pipeline import build_source_evidence
 from parsetrail.core.workspace import Workspace
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_transfer_review_async import wait_for_transfers
 from .test_transfers import BANK_DEFINITION, _profile
 
@@ -34,7 +35,10 @@ def _dialog(profile):
     from parsetrail.gui.transfer_review import TransferReview
 
     workspace = Workspace.open(
-        profile, profile.parent / "catalog", trusted_keys={}, preferences_path=profile.parent / "preferences.json"
+        profile,
+        profile.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(profile.parent / "preferences.json"),
     )
     dialog = TransferReview(workspace)
     wait_for_transfers(dialog)

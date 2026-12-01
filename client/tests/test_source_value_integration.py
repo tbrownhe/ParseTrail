@@ -14,6 +14,7 @@ from devtools.parser_engine_pilot.test_wells_loan_lines import parse as wells_so
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_reports_responsiveness import wait_for_reports
 
 JAN, FEB = date(2026, 1, 1), date(2026, 2, 1)
@@ -226,7 +227,9 @@ def test_positions_show_source_sign_and_conflict_without_promoting_value_to_book
         inspect,
     )
     before = profile.read_bytes()
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     wait_for_reports(dialog)
     try:
         dialog.tabs.setCurrentIndex(4)
@@ -299,7 +302,9 @@ def test_workspace_opens_source_value_tab_and_blocks_both_anchor_routes_during_i
     app = QApplication.instance() or QApplication([])
     profile = tmp_path / "workspace.db"
     _profile(profile)
-    workspace = Workspace.open(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     opened = []
     monkeypatch.setattr(
         AccountAnchors, "exec", lambda dialog: opened.append((dialog.profile, dialog.tabs.currentIndex())) or 0

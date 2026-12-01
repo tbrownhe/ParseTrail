@@ -12,6 +12,7 @@ from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
 from parsetrail.core.source_recovery import recover_source_original
 from parsetrail.core.workspace import Workspace
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_workspace import SOURCE, _workspace
 
@@ -47,7 +48,10 @@ def test_restored_profile_recovers_without_catalog_or_original(tmp_path: Path):
     ProfileStore.snapshot_to(workspace.profile_path, backup)
     ProfileStore.snapshot_to(backup, restored)
     selected = Workspace.open(
-        restored, tmp_path / "empty-catalog", trusted_keys={}, preferences_path=tmp_path / "new-preferences.json"
+        restored,
+        tmp_path / "empty-catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "new-preferences.json"),
     )
     original_before, restored_before = workspace.profile_path.read_bytes(), restored.read_bytes()
     assert selected.catalog_cache.load_current() is None

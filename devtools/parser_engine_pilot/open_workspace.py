@@ -52,6 +52,8 @@ RECENT_CITI_SOURCE = b"%PDF-recent-citi-synthetic"
 
 
 def main(argv: list[str] | None = None) -> int:
+    from parsetrail.core.preferences import PreferencesPaths
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", action="store_true", required=True)
     parser.add_argument("--comparison", action="store_true", help="Open a prefilled statement journal comparison")
@@ -81,7 +83,11 @@ def main(argv: list[str] | None = None) -> int:
             root / "demo.db",
             root / "catalog",
             trusted_keys={key_id_for_public_key(public): public},
-            preferences_path=root / "preferences.json",
+            preferences_paths=PreferencesPaths(
+                profile=root / "preferences.json",
+                application=(root / "preferences.json").with_name("app-settings.json"),
+                local=(root / "preferences.json").with_name("machine-settings.json"),
+            ),
         )
         first_release = root / "signed-release-1"
         first_release.mkdir()

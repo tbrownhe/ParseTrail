@@ -101,14 +101,14 @@ class AccountBindingReview(QDialog):
         parent=None,
         *,
         workspace: Workspace | None = None,
-        preferences_path=None,
+        preferences_paths=None,
     ):
         super().__init__(parent)
         install_form_styles(self)
         self.profile = profile
         self.workspace = workspace
         self.source_sha256 = source_sha256
-        self.jobs = ProfileJobs(self, self.profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, self.profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy)
@@ -160,7 +160,7 @@ class AccountBindingReview(QDialog):
         self.table = QTableView()
         self.table.setModel(self.model)
         install_original_navigation(
-            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+            self.table, self, self._original_request, profile=profile, preferences_paths=preferences_paths
         )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -477,6 +477,8 @@ class AccountBindingReview(QDialog):
 
 
 def review_accountless_export(
-    profile: Path, source_sha256: str, *, parent=None, workspace: Workspace | None = None, preferences_path=None
+    profile: Path, source_sha256: str, *, parent=None, workspace: Workspace | None = None, preferences_paths=None
 ) -> AccountBindingReview:
-    return AccountBindingReview(profile, source_sha256, parent, workspace=workspace, preferences_path=preferences_path)
+    return AccountBindingReview(
+        profile, source_sha256, parent, workspace=workspace, preferences_paths=preferences_paths
+    )

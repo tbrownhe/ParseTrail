@@ -11,6 +11,7 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, 
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 
 
 def _settle(view):
@@ -93,7 +94,7 @@ def test_category_dialog_saves_and_displays_effective_target(tmp_path: Path) -> 
     path = tmp_path / "fresh.db"
     with ProfileStore.create(path) as store:
         store.add_category_account("category:food", "Food", "expense")
-    dialog = CategoryDialog(path, preferences_path=path.with_name("synthetic-preferences.json"))
+    dialog = CategoryDialog(path, preferences_paths=isolated_preferences(path.with_name("synthetic-preferences.json")))
     _settle(dialog)
     try:
         dialog.categories.setCurrentRow(0)

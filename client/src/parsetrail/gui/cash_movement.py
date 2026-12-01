@@ -72,11 +72,11 @@ def _fill(table, rows, number_columns=()):
 
 
 class CashMovementDialog(QDialog):
-    def __init__(self, profile: Path, parent=None, *, preferences_path=None):
+    def __init__(self, profile: Path, parent=None, *, preferences_paths=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.report = None
@@ -139,7 +139,7 @@ class CashMovementDialog(QDialog):
             ("Accounting date", "Reviewed purpose", "Net selected scope", "Description", "Selected accounts")
         )
         install_original_navigation(
-            self.entries, self, self._original_request, profile=profile, preferences_path=preferences_path
+            self.entries, self, self._original_request, profile=profile, preferences_paths=preferences_paths
         )
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)

@@ -40,6 +40,7 @@ from parsetrail.core.institutions import Institution  # noqa: E402
 from parsetrail.core.ordinary_batch import OrdinaryCategorySelection, OrdinaryTransferSelection  # noqa: E402
 from parsetrail.core.preferences import (  # noqa: E402
     Preferences,
+    PreferencesPaths,
     save_preferences,
 )
 from parsetrail.core.profile_commands import StoreCommand, profile_operations  # noqa: E402
@@ -555,9 +556,11 @@ def run(shape, *, repeats=5, read_repeats=5):
             METER.reset("admission")
             admission_memory = process_memory()
             started = time.perf_counter()
-            preferences_path = root / f"repeat-{repeat}-preferences.json"
-            save_preferences(preferences_path, Preferences())
-            service = ProfileService(path, instrument_operations(), preferences_path=preferences_path)
+            preferences_paths = PreferencesPaths(
+                root / f"repeat-{repeat}-preferences.json", root / "app-settings.json", root / "machine-settings.json"
+            )
+            save_preferences(preferences_paths, Preferences())
+            service = ProfileService(path, instrument_operations(), preferences_paths=preferences_paths)
             try:
                 service.ready.result(3600)
                 admission_seconds = time.perf_counter() - started

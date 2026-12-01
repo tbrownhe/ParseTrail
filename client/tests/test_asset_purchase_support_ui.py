@@ -15,6 +15,7 @@ from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_asset_purchase_desktop import own_views as own_views
 from .test_asset_purchase_desktop import workspace
 
@@ -37,7 +38,11 @@ def post(store, selections):
 def test_budget_group_target_is_editable_without_expense_or_financial_entries(qtbot, tmp_path, own_views):
     current, _evidence = workspace(tmp_path)
     view = own_views(
-        AssetPurchaseBudget(current.profile_path, month=date(2026, 10, 1), preferences_path=current.preferences_path)
+        AssetPurchaseBudget(
+            current.profile_path,
+            month=date(2026, 10, 1),
+            preferences_paths=isolated_preferences(current.preferences_paths),
+        )
     )
     view.show()
     wait_for_jobs(view)
@@ -60,7 +65,11 @@ def test_budget_group_target_is_editable_without_expense_or_financial_entries(qt
 def test_budget_stale_read_cannot_overwrite_an_external_target(qtbot, tmp_path, own_views):
     current, _evidence = workspace(tmp_path)
     view = own_views(
-        AssetPurchaseBudget(current.profile_path, month=date(2026, 10, 1), preferences_path=current.preferences_path)
+        AssetPurchaseBudget(
+            current.profile_path,
+            month=date(2026, 10, 1),
+            preferences_paths=isolated_preferences(current.preferences_paths),
+        )
     )
     view.show()
     wait_for_jobs(view)
@@ -247,7 +256,9 @@ def test_recorded_cost_current_value_return_warning_and_history_are_readable(
     artifacts.capture("02-return-does-not-retain-stale-current-value", view)
     history = own_views(
         AssetAcquisitionHistory(
-            current.profile_path, asset_account_id="tangible:watch", preferences_path=current.preferences_path
+            current.profile_path,
+            asset_account_id="tangible:watch",
+            preferences_paths=isolated_preferences(current.preferences_paths),
         )
     )
     history.resize(*size)

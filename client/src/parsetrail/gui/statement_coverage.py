@@ -454,11 +454,11 @@ class _ReconciliationHistoryModel(QAbstractTableModel):
 class StatementCoverageDialog(QDialog):
     """Show source facts, live checks and append-only saved reconciliation decisions."""
 
-    def __init__(self, profile: Path, parent=None, *, preferences_path=None):
+    def __init__(self, profile: Path, parent=None, *, preferences_paths=None):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.jobs.busy_changed.connect(self._busy_changed)

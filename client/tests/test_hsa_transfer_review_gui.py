@@ -11,6 +11,7 @@ from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, choose_combo
+from .scoped_preferences_helpers import isolated_preferences
 from .test_hsa_cash_dialog import hsa_source as hsa_source
 from .test_hsa_cash_dialog import profile
 from .test_hsa_transfer_review import hsa_rows
@@ -23,7 +24,10 @@ def test_hsa_transfer_choice_cancel_save_and_cash_only_qualification(
     path = tmp_path / "hsa.db"
     evidence = profile(path, hsa_source)
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     view = (
         CashActivityReview(path, evidence.source_sha256, workspace=workspace)

@@ -14,6 +14,7 @@ from shiboken6 import isValid
 
 from . import test_source_values as source_fixtures
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_reporting_service_integration import _fresh_profile
 
 
@@ -22,7 +23,7 @@ def test_source_anchor_and_category_reads_reuse_admitted_connection(qtbot, tmp_p
     source_fixtures.setup(profile, source_fixtures.samples.__wrapped__())
     owner = QWidget()
     qtbot.addWidget(owner)
-    jobs = ProfileJobs(owner, profile, preferences_path=tmp_path / "explicit-preferences.json")
+    jobs = ProfileJobs(owner, profile, preferences_paths=isolated_preferences(tmp_path / "explicit-preferences.json"))
     qtbot.waitUntil(jobs.service.ready.done)
     jobs.service.ready.result()
 
@@ -52,7 +53,7 @@ def test_source_anchor_and_category_reads_reuse_admitted_connection(qtbot, tmp_p
 
 def test_saved_manual_value_ack_survives_failed_refresh_and_reopen(qtbot, tmp_path, monkeypatch):
     profile, preferences = _fresh_profile(tmp_path)
-    anchors = AccountAnchors(profile, "cash", preferences_path=preferences)
+    anchors = AccountAnchors(profile, "cash", preferences_paths=isolated_preferences(preferences))
     qtbot.addWidget(anchors)
     wait_for_jobs(anchors)
     original_write = ProfileStore.record_reviewed_dated_value
@@ -87,7 +88,7 @@ def test_saved_manual_value_ack_survives_failed_refresh_and_reopen(qtbot, tmp_pa
     qtbot.waitUntil(lambda: not service._thread.is_alive(), timeout=5000)
     assert service._store is None
     monkeypatch.setattr(ProfileStore, "account_anchor_snapshot", original_read)
-    reopened = AccountAnchors(profile, "cash", preferences_path=preferences)
+    reopened = AccountAnchors(profile, "cash", preferences_paths=isolated_preferences(preferences))
     qtbot.addWidget(reopened)
     wait_for_jobs(reopened)
     assert reopened.snapshot.latest_dated_value.amount_minor == 0
@@ -99,7 +100,7 @@ def test_saved_manual_value_ack_survives_failed_refresh_and_reopen(qtbot, tmp_pa
 
 def test_category_saved_list_survives_failed_budget_read(qtbot, tmp_path, monkeypatch):
     profile, preferences = _fresh_profile(tmp_path)
-    dialog = CategoryDialog(profile, preferences_path=preferences)
+    dialog = CategoryDialog(profile, preferences_paths=isolated_preferences(preferences))
     qtbot.addWidget(dialog)
     wait_for_jobs(dialog)
     original_add = ProfileStore.add_category_account
@@ -144,8 +145,10 @@ def test_native_anchor_and_category_views_preserve_scope_and_sort(qtbot, tmp_pat
                 reason="Exact nonposting observation",
                 expected_basis_sha256=snapshot.basis_sha256,
             )
-    anchors = AccountAnchors(profile, "cash", preferences_path=preferences, initial_tab="values")
-    categories = CategoryDialog(profile, preferences_path=preferences, selected_category_id="expense:food")
+    anchors = AccountAnchors(profile, "cash", preferences_paths=isolated_preferences(preferences), initial_tab="values")
+    categories = CategoryDialog(
+        profile, preferences_paths=isolated_preferences(preferences), selected_category_id="expense:food"
+    )
     qtbot.addWidget(anchors)
     qtbot.addWidget(categories)
     try:
@@ -181,8 +184,8 @@ def test_native_anchor_and_category_views_preserve_scope_and_sort(qtbot, tmp_pat
 
 def test_confirmed_anchor_close_preserves_save_and_gui_disposal(qtbot, tmp_path, monkeypatch):
     profile, preferences = _fresh_profile(tmp_path)
-    anchors = AccountAnchors(profile, "cash", preferences_path=preferences)
-    categories = CategoryDialog(profile, preferences_path=preferences)
+    anchors = AccountAnchors(profile, "cash", preferences_paths=isolated_preferences(preferences))
+    categories = CategoryDialog(profile, preferences_paths=isolated_preferences(preferences))
     wait_for_jobs(anchors)
     wait_for_jobs(categories)
     service = anchors.jobs.service

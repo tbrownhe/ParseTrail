@@ -344,7 +344,7 @@ class BatchImportWorker(QThread):
         from parsetrail.gui.profile_jobs import ProfileJobs
 
         self._profile_owner = (
-            ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+            ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
             if service is None
             else None
         )
@@ -515,7 +515,7 @@ class BatchImportReport(QDialog):
         if workspace is not None and self.loan_sources:
             from parsetrail.gui.profile_jobs import ProfileJobs
 
-            self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+            self.jobs = ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
             self.jobs.completed.connect(self._loan_tasks_loaded)
             self.jobs.failed.connect(self._loan_tasks_failed)
             sources = self.loan_sources

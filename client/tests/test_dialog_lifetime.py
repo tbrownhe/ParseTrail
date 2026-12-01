@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QDialog, QStackedWidget, QTableView, QWidget
 from shiboken6 import isValid
 
 from .ordinary_staging_helpers import review_reason
+from .scoped_preferences_helpers import isolated_preferences
 from .test_report_drilldown import END, START, _profile
 
 
@@ -101,7 +102,7 @@ def test_exec_failure_still_disposes_native_dialog(parent):
 def test_ordinary_preview_disposes_without_destroying_reusable_review(profile, parent, qtbot, monkeypatch):
     path, evidence = profile
     review = CashActivityReview(
-        path, evidence.source_sha256, parent, preferences_path=path.with_name("preferences.json")
+        path, evidence.source_sha256, parent, preferences_paths=isolated_preferences(path.with_name("preferences.json"))
     )
     observed = []
     dismiss_real_modal(monkeypatch, EvidencePreview, observed)
@@ -126,7 +127,9 @@ def test_ordinary_preview_disposes_without_destroying_reusable_review(profile, p
 
 def test_report_inspection_disposes_drilldown_and_its_table(profile, parent, qtbot, monkeypatch):
     path, _evidence = profile
-    reports = ReviewedReportsDialog(path, parent, preferences_path=path.with_name("preferences.json"))
+    reports = ReviewedReportsDialog(
+        path, parent, preferences_paths=isolated_preferences(path.with_name("preferences.json"))
+    )
     observed = []
     dismiss_real_modal(monkeypatch, ReviewedEntryDrilldown, observed)
     try:
@@ -165,7 +168,9 @@ def test_report_error_delivery_releases_tracebacks_and_worker_payload_then_retri
 
     monkeypatch.setattr(ProfileJobs, "_start", record_start)
     monkeypatch.setattr(ProfileStore, "reviewed_category_summary", refused_read)
-    reports = ReviewedReportsDialog(path, parent, preferences_path=path.with_name("preferences.json"))
+    reports = ReviewedReportsDialog(
+        path, parent, preferences_paths=isolated_preferences(path.with_name("preferences.json"))
+    )
     try:
         reports.set_period(START, END)
         qtbot.waitUntil(lambda: not reports.reports_pending, timeout=5000)
@@ -190,7 +195,12 @@ def test_report_error_delivery_releases_tracebacks_and_worker_payload_then_retri
 def test_drilldown_source_preview_disposes_without_destroying_inspection(profile, parent, monkeypatch):
     path, _evidence = profile
     drilldown = ReviewedEntryDrilldown(
-        path, "expense:food", start=START, end=END, parent=parent, preferences_path=path.with_name("preferences.json")
+        path,
+        "expense:food",
+        start=START,
+        end=END,
+        parent=parent,
+        preferences_paths=isolated_preferences(path.with_name("preferences.json")),
     )
     observed = []
     dismiss_real_modal(monkeypatch, EvidencePreview, observed)

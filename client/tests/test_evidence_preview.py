@@ -27,6 +27,8 @@ from devtools.parser_engine_pilot.test_synchrony_source_output import DEFINITION
 from devtools.parser_engine_pilot.test_synchrony_source_output import SOURCE as CARD_SOURCE
 from devtools.parser_engine_pilot.test_synchrony_source_output import channels as card_channels
 
+from .scoped_preferences_helpers import isolated_preferences
+
 DEFINITION = Path(__file__).parents[2] / "devtools" / "parser_engine_pilot" / "mohela-account-history-definition.json"
 SOURCE = (
     b'<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN">'
@@ -91,7 +93,7 @@ def test_saved_graphic_support_preview_is_readable_and_read_only(qtbot, journey_
         store.import_source(b"%PDF-synthetic", CITI_DEFINITION, graphic, suffix=".pdf")
     before = profile.read_bytes()
     dialog = preview_saved_source(
-        profile, graphic.source_sha256, preferences_path=profile.with_suffix(".preferences.json")
+        profile, graphic.source_sha256, preferences_paths=isolated_preferences(profile.with_suffix(".preferences.json"))
     )
     qtbot.addWidget(dialog)
     dialog.show()
@@ -119,7 +121,9 @@ def test_preview_reopens_unknown_account_without_writing_profile(tmp_path: Path)
         assert store.import_source(SOURCE, definition, evidence, suffix=".csv")
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
     dialog = preview_saved_source(
-        profile, evidence.source_sha256, preferences_path=profile.with_suffix(".preferences.json")
+        profile,
+        evidence.source_sha256,
+        preferences_paths=isolated_preferences(profile.with_suffix(".preferences.json")),
     )
     try:
         labels = dialog.findChildren(QLabel)
@@ -157,7 +161,9 @@ def test_preview_shows_statement_balance_check_and_dispositions(tmp_path: Path) 
     with ProfileStore.create(profile) as store:
         store.import_source(CARD_SOURCE, CARD_DEFINITION, evidence, suffix=".pdf")
     dialog = preview_saved_source(
-        profile, evidence.source_sha256, preferences_path=profile.with_suffix(".preferences.json")
+        profile,
+        evidence.source_sha256,
+        preferences_paths=isolated_preferences(profile.with_suffix(".preferences.json")),
     )
     try:
         assert any("Printed balance equation passed" in label.text() for label in dialog.findChildren(QLabel))
@@ -178,7 +184,9 @@ def test_preview_surfaces_unclassified_dollar_lines(tmp_path: Path) -> None:
     with ProfileStore.create(profile) as store:
         store.import_source(b"%PDF-synthetic", CITI_DEFINITION, evidence, suffix=".pdf")
     dialog = preview_saved_source(
-        profile, evidence.source_sha256, preferences_path=profile.with_suffix(".preferences.json")
+        profile,
+        evidence.source_sha256,
+        preferences_paths=isolated_preferences(profile.with_suffix(".preferences.json")),
     )
     try:
         assert any("Unclassified dollar lines: 1" in label.text() for label in dialog.findChildren(QLabel))

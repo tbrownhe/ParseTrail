@@ -22,6 +22,7 @@ from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 from devtools.parser_engine_pilot.test_summary_context_roles import chart_source_lines
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 
 FAMILIES = (
     ("fidelity-401k-summary-pilot-definition.json", "fidelity", "investment", 14000),
@@ -135,7 +136,7 @@ def test_signed_catalog_import_automates_only_classified_summary_without_redecod
         tmp_path / "import.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(catalog, signature)
     workspace.set_auto_record_statement_values(True)

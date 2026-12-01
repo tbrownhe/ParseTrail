@@ -13,6 +13,7 @@ from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITIO
 from devtools.parser_engine_pilot.test_table_bank_source_output import evidence as bank_channels
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 
 
 def _dispose_gui_dialog(dialog):
@@ -94,7 +95,9 @@ def test_coverage_dialog_shows_journal_comparison_without_reconciliation_claim(t
     app = QApplication.instance() or QApplication([])
     path = tmp_path / "comparison.db"
     _profile(path)
-    dialog = StatementCoverageDialog(path, preferences_path=tmp_path / "isolated-preferences.json")
+    dialog = StatementCoverageDialog(
+        path, preferences_paths=isolated_preferences(tmp_path / "isolated-preferences.json")
+    )
     wait_for_jobs(dialog)
     try:
         dialog.show()

@@ -9,6 +9,7 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 
 DEFINITION = (
@@ -55,9 +56,14 @@ def test_empty_inventory_and_workspace_entry(tmp_path: Path, monkeypatch):
 
     app = _app()
     workspace = Workspace.create(
-        tmp_path / "empty.db", tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        tmp_path / "empty.db",
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
-    dialog = SourceOverlapReview(workspace.profile_path, preferences_path=workspace.preferences_path)
+    dialog = SourceOverlapReview(
+        workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     wait_for_jobs(dialog)
     assert dialog.table.rowCount() == 0 and not dialog.save_button.isEnabled()
     assert not dialog.preview_left.isEnabled() and "does not establish" in dialog.note.text()
@@ -92,7 +98,7 @@ def test_same_day_repeat_preview_and_pending_correction_keep_evidence_and_money(
 
     profile = tmp_path / "review.db"
     _profile(profile)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)
@@ -150,7 +156,7 @@ def test_stale_batch_confirmation_refuses_after_a_different_saved_decision(qtbot
 
     profile = tmp_path / "stale.db"
     _profile(profile)
-    dialog = SourceOverlapReview(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = SourceOverlapReview(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     qtbot.addWidget(dialog)
     dialog.show()
     wait_for_jobs(dialog)

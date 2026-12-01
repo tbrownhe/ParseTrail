@@ -514,7 +514,7 @@ def test_first_import_guide_waits_known_destination_and_recovers_read_failure(
     qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size
 ):
     workspace = _workspace(tmp_path)
-    preferences_before = workspace.preferences_path.read_bytes()
+    preferences_before = workspace.preferences_paths.profile.read_bytes()
     profile_before = workspace.profile_path.read_bytes()
     entered, release = Event(), Event()
     attempts = []
@@ -540,7 +540,7 @@ def test_first_import_guide_waits_known_destination_and_recovers_read_failure(
         assert not guide.save.isEnabled() and guide._managed_destination is None
         guide._save()  # The handler also refuses consent before a known root.
         assert guide.result() != QDialog.Accepted
-        assert workspace.preferences_path.read_bytes() == preferences_before
+        assert workspace.preferences_paths.profile.read_bytes() == preferences_before
         artifacts.capture("01-guide-waits-for-destination-check", guide)
         release.set()
         qtbot.waitUntil(lambda: not guide.import_settings_jobs.pending, timeout=15000)
@@ -588,11 +588,14 @@ def test_native_pdf_preview_releases_consumers_before_filing_and_embedded_reopen
     organize = managed.ManagedOriginals.organize
 
     def release_view(viewer):
+        already_closed = viewer._closed
+        consumers = (viewer.pdf_view, viewer.search_model, viewer._auto_search_model)
         release_memory(viewer)
-        if target and id(viewer) == target[0]:
+        if target and id(viewer) == target[0] and not already_closed:
             assert threading.get_ident() == main
             assert viewer._closed and viewer._saved is None
-            assert viewer.pdf_view.document() is None
+            assert all(consumer is not None and not isValid(consumer) for consumer in consumers)
+            assert viewer.pdf_view is viewer.search_model is viewer._auto_search_model is None
             assert not viewer.pdf_buffer.isOpen() and viewer.pdf_buffer.data().isEmpty()
             assert viewer.pdf_document.pageCount() == 0
             released.set()

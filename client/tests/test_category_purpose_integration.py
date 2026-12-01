@@ -13,6 +13,7 @@ from parsetrail.core.source_pipeline import build_source_evidence
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_cash_activity_review import DEFINITION
 from .test_reports_responsiveness import wait_for_reports
@@ -167,9 +168,11 @@ def test_report_dialogs_keep_negative_net_spending_and_income_visible(tmp_path, 
     profile = tmp_path / "display.db"
     _profile(profile)
     before = profile.read_bytes()
-    reports = ReviewedReportsDialog(profile, preferences_path=profile.with_suffix(".preferences.json"))
+    reports = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_suffix(".preferences.json"))
+    )
     wait_for_reports(reports)
-    cash = CashMovementDialog(profile, preferences_path=profile.with_suffix(".preferences.json"))
+    cash = CashMovementDialog(profile, preferences_paths=isolated_preferences(profile.with_suffix(".preferences.json")))
     wait_for_jobs(cash)
     try:
         reports.start.setDate(QDate(2026, 10, 1))
@@ -266,7 +269,9 @@ def test_builtin_and_custom_same_name_remain_distinct_in_reports_and_selected_dr
                 reason="Explicit category",
             )
             store.set_category_budget_rate(category_id, START, 1000)
-    reports = reviewed_reports.ReviewedReportsDialog(profile, preferences_path=profile.with_suffix(".preferences.json"))
+    reports = reviewed_reports.ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_suffix(".preferences.json"))
+    )
     wait_for_reports(reports)
     inspected = []
 

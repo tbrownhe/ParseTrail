@@ -130,13 +130,13 @@ class AccountAnchors(QDialog):
         initial_tab: str | None = None,
         as_of: date | None = None,
         focus_value_id: int | None = None,
-        preferences_path=None,
+        preferences_paths=None,
     ):
         super().__init__(parent)
         install_initial_focus(self)
         self.profile = profile
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
-        self.preferences_path = self.jobs.preferences_path
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
+        self.preferences_paths = self.jobs.preferences_paths
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy_changed)
@@ -1024,7 +1024,7 @@ class AccountAnchors(QDialog):
         from parsetrail.gui.tangible_assets import TangibleAssets
 
         dialog = TangibleAssets(
-            parent=self, profile_path=self.profile, preferences_path=self.preferences_path, as_of=self._as_of
+            parent=self, profile_path=self.profile, preferences_paths=self.preferences_paths, as_of=self._as_of
         )
         dialog.selected_account_id = self.snapshot.account.id
         exec_disposable(dialog)

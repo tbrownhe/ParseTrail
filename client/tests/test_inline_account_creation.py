@@ -35,6 +35,7 @@ from devtools.parser_engine_pilot import test_two_date_card_lines as yamaha
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_account_binding_review import DEFINITION as ACCOUNTLESS_DEFINITION
 from .test_account_binding_review import SOURCE as ACCOUNTLESS_SOURCE
 from .test_source_account_bindings import CASH_DEFINITION, CASH_SOURCE
@@ -65,7 +66,7 @@ def _workspace(tmp_path, definition, evidence, *, institution="yamaha", kind="li
         tmp_path / "profile.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(snapshot, signature)
     with ProfileStore.open(workspace.profile_path) as store:
@@ -246,7 +247,9 @@ def test_cancel_and_failed_save_retain_values_without_partial_creation(tmp_path,
 
     owner = QWidget()
     owner.workspace = workspace
-    owner.jobs = ProfileJobs(owner, workspace.profile_path, preferences_path=workspace.preferences_path)
+    owner.jobs = ProfileJobs(
+        owner, workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     qtbot.addWidget(owner)
     before = hashlib.sha256(workspace.profile_path.read_bytes()).hexdigest()
     monkeypatch.setattr(FinancialAccountDialog, "exec", lambda _self: QDialog.Rejected)
@@ -311,7 +314,7 @@ def test_accountless_creation_preserves_rows_and_requires_separate_assignment(tm
         workspace.profile_path,
         evidence.source_sha256,
         workspace=workspace if verified else None,
-        preferences_path=workspace.preferences_path,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     wait_for_jobs(dialog)
     try:

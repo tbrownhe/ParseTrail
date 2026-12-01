@@ -19,6 +19,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import DEFINITIO
 from devtools.parser_engine_pilot.test_table_card_source_output import SOURCE as CARD_SOURCE
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as card_channels
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_source_openings import _variant
 
 
@@ -227,7 +228,9 @@ def test_opening_dialog_requires_saved_source_review(tmp_path: Path, monkeypatch
     app = QApplication.instance() or QApplication([])
     path = tmp_path / "opening.db"
     _profile(path)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
     dialog = OpeningReview(workspace)
     try:

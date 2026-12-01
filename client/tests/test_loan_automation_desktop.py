@@ -22,6 +22,7 @@ from devtools.parser_engine_pilot import test_wells_loan_lines as wells
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, click_menu
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_loan_payments import PREFERENCES, _post, _profile
 
@@ -45,8 +46,10 @@ def prepared(tmp_path, *, multiple=False):
     )
     _bank, rows = _profile(path, **args)
     prefs = tmp_path / "preferences.json"
-    save_preferences(prefs, replace(PREFERENCES, auto_post_loan_payments=False))
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs)
+    save_preferences(isolated_preferences(prefs), replace(PREFERENCES, auto_post_loan_payments=False))
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(prefs)
+    )
     with ProfileStore.open(path, read_only=True) as store:
         source = next(
             row.source_sha256 for row in store.loan_review_snapshot(PREFERENCES).components if row.row_id == rows[0]
@@ -227,8 +230,10 @@ def test_one_saved_row_does_not_mark_a_whole_statement_complete(qtbot, qapp, tmp
     )
     _bank, rows = _profile(path, evidence=evidence)
     prefs = tmp_path / "preferences.json"
-    save_preferences(prefs, PREFERENCES)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs)
+    save_preferences(isolated_preferences(prefs), PREFERENCES)
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(prefs)
+    )
     with ProfileStore.open(path) as store:
         _post(store, None, (rows[0],))
     landing = LoanDocumentReview(workspace, evidence.source_sha256)

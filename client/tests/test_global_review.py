@@ -20,6 +20,7 @@ from shiboken6 import isValid
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_document_browser import wait_for_inventory
 from .test_multirow_review import workspace_rows
@@ -360,7 +361,10 @@ def test_assumed_card_dates_need_visible_decision_and_explicit_supported_overrid
     with ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     view = GlobalReview(workspace)
     qtbot.addWidget(view)
@@ -401,7 +405,10 @@ def test_unknown_card_save_notice_survives_invalid_filter_and_canceled_reload(qt
     with ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     view = GlobalReview(workspace)
     qtbot.addWidget(view)

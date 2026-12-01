@@ -24,6 +24,8 @@ DEMO_DEFINITION = Path(__file__).parents[1] / "source_fixtures" / "synthetic-pos
 
 
 def main(argv: list[str] | None = None) -> int:
+    from parsetrail.core.preferences import PreferencesPaths
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", nargs="?", type=Path, help="Local source PDF or CSV, read-only")
     parser.add_argument("definition", nargs="?", type=Path, help="Checked-in 2.0 definition JSON")
@@ -47,7 +49,13 @@ def main(argv: list[str] | None = None) -> int:
         with ProfileStore.create(profile) as store:
             store.import_source(source, definition, evidence, suffix=suffix)
         dialog = preview_saved_source(
-            profile, evidence.source_sha256, preferences_path=Path(temporary) / "preferences.json"
+            profile,
+            evidence.source_sha256,
+            preferences_paths=PreferencesPaths(
+                profile=Path(temporary) / "preferences.json",
+                application=(Path(temporary) / "preferences.json").with_name("app-settings.json"),
+                local=(Path(temporary) / "preferences.json").with_name("machine-settings.json"),
+            ),
         )
         dialog.exec()
         app.processEvents()

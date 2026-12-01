@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_statement_summary_desktop import dispose
 from .test_summary_family_routing import prepare_family
@@ -17,7 +18,10 @@ def test_hsa_summary_discovered_recorded_and_reopened_in_workspace(qtbot, qapp, 
     path = tmp_path / "hsa-summary.db"
     _raw, evidence = prepare_family(path, "fidelity-hsa-summary-pilot-definition.json", "fidelity", "hsa")
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     window = WorkspaceWindow(workspace)
     qtbot.addWidget(window)

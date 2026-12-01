@@ -30,6 +30,8 @@ from shiboken6 import delete, isValid
 
 from client.tests.test_document_viewer import saved_original, synthetic_pdf, wait_until
 
+from .scoped_preferences_helpers import isolated_preferences
+
 
 @pytest.fixture(autouse=True)
 def cleanup(qapp):
@@ -757,7 +759,7 @@ def test_window_resource_limit_is_explicit_and_does_not_evict_open_work(monkeypa
 @pytest.mark.parametrize("session_host", [False, True])
 def test_origin_workspace_attribute_never_owns_navigation_session(session_host):
     session = QDialog() if session_host else None
-    workspace = SimpleNamespace(profile_path=None, preferences_path=None)
+    workspace = SimpleNamespace(profile_path=None, preferences_paths=isolated_preferences(None))
     if session is not None:
         session._original_navigation_session_owner = True
         session.workspace = workspace

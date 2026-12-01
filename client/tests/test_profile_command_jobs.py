@@ -9,12 +9,14 @@ from parsetrail.gui.profile_jobs import _JOBS, _SERVICES, ProfileJobs, finish_pr
 from PySide6.QtWidgets import QWidget
 from shiboken6 import delete
 
+from .scoped_preferences_helpers import isolated_preferences
+
 
 def fresh_jobs(tmp_path, parent=None):
     path = tmp_path / "fresh.db"
     with ProfileStore.create(path):
         pass
-    return path, ProfileJobs(parent, path, preferences_path=tmp_path / "preferences.json")
+    return path, ProfileJobs(parent, path, preferences_paths=isolated_preferences(tmp_path / "preferences.json"))
 
 
 def test_shared_connection_requires_authoritative_preferences_and_data_requests(qtbot, tmp_path):
@@ -23,9 +25,9 @@ def test_shared_connection_requires_authoritative_preferences_and_data_requests(
     delivered = []
     try:
         assert first.service is second.service
-        assert first.preferences_path == second.preferences_path
-        with pytest.raises(ValueError, match="preferences_path_mismatch"):
-            ProfileJobs(None, path, preferences_path=tmp_path / "different.json")
+        assert first.preferences_paths == second.preferences_paths
+        with pytest.raises(ValueError, match="preferences_paths_mismatch"):
+            ProfileJobs(None, path, preferences_paths=isolated_preferences(tmp_path / "different.json"))
         with pytest.raises(TypeError, match="structured_command"):
             first.submit("capture", lambda store, cancelled: ())
         first.completed.connect(lambda key, result: delivered.append((key, result, threading.get_ident())))
@@ -116,7 +118,7 @@ def test_confirmed_write_queues_behind_read_before_shutdown_or_owner_destruction
 
     monkeypatch.setattr(ProfileStore, "audit_profile" if during_admission else "financial_accounts", blocked)
     parent = QWidget()
-    jobs = ProfileJobs(parent, path, preferences_path=tmp_path / "prefs.json")
+    jobs = ProfileJobs(parent, path, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     delivered = []
     jobs.completed.connect(lambda key, result: delivered.append(key))
     try:
@@ -277,7 +279,9 @@ def test_explicit_detail_does_not_remain_in_controller_outcome(qtbot, tmp_path):
     from .test_multirow_review import workspace_rows
 
     workspace, evidence, _raw = workspace_rows(tmp_path)
-    jobs = ProfileJobs(None, workspace.profile_path, preferences_path=workspace.preferences_path)
+    jobs = ProfileJobs(
+        None, workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
+    )
     inspected = []
 
     def detail(_key, saved):
@@ -311,7 +315,7 @@ def test_created_account_is_selected_only_after_current_choices_reload(qtbot, tm
         path = tmp_path / "accountless.db"
         evidence, _target, _key = _profile(path, mode="rows")
         workspace = Workspace.open(
-            path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+            path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
         )
         view = AccountBindingReview(path, evidence.source_sha256, workspace=workspace)
         module = "parsetrail.gui.account_binding_review"
@@ -373,7 +377,7 @@ def test_cancel_initial_admission_reaps_without_gui_join_and_refuses_duplicate_o
     monkeypatch.setattr(ProfileStore, "audit_profile", admission)
     monkeypatch.setattr(ProfileStore, "__exit__", close)
     parent = QWidget()
-    owner = ProfileJobs(parent, path, preferences_path=tmp_path / "prefs.json")
+    owner = ProfileJobs(parent, path, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     service = owner.service
     try:
         qtbot.waitUntil(started.is_set)
@@ -383,7 +387,7 @@ def test_cancel_initial_admission_reaps_without_gui_join_and_refuses_duplicate_o
         qtbot.waitUntil(closing.is_set)
         assert path.resolve() in _REAPERS
         with pytest.raises(ValueError, match="profile_service_closing"):
-            ProfileJobs(parent, path, preferences_path=tmp_path / "prefs.json")
+            ProfileJobs(parent, path, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         assert parent.findChildren(ProfileJobs) == [owner]
         heartbeat = []
@@ -392,7 +396,7 @@ def test_cancel_initial_admission_reaps_without_gui_join_and_refuses_duplicate_o
         release_close.set()
         qtbot.waitUntil(lambda: path.resolve() not in _SERVICES)
         assert not service._thread.is_alive()
-        reopened = ProfileJobs(parent, path, preferences_path=tmp_path / "prefs.json")
+        reopened = ProfileJobs(parent, path, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
         assert reopened.service is not service
         reopened.submit("read", StoreCommand("category_accounts"))
         qtbot.waitUntil(lambda: not reopened.pending)

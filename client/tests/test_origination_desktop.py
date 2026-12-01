@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, enter_text
+from .scoped_preferences_helpers import isolated_preferences
 from .test_origination import origination_profile
 
 
@@ -27,7 +28,9 @@ def profile_host(qtbot):
 
     def create(workspace):
         host = QWidget()
-        host.jobs = ProfileJobs(host, workspace.profile_path, preferences_path=workspace.preferences_path)
+        host.jobs = ProfileJobs(
+            host, workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
+        )
         qtbot.addWidget(host)
         owners.append(host)
         return host
@@ -40,8 +43,12 @@ def prepared(tmp_path):
     path = tmp_path / "origination.db"
     bank, row = origination_profile(path)
     prefs = tmp_path / "prefs.json"
-    save_preferences(prefs, Preferences())
-    return Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=prefs), bank, row
+    save_preferences(isolated_preferences(prefs), Preferences())
+    return (
+        Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(prefs)),
+        bank,
+        row,
+    )
 
 
 def check(qtbot, checkbox):
@@ -239,7 +246,9 @@ def test_empty_origination_and_named_asset_states(qtbot, qapp, tmp_path, journey
     path = tmp_path / "empty.db"
     with ProfileStore.create(path):
         pass
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     host = profile_host(workspace)
     view = LoanOriginationReview(workspace, host)
     qtbot.addWidget(view)
@@ -332,7 +341,9 @@ def test_payment_initial_success_distinguishes_post_cancel_and_saved_correction(
 
     path = tmp_path / "payment.db"
     bank, rows = _profile(path)
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     host = profile_host(workspace)
     view = LoanPaymentReview(workspace, host)
     qtbot.addWidget(view)

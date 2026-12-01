@@ -43,6 +43,7 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_multirow_review import workspace_rows
 from .test_ordinary_review_async import DEFINITION
 
@@ -88,7 +89,10 @@ def test_all_transaction_surfaces_install_shared_action(qtbot, tmp_path, monkeyp
     source = evidence.source_sha256
     constructors = {
         "cash": lambda: CashActivityReview(
-            workspace.profile_path, source, workspace=workspace, preferences_path=workspace.preferences_path
+            workspace.profile_path,
+            source,
+            workspace=workspace,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         ),
         "card": lambda: CardPurchaseReview(workspace, source),
         "register": lambda: CardPurchaseReview(workspace, source, register_mode=True),
@@ -102,31 +106,41 @@ def test_all_transaction_surfaces_install_shared_action(qtbot, tmp_path, monkeyp
         "loan_funding": lambda: LoanFundingReview(workspace, "synthetic-setup"),
         "loan_origination": lambda: LoanOriginationReview(workspace),
         "acquisition": lambda: AssetAcquisitionHistory(
-            workspace.profile_path, preferences_path=workspace.preferences_path
+            workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
         ),
         "summary": lambda: StatementSummaryReview(workspace, source),
         "binding": lambda: AccountBindingReview(
-            workspace.profile_path, source, workspace=workspace, preferences_path=workspace.preferences_path
+            workspace.profile_path,
+            source,
+            workspace=workspace,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         ),
         "report": lambda: ReviewedEntryDrilldown(
             workspace.profile_path,
             "cash",
             start=date(2026, 10, 1),
             end=date(2026, 11, 1),
-            preferences_path=workspace.preferences_path,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         ),
-        "cash_report": lambda: CashMovementDialog(workspace.profile_path, preferences_path=workspace.preferences_path),
+        "cash_report": lambda: CashMovementDialog(
+            workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
+        ),
         "csv": CsvImportPreview,
         "import_accounts": ImportAccountReview,
         "evidence": lambda: EvidencePreview(SavedImport(raw, DEFINITION, evidence, ".csv")),
         "positions": lambda: ReviewedReportsDialog(
-            workspace.profile_path, initial_tab=4, positions_only=True, preferences_path=workspace.preferences_path
+            workspace.profile_path,
+            initial_tab=4,
+            positions_only=True,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         ),
-        "overlap": lambda: SourceOverlapReview(workspace.profile_path, preferences_path=workspace.preferences_path),
+        "overlap": lambda: SourceOverlapReview(
+            workspace.profile_path, preferences_paths=isolated_preferences(workspace.preferences_paths)
+        ),
         "binding_correction": lambda: BindingCorrection(
             workspace.profile_path,
             BindingCorrectionTarget(source, "source", "Checking A", "opaque"),
-            preferences_path=workspace.preferences_path,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         ),
     }
     view = constructors[surface]()
@@ -241,7 +255,7 @@ def test_overlap_sorted_pair_actions_include_every_retained_group_member(qtbot, 
             expected_basis_sha256=pair.basis_sha256,
             reason="Synthetic retained group",
         )
-    view = SourceOverlapReview(path, preferences_path=tmp_path / "prefs.json")
+    view = SourceOverlapReview(path, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     qtbot.addWidget(view)
     view.show()
     wait_for_jobs(view)
@@ -281,7 +295,7 @@ def test_binding_correction_sorted_rows_and_relationships_keep_exact_source_ids(
                 reason="Synthetic relationship context",
             )
     target = BindingCorrectionTarget(sources[0].source_sha256, "source", "Checking A", "opaque")
-    view = BindingCorrection(path, target, preferences_path=tmp_path / "prefs.json")
+    view = BindingCorrection(path, target, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     qtbot.addWidget(view)
     view.show()
     wait_for_jobs(view)
@@ -333,7 +347,10 @@ def test_account_position_history_clicked_and_keyboard_source_actions(qtbot, tmp
         store.add_category_account("expense:travel", "Travel", "expense")
         store.correct_reviewed_cash_category(key, "expense:travel", reason="Corrected synthetic category")
     view = ReviewedReportsDialog(
-        workspace.profile_path, initial_tab=4, positions_only=True, preferences_path=workspace.preferences_path
+        workspace.profile_path,
+        initial_tab=4,
+        positions_only=True,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     qtbot.addWidget(view)
     view.show()
@@ -582,7 +599,9 @@ def test_binding_and_statement_summary_runtime_ids_resolve_without_reparsing(qtb
     evidence = build_source_evidence(BINDING_SOURCE, BINDING_DEFINITION, suffix=".csv")
     with ProfileStore.create(profile) as store:
         store.import_source(BINDING_SOURCE, BINDING_DEFINITION, evidence, suffix=".csv")
-    binding = AccountBindingReview(profile, evidence.source_sha256, preferences_path=tmp_path / "prefs.json")
+    binding = AccountBindingReview(
+        profile, evidence.source_sha256, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     qtbot.addWidget(binding)
     wait_for_jobs(binding)
     assert binding.model.rowCount()
@@ -644,7 +663,10 @@ def test_actual_review_proxy_context_and_keyboard_preserve_draft(
     assert qapp is not None
     workspace, evidence, _raw = workspace_rows(tmp_path)
     view = CashActivityReview(
-        workspace.profile_path, evidence.source_sha256, workspace=workspace, preferences_path=workspace.preferences_path
+        workspace.profile_path,
+        evidence.source_sha256,
+        workspace=workspace,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
     )
     qtbot.addWidget(view)
     view.resize(*size)

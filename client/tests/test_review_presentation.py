@@ -26,6 +26,7 @@ from parsetrail.core.review_presentation import (
 )
 from parsetrail.core.storage_schema import PRESENTATION_TABLES
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_transaction_tags import profile, tag
 
 
@@ -281,7 +282,9 @@ def test_actor_presentation_success_stale_and_rolled_back_failure_preserve_finan
     with store:
         identifier = store.tag_snapshot().transactions[0].transaction_id
         japan = tag(store, "Japan")
-    service = ProfileService(path, profile_operations(), preferences_path=tmp_path / "preferences.json")
+    service = ProfileService(
+        path, profile_operations(), preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     try:
         service.ready.result(10)
 
@@ -517,8 +520,8 @@ def test_outside_change_after_style_stat_capture_never_receives_proof(tmp_path, 
 
     path, store, _, _ = profile(tmp_path)
     store.__exit__()
-    preferences_path = tmp_path / "preferences.json"
-    service = ProfileService(path, profile_operations(), preferences_path=preferences_path)
+    preferences_paths = tmp_path / "preferences.json"
+    service = ProfileService(path, profile_operations(), preferences_paths=isolated_preferences(preferences_paths))
     try:
         service.ready.result(10)
         before = service.submit("store.read", StoreCommand("review_presentation_snapshot")).result(10)
@@ -537,7 +540,10 @@ def test_outside_change_after_style_stat_capture_never_receives_proof(tmp_path, 
                             else "UPDATE ReviewPresentationState SET show_kind_names=0"
                         )
                 else:
-                    save_preferences(preferences_path, replace(Preferences(), allow_assumed_posting_dates=True))
+                    save_preferences(
+                        isolated_preferences(preferences_paths),
+                        replace(Preferences(), allow_assumed_posting_dates=True),
+                    )
             return result
 
         monkeypatch.setattr(service_module, "_presentation_file_hint", changed_after_capture)

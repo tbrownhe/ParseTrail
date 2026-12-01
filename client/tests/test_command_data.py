@@ -10,6 +10,7 @@ import pytest
 from parsetrail.core.preferences import Preferences, save_preferences
 from parsetrail.core.profile_service import ProfileOperation, ProfileServiceError, _data
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_profile_service import make_service, profile, read, write
 
 
@@ -37,7 +38,7 @@ def test_fresh_token_and_caller_supplied_hash_cannot_authorize_stale_nested_cons
     path, preferences = profile(tmp_path), tmp_path / "preferences.json"
     current = Preferences()
     stale = replace(current, allow_assumed_posting_dates=True)
-    save_preferences(preferences, current)
+    save_preferences(isolated_preferences(preferences), current)
     called = []
 
     def handler(store, _arguments, cancelled):
@@ -47,7 +48,7 @@ def test_fresh_token_and_caller_supplied_hash_cannot_authorize_stale_nested_cons
     service, _audits, _owners = make_service(
         path,
         {"read": ProfileOperation(read), "save": ProfileOperation(handler, write=True)},
-        preferences_path=preferences,
+        preferences_paths=isolated_preferences(preferences),
     )
     try:
         token = service.submit("read").result(5).token

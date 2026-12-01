@@ -29,6 +29,7 @@ from devtools.parser_engine_pilot.review_accountless_export import DEFINITION as
 from devtools.parser_engine_pilot.review_accountless_export import SOURCE as MOHELA_SOURCE
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 
 DEFINITION = (
@@ -56,7 +57,7 @@ def _workspace(tmp_path: Path) -> Workspace:
         tmp_path / "fresh.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(snapshot, signature)
     # These shell tests begin after the separately tested first-import guide.
@@ -340,15 +341,17 @@ def test_profile_menu_shows_current_copyable_data_locations_and_privacy(tmp_path
         fields = shown[-1].findChildren(QLineEdit)
         assert [field.text() for field in fields] == [
             str(workspace.profile_path),
+            str(workspace.preferences_paths.profile),
+            str(workspace.preferences_paths.application),
+            str(workspace.preferences_paths.local),
             str(workspace.catalog_cache.root),
-            str(workspace.preferences_path),
             str(workspace.managed_originals_path()),
-            str(workspace.import_settings_path),
+            str(window.state_path),
         ]
         assert all(field.isReadOnly() for field in fields)
         privacy = " ".join(label.text() for label in shown[-1].findChildren(QLabel))
         assert "does not encrypt" in privacy
-        assert "not the separate signed catalog cache" in privacy
+        assert "not the separate installed statement formats" in privacy
         second = tmp_path / "second.db"
         with ProfileStore.create(second):
             pass
@@ -427,7 +430,7 @@ def test_window_installs_local_signed_catalog_before_enabling_import(tmp_path: P
         tmp_path / "fresh.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: str(release))
     window = WorkspaceWindow(workspace)
@@ -535,7 +538,7 @@ def test_document_actions_capture_original_and_route_batch_without_writes(tmp_pa
 
     class Operation(QObject):
         status_changed = Signal(str)
-        status = "Opening retained original…"
+        status = "Opening retained originalâ€¦"
 
     operation = Operation()
 

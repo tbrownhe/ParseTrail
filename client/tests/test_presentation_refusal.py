@@ -10,6 +10,7 @@ from parsetrail.core.profile_service import ProfileService, ProfileServiceError
 from parsetrail.core.profile_store import ProfileStore
 from parsetrail.core.review_presentation import ReviewPresentationPatch
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_transaction_tags import profile
 
 
@@ -61,7 +62,9 @@ def test_stale_generation_layout_refusal_preserves_admission_and_confirmed_finan
         return original_audit(store, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "audit_profile", audited)
-    service = ProfileService(path, profile_operations(), preferences_path=tmp_path / "preferences.json")
+    service = ProfileService(
+        path, profile_operations(), preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     try:
         service.ready.result(10)
         old_style, stale_style, prepared = prepare_after_preferences_change(service, rows[0])
@@ -91,8 +94,8 @@ def test_stale_generation_layout_refusal_preserves_admission_and_confirmed_finan
 def test_real_changes_after_layout_refusal_still_invalidate_confirmed_financial_token(tmp_path, change):
     path, store, _, rows = profile(tmp_path)
     store.__exit__()
-    preferences_path = tmp_path / "preferences.json"
-    service = ProfileService(path, profile_operations(), preferences_path=preferences_path)
+    preferences_paths = tmp_path / "preferences.json"
+    service = ProfileService(path, profile_operations(), preferences_paths=isolated_preferences(preferences_paths))
     try:
         service.ready.result(10)
         old_style, stale_style, prepared = prepare_after_preferences_change(service, rows[0])
@@ -100,7 +103,10 @@ def test_real_changes_after_layout_refusal_still_invalidate_confirmed_financial_
             service.submit("store.write", stale_style, expected=old_style.token).result(10)
         assert read(service, "review_presentation_snapshot").token == prepared.token
         if change == "preferences":
-            save_preferences(preferences_path, replace(prepared.value.preferences, allow_assumed_posting_dates=False))
+            save_preferences(
+                isolated_preferences(preferences_paths),
+                replace(prepared.value.preferences, allow_assumed_posting_dates=False),
+            )
         else:
             with ProfileStore.open(path) as external:
                 if change == "database":
@@ -128,12 +134,12 @@ def test_real_changes_after_layout_refusal_still_invalidate_confirmed_financial_
 def test_malformed_preferences_during_refusal_invalidate_admission_without_masking_stale_error(tmp_path, monkeypatch):
     path, store, _, rows = profile(tmp_path)
     store.__exit__()
-    preferences_path = tmp_path / "preferences.json"
-    service = ProfileService(path, profile_operations(), preferences_path=preferences_path)
+    preferences_paths = tmp_path / "preferences.json"
+    service = ProfileService(path, profile_operations(), preferences_paths=isolated_preferences(preferences_paths))
     try:
         service.ready.result(10)
         old_style, stale_style, prepared = prepare_after_preferences_change(service, rows[0])
-        original_preferences = preferences_path.read_bytes()
+        original_preferences = preferences_paths.read_bytes()
         original_database = path.read_bytes()
         original_token = ProfileService._token
         token_calls = []
@@ -146,7 +152,7 @@ def test_malformed_preferences_during_refusal_invalidate_admission_without_maski
                 # second checks unchanged authority after the refusal rolls
                 # back; make the separate preferences file malformed then.
                 if len(token_calls) == 2:
-                    preferences_path.write_bytes(b"public malformed preferences {")
+                    preferences_paths.write_bytes(b"public malformed preferences {")
             return token
 
         with monkeypatch.context() as scoped:
@@ -155,12 +161,12 @@ def test_malformed_preferences_during_refusal_invalidate_admission_without_maski
                 service.submit("store.write", stale_style, expected=old_style.token).result(10)
         assert len(token_calls) == 2
         assert not service._admitted
-        with pytest.raises(ValueError, match="^v2_preferences_shape$"):
+        with pytest.raises(ValueError, match="^preferences_shape$"):
             service.submit(
                 "store.write", StoreCommand("post_ordinary_changes", (prepared.value,)), expected=prepared.token
             ).result(10)
         assert not service._admitted and path.read_bytes() == original_database
-        preferences_path.write_bytes(original_preferences)
+        preferences_paths.write_bytes(original_preferences)
         current = read(service, "review_presentation_snapshot")
         assert current.token.generation > prepared.token.generation
         assert current.value == old_style.value

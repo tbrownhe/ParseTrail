@@ -7,6 +7,8 @@ import pytest
 from parsetrail.core import bounded_pdf_text as module
 from parsetrail.core.worker_limits import WorkerError, WorkerLimits
 
+from .scoped_preferences_helpers import isolated_preferences
+
 
 @pytest.fixture
 def worker(monkeypatch):
@@ -125,7 +127,7 @@ def test_capital_import_prepares_once_then_commits_and_reads_without_decoding(tm
         tmp_path / "profile.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(snapshot, signature)
     source = tmp_path / "public-synthetic.pdf"

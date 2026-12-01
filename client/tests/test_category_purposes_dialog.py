@@ -24,6 +24,7 @@ from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_cash_activity_review import DEFINITION, SOURCE
 
 
@@ -52,7 +53,7 @@ def _dispose(dialog, app):
 
 def _preferences(profile, *, assumed=False):
     path = profile.with_suffix(".preferences.json")
-    save_preferences(path, Preferences(False, assumed))
+    save_preferences(isolated_preferences(path), Preferences(False, assumed))
     return path
 
 
@@ -103,14 +104,19 @@ def _dialog(profile, evidence, kind):
     if kind == "cash":
         from parsetrail.gui.cash_activity_review import CashActivityReview
 
-        view = CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
+        view = CashActivityReview(
+            profile, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(profile))
+        )
         wait_for_jobs(view)
         view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
         return view
     from parsetrail.gui.card_purchase_review import CardPurchaseReview
 
     workspace = Workspace.open(
-        profile, profile.parent / "catalog", trusted_keys={}, preferences_path=_preferences(profile, assumed=True)
+        profile,
+        profile.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(_preferences(profile, assumed=True)),
     )
     workspace.set_allow_assumed_posting_dates(True)
     view = CardPurchaseReview(workspace, evidence.source_sha256)
@@ -330,7 +336,7 @@ def test_seeded_builtin_is_fixed_and_custom_same_name_remains_distinct(tmp_path,
     with ProfileStore.create(profile) as store:
         store.add_category_account("expense:custom-interest", "Loan interest", "expense")
     before = hashlib.sha256(profile.read_bytes()).hexdigest()
-    dialog = CategoryDialog(profile, preferences_path=_preferences(profile))
+    dialog = CategoryDialog(profile, preferences_paths=isolated_preferences(_preferences(profile)))
     wait_for_jobs(dialog)
     try:
         assert dialog.categories.count() == 2 and dialog.builtin.currentData() is None
@@ -413,7 +419,7 @@ def test_builtin_corruption_after_show_clears_budget_target_and_controls(tmp_pat
     with ProfileStore.create(profile) as store:
         store.ensure_builtin_category("builtin:loan-interest")
         store.set_category_budget_rate("builtin:loan-interest", date(2026, 1, 1), 2500)
-    dialog = CategoryDialog(profile, preferences_path=_preferences(profile))
+    dialog = CategoryDialog(profile, preferences_paths=isolated_preferences(_preferences(profile)))
     wait_for_jobs(dialog)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
@@ -468,7 +474,10 @@ def test_budget_failure_distinguishes_confirmed_save_and_retained_unsaved_draft(
         store.add_category_account("expense:food", "Food", "expense")
         store.set_category_budget_rate("expense:food", month, 2500)
     dialog = CategoryDialog(
-        profile, initial_month=month, selected_category_id="expense:food", preferences_path=_preferences(profile)
+        profile,
+        initial_month=month,
+        selected_category_id="expense:food",
+        preferences_paths=isolated_preferences(_preferences(profile)),
     )
     dialog.resize(900, 672)
     dialog.show()
@@ -536,7 +545,10 @@ def test_retry_current_state_recovers_selected_category_and_unsaved_draft_withou
         store.add_category_account("expense:food", "Food", "expense")
         store.set_category_budget_rate("expense:food", month, 2500)
     dialog = CategoryDialog(
-        profile, initial_month=month, selected_category_id="expense:food", preferences_path=_preferences(profile)
+        profile,
+        initial_month=month,
+        selected_category_id="expense:food",
+        preferences_paths=isolated_preferences(_preferences(profile)),
     )
     dialog.resize(900, 672)
     dialog.show()
@@ -594,7 +606,10 @@ def test_repeated_slow_budget_failure_keeps_recovered_draft_disabled_until_succe
             store.add_category_account("expense:" + category, category.title(), "expense")
         store.set_category_budget_rate("expense:food", month, 2500)
     dialog = CategoryDialog(
-        profile, initial_month=month, selected_category_id="expense:food", preferences_path=_preferences(profile)
+        profile,
+        initial_month=month,
+        selected_category_id="expense:food",
+        preferences_paths=isolated_preferences(_preferences(profile)),
     )
     dialog.resize(900, 672)
     dialog.show()

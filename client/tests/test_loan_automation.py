@@ -11,13 +11,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.data_catalog import key_id_for_public_key
 from parsetrail.core.import_accounts import ImportAccountChoice, prepare_import_accounts
 from parsetrail.core.loan_automation import AUTOMATIC_REASON
-from parsetrail.core.preferences import Preferences, load_preferences, save_preferences
+from parsetrail.core.preferences import Preferences, load_preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.core.workspace import Workspace
 from scripts.catalog_release import signed_catalog_bytes
 
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources, pdf_document, text_page
 from devtools.parser_engine_pilot.test_loan_history_lines import lines
+
+from .scoped_preferences_helpers import isolated_preferences, seed_preferences
 
 
 def loan_account():
@@ -50,7 +52,7 @@ def loan_workspace(tmp_path, *, existing_account=True):
         tmp_path / "review.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     release = tmp_path / "release"
     release.mkdir()
@@ -80,17 +82,24 @@ def enable(workspace):
     workspace.set_allow_assumed_posting_dates(True)
 
 
-def test_preferences_default_old_file_validation_and_setter_preservation(tmp_path):
+def test_preferences_defaults_scoped_validation_and_setter_preservation(tmp_path):
     path = tmp_path / "preferences.json"
-    assert load_preferences(path).auto_post_loan_payments
-    path.write_text('{"allow_abbreviated_account_matching": false}')
-    assert not load_preferences(path).auto_post_loan_payments
+    assert load_preferences(isolated_preferences(path)).auto_post_loan_payments
+    path.write_text('{"schema_version":1,"preferences":{"allow_abbreviated_account_matching":false}}')
+    assert load_preferences(isolated_preferences(path)).auto_post_loan_payments
     for bad in (1, "true", None):
-        path.write_text(json.dumps({"allow_abbreviated_account_matching": False, "auto_post_loan_payments": bad}))
-        with pytest.raises(ValueError, match="v2_preferences_shape"):
-            load_preferences(path)
-    save_preferences(path, Preferences(auto_post_loan_payments=True))
-    assert load_preferences(path).auto_post_loan_payments
+        path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "preferences": {"allow_abbreviated_account_matching": False, "auto_post_loan_payments": bad},
+                }
+            )
+        )
+        with pytest.raises(ValueError, match="preferences_shape"):
+            load_preferences(isolated_preferences(path))
+    seed_preferences(isolated_preferences(path), Preferences(auto_post_loan_payments=True))
+    assert load_preferences(isolated_preferences(path)).auto_post_loan_payments
 
 
 def test_other_preference_setters_preserve_automation(tmp_path):
@@ -254,7 +263,7 @@ def test_profile_switch_after_evidence_import_refuses_automatic_posting(tmp_path
     service = ProfileService(
         original_profile,
         profile_import_operations(),
-        preferences_path=workspace.preferences_path,
+        preferences_paths=isolated_preferences(workspace.preferences_paths),
         publish=import_then_switch,
     )
     try:

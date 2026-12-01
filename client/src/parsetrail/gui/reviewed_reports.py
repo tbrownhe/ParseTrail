@@ -383,7 +383,7 @@ class ReviewedReportsDialog(QDialog):
     tags_changed = Signal()
 
     def __init__(
-        self, profile: Path, parent=None, *, embedded=False, initial_tab=0, positions_only=False, preferences_path=None
+        self, profile: Path, parent=None, *, embedded=False, initial_tab=0, positions_only=False, preferences_paths=None
     ):
         super().__init__(parent)
         self.embedded = embedded
@@ -392,11 +392,11 @@ class ReviewedReportsDialog(QDialog):
         self.profile = profile
         self.tag_filter = TagFilter()
         self._tag_catalog = None
-        self.read_jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.read_jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.read_jobs.completed.connect(self._report_finished)
         self.read_jobs.failed.connect(self._report_failed)
         self.read_jobs.busy_changed.connect(self._read_busy_changed)
-        self.export_jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.export_jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.export_jobs.completed.connect(self._export_finished)
         self.export_jobs.failed.connect(self._export_failed)
         self.export_jobs.busy_changed.connect(lambda _busy: self._show_selected_tab())
@@ -598,7 +598,7 @@ class ReviewedReportsDialog(QDialog):
     def _choose_tags(self):
         try:
             snapshot = run_profile_request(
-                self, self.profile, StoreCommand("tag_snapshot"), preferences_path=self.read_jobs.preferences_path
+                self, self.profile, StoreCommand("tag_snapshot"), preferences_paths=self.read_jobs.preferences_paths
             )
         except Exception as exc:
             QMessageBox.warning(self, "Tags unavailable", str(exc))
@@ -662,7 +662,7 @@ class ReviewedReportsDialog(QDialog):
             self.profile,
             self,
             month=date(selected.year(), selected.month(), 1),
-            preferences_path=self.read_jobs.preferences_path,
+            preferences_paths=self.read_jobs.preferences_paths,
         )
         exec_disposable(dialog)
         self.invalidate(read=True)
@@ -914,7 +914,7 @@ class ReviewedReportsDialog(QDialog):
                 end = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
                 exec_disposable(
                     AssetAcquisitionHistory(
-                        self.profile, self, start=start, end=end, preferences_path=self.read_jobs.preferences_path
+                        self.profile, self, start=start, end=end, preferences_paths=self.read_jobs.preferences_paths
                     )
                 )
                 return
@@ -935,7 +935,7 @@ class ReviewedReportsDialog(QDialog):
                 total_minor=expected,
             )
             tagged_dialog = TaggedReportDrilldown(
-                self.profile, report, self, preferences_path=self.read_jobs.preferences_path, category_id=account_id
+                self.profile, report, self, preferences_paths=self.read_jobs.preferences_paths, category_id=account_id
             )
             try:
                 tagged_dialog.exec()
@@ -951,7 +951,7 @@ class ReviewedReportsDialog(QDialog):
             start=start,
             end=end,
             expected_total_minor=expected,
-            preferences_path=self.read_jobs.preferences_path,
+            preferences_paths=self.read_jobs.preferences_paths,
             parent=self,
             review_available=self.embedded,
         )
@@ -1013,7 +1013,7 @@ class ReviewedReportsDialog(QDialog):
             self,
             self._history_original_request,
             profile=self.profile,
-            preferences_path=self.read_jobs.preferences_path,
+            preferences_paths=self.read_jobs.preferences_paths,
         )
         self.history_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.history_table.setSelectionBehavior(QAbstractItemView.SelectRows)

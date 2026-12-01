@@ -255,13 +255,13 @@ class _SavedTagsUnavailable(Exception):
 
 
 class _TagRequestDialog(QDialog):
-    def __init__(self, profile, snapshot, parent=None, *, preferences_path=None):
+    def __init__(self, profile, snapshot, parent=None, *, preferences_paths=None):
         super().__init__(parent)
         self.profile, self.snapshot = profile, snapshot
-        self.preferences_path = preferences_path
+        self.preferences_paths = preferences_paths
         self.changed = False
         self.current_available = True
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
 
     def request(self, method, args=(), kwargs=None, *, write=False):
         outcome = run_profile_request(
@@ -269,7 +269,7 @@ class _TagRequestDialog(QDialog):
             self.profile,
             StoreCommand(method, args, kwargs or {}),
             write=write,
-            preferences_path=self.preferences_path,
+            preferences_paths=self.preferences_paths,
             title="Saving tags" if write else "Checking tags",
             progress_delay=150,
             controller=self.jobs,
@@ -327,12 +327,12 @@ class _TagRequestDialog(QDialog):
 class TagManager(_TagRequestDialog):
     """Each definition Save is explicit; closing does not roll it back."""
 
-    def __init__(self, profile, snapshot, parent=None, *, preferences_path=None):
-        super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
+    def __init__(self, profile, snapshot, parent=None, *, preferences_paths=None):
+        super().__init__(profile, snapshot, parent, preferences_paths=preferences_paths)
         self.setWindowTitle("Manage tags and kinds")
         self.resize(760, 650)
         self._pending_style = {}
-        self.presentation = ReviewPresentationController(self, profile, preferences_path=preferences_path)
+        self.presentation = ReviewPresentationController(self, profile, preferences_paths=preferences_paths)
         self.presentation.snapshot_changed.connect(self._style_loaded)
         self.presentation.failed.connect(self._style_failed)
         layout = QVBoxLayout(self)
@@ -641,8 +641,8 @@ class TagManager(_TagRequestDialog):
 class CreateTag(_TagRequestDialog):
     """Create a definition directly; assignment remains a separate confirmed save."""
 
-    def __init__(self, profile, snapshot, parent=None, *, preferences_path=None):
-        super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
+    def __init__(self, profile, snapshot, parent=None, *, preferences_paths=None):
+        super().__init__(profile, snapshot, parent, preferences_paths=preferences_paths)
         self.setWindowTitle("Create tag")
         self.resize(470, 230)
         layout = QVBoxLayout(self)
@@ -695,9 +695,9 @@ class CreateTag(_TagRequestDialog):
 
 class EditTransactionTags(_TagRequestDialog):
     def __init__(
-        self, profile, snapshot, transaction_ids, parent=None, *, preferences_path=None, selection_labels=None
+        self, profile, snapshot, transaction_ids, parent=None, *, preferences_paths=None, selection_labels=None
     ):
-        super().__init__(profile, snapshot, parent, preferences_path=preferences_path)
+        super().__init__(profile, snapshot, parent, preferences_paths=preferences_paths)
         self.transaction_ids = tuple(sorted(set(transaction_ids)))
         self._transaction_id_set = frozenset(self.transaction_ids)
         self._member_rows = tuple(
@@ -808,7 +808,7 @@ class EditTransactionTags(_TagRequestDialog):
             self.table.setRowHidden(row, text.casefold() not in self.table.item(row, 0).text().casefold())
 
     def _manage(self):
-        dialog = TagManager(self.profile, self.snapshot, self, preferences_path=self.preferences_path)
+        dialog = TagManager(self.profile, self.snapshot, self, preferences_paths=self.preferences_paths)
         try:
             dialog.exec()
             self.changed |= dialog.changed
@@ -822,7 +822,7 @@ class EditTransactionTags(_TagRequestDialog):
             dialog.deleteLater()
 
     def _create(self):
-        dialog = CreateTag(self.profile, self.snapshot, self, preferences_path=self.preferences_path)
+        dialog = CreateTag(self.profile, self.snapshot, self, preferences_paths=self.preferences_paths)
         try:
             dialog.exec()
             self.changed |= dialog.changed
@@ -897,9 +897,9 @@ class TagReviewBar(QWidget):
     snapshot_loaded = Signal()
     selection_requested = Signal()
 
-    def __init__(self, parent, profile, *, preferences_path=None, source_sha256=None):
+    def __init__(self, parent, profile, *, preferences_paths=None, source_sha256=None):
         super().__init__(parent)
-        self.profile, self.preferences_path = profile, preferences_path
+        self.profile, self.preferences_paths = profile, preferences_paths
         self.source_sha256 = source_sha256
         self.snapshot = None
         self.metadata_state = "loading"
@@ -908,7 +908,7 @@ class TagReviewBar(QWidget):
         self._selection_labels = {}
         self._by_row = {}
         self._generation = 0
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
         layout = QHBoxLayout(self)
@@ -1030,7 +1030,7 @@ class TagReviewBar(QWidget):
             if row_id in self._by_row
         }
         dialog = EditTransactionTags(
-            self.profile, self.snapshot, ids, self, preferences_path=self.preferences_path, selection_labels=labels
+            self.profile, self.snapshot, ids, self, preferences_paths=self.preferences_paths, selection_labels=labels
         )
         try:
             dialog.exec()

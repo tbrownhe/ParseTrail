@@ -24,7 +24,7 @@ from parsetrail.gui.profile_jobs import ProfileJobs
 
 
 class AssetAcquisitionHistory(QDialog):
-    def __init__(self, profile, parent=None, *, asset_account_id=None, start=None, end=None, preferences_path=None):
+    def __init__(self, profile, parent=None, *, asset_account_id=None, start=None, end=None, preferences_paths=None):
         super().__init__(parent)
         self.setWindowTitle("Recorded asset purchases")
         self.resize(920, 570)
@@ -40,7 +40,7 @@ class AssetAcquisitionHistory(QDialog):
         layout.addWidget(self.summary)
         self.table = QTableWidget(0, 6, self)
         install_original_navigation(
-            self.table, self, self._original_request, profile=profile, preferences_path=preferences_path
+            self.table, self, self._original_request, profile=profile, preferences_paths=preferences_paths
         )
         self.table.setHorizontalHeaderLabels(
             ("Accounting date", "Asset", "Funding account", "Recorded cost change", "Interpretation", "State")
@@ -68,7 +68,7 @@ class AssetAcquisitionHistory(QDialog):
         self.original_button.setEnabled(False)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
         self.jobs.submit(
@@ -177,7 +177,7 @@ class AssetAcquisitionHistory(QDialog):
         if source is not None:
             self.original_button.setEnabled(False)
             self.original_open = open_original_document(
-                self.jobs.profile, source, parent=self, preferences_path=self.jobs.preferences_path
+                self.jobs.profile, source, parent=self, preferences_paths=self.jobs.preferences_paths
             )
             self.original_open.status_changed.connect(self.status.setText)
             self.original_open.finished.connect(self._original_finished)

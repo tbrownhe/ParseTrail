@@ -15,6 +15,7 @@ from parsetrail.gui.reviewed_reports import ReviewedReportsDialog
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_reviewed_reports_dialog import DEFINITION, SOURCE
 
 
@@ -40,7 +41,7 @@ def test_inventory_reports_reuse_admission_and_connection(qtbot, tmp_path, monke
 
     monkeypatch.setattr(ProfileStore, "audit_profile", counted)
     owner = QWidget()
-    jobs = ProfileJobs(owner, profile, preferences_path=preferences)
+    jobs = ProfileJobs(owner, profile, preferences_paths=isolated_preferences(preferences))
     qtbot.waitUntil(jobs.service.ready.done)
     jobs.service.ready.result()
 
@@ -107,7 +108,7 @@ def test_export_formats_frozen_snapshot_without_profile_access(qtbot, tmp_path, 
     from parsetrail.core import report_export
 
     profile, preferences = _fresh_profile(tmp_path)
-    dialog = ReviewedReportsDialog(profile, preferences_path=preferences)
+    dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(preferences))
     destination = tmp_path / "reviewed.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(destination), ""))
     notices = []
@@ -148,7 +149,7 @@ def test_dirty_hidden_report_rejects_obsolete_delivery(qtbot, tmp_path, monkeypa
         return original(store, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "reviewed_category_summary", blocked)
-    dialog = ReviewedReportsDialog(profile, preferences_path=preferences)
+    dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(preferences))
     try:
         qtbot.waitUntil(entered.is_set)
         dialog.invalidate(read=False)
@@ -167,7 +168,7 @@ def test_dirty_hidden_report_rejects_obsolete_delivery(qtbot, tmp_path, monkeypa
 def test_cancelled_inventory_delivers_terminal_outcome(qtbot, tmp_path, monkeypatch):
     profile, preferences = _fresh_profile(tmp_path)
     owner = QWidget()
-    jobs = ProfileJobs(owner, profile, preferences_path=preferences)
+    jobs = ProfileJobs(owner, profile, preferences_paths=isolated_preferences(preferences))
     entered, release = Event(), Event()
     original = ProfileStore.document_summaries
 
@@ -197,7 +198,7 @@ def test_confirmed_file_output_survives_close(qtbot, tmp_path, monkeypatch):
     from parsetrail.core import report_export
 
     profile, preferences = _fresh_profile(tmp_path)
-    dialog = ReviewedReportsDialog(profile, preferences_path=preferences)
+    dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(preferences))
     destination = tmp_path / "confirmed.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(destination), ""))
     notices = []
@@ -229,7 +230,7 @@ def test_confirmed_file_output_survives_close(qtbot, tmp_path, monkeypatch):
 
 def test_native_report_sql_views_at_two_sizes(qtbot, tmp_path, journey_artifacts):
     profile, preferences = _fresh_profile(tmp_path)
-    dialog = ReviewedReportsDialog(profile, preferences_path=preferences)
+    dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(preferences))
     try:
         dialog.show()
         dialog.set_period(date(2026, 10, 1), date(2026, 11, 1))
@@ -268,7 +269,8 @@ def test_report_shutdown_has_clean_raw_process_exit(tmp_path):
             time.sleep(0.1)
             return original(store, **kwargs)
         ProfileStore.reviewed_category_summary = delayed
-        dialog = ReviewedReportsDialog(Path(sys.argv[1]), preferences_path=Path(sys.argv[2]))
+        from client.tests.scoped_preferences_helpers import isolated_preferences
+        dialog = ReviewedReportsDialog(Path(sys.argv[1]), preferences_paths=isolated_preferences(Path(sys.argv[2])))
         dialog.show()
         QTimer.singleShot(30, app.quit)
         app.exec()

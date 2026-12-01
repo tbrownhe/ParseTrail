@@ -169,7 +169,7 @@ class StatementBrowser(QWidget):
             if (
                 isinstance(candidate, ProfileJobs)
                 and candidate.profile == self.workspace.profile_path.resolve()
-                and candidate.preferences_path == self.workspace.preferences_path.resolve()
+                and candidate.preferences_paths == self.workspace.preferences_paths.resolved()
             ):
                 if candidate._closed:
                     raise ValueError("profile_service_owner_closed")
@@ -177,17 +177,25 @@ class StatementBrowser(QWidget):
                 return candidate
             current = current.parent()
         self._owns_original_jobs = True
-        return ProfileJobs(self, self.workspace.profile_path, preferences_path=self.workspace.preferences_path)
+        return ProfileJobs(self, self.workspace.profile_path, preferences_paths=self.workspace.preferences_paths)
 
     @property
     def pending(self):
         return self._operation is not None and isValid(self._operation) and self._operation.pending
 
-    def set_workspace(self, workspace):
+    def set_workspace(self, workspace, *, presentation_path=None):
         self.request_cancel()
         if self._owns_original_jobs:
             self._original_jobs.close()
         self.workspace = workspace
+        if presentation_path is not None:
+            self.presentation_path = Path(presentation_path)
+            self._preview_visible = True
+            self._ratios = {Qt.Horizontal: 4200 if self.compact else 4500, Qt.Vertical: 4300}
+            self._read_presentation()
+            self.preview.setVisible(self._preview_visible)
+            self.toggle_preview.setText("Hide original" if self._preview_visible else "Show original")
+            self._responsive_layout()
         self._original_jobs = self._profile_owner()
         self._source = None
         self._documents = ()

@@ -13,6 +13,7 @@ from PySide6.QtCore import QDate, Qt
 from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts, enter_text
 from .qt_journey_scenarios import SOURCE
+from .scoped_preferences_helpers import isolated_preferences
 from .test_cash_activity_review import DEFINITION
 
 
@@ -31,7 +32,7 @@ def test_saved_category_budget_is_edit_task_not_missing_new_category(qtbot, qapp
         profile,
         initial_month=date(2026, 10, 22),
         selected_category_id="food",
-        preferences_path=profile.with_name("synthetic-preferences.json"),
+        preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json")),
     )
     _settle(dialog)
     qtbot.addWidget(dialog)
@@ -80,7 +81,9 @@ def test_category_creation_is_first_task_only_for_empty_profile(qtbot, qapp, tmp
     profile = tmp_path / "empty.db"
     with ProfileStore.create(profile):
         pass
-    dialog = CategoryDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = CategoryDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     _settle(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
@@ -131,7 +134,9 @@ def test_income_category_has_no_expense_budget_task(qtbot, tmp_path):
     with ProfileStore.create(profile) as store:
         store.add_category_account("wages", "Wages", "income")
     dialog = CategoryDialog(
-        profile, selected_category_id="wages", preferences_path=profile.with_name("synthetic-preferences.json")
+        profile,
+        selected_category_id="wages",
+        preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json")),
     )
     _settle(dialog)
     qtbot.addWidget(dialog)

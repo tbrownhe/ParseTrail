@@ -45,7 +45,7 @@ class SourceAccountReview(QDialog):
         self.workspace = workspace
         self.profile = workspace.profile_path
         self.source_sha256 = source_sha256
-        self.jobs = ProfileJobs(self, self.profile, preferences_path=workspace.preferences_path)
+        self.jobs = ProfileJobs(self, self.profile, preferences_paths=workspace.preferences_paths)
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy)

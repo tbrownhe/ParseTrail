@@ -98,7 +98,7 @@ class GettingStarted(QDialog):
     def __init__(self, workspace, parent=None, *, first_import=False, snapshot=None):
         super().__init__(parent)
         self.workspace, self.first_import = workspace, first_import
-        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
         try:
             self.expected_snapshot = snapshot or preference_snapshot(workspace, self, introduction=first_import)
         except BaseException:

@@ -243,7 +243,7 @@ class ReviewColumnsDialog(QDialog):
 class ReviewColumnsController(QObject):
     """Keep model indices and financial selection intact while moving headers."""
 
-    def __init__(self, parent, table, model, profile, *, family, preferences_path=None):
+    def __init__(self, parent, table, model, profile, *, family, preferences_paths=None):
         super().__init__(parent)
         self.table, self.model, self.family = table, model, family
         self.header = table.header() if hasattr(table, "header") else table.horizontalHeader()
@@ -253,7 +253,7 @@ class ReviewColumnsController(QObject):
         self.button = QPushButton("Columns…", parent)
         self.button.setAccessibleName("Choose review columns")
         self.button.clicked.connect(self.configure)
-        self.presentation = ReviewPresentationController(self, profile, preferences_path=preferences_path)
+        self.presentation = ReviewPresentationController(self, profile, preferences_paths=preferences_paths)
         self.presentation.snapshot_changed.connect(self._snapshot_changed)
         self.presentation.failed.connect(self._failed)
         self.presentation.saved.connect(self._saved)

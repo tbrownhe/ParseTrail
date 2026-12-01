@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from .institution_helpers import add_test_financial_account
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
 from .qt_owned_windows import dispose_owned_window
+from .scoped_preferences_helpers import isolated_preferences
 
 DEFINITION = (Path(__file__).parents[2] / "devtools/source_fixtures/synthetic-posted-cash-definition.json").read_bytes()
 
@@ -65,7 +66,7 @@ def cash(tmp_path):
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:travel", "Travel", "expense")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
-    save_preferences(_preferences(path), Preferences())
+    save_preferences(isolated_preferences(_preferences(path)), Preferences())
     return path, evidence
 
 
@@ -85,7 +86,9 @@ def test_exact_reveal_during_refresh_overrides_empty_selection_restore(cash, mon
     target = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
     with ProfileStore.open(path) as store:
         store.post_reviewed_cash_category(target, "expense:food", reason="Saved source review")
-    view = wait_for_review(CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
+    view = wait_for_review(
+        CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
+    )
     original = ProfileStore.source_interpretation_snapshot
     started, release = threading.Event(), threading.Event()
 
@@ -129,7 +132,7 @@ def test_cash_shell_and_search_remain_responsive_during_worker_read(cash, monkey
         return original(store, *args, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "source_interpretation_snapshot", delayed)
-    view = CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path))
+    view = CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
     try:
         assert view.basis is None and not review_action(view).isEnabled()
         assert "Loading" in view.operation_status.text()
@@ -151,7 +154,9 @@ def test_cash_shell_and_search_remain_responsive_during_worker_read(cash, monkey
 
 def test_exact_sort_filter_and_next_pending_preserve_row_identity(cash):
     path, evidence = cash
-    view = wait_for_review(CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
+    view = wait_for_review(
+        CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
+    )
     try:
         view.table.sortByColumn(2, Qt.AscendingOrder)
         view.table.selectRow(0)
@@ -188,7 +193,9 @@ def test_async_write_advances_pending_and_retains_correction_history(cash, monke
         return original(store, *args, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "post_ordinary_changes", record)
-    view = wait_for_review(CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
+    view = wait_for_review(
+        CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
+    )
     try:
         row_id = view._current().row_id
         view.purpose.setCurrentIndex(view.purpose.findData("expense"))
@@ -216,7 +223,9 @@ def test_async_write_advances_pending_and_retains_correction_history(cash, monke
 
 def test_confirmation_cannot_write_to_switched_workspace(cash, tmp_path, monkeypatch):
     path, evidence = cash
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     other = tmp_path / "other.db"
     ProfileStore.snapshot_to(path, other)
     warnings = []
@@ -243,7 +252,9 @@ def test_confirmation_cannot_write_to_switched_workspace(cash, tmp_path, monkeyp
 
 def test_staged_filter_keeps_hidden_rows_and_atomic_batch(cash, monkeypatch):
     path, evidence = cash
-    view = wait_for_review(CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
+    view = wait_for_review(
+        CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
+    )
     try:
         view.table.selectRow(0)
         wait_for_review(view)
@@ -287,7 +298,9 @@ def test_staged_filter_keeps_hidden_rows_and_atomic_batch(cash, monkeypatch):
 
 def test_unstaged_choices_survive_filtering_without_read_or_post(cash):
     path, evidence = cash
-    view = wait_for_review(CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
+    view = wait_for_review(
+        CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
+    )
     try:
         view.table.selectRow(0)
         wait_for_review(view)
@@ -311,7 +324,7 @@ def test_unstaged_choices_survive_filtering_without_read_or_post(cash):
 def test_jobs_coalesce_reads_and_writes_remain_owned_until_completion(cash, monkeypatch):
     path, _ = cash
     started, release = threading.Event(), threading.Event()
-    jobs = ProfileJobs(None, path, preferences_path=_preferences(path))
+    jobs = ProfileJobs(None, path, preferences_paths=isolated_preferences(_preferences(path)))
     jobs.submit("warm", StoreCommand("category_accounts"))
     wait_until(lambda: not jobs.pending)
     with ProfileStore.open(path, read_only=True) as store:
@@ -374,7 +387,7 @@ def test_cancelled_read_and_failure_never_reenable_posting(cash, monkeypatch):
         return original(store, *args, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "source_interpretation_snapshot", delayed)
-    view = CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path))
+    view = CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
     try:
         wait_until(started.is_set)
         view._cancel_loading()
@@ -410,7 +423,9 @@ def test_card_explicit_date_batch_and_embedded_escape(tmp_path):
     section = evidence.payload.accounts[0]
     with ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     view = wait_for_review(CardPurchaseReview(workspace, evidence.source_sha256, embedded=True))
     try:
         assert view._current().status == "Enable assumed dates or enter a corrected date"
@@ -444,7 +459,9 @@ def test_reviewed_elsewhere_uses_owning_event_and_blocks_ordinary_staging(tmp_pa
     with ProfileStore.open(path) as store:
         store.post_reviewed_transfer(outgoing, incoming, preferences=Preferences(), reason="Reviewed payment")
         source = decode_source_allocation(outgoing).source_sha256
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     view = wait_for_review(CashActivityReview(path, source, workspace=workspace))
     opened = []
     monkeypatch.setattr(TransferReview, "exec", lambda dialog: opened.append(dialog._focus_row_id))
@@ -470,7 +487,9 @@ def test_exact_batch_dialog_cancel_then_confirm_preserves_staged_choices(cash, m
     from PySide6.QtWidgets import QDialog, QPlainTextEdit
 
     path, evidence = cash
-    view = wait_for_review(CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
+    view = wait_for_review(
+        CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
+    )
     previews = []
     accepted = False
 
@@ -508,7 +527,9 @@ def test_stale_batch_refusal_keeps_choices_without_partial_posting(cash, monkeyp
     from PySide6.QtWidgets import QDialog
 
     path, evidence = cash
-    view = wait_for_review(CashActivityReview(path, evidence.source_sha256, preferences_path=_preferences(path)))
+    view = wait_for_review(
+        CashActivityReview(path, evidence.source_sha256, preferences_paths=isolated_preferences(_preferences(path)))
+    )
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, text: warnings.append(text))
     try:
@@ -535,8 +556,8 @@ def test_stale_batch_refusal_keeps_choices_without_partial_posting(cash, monkeyp
 
 def test_profile_job_writes_serialize_across_views(cash, monkeypatch):
     path, _ = cash
-    first = ProfileJobs(None, path, preferences_path=_preferences(path))
-    second = ProfileJobs(None, path, preferences_path=_preferences(path))
+    first = ProfileJobs(None, path, preferences_paths=isolated_preferences(_preferences(path)))
+    second = ProfileJobs(None, path, preferences_paths=isolated_preferences(_preferences(path)))
     started, release, second_started = threading.Event(), threading.Event(), threading.Event()
     original = ProfileStore.add_category_account
 
@@ -580,7 +601,7 @@ def test_destroyed_host_cancels_python_read_and_discards_late_result(cash, monke
 
     path, _ = cash
     host = QWidget()
-    jobs = ProfileJobs(host, path, preferences_path=_preferences(path))
+    jobs = ProfileJobs(host, path, preferences_paths=isolated_preferences(_preferences(path)))
     started, cancellation_observed = threading.Event(), threading.Event()
     results = []
     jobs.completed.connect(lambda *_args: results.append(True))

@@ -19,6 +19,7 @@ from devtools.parser_engine_pilot.review_accountless_export import main as demo_
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 
 DEFINITION = (
     Path(__file__).parents[2] / "devtools" / "parser_engine_pilot" / "mohela-account-history-definition.json"
@@ -42,7 +43,9 @@ def test_review_switches_explicit_file_and_mixed_row_modes(tmp_path: Path) -> No
         add_test_financial_account(store, FinancialAccount("loan-b", "Loan B", "liability", "mohela"))
     dialog = _ready_gui(
         review_accountless_export(
-            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+            profile,
+            evidence.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
         )
     )
     try:
@@ -117,7 +120,11 @@ def test_mixed_identity_export_reviews_only_unidentified_rows(tmp_path: Path) ->
         store.import_source(SOURCE, DEFINITION, mixed, suffix=".csv")
         add_test_financial_account(store, FinancialAccount("loan-a", "Loan A", "liability", "mohela"))
     dialog = _ready_gui(
-        AccountBindingReview(profile, mixed.source_sha256, preferences_path=(profile).with_name("preferences.json"))
+        AccountBindingReview(
+            profile,
+            mixed.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
+        )
     )
     try:
         assert dialog.model.rowCount() == 1
@@ -169,7 +176,9 @@ def test_accountless_review_explains_posted_assignment_lock(tmp_path: Path, assi
         store.post_reviewed_cash_category(row_id, "expense:food", reason="Reviewed coffee")
     dialog = _ready_gui(
         review_accountless_export(
-            profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json")
+            profile,
+            evidence.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
         )
     )
     try:
@@ -218,7 +227,11 @@ def test_one_reload_snapshot_and_100_row_selections_or_combo_repaints_do_no_data
 
     monkeypatch.setattr(ProfileStore, "accountless_binding_review_snapshot", snapshot)
     dialog = _ready_gui(
-        AccountBindingReview(profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json"))
+        AccountBindingReview(
+            profile,
+            evidence.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
+        )
     )
     try:
         assert reads == [evidence.source_sha256]
@@ -250,7 +263,11 @@ def test_saving_all_rows_publishes_current_assignments_and_preserves_selection_a
     app = QApplication.instance() or QApplication([])
     profile, evidence = _review_profile(tmp_path)
     dialog = _ready_gui(
-        AccountBindingReview(profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json"))
+        AccountBindingReview(
+            profile,
+            evidence.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
+        )
     )
     try:
         dialog.table.selectAll()
@@ -278,7 +295,11 @@ def test_saving_all_rows_publishes_current_assignments_and_preserves_selection_a
         dialog.close()
         app.processEvents()
     reopened = _ready_gui(
-        AccountBindingReview(profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json"))
+        AccountBindingReview(
+            profile,
+            evidence.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
+        )
     )
     try:
         assert "Row assignments: 2 of 2" in reopened.status.text()
@@ -311,7 +332,11 @@ def test_cached_selection_never_bypasses_a_new_posted_history_lock_at_save(tmp_p
         store.add_category_account("expense:food", "Food", "expense")
         store.assign_rows_account(evidence.source_sha256, (row_id,), "cash-a")
     dialog = _ready_gui(
-        AccountBindingReview(profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json"))
+        AccountBindingReview(
+            profile,
+            evidence.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
+        )
     )
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
@@ -345,7 +370,11 @@ def test_reload_failure_invalidates_safe_guards_and_actions_retains_choices_then
     app = QApplication.instance() or QApplication([])
     profile, evidence = _review_profile(tmp_path)
     dialog = _ready_gui(
-        AccountBindingReview(profile, evidence.source_sha256, preferences_path=(profile).with_name("preferences.json"))
+        AccountBindingReview(
+            profile,
+            evidence.source_sha256,
+            preferences_paths=isolated_preferences((profile).with_name("preferences.json")),
+        )
     )
     original = ProfileStore.accountless_binding_review_snapshot
     try:

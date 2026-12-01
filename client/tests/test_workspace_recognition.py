@@ -14,6 +14,7 @@ from parsetrail.core.source_import import CatalogImportError, ImportCancelled
 from parsetrail.core.workspace import ImportSkipped, Workspace, WorkspaceError
 from scripts.catalog_release import signed_catalog_bytes
 
+from .scoped_preferences_helpers import isolated_preferences
 from .test_workspace import DEFINITION, SOURCE
 
 
@@ -39,7 +40,7 @@ def workspace_with_choices(tmp_path, *, account_routing=False):
         tmp_path / "fresh.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
 
     def activate(sequence, *, install=False):

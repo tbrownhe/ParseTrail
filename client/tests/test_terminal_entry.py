@@ -16,6 +16,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail import main as main_module
 
+from .scoped_preferences_helpers import isolated_preferences
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 
@@ -86,7 +88,7 @@ runpy.run_module('parsetrail', run_name='__main__')
             str(Path(main_module.__file__)),
             "--catalog-cache",
             str(tmp_path / "catalog"),
-            "--preferences",
+            "--app-settings",
             str(tmp_path / "preferences.json"),
         ],
         cwd=REPOSITORY if from_repository else tmp_path,
@@ -146,8 +148,8 @@ def test_explicit_trust_reaches_chooser(tmp_path, monkeypatch, qapp):
     class CancelledStartup:
         workspace = None
 
-        def __init__(self, catalog, *, trusted_keys, preferences_path):
-            seen.append((catalog, trusted_keys, preferences_path))
+        def __init__(self, catalog, *, trusted_keys, preferences_paths, state_path):
+            seen.append((catalog, trusted_keys, preferences_paths.application))
 
         def exec(self):
             return QDialog.Rejected
@@ -163,7 +165,7 @@ def test_explicit_trust_reaches_chooser(tmp_path, monkeypatch, qapp):
                 str(trust),
                 "--catalog-cache",
                 str(tmp_path / "catalog"),
-                "--preferences",
+                "--app-settings",
                 str(tmp_path / "preferences.json"),
             ]
         )
@@ -172,7 +174,8 @@ def test_explicit_trust_reaches_chooser(tmp_path, monkeypatch, qapp):
     assert seen == [(tmp_path / "catalog", expected, tmp_path / "preferences.json")]
 
 
-def test_explicit_profile_verifies_existing_catalog_with_selected_trust(tmp_path, monkeypatch, qapp):
+@pytest.mark.parametrize("default_locations", [False, True], ids=["explicit-config", "profile-only-defaults"])
+def test_explicit_profile_verifies_existing_catalog_with_selected_trust(tmp_path, monkeypatch, qapp, default_locations):
     import parsetrail.gui.workspace_admission as admission_module
     import parsetrail.gui.workspace_window as window_module
     from parsetrail.core.data_catalog import CatalogError
@@ -191,14 +194,14 @@ def test_explicit_profile_verifies_existing_catalog_with_selected_trust(tmp_path
         tmp_path / "profile.db",
         tmp_path / "catalog",
         trusted_keys=expected,
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(snapshot, signature)
     before = workspace.profile_path.read_bytes()
     seen = []
 
     class Window:
-        def __init__(self, selected, *, profile_jobs):
+        def __init__(self, selected, *, profile_jobs, state_path, trust_path):
             seen.append(selected)
 
         def show(self):
@@ -212,10 +215,18 @@ def test_explicit_profile_verifies_existing_catalog_with_selected_trust(tmp_path
         str(workspace.profile_path),
         "--catalog-cache",
         str(workspace.catalog_cache.root),
-        "--preferences",
-        str(workspace.preferences_path),
+        "--app-settings",
+        str(workspace.preferences_paths.application),
     ]
-    assert main_module.run_workspace([*arguments, "--catalog-trust", str(trust)]) == 0
+    if default_locations:
+        from parsetrail.core import application_paths
+
+        monkeypatch.setattr(application_paths, "default_catalog_path", lambda: workspace.catalog_cache.root)
+        monkeypatch.setattr(application_paths, "default_public_trust_path", lambda: trust)
+        arguments = ["--profile", str(workspace.profile_path)]
+    assert (
+        main_module.run_workspace(arguments if default_locations else [*arguments, "--catalog-trust", str(trust)]) == 0
+    )
     assert len(seen) == 1 and seen[0].catalog_cache.trusted_keys == expected
     assert seen[0].catalog_cache.load_current().snapshot == snapshot
     assert workspace.profile_path.read_bytes() == before

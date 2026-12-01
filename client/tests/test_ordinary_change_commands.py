@@ -24,6 +24,7 @@ from parsetrail.core.transactions import (
     transaction_scope,
 )
 
+from .scoped_preferences_helpers import isolated_preferences, seed_preferences
 from .test_ordinary_batch import _profile
 
 
@@ -64,7 +65,7 @@ def test_source_compound_uses_identical_nondefault_admitted_preferences(tmp_path
         full_startup_audit=False,
     )
     settings = tmp_path / "preferences.json"
-    save_preferences(settings, preferences)
+    seed_preferences(isolated_preferences(settings), preferences)
     observed = []
     original = ProfileStore.source_interpretation_snapshot
 
@@ -73,7 +74,7 @@ def test_source_compound_uses_identical_nondefault_admitted_preferences(tmp_path
         return original(store, *args, **kwargs)
 
     monkeypatch.setattr(ProfileStore, "source_interpretation_snapshot", source_frame)
-    service = ProfileService(path, profile_operations(), preferences_path=settings)
+    service = ProfileService(path, profile_operations(), preferences_paths=isolated_preferences(settings))
     try:
         service.ready.result(10)
         result = invoke(service, CompoundCommand("source_ordinary_changes", (evidence.source_sha256, "cash")))
@@ -119,12 +120,12 @@ def test_stale_preview_preferences_refuse_even_with_fresh_actor_token(tmp_path):
     evidence = _profile(path)
     preferences = Preferences()
     settings = tmp_path / "preferences.json"
-    save_preferences(settings, preferences)
-    service = ProfileService(path, profile_operations(), preferences_path=settings)
+    save_preferences(isolated_preferences(settings), preferences)
+    service = ProfileService(path, profile_operations(), preferences_paths=isolated_preferences(settings))
     try:
         service.ready.result(10)
         before = proposal(service, preferences, source_observation_reference(evidence, evidence.payload.rows[0].row_id))
-        save_preferences(settings, replace(preferences, allow_assumed_posting_dates=True))
+        save_preferences(isolated_preferences(settings), replace(preferences, allow_assumed_posting_dates=True))
         current = invoke(service, StoreCommand("category_accounts"))
         with pytest.raises(ProfileServiceError, match="authorization_preferences_stale"):
             invoke(service, StoreCommand("post_ordinary_changes", (before.value,)), write=True, expected=current.token)
@@ -237,7 +238,7 @@ def test_ordinary_change_lost_commit_ack_uses_independent_receipt_without_repost
     evidence = _profile(path)
     preferences = Preferences(full_startup_audit=False)
     settings = tmp_path / "preferences.json"
-    save_preferences(settings, preferences)
+    save_preferences(isolated_preferences(settings), preferences)
     fired, armed = [], [False]
 
     class LostAcknowledgment:
@@ -260,7 +261,9 @@ def test_ordinary_change_lost_commit_ack_uses_independent_receipt_without_repost
             store.connection = LostAcknowledgment(store.connection)
         return store
 
-    service = ProfileService(path, profile_operations(), preferences_path=settings, store_factory=factory)
+    service = ProfileService(
+        path, profile_operations(), preferences_paths=isolated_preferences(settings), store_factory=factory
+    )
     try:
         service.ready.result(10)
         selected_ref = source_observation_reference(evidence, evidence.payload.rows[0].row_id)

@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from .qt_journey_helpers import JourneyArtifacts, activate
+from .scoped_preferences_helpers import isolated_preferences
 from .test_loan_setup import setup_profile
 
 
@@ -21,7 +22,10 @@ def cleanup_jobs():
 
 def workspace(path):
     return Workspace.open(
-        path, path.parent / "catalog", trusted_keys={}, preferences_path=path.parent / "preferences.json"
+        path,
+        path.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(path.parent / "preferences.json"),
     )
 
 

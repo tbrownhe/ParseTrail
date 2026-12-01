@@ -18,6 +18,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import SOURCE as
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as card_channels
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_reviewed_openings import _profile
 from .test_source_openings import _variant
 
@@ -88,7 +89,10 @@ def _dialog(profile: Path):
     from parsetrail.gui.opening_review import OpeningReview
 
     workspace = Workspace.open(
-        profile, profile.parent / "catalog", trusted_keys={}, preferences_path=profile.parent / "preferences.json"
+        profile,
+        profile.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(profile.parent / "preferences.json"),
     )
     return OpeningReview(workspace)
 

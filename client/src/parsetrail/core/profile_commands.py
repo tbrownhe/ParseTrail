@@ -48,7 +48,7 @@ class PreferencesCommand:
 def preferences_command(context, command, _cancelled):
     from dataclasses import replace
 
-    from parsetrail.core.preferences import Preferences, preferences_bytes
+    from parsetrail.core.preferences import PREFERENCE_SCOPES, Preferences, preferences_bytes
 
     if type(command) is not PreferencesCommand or type(command.introduce) is not bool:
         raise ProfileServiceError("preferences_command_invalid")
@@ -78,6 +78,8 @@ def preferences_command(context, command, _cancelled):
         raise ProfileServiceError("preferences_command_invalid")
     if not command.changes or set(command.changes) - allowed:
         raise ProfileServiceError("preferences_command_invalid")
+    if sum(bool(set(command.changes) & fields) for fields in PREFERENCE_SCOPES.values()) > 1:
+        raise ProfileServiceError("preferences_cross_scope_update")
     desired = replace(context.snapshot.preferences, **command.changes)
     if command.introduce:
         introduced = desired.import_intro_profiles
@@ -653,11 +655,42 @@ def execute_external(command, cancelled):
 
         return ProfileStore.snapshot_to(*command.args)
     if command.name == "create_profile":
+        from pathlib import Path
+
         from parsetrail.core.profile_store import ProfileStore
 
-        with ProfileStore.create(*command.args):
-            pass
-        return command.args[0]
+        if len(command.args) != 1 or set(command.kwargs) - {"parents"}:
+            raise ProfileServiceError("profile_create_command_invalid")
+        parents = command.kwargs.get("parents", False)
+        if type(parents) is not bool:
+            raise ProfileServiceError("profile_create_command_invalid")
+        destination = Path(command.args[0]).expanduser().resolve()
+        if destination.exists():
+            raise FileExistsError(destination)
+        missing, created = [], []
+        ancestor = destination.parent
+        if parents:
+            while not ancestor.exists():
+                missing.append(ancestor)
+                ancestor = ancestor.parent
+        try:
+            for directory in reversed(missing):
+                try:
+                    directory.mkdir()
+                    created.append(directory)
+                except FileExistsError:
+                    if not directory.is_dir():
+                        raise
+            with ProfileStore.create(destination):
+                pass
+        except Exception:
+            for directory in reversed(created):
+                try:
+                    directory.rmdir()  # Remove only our empty directories; never recurse.
+                except OSError:
+                    pass
+            raise
+        return destination
     if command.name == "recover_original":
         from parsetrail.core.workspace import Workspace
 

@@ -212,7 +212,8 @@ from parsetrail.core.workspace import Workspace
 from parsetrail.gui.workspace_window import WorkspaceWindow
 root=Path(sys.argv[1]);use_loop=sys.argv[2]=='True'
 app=QApplication([])
-workspace=Workspace.create(root/'profile.db',root/'catalog',trusted_keys={},preferences_path=root/'prefs.json')
+from client.tests.scoped_preferences_helpers import isolated_preferences
+workspace=Workspace.create(root/'profile.db',root/'catalog',trusted_keys={},preferences_paths=isolated_preferences(root/'prefs.json'))
 before=hashlib.sha256(workspace.profile_path.read_bytes()).hexdigest()
 original=ProfileStore.document_summaries
 original_exit=ProfileStore.__exit__

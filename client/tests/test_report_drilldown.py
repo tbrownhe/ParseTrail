@@ -15,6 +15,7 @@ from parsetrail.core.report_drilldown import read_reviewed_entry_drilldown
 from parsetrail.core.source_pipeline import build_source_evidence
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_category_reports import DEFINITION, SOURCE
 from .test_reports_responsiveness import wait_for_reports
@@ -222,7 +223,7 @@ def test_dialog_preview_reads_saved_source_and_failed_refresh_clears_stale_value
         start=START,
         end=END,
         expected_total_minor=700,
-        preferences_path=profile.with_name("preferences.json"),
+        preferences_paths=isolated_preferences(profile.with_name("preferences.json")),
     )
     try:
         assert dialog.model.rowCount() == 1 and "$3.00" in dialog.total.text()
@@ -255,7 +256,7 @@ def test_correction_handoff_uses_exact_source_row_and_never_writes(tmp_path, app
         start=START,
         end=END,
         review_available=True,
-        preferences_path=profile.with_name("preferences.json"),
+        preferences_paths=isolated_preferences(profile.with_name("preferences.json")),
     )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
@@ -283,7 +284,7 @@ def test_empty_drilldown_has_no_correction_target(tmp_path, app):
         start=END,
         end=date(2026, 12, 1),
         review_available=True,
-        preferences_path=profile.with_name("preferences.json"),
+        preferences_paths=isolated_preferences(profile.with_name("preferences.json")),
     )
     try:
         assert not dialog.review_source_button.isEnabled()
@@ -311,7 +312,7 @@ def test_loan_interest_handoff_returns_raw_lender_row_not_derived_observation(tm
         start=date(2026, 1, 1),
         end=date(2026, 2, 1),
         review_available=True,
-        preferences_path=profile.with_name("preferences.json"),
+        preferences_paths=isolated_preferences(profile.with_name("preferences.json")),
     )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
@@ -334,7 +335,9 @@ def test_report_explicit_period_handoff_and_source_route(tmp_path, app, monkeypa
     profile = tmp_path / "handoff.db"
     evidence, _coffee, _tea = _profile(profile)
     before = profile.read_bytes()
-    dialog = ReviewedReportsDialog(profile, embedded=True, preferences_path=profile.with_name("preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, embedded=True, preferences_paths=isolated_preferences(profile.with_name("preferences.json"))
+    )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
 
@@ -384,7 +387,7 @@ def test_separate_wells_interest_entry_handoff_selects_its_own_raw_row(tmp_path,
         start=date(2026, 1, 1),
         end=date(2026, 2, 1),
         review_available=True,
-        preferences_path=profile.with_name("preferences.json"),
+        preferences_paths=isolated_preferences(profile.with_name("preferences.json")),
     )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
@@ -416,7 +419,7 @@ def test_same_document_transfer_handoff_selects_the_report_account_side(tmp_path
         start=START,
         end=END,
         review_available=True,
-        preferences_path=profile.with_name("preferences.json"),
+        preferences_paths=isolated_preferences(profile.with_name("preferences.json")),
     )
     seen = []
     dialog.source_review_requested.connect(lambda source, row: seen.append((source, row)))
@@ -438,7 +441,9 @@ def test_parent_inspection_uses_selected_category_account_and_budget_month(tmp_p
     before = profile.read_bytes()
     seen = []
     monkeypatch.setattr(ReviewedEntryDrilldown, "exec", lambda dialog: seen.append(dialog.drilldown) or 0)
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("preferences.json"))
+    )
     wait_for_reports(dialog)
     try:
         dialog.start.setDate(QDate(2026, 10, 1))
@@ -490,7 +495,9 @@ def test_malformed_journal_clears_parent_reports_and_can_refresh_after_valid_res
 
     with ProfileStore.open(profile, read_only=True) as store:
         original = store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (tea,)).fetchone()[0]
-    dialog = ReviewedReportsDialog(profile, preferences_path=profile.with_name("preferences.json"))
+    dialog = ReviewedReportsDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("preferences.json"))
+    )
     wait_for_reports(dialog)
     dialog.start.setDate(QDate(2026, 10, 1))
     wait_for_reports(dialog)

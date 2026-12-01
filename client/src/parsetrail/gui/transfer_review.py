@@ -86,13 +86,13 @@ class _TransferWorker(QObject):
 
     finished = Signal()
 
-    def __init__(self, profile, kind, generation, command, preferences_path, token):
+    def __init__(self, profile, kind, generation, command, preferences_paths, token):
         super().__init__()
         self.profile, self.kind, self.generation = Path(profile), kind, generation
         self.command = command
         self.result = self.error = None
         self.completed = self._cancelled = self._delivered = False
-        self.jobs = ProfileJobs(self, self.profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, self.profile, preferences_paths=preferences_paths)
         self.jobs.token = token
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
@@ -195,7 +195,7 @@ class TransferReview(QDialog):
         super().__init__(parent)
         install_initial_focus(self)
         self.workspace = workspace
-        self._profile_owner = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self._profile_owner = ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
         self._focus_row_id = focus_row_id
         self.require_pending_intents = require_pending_intents
         self._worker = None
@@ -522,7 +522,7 @@ class TransferReview(QDialog):
             kind,
             self._generation,
             operation,
-            self.workspace.preferences_path,
+            self.workspace.preferences_paths,
             getattr(self, "_service_token", None),
         )
         self._worker = worker
@@ -1399,7 +1399,7 @@ class TransferReview(QDialog):
             review,
             lambda index: pair_original_requests(pairs[index.row()]),
             profile=profile,
-            preferences_path=self.workspace.preferences_path,
+            preferences_paths=self.workspace.preferences_paths,
         )
         layout.addWidget(table, 1)
         details = QPlainTextEdit("Select a pair to inspect both source descriptions and retained identifiers.")

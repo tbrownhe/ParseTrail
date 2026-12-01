@@ -13,6 +13,7 @@ from parsetrail.core.workspace import Workspace
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_settlements import profile
 from .test_transfer_review_async import wait_for_transfers
@@ -34,7 +35,10 @@ def app(monkeypatch):
 
 def _workspace(path):
     return Workspace.open(
-        path, path.parent / "catalog", trusted_keys={}, preferences_path=path.parent / "preferences.json"
+        path,
+        path.parent / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(path.parent / "preferences.json"),
     )
 
 

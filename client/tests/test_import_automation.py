@@ -10,13 +10,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.data_catalog import key_id_for_public_key
 from parsetrail.core.format_recognition import candidate_from_evidence, recognize_catalog_source
 from parsetrail.core.import_accounts import automatic_import_plan, build_import_account_review
-from parsetrail.core.preferences import Preferences, load_preferences, save_preferences
+from parsetrail.core.preferences import Preferences, load_preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.core.source_evidence import SourceDisposition
 from parsetrail.core.workspace import ImportSkipped, Workspace
 from scripts.catalog_release import signed_catalog_bytes
 
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
+
+from .scoped_preferences_helpers import isolated_preferences, seed_preferences
 
 
 @pytest.fixture
@@ -38,7 +40,7 @@ def known_pdf(tmp_path):
         tmp_path / "review.db",
         tmp_path / "catalog",
         trusted_keys={key_id_for_public_key(public): public},
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     release = tmp_path / "release"
     release.mkdir()
@@ -248,10 +250,11 @@ def test_outside_preference_change_during_preparation_requires_fresh_retry_witho
 @pytest.mark.parametrize("bad", [None, [], {}, True, "never"])
 def test_preview_preferences_validate_shape_and_use_attention_only_default(tmp_path, bad):
     path = tmp_path / "prefs.json"
-    path.write_text(json.dumps({"allow_abbreviated_account_matching": False}))
-    assert load_preferences(path).import_preview_mode == "when_needed"
-    path.write_text(json.dumps({"allow_abbreviated_account_matching": False, "import_preview_mode": bad}))
-    with pytest.raises(ValueError, match="v2_preferences_shape"):
-        load_preferences(path)
-    save_preferences(path, Preferences(import_preview_mode="when_needed"))
-    assert load_preferences(path).import_preview_mode == "when_needed"
+    paths = isolated_preferences(path)
+    path.write_text(json.dumps({"schema_version": 1, "preferences": {"allow_abbreviated_account_matching": False}}))
+    assert load_preferences(isolated_preferences(path)).import_preview_mode == "when_needed"
+    paths.application.write_text(json.dumps({"schema_version": 1, "preferences": {"import_preview_mode": bad}}))
+    with pytest.raises(ValueError, match="preferences_shape"):
+        load_preferences(isolated_preferences(path))
+    seed_preferences(paths, Preferences(import_preview_mode="when_needed"))
+    assert load_preferences(isolated_preferences(path)).import_preview_mode == "when_needed"

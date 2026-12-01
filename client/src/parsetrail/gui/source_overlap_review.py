@@ -150,7 +150,7 @@ class SourceOverlapReview(QDialog):
         focus_row_id: str | None = None,
         focus_requires_review=False,
         initial_search="",
-        preferences_path=None,
+        preferences_paths=None,
     ):
         super().__init__(parent)
         install_form_styles(self)
@@ -165,7 +165,7 @@ class SourceOverlapReview(QDialog):
         self._close_after_job = False
         self._loading = False
         self._saved_notice = ""
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._job_completed)
         self.jobs.failed.connect(self._job_failed)
         self.jobs.busy_changed.connect(self._job_busy)
@@ -215,7 +215,7 @@ class SourceOverlapReview(QDialog):
         layout.addLayout(filters)
         self.table = QTableWidget(0, len(self.HEADERS))
         install_original_navigation(
-            self.table, self, self._original_requests, profile=profile, preferences_path=preferences_path
+            self.table, self, self._original_requests, profile=profile, preferences_paths=preferences_paths
         )
         install_table_selection(self.table)
         self.table.setHorizontalHeaderLabels(self.HEADERS)

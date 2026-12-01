@@ -73,7 +73,7 @@ class _AssignmentJob(QObject):
         self.institutions = ()
         self.revision = profile_revision(workspace.profile_path)
         self._delivered = False
-        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self.jobs = ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
         self.jobs.token = token
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
@@ -93,7 +93,7 @@ class _AssignmentJob(QObject):
             "profile_path": self.workspace.profile_path,
             "catalog_cache_path": self.workspace.catalog_cache.root,
             "trusted_keys": self.workspace.catalog_cache.trusted_keys,
-            "preferences_path": self.workspace.preferences_path,
+            "preferences_paths": self.workspace.preferences_paths,
         }
         command = (
             CompoundCommand("account_assignment_prepare", kwargs=config)
@@ -177,7 +177,7 @@ class BatchAccountAssignment(QDialog):
     def __init__(self, workspace, parent=None):
         super().__init__(parent)
         self.workspace = workspace
-        self._profile_owner = ProfileJobs(self, workspace.profile_path, preferences_path=workspace.preferences_path)
+        self._profile_owner = ProfileJobs(self, workspace.profile_path, preferences_paths=workspace.preferences_paths)
         self.institutions = ()
         self.plan = None
         self.choices, self.new_accounts = {}, {}

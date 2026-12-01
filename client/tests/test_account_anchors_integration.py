@@ -9,13 +9,14 @@ from parsetrail.core.workspace import Workspace
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_reports_responsiveness import wait_for_reports
 
 
 def _preferences(tmp_path):
     path = tmp_path / "preferences.json"
-    save_preferences(path, Preferences())
+    save_preferences(isolated_preferences(path), Preferences())
     return path
 
 
@@ -106,7 +107,7 @@ def test_positions_show_manual_zero_and_closed_residual_without_overriding_books
         return 0
 
     monkeypatch.setattr(AccountAnchors, "exec", inspect_anchors)
-    dialog = ReviewedReportsDialog(profile, preferences_path=_preferences(tmp_path))
+    dialog = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(_preferences(tmp_path)))
     wait_for_reports(dialog)
     try:
         dialog.tabs.setCurrentIndex(4)
@@ -157,12 +158,14 @@ def test_accounts_menu_opens_authored_review_for_current_profile_and_failures_di
 
     profile = tmp_path / "profile.db"
     _loan(profile)
-    workspace = Workspace.open(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=_preferences(tmp_path))
+    workspace = Workspace.open(
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(_preferences(tmp_path))
+    )
     seen = []
     monkeypatch.setattr(AccountAnchors, "exec", lambda dialog: seen.append(dialog.profile) or 0)
     window = WorkspaceWindow(workspace)
     wait_for_inventory(window)
-    reports = ReviewedReportsDialog(profile, preferences_path=workspace.preferences_path)
+    reports = ReviewedReportsDialog(profile, preferences_paths=isolated_preferences(workspace.preferences_paths))
     reports.tabs.setCurrentIndex(4)
     wait_for_reports(reports)
     try:
@@ -194,7 +197,9 @@ def test_edit_account_choice_shows_component_scope_and_refuses_unavailable_detai
             add_test_financial_account(
                 store, FinancialAccount(account_id, "HSA", "asset", "synthetic", "11112222", scope)
             )
-    workspace = Workspace.open(profile, tmp_path / "catalog", trusted_keys={}, preferences_path=_preferences(tmp_path))
+    workspace = Workspace.open(
+        profile, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(_preferences(tmp_path))
+    )
     choices, warnings = [], []
 
     def cancel_selection(_parent, _title, _label, items, *_args):

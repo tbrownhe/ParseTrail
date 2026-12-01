@@ -8,6 +8,7 @@ from pathlib import Path
 from parsetrail.core.profile_store import ProfileStore
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 
 
 def _settle(view):
@@ -24,7 +25,9 @@ def test_category_dialog_adds_and_renames_without_posting(tmp_path: Path) -> Non
     profile = tmp_path / "fresh.db"
     with ProfileStore.create(profile):
         pass
-    dialog = CategoryDialog(profile, preferences_path=profile.with_name("synthetic-preferences.json"))
+    dialog = CategoryDialog(
+        profile, preferences_paths=isolated_preferences(profile.with_name("synthetic-preferences.json"))
+    )
     _settle(dialog)
     try:
         assert dialog.categories.count() == 1

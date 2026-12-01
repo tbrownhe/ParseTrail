@@ -23,7 +23,7 @@ from parsetrail.gui.profile_jobs import ProfileJobs
 
 
 class AssetPurchaseBudget(QDialog):
-    def __init__(self, profile, parent=None, *, month=None, preferences_path=None):
+    def __init__(self, profile, parent=None, *, month=None, preferences_paths=None):
         super().__init__(parent)
         install_form_styles(self)
         self.setWindowTitle("Asset purchases budget")
@@ -63,7 +63,7 @@ class AssetPurchaseBudget(QDialog):
         self.save.clicked.connect(self._save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.jobs = ProfileJobs(self, profile, preferences_path=preferences_path)
+        self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._completed)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._update)

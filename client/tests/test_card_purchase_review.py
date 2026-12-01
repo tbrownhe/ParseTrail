@@ -25,6 +25,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import evidence 
 from .institution_helpers import add_test_financial_account
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
 from .qt_owned_windows import owned_windows as owned_windows
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_ordinary_review_async import wait_for_review
 
@@ -205,7 +206,9 @@ def test_card_review_dialog_preserves_saved_date_when_staging_category(
         store.bind_source_account(
             evidence.source_sha256, source_account.source_identity, source_account.source_identity_form, "card"
         )
-    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json")
+    workspace = Workspace.open(
+        path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
+    )
     confirmations = []
 
     def confirm(_parent, _title, message):

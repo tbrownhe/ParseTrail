@@ -247,7 +247,7 @@ def _local_work(window, root, release, diagnostics, app, result):
         restored,
         work.catalog_cache.root,
         trusted_keys=work.catalog_cache.trusted_keys,
-        preferences_path=work.preferences_path,
+        preferences_paths=work.preferences_paths.for_profile(restored),
     )
     recovery = root / "recovered.csv"
     reopened.recover_source_original(imported.source_sha256, recovery)
@@ -272,8 +272,10 @@ def _session(mode, entrypoint, root, patches, diagnostics, attempts):
     from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
     from shiboken6 import isValid
 
+    from parsetrail.core.preferences import default_preferences_paths
     from parsetrail.core.profile_store import ProfileStore
     from parsetrail.core.workspace import Workspace
+    from parsetrail.gui import profile_startup as startup_gui
     from parsetrail.gui.ordinary_review import OrdinaryReviewMixin
     from parsetrail.gui.profile_startup import ProfileStartupDialog
     from parsetrail.gui.workspace_window import WorkspaceWindow
@@ -283,10 +285,13 @@ def _session(mode, entrypoint, root, patches, diagnostics, attempts):
         "ParseTrail diagnostic requires a fresh process without an existing QApplication",
     )
     release, keys = _fixture_release(root)
-    catalog, prefs, profile = root / "catalog", root / "preferences.json", root / "profile.db"
+    catalog, profile = root / "catalog", root / "profile.db"
+    prefs = default_preferences_paths(
+        profile, application=root / "app-settings.json", local=root / "machine-settings.json"
+    )
     action = {"fresh": "create", "cached": "open", "network-failure": "restore"}[mode]
     if mode != "fresh":
-        cached = Workspace.create(profile, catalog, trusted_keys=keys, preferences_path=prefs)
+        cached = Workspace.create(profile, catalog, trusted_keys=keys, preferences_paths=prefs)
         cached.install_catalog_release(release)
         if mode == "network-failure":
             ProfileStore.snapshot_to(profile, root / "startup-backup.dbb")
@@ -306,7 +311,7 @@ def _session(mode, entrypoint, root, patches, diagnostics, attempts):
     original_startup, original_window = ProfileStartupDialog.__init__, WorkspaceWindow.__init__
 
     def startup_init(dialog, _catalog, **kwargs):
-        kwargs.update(trusted_keys=keys, preferences_path=prefs)
+        kwargs.update(trusted_keys=keys, preferences_paths=prefs)
         original_startup(dialog, catalog, **kwargs)
         dialog.setAttribute(Qt.WA_DontShowOnScreen)
 
@@ -316,6 +321,7 @@ def _session(mode, entrypoint, root, patches, diagnostics, attempts):
 
     patches.enter_context(patch.object(ProfileStartupDialog, "__init__", startup_init))
     patches.enter_context(patch.object(WorkspaceWindow, "__init__", window_init))
+    patches.enter_context(patch.object(startup_gui, "_new_profile_destination", lambda *_args: profile))
     patches.enter_context(patch.object(QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(profile), "")))
     selected = root / "startup-backup.dbb" if mode == "network-failure" else profile
     patches.enter_context(patch.object(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(selected), "")))

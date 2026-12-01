@@ -11,6 +11,7 @@ from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
 from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITION, SOURCE
 
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_reviewed_openings import _profile
 from .test_statement_journal_comparison import _dispose_gui_dialog
@@ -195,7 +196,9 @@ def test_saved_period_review_action_records_later_source_without_journal(tmp_pat
         return QDialog.exec(dialog)
 
     monkeypatch.setattr(StatementSourceReview, "exec", fill_and_save)
-    dialog = _ready_gui(StatementCoverageDialog(path, preferences_path=path.with_name("preferences.json")))
+    dialog = _ready_gui(
+        StatementCoverageDialog(path, preferences_paths=isolated_preferences(path.with_name("preferences.json")))
+    )
     wait_for_jobs(dialog)
     try:
         dialog.show()
@@ -228,7 +231,11 @@ def test_card_source_review_disables_reported_date_choice(tmp_path: Path, monkey
     with ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, "card")
         section = store.statement_coverage()[0]
-    dialog = _ready_gui(StatementSourceReview(path, section, preferences_path=(path).with_name("preferences.json")))
+    dialog = _ready_gui(
+        StatementSourceReview(
+            path, section, preferences_paths=isolated_preferences((path).with_name("preferences.json"))
+        )
+    )
     try:
         dialog.show()
         app.processEvents()

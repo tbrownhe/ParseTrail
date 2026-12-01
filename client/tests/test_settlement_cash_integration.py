@@ -18,6 +18,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import evidence 
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_document_browser import wait_for_inventory
 from .test_transfers import BANK_DEFINITION
 
@@ -220,7 +221,7 @@ def test_cash_dialog_shows_parts_without_adding_record_counts_or_movement(tmp_pa
         (SettlementFee(outgoing, "expense:fee", 1000, "Reviewed sending fee", "Exact fee allocation"),),
     )
     before = profile.read_bytes()
-    dialog = CashMovementDialog(profile, preferences_path=tmp_path / "prefs.json")
+    dialog = CashMovementDialog(profile, preferences_paths=isolated_preferences(tmp_path / "prefs.json"))
     wait_for_jobs(dialog)
     try:
         dialog.start.setDate(QDate(2026, 1, 1))

@@ -30,7 +30,13 @@ from parsetrail.core.parallel_preparation import (
 from parsetrail.core.parallel_preparation import (
     preparation_workers as validate_preparation_workers,
 )
-from parsetrail.core.preferences import Preferences, default_preferences_path, load_preferences, save_preferences
+from parsetrail.core.preferences import (
+    Preferences,
+    PreferencesPaths,
+    default_preferences_paths,
+    load_preferences,
+    save_preferences,
+)
 from parsetrail.core.profile_store import (
     MAX_SOURCE_BYTES,
     AccountBinding,
@@ -155,10 +161,10 @@ class Workspace:
         catalog_cache_path: Path,
         *,
         trusted_keys: Mapping[str, bytes] | None = None,
-        preferences_path: Path | None = None,
+        preferences_paths: PreferencesPaths | None = None,
     ):
         self.profile_path = profile_path.expanduser().resolve()
-        self.preferences_path = preferences_path or default_preferences_path()
+        self.preferences_paths = (preferences_paths or default_preferences_paths(self.profile_path)).resolved()
         self.catalog_cache = CatalogCache(
             catalog_cache_path,
             trusted_keys if trusted_keys is not None else load_trusted_catalog_keys(),
@@ -172,9 +178,11 @@ class Workspace:
         catalog_cache_path: Path,
         *,
         trusted_keys: Mapping[str, bytes] | None = None,
-        preferences_path: Path | None = None,
+        preferences_paths: PreferencesPaths | None = None,
     ) -> Workspace:
-        workspace = cls(profile_path, catalog_cache_path, trusted_keys=trusted_keys, preferences_path=preferences_path)
+        workspace = cls(
+            profile_path, catalog_cache_path, trusted_keys=trusted_keys, preferences_paths=preferences_paths
+        )
         with ProfileStore.create(workspace.profile_path):
             pass
         return workspace
@@ -186,12 +194,25 @@ class Workspace:
         catalog_cache_path: Path,
         *,
         trusted_keys: Mapping[str, bytes] | None = None,
-        preferences_path: Path | None = None,
+        preferences_paths: PreferencesPaths | None = None,
     ) -> Workspace:
-        workspace = cls(profile_path, catalog_cache_path, trusted_keys=trusted_keys, preferences_path=preferences_path)
+        workspace = cls(
+            profile_path, catalog_cache_path, trusted_keys=trusted_keys, preferences_paths=preferences_paths
+        )
         with ProfileStore.open(workspace.profile_path, read_only=True):
             pass
         return workspace
+
+    @property
+    def preferences_path(self) -> Path:
+        """The portable profile settings file, for path display and filing options."""
+        return self.preferences_paths.profile
+
+    def presentation_path(self, name: str) -> Path:
+        if Path(name).name != name or not name.endswith(".json"):
+            raise ValueError("presentation_name_invalid")
+        prefix = "" if self.profile_path.name == "profile.db" else self.profile_path.stem + "-"
+        return self.profile_path.parent / (prefix + name)
 
     def source_ids(self) -> tuple[str, ...]:
         with ProfileStore.open(self.profile_path, read_only=True) as store:
@@ -226,11 +247,11 @@ class Workspace:
             return store.overlapping_statement_sources(source_sha256)
 
     def preferences(self) -> Preferences:
-        return load_preferences(self.preferences_path)
+        return load_preferences(self.preferences_paths)
 
     @property
     def import_settings_path(self) -> Path:
-        return self.profile_path.with_suffix(".import-settings.json")
+        return self.preferences_path
 
     def import_settings(self):
         from parsetrail.core.import_settings import load_import_settings
@@ -241,12 +262,14 @@ class Workspace:
         settings = self.import_settings() if settings is None else settings
         selected = settings.managed_originals_directory
         return (
-            Path(selected).expanduser().absolute() if selected is not None else self.profile_path.parent / "Originals"
+            (self.profile_path.parent / Path(selected).expanduser()).absolute()
+            if selected is not None
+            else self.profile_path.parent / "Originals"
         )
 
     def _introduction_identity(self) -> str:
-        info = self.profile_path.stat()
-        return hashlib.sha256(f"{self.profile_path}:{info.st_dev}:{info.st_ino}".encode()).hexdigest()
+        with ProfileStore.open(self.profile_path, read_only=True) as store:
+            return hashlib.sha256(store.profile_identity().encode()).hexdigest()
 
     def import_introduction_needed(self) -> bool:
         if self._introduction_identity() in self.preferences().import_intro_profiles:
@@ -266,7 +289,7 @@ class Workspace:
             identity = self._introduction_identity()
             introduced = (*tuple(value for value in introduced if value != identity), identity)[-32:]
         save_preferences(
-            self.preferences_path,
+            self.preferences_paths,
             replace(
                 current,
                 auto_post_loan_payments=loan_payments,
@@ -278,41 +301,44 @@ class Workspace:
     def verify_local_configuration(self) -> None:
         """Validate separate preferences/catalog reads before activating a workspace."""
         self.preferences()
+        self.import_settings()
         self.catalog_cache.load_current()
 
     def set_allow_abbreviated_account_matching(self, enabled: bool) -> None:
         if type(enabled) is not bool:
             raise ValueError("invalid_abbreviated_matching_preference")
-        save_preferences(self.preferences_path, replace(self.preferences(), allow_abbreviated_account_matching=enabled))
+        save_preferences(
+            self.preferences_paths, replace(self.preferences(), allow_abbreviated_account_matching=enabled)
+        )
 
     def set_allow_assumed_posting_dates(self, enabled: bool) -> None:
         if type(enabled) is not bool:
             raise ValueError("invalid_assumed_posting_date_preference")
-        save_preferences(self.preferences_path, replace(self.preferences(), allow_assumed_posting_dates=enabled))
+        save_preferences(self.preferences_paths, replace(self.preferences(), allow_assumed_posting_dates=enabled))
 
     def set_import_preview_mode(self, mode: str) -> None:
         if type(mode) is not str or mode not in {"always", "when_needed"}:
             raise ValueError("invalid_import_preview_preference")
-        save_preferences(self.preferences_path, replace(self.preferences(), import_preview_mode=mode))
+        save_preferences(self.preferences_paths, replace(self.preferences(), import_preview_mode=mode))
 
     def set_show_original_for_new_accounts(self, enabled: bool) -> None:
         if type(enabled) is not bool:
             raise ValueError("invalid_original_preview_preference")
-        save_preferences(self.preferences_path, replace(self.preferences(), show_original_for_new_accounts=enabled))
+        save_preferences(self.preferences_paths, replace(self.preferences(), show_original_for_new_accounts=enabled))
 
     def set_preparation_workers(self, workers: int | None) -> None:
         validate_preparation_workers(workers)
-        save_preferences(self.preferences_path, replace(self.preferences(), preparation_workers=workers))
+        save_preferences(self.preferences_paths, replace(self.preferences(), preparation_workers=workers))
 
     def set_auto_post_loan_payments(self, enabled: bool) -> None:
         if type(enabled) is not bool:
             raise ValueError("invalid_loan_automation_preference")
-        save_preferences(self.preferences_path, replace(self.preferences(), auto_post_loan_payments=enabled))
+        save_preferences(self.preferences_paths, replace(self.preferences(), auto_post_loan_payments=enabled))
 
     def set_auto_record_statement_values(self, enabled: bool) -> None:
         if type(enabled) is not bool:
             raise ValueError("invalid_statement_value_automation_preference")
-        save_preferences(self.preferences_path, replace(self.preferences(), auto_record_statement_values=enabled))
+        save_preferences(self.preferences_paths, replace(self.preferences(), auto_record_statement_values=enabled))
 
     def account_bindings(self, source_sha256: str) -> tuple[AccountBinding, ...]:
         """Resolve automatic suggestions at read time; explicit decisions win."""
@@ -371,8 +397,8 @@ class Workspace:
 
         owns = service is None
         if owns:
-            service = ProfileService(self.profile_path, profile_operations(), preferences_path=self.preferences_path)
-        elif service.profile != self.profile_path or service.preferences_path != self.preferences_path.resolve():
+            service = ProfileService(self.profile_path, profile_operations(), preferences_paths=self.preferences_paths)
+        elif service.profile != self.profile_path or service.preferences_paths != self.preferences_paths:
             raise WorkspaceError("profile_service_workspace_mismatch")
         try:
             token = service.submit("store.read", StoreCommand("institutions")).result().token
@@ -383,7 +409,7 @@ class Workspace:
                     "profile_path": self.profile_path,
                     "catalog_cache_path": self.catalog_cache.root,
                     "trusted_keys": self.catalog_cache.trusted_keys,
-                    "preferences_path": self.preferences_path,
+                    "preferences_paths": self.preferences_paths,
                 },
             )
             return service.submit("compound.write", command, expected=token).result().value
@@ -531,9 +557,18 @@ class Workspace:
         files.extend(BatchFileResult(path, "not_attempted") for path in paths[len(files) :])
         organization_issues = ()
         if discovery is not None:
-            from parsetrail.core.managed_originals import prune_empty_inputs
+            from parsetrail.core.managed_originals import DiscoveryIssue, prune_empty_inputs
 
-            organization_issues = discovery.issues + prune_empty_inputs(discovery, self.managed_originals_path())
+            try:
+                originals_root = self.managed_originals_path()
+            except (OSError, ValueError):
+                # A late external settings failure must not hide already-saved
+                # outcomes or perform cleanup against an uncertain archive root.
+                organization_issues = discovery.issues + (
+                    DiscoveryIssue(self.profile_path.parent, "originals_settings_unavailable"),
+                )
+            else:
+                organization_issues = discovery.issues + prune_empty_inputs(discovery, originals_root)
         return BatchImportResult(
             tuple(files), was_cancelled or bool(cancelled is not None and cancelled()), organization_issues
         )

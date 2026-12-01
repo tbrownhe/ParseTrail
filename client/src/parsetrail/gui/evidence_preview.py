@@ -379,9 +379,9 @@ class EvidencePreview(QDialog):
             self.deleteLater()
 
 
-def preview_saved_source(profile: Path, source_sha256: str, *, parent=None, preferences_path=None) -> EvidencePreview:
+def preview_saved_source(profile: Path, source_sha256: str, *, parent=None, preferences_paths=None) -> EvidencePreview:
     """Inspect a saved extraction with an explicit profile/preferences boundary."""
     saved = run_profile_request(
-        parent, profile, StoreCommand("load_import", (source_sha256,), {}), preferences_path=preferences_path
+        parent, profile, StoreCommand("load_import", (source_sha256,), {}), preferences_paths=preferences_paths
     )
     return EvidencePreview(saved, parent)

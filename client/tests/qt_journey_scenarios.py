@@ -54,6 +54,7 @@ from .qt_journey_helpers import (
     enter_text,
     select_file,
 )
+from .scoped_preferences_helpers import isolated_preferences
 
 SOURCE = (
     b"Date,Account,Description,Amount,ReportedBalance\n"
@@ -91,7 +92,7 @@ def empty_workspace(tmp_path):
         tmp_path / "fresh.db",
         tmp_path / "catalog",
         trusted_keys=trusted_keys,
-        preferences_path=tmp_path / "preferences.json",
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     workspace.catalog_cache.activate(catalog, signature)
     source = tmp_path / "Checking-October.csv"
@@ -212,7 +213,9 @@ def test_fresh_start_installs_signed_formats_and_reopens_empty_profile(
     (release / "catalog.json").write_bytes(catalog)
     (release / "catalog.sig").write_bytes(signature)
     profile, cache, preferences = tmp_path / "new-empty.db", tmp_path / "installed-formats", tmp_path / "choices.json"
-    startup = ProfileStartupDialog(cache, trusted_keys=trusted_keys, preferences_path=preferences)
+    startup = ProfileStartupDialog(
+        cache, trusted_keys=trusted_keys, preferences_paths=isolated_preferences(preferences)
+    )
     owned.append(startup)
     startup.show()
     modals = ModalSteps(qtbot)
@@ -244,7 +247,9 @@ def test_fresh_start_installs_signed_formats_and_reopens_empty_profile(
     service = window.profile_jobs.service
     window.close()
     qtbot.waitUntil(lambda: not service._thread.is_alive(), timeout=15000)
-    reopened = WorkspaceWindow(Workspace.open(profile, cache, trusted_keys=trusted_keys, preferences_path=preferences))
+    reopened = WorkspaceWindow(
+        Workspace.open(profile, cache, trusted_keys=trusted_keys, preferences_paths=isolated_preferences(preferences))
+    )
     owned.append(reopened)
     reopened.resize(1050, 700)
     reopened.show()
@@ -569,7 +574,7 @@ def test_empty_profile_to_reviewed_spending_correction_and_recovery(
             restored,
             workspace.catalog_cache.root,
             trusted_keys=workspace.catalog_cache.trusted_keys,
-            preferences_path=workspace.preferences_path,
+            preferences_paths=isolated_preferences(workspace.preferences_paths),
         )
     )
     qtbot.addWidget(reopened, before_close_func=lambda widget: prepare_close(qtbot, widget))

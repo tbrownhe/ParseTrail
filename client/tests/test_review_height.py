@@ -10,6 +10,7 @@ from parsetrail.core.workspace import Workspace
 
 from .qt_correction_note_scenarios import LONG_NOTE, cash_workspace, saved_row
 from .qt_journey_helpers import JourneyArtifacts
+from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_review_cues import open_review
 
@@ -36,7 +37,7 @@ def test_saved_context_preserves_table_space(qtbot, qapp, tmp_path, journey_arti
                 accounting_date=date(2026, 3, 17),
             )
         workspace = Workspace.open(
-            path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "prefs.json"
+            path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(tmp_path / "prefs.json")
         )
         description, note = section.rows[0].description.text, LONG_NOTE
     window, view = open_review(qtbot, workspace, size=size)

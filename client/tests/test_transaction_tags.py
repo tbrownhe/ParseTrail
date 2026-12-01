@@ -21,6 +21,7 @@ from parsetrail.core.storage_schema import TAG_TABLES
 from parsetrail.core.transaction_tags import TagFilter
 
 from .institution_helpers import add_test_financial_account
+from .scoped_preferences_helpers import isolated_preferences
 from .test_category_reports import DEFINITION
 
 SOURCE = (
@@ -269,7 +270,9 @@ def test_service_commands_no_blob_reads_and_canonical_frozen_dtos(tmp_path, monk
     path, s, _, rows = profile(tmp_path)
     with s:
         s.post_reviewed_cash_category(rows[0], "expense:food", reason="Expense")
-    service = ProfileService(path, profile_operations(), preferences_path=tmp_path / "preferences.json")
+    service = ProfileService(
+        path, profile_operations(), preferences_paths=isolated_preferences(tmp_path / "preferences.json")
+    )
     try:
         service.ready.result(10)
         snap = service.submit("store.read", StoreCommand("tag_snapshot")).result(10)

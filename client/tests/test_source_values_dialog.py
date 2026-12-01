@@ -10,6 +10,7 @@ from parsetrail.core.workspace import Workspace
 from . import test_source_values as source_fixtures
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .scoped_preferences_helpers import isolated_preferences
 from .test_source_values import FAMILY_FACTS, manual, record_source, setup, withdraw
 
 
@@ -41,7 +42,10 @@ def dialog(path):
     from parsetrail.gui.account_anchors import AccountAnchors
 
     view = AccountAnchors(
-        path, "target", initial_tab="source_values", preferences_path=path.with_name("synthetic-preferences.json")
+        path,
+        "target",
+        initial_tab="source_values",
+        preferences_paths=isolated_preferences(path.with_name("synthetic-preferences.json")),
     )
     _settle(view)
     assert view.snapshot is not None, (view.status.text(), view.status.toolTip())
@@ -254,7 +258,10 @@ def test_loaded_unreviewed_section_a_cannot_authorize_section_b_opening(tmp_path
     evidence = setup(path, samples, "occu-bank-pilot-definition.json")
     first, second = evidence.payload.accounts
     workspace = Workspace.open(
-        path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
+        path,
+        tmp_path / "catalog",
+        trusted_keys={},
+        preferences_paths=isolated_preferences(tmp_path / "preferences.json"),
     )
     if adapter == "statement":
         from parsetrail.gui.statement_source_review import StatementSourceReview
@@ -324,7 +331,9 @@ def test_empty_source_value_binding_protection_plain_reason_and_retired_proof(tm
     from PySide6.QtWidgets import QWidget
 
     owner = QWidget()
-    owner.workspace = SimpleNamespace(preferences_path=path.with_name("synthetic-preferences.json"))
+    owner.workspace = SimpleNamespace(
+        preferences_paths=isolated_preferences(path.with_name("synthetic-preferences.json"))
+    )
     view = BindingCorrection(path, target, owner)
     _settle(view)
     view.destination.setCurrentIndex(view.destination.findData("other"))
