@@ -1,8 +1,8 @@
 # Sole-client cutover
 
 Date: 2026-11-30. Planning baseline: `c425026` on
-`feature/client-financial-insights`. Status: concrete implementation plan;
-implementation has not started. This owner-selected direction supersedes the
+`feature/client-financial-insights`. Status: owner-approved implementation in
+progress. This owner-selected direction supersedes the
 retained V1 fallback requirement. Production release/signing/publication remain
 separate actions.
 
@@ -303,3 +303,38 @@ performed for this plan. Implementation verification remains required per chunk.
 Independent plan review found and resolved an ambiguity about the adoption gate:
 financial exercise belongs to synthetic profiles, while daily-profile adoption
 checks preservation/startup unless live writes are separately authorized.
+
+## Implementation decisions and evidence
+
+The owner approved proceeding after independently preserving old data under
+`C:\Users\tbrow\Documents\ParseTrail\V1`. That directory is outside this
+implementation's data access and mutation scope. Preserve the existing current
+profile through cutover. The committed HSA fix remains included.
+
+Reporting follow-up is recorded in the roadmap: spending-by-category plots,
+account/net-worth history plots and the budgeting dashboard. Capture their V1
+code references in Git before retirement; implement against current ledger read
+models afterward. Missing coverage, partial HSA cash scope and dated asset
+valuations require explicit qualifications. Reporting parity does not select
+additional implementation within this source cutover.
+
+Current assignments: desktop owns terminal entry and trust selection; ledger
+owns the public pre-rename preservation fixture; a worker owns shared resource,
+artifact-path and signing extraction. The primary owns inventories, retirement,
+all mechanical renames, integration, contracts and adoption. Writers freeze their
+sets before bulk changes; independent integrity/native discovery follow.
+
+Pre-rename preservation is frozen in the public format-37 SQL fixture and its
+metadata, including exact typed hashes of every table, schema SQL, original
+bytes, IDs, canonical receipts and read-model claims. The baseline gate passed
+58 tests (identity, 34/35/36 forward migrations and HSA transfer regressions).
+A separate same-file probe passed exact retries without changing its database
+bytes or inode. Ordinary previews deliberately bind physical file identity:
+restored copies refuse the original authority proof rather than rewriting it.
+
+Terminal entry/trust selection passed 43 focused checks; editable locked setup
+and canonical command help succeeded without a runtime copy. Shared neutral
+resource/artifact/signing extraction passed 48 checks. Client-only release tooling
+passed 129 checks with 2 platform skips; public signing protocol/key identifiers
+remain unchanged. No production signing, publication or private-data access was
+performed. These gates precede retirement and mechanical rename.

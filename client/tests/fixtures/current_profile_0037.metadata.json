@@ -1,0 +1,3180 @@
+{
+  "captured_from_revision": "8e2351bae4a52ccce145b2bf6fa5cfde4bdca02c",
+  "content": "Public synthetic PRE-RENAME format37: authored accounts, financed asset/downpayment, two-date transfer, ordinary correction/refund/income, HSA pending transfer, overlapping tags/receipts, nondefault columns/colors; no owner data",
+  "database": {
+    "application_id": 1347695152,
+    "revision": "v2_0037",
+    "schema_sha256": "49e2ec5229f177c55f9e66a13575306bab76af74bc304c019caaf1fdbf922e83",
+    "sqlite_master_sha256": "eb6e0f45a9c28866704d51d6a69e80ebf137f4f4b071ad3fe46fd40547771313",
+    "tables": {
+      "AccountConsolidations": {
+        "columns": [
+          "consolidation_id",
+          "kept_account_id",
+          "absorbed_account_id",
+          "members_payload",
+          "request_basis",
+          "profile_sha256",
+          "reason",
+          "reference",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "AccountDatedValues": {
+        "columns": [
+          "value_id",
+          "account_id",
+          "value_date",
+          "amount_minor",
+          "tracking_scope",
+          "reference",
+          "reason",
+          "corrects_value_id",
+          "request_basis",
+          "record_sha256",
+          "created_at",
+          "origin",
+          "source_proof",
+          "allow_conflict"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "AccountImportOrigins": {
+        "columns": [
+          "account_id",
+          "extraction_id",
+          "institution_id",
+          "product_type",
+          "record_sha256"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "AccountLifecycleDecisions": {
+        "columns": [
+          "revision_id",
+          "account_id",
+          "state",
+          "effective_date",
+          "reason",
+          "prior_version",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "AccountMatchingIdentities": {
+        "columns": [
+          "id",
+          "account_id",
+          "institution_id",
+          "kind",
+          "tracking_scope",
+          "product_type",
+          "identity_form",
+          "identity"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Accounts": {
+        "columns": [
+          "id",
+          "key",
+          "name",
+          "kind",
+          "currency",
+          "role",
+          "purpose",
+          "institution_id",
+          "full_account_number",
+          "tracking_scope",
+          "product_type"
+        ],
+        "rows": 11,
+        "sha256": "fb9d607f4a0eaa9813ecd93ed8491b6a928fbc325627256d6f9c50d58970da02"
+      },
+      "AssetAcquisitions": {
+        "columns": [
+          "id",
+          "key",
+          "entry_id",
+          "asset_account_id",
+          "kind",
+          "source_row_id",
+          "return_acquisition_id",
+          "origination_event_id",
+          "cost_qualification",
+          "record_sha256"
+        ],
+        "rows": 1,
+        "sha256": "5a15dd301feb02458f437e6839b151c63fcc81db461023e1cf3d31fa991d8472"
+      },
+      "AssetPurchaseBudgetRates": {
+        "columns": [
+          "effective_month",
+          "amount_minor"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "AssetValueAcknowledgements": {
+        "columns": [
+          "id",
+          "value_revision_id",
+          "through_return_entry_id",
+          "record_sha256"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "BindingCorrections": {
+        "columns": [
+          "correction_id",
+          "extraction_id",
+          "target_payload",
+          "prior_payload",
+          "new_payload",
+          "invalidations_payload",
+          "request_basis",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "CategoryBudgetRates": {
+        "columns": [
+          "category_id",
+          "effective_month",
+          "amount_minor"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "CurrentExtractions": {
+        "columns": [
+          "source_id",
+          "extraction_id"
+        ],
+        "rows": 6,
+        "sha256": "ac13ff6ff03be08e1e96fb1774f14e153b52f038829ebb24ae22356a0e8c2d56"
+      },
+      "CurrentJournalEntries": {
+        "columns": [
+          "entry_id",
+          "active"
+        ],
+        "rows": 10,
+        "sha256": "5ce6df44f65444bf078b746e81bfd7309848105fb5240741ddd501106474b338"
+      },
+      "CurrentSourceAssessments": {
+        "columns": [
+          "extraction_id",
+          "run_id"
+        ],
+        "rows": 6,
+        "sha256": "ac13ff6ff03be08e1e96fb1774f14e153b52f038829ebb24ae22356a0e8c2d56"
+      },
+      "DatedValueWithdrawals": {
+        "columns": [
+          "withdrawal_id",
+          "value_id",
+          "prior_version",
+          "request_basis",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Definitions": {
+        "columns": [
+          "id",
+          "sha256",
+          "size",
+          "content"
+        ],
+        "rows": 3,
+        "sha256": "360dca57d14d9767de89ce0b462c6f39c02242996c9336ddd0b9d77fd602da0b"
+      },
+      "DerivedFinancialObservations": {
+        "columns": [
+          "observation_id",
+          "key",
+          "event_id",
+          "row_id",
+          "account_id",
+          "amount_minor",
+          "effective_date"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "DraftEffects": {
+        "columns": [
+          "version_id",
+          "effect_ordinal",
+          "effect_role",
+          "account_id",
+          "amount_minor",
+          "currency",
+          "effective_date",
+          "date_role"
+        ],
+        "rows": 27,
+        "sha256": "eeba85324caa4a3a5eb8d10fdbb6112720f7ccf0d045af002285de985307cf87"
+      },
+      "DraftHeads": {
+        "columns": [
+          "draft_id",
+          "version_id"
+        ],
+        "rows": 11,
+        "sha256": "d14a9fdacbe96eedde1001fdc9ba305f7f9df6bc461a29f051e4aa4fb42ed950"
+      },
+      "DraftJournalLinks": {
+        "columns": [
+          "entry_id",
+          "draft_id",
+          "version_id"
+        ],
+        "rows": 8,
+        "sha256": "a2da1d2b4ab48085cbb78b8b61936f2e4a373d7b67d4fa089ccd5627cecb8cb3"
+      },
+      "DraftSourceClaims": {
+        "columns": [
+          "version_id",
+          "row_id",
+          "claim_role",
+          "amount_minor"
+        ],
+        "rows": 19,
+        "sha256": "4037bff6f1cb483fe2d37af75671b3b73df0639634c77bfd6f15ef35393d79e6"
+      },
+      "DraftTransactions": {
+        "columns": [
+          "draft_id",
+          "key",
+          "row_id",
+          "extraction_id",
+          "recipe_version",
+          "candidate_kind"
+        ],
+        "rows": 11,
+        "sha256": "a756bda11015621156c2fa78f78241ab63f6aee11b6c6bd7f68653669580bf4b"
+      },
+      "DraftVersionBlockers": {
+        "columns": [
+          "version_id",
+          "code"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "DraftVersions": {
+        "columns": [
+          "version_id",
+          "key",
+          "draft_id",
+          "version_ordinal",
+          "prior_version_id",
+          "action",
+          "reason",
+          "entry_id",
+          "created_at"
+        ],
+        "rows": 20,
+        "sha256": "17dd48099ee2daaffa76db1509a618c7ab40d45711e2d7f13f057662b82dcfc4"
+      },
+      "ExtractionActivations": {
+        "columns": [
+          "id",
+          "source_id",
+          "extraction_id",
+          "prior_extraction_id",
+          "action"
+        ],
+        "rows": 6,
+        "sha256": "fd779677793c5bbc55f6f944fb3b5e3a747187c9261cfdfdb0d4301ad7bcd759"
+      },
+      "FileAccountAssertions": {
+        "columns": [
+          "extraction_id",
+          "ledger_account_id"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "Institutions": {
+        "columns": [
+          "id",
+          "key",
+          "name"
+        ],
+        "rows": 16,
+        "sha256": "0bfcc65ca933aafe5f388ea6fed34f4100864c962f9ca611f197d2b5b40fe84b"
+      },
+      "JournalAllocations": {
+        "columns": [
+          "entry_id",
+          "row_id",
+          "amount_minor"
+        ],
+        "rows": 7,
+        "sha256": "312bb4dfd33802a58ae74250d28b4f2a1a2f21f318063d7612121e476b00acc9"
+      },
+      "JournalCorrections": {
+        "columns": [
+          "original_id",
+          "reversal_id",
+          "replacement_id",
+          "reason",
+          "created_at"
+        ],
+        "rows": 1,
+        "sha256": "32ff70ab6ba138e83f26f8cf376d5e246368d88785584ae5b0a21cdaa72ce4c7"
+      },
+      "JournalDerivedAllocations": {
+        "columns": [
+          "entry_id",
+          "observation_id",
+          "amount_minor"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "JournalEntries": {
+        "columns": [
+          "entry_id",
+          "key",
+          "payload",
+          "created_at"
+        ],
+        "rows": 10,
+        "sha256": "9b00283590a9b234be508cfdfd615458f5e519773623d8ed151641d9a93d6a7d"
+      },
+      "JournalEntryFacts": {
+        "columns": [
+          "entry_id",
+          "event_id",
+          "posting_date",
+          "description",
+          "origin",
+          "reviewed",
+          "reason",
+          "sequence"
+        ],
+        "rows": 10,
+        "sha256": "c2c51246fe9b1d9982f623075cf2fcf31a26f340193af01ff1371351e3019a1d"
+      },
+      "JournalPostingAllocations": {
+        "columns": [
+          "entry_id",
+          "posting_ordinal",
+          "allocation_ordinal",
+          "source_observation_id",
+          "derived_observation_id",
+          "amount_minor"
+        ],
+        "rows": 7,
+        "sha256": "632d2d416c5ec19cc6aeb5dd4c1e32ff3bde2cd7ec19234b29945948e32cf0b4"
+      },
+      "JournalPostings": {
+        "columns": [
+          "entry_id",
+          "posting_ordinal",
+          "account_id",
+          "amount_minor"
+        ],
+        "rows": 20,
+        "sha256": "df6db43642626ad2df8f39fd1b853cffabb3177f675f85775558e31c22d71107"
+      },
+      "JournalRetirements": {
+        "columns": [
+          "original_id",
+          "reversal_id",
+          "reason",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "LoanEventActions": {
+        "columns": [
+          "action_id",
+          "event_id",
+          "expected_version",
+          "replacement_event_id",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "LoanEvents": {
+        "columns": [
+          "event_id",
+          "key",
+          "sequence",
+          "manifest",
+          "entry_versions",
+          "reference",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "LoanOriginationActions": {
+        "columns": [
+          "action_id",
+          "event_id",
+          "expected_version",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "LoanOriginationEvents": {
+        "columns": [
+          "event_id",
+          "key",
+          "row_id",
+          "extraction_id",
+          "account_id",
+          "destination_account_id",
+          "bank_row_id",
+          "manifest",
+          "entry_versions",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 1,
+        "sha256": "64142fb792c5d789c17b3be5b8d8bc7ba8302bd4abd10c400747696095325873"
+      },
+      "LoanOriginationSourceUses": {
+        "columns": [
+          "event_id",
+          "entry_id",
+          "row_id",
+          "amount_minor"
+        ],
+        "rows": 1,
+        "sha256": "831c49266ec3c3a3c34a0eebed25ec0101a1b7d2cc1b90d17ec655dfe2eaf66c"
+      },
+      "LoanSourceUses": {
+        "columns": [
+          "event_id",
+          "entry_id",
+          "row_id",
+          "amount_minor"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "OpeningDecisionRevisions": {
+        "columns": [
+          "revision_id",
+          "account_id",
+          "prior_version",
+          "basis_sha256",
+          "amount_minor",
+          "cutoff_date",
+          "entry_id",
+          "reason",
+          "decision_sha256",
+          "created_at",
+          "origin",
+          "state",
+          "tracking_scope",
+          "reference",
+          "request_basis"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "OpeningDecisions": {
+        "columns": [
+          "account_id",
+          "basis_sha256",
+          "amount_minor",
+          "cutoff_date",
+          "entry_id",
+          "decision_sha256",
+          "created_at",
+          "origin",
+          "state",
+          "tracking_scope",
+          "reference",
+          "reason",
+          "request_basis"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "PendingTransferReviews": {
+        "columns": [
+          "revision_id",
+          "row_id",
+          "extraction_id",
+          "account_id",
+          "movement_payload",
+          "context_sha256",
+          "prior_revision_id",
+          "action",
+          "request_basis",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 1,
+        "sha256": "b772fcc51beec5711e319daa8d4f49ce3b204f26ad06d4bf6c9818cef83bd669"
+      },
+      "PostedRepeatRepairs": {
+        "columns": [
+          "repair_id",
+          "retained_row_id",
+          "redundant_row_id",
+          "retained_entry_id",
+          "redundant_entry_id",
+          "action_id",
+          "review_revision_id",
+          "request_basis",
+          "retained_sha256",
+          "review_sha256",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "PostingRequestReceipts": {
+        "columns": [
+          "id",
+          "request_id",
+          "request_kind",
+          "request_sha256",
+          "request_payload",
+          "expected_revision",
+          "committed_revision",
+          "authorization_generation",
+          "result_payload",
+          "result_sha256",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 5,
+        "sha256": "935b31faddc83e3b7e16ccc60f23c293783c49394be68add8f5718b79e010691"
+      },
+      "ProfileState": {
+        "columns": [
+          "singleton",
+          "profile_id",
+          "commit_revision",
+          "reconciliation_revision"
+        ],
+        "rows": 1,
+        "sha256": "54d1a0d86cdc3ad92c195d1aeda1dd7f98d092c94b4d41ce49680d96a72f9c52"
+      },
+      "ReconciliationDecisions": {
+        "columns": [
+          "decision_id",
+          "account_id",
+          "extraction_id",
+          "cutoff_date",
+          "rule",
+          "input_version",
+          "check_payload",
+          "journal_versions",
+          "snapshot_sha256",
+          "reason",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ResolutionEndpoints": {
+        "columns": [
+          "id",
+          "unresolved_event_id",
+          "loan_event_id",
+          "origination_event_id"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ReviewColumnLayouts": {
+        "columns": [
+          "family",
+          "payload"
+        ],
+        "rows": 2,
+        "sha256": "88f6b9ad7e79470aec515bd51e23cfd6a1af413f594abc42cd5637ac38145502"
+      },
+      "ReviewPresentationState": {
+        "columns": [
+          "singleton",
+          "revision",
+          "show_kind_names"
+        ],
+        "rows": 1,
+        "sha256": "de8e29b32075409f4cfc048f0a50e12954b3dffb35f77798ba3c7ab53b22dbf4"
+      },
+      "RowAccountAssignments": {
+        "columns": [
+          "row_id",
+          "ledger_account_id"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "SourceAccountBindings": {
+        "columns": [
+          "extraction_id",
+          "source_identity",
+          "source_identity_form",
+          "ledger_account_id"
+        ],
+        "rows": 6,
+        "sha256": "91bff2123b1f8ca630599192a49f4550fa78d1c3765cbb3179b2883e636a227d"
+      },
+      "SourceAssessmentLocations": {
+        "columns": [
+          "qualification_id",
+          "ordinal",
+          "kind",
+          "page",
+          "line",
+          "end_line",
+          "row",
+          "column",
+          "sheet",
+          "start",
+          "end",
+          "location_ordinal",
+          "x0",
+          "y0",
+          "x1",
+          "y1",
+          "sha256",
+          "fingerprint_version"
+        ],
+        "rows": 5,
+        "sha256": "962f76cf19ff640158e63d90d86d900a653f54760a0432f25c09f0011c2d1ae8"
+      },
+      "SourceAssessmentRuns": {
+        "columns": [
+          "id",
+          "extraction_id",
+          "policy_version",
+          "canonical_version",
+          "canonical_sha256"
+        ],
+        "rows": 6,
+        "sha256": "a35afe9037e57875748831f68b7102177fadcadc2704c2926ecbdcefb2a99da1"
+      },
+      "SourceCandidateMembership": {
+        "columns": [
+          "row_id",
+          "draft_id",
+          "noncandidate_reason"
+        ],
+        "rows": 11,
+        "sha256": "c388e21eeccddefc0e327d44202965dd97611e6d4b55544211b27392d4381fd3"
+      },
+      "SourceDispositions": {
+        "columns": [
+          "disposition_id",
+          "extraction_id",
+          "ordinal",
+          "code"
+        ],
+        "rows": 10,
+        "sha256": "e79851023b9c29cdde63de7fd53690d934e93a182a5d7f3fc6d0621faeb0d204"
+      },
+      "SourceExtractions": {
+        "columns": [
+          "id",
+          "source_id",
+          "definition_id",
+          "canonical_sha256",
+          "canonical_version",
+          "schema_version",
+          "parser_id",
+          "definition_revision",
+          "engine_version",
+          "extractor_version"
+        ],
+        "rows": 6,
+        "sha256": "dc0146213cf45ede97b427d403bfb97baafd51ff48647d105760ba0a7451dd67"
+      },
+      "SourceFactLocations": {
+        "columns": [
+          "node_id",
+          "field_code",
+          "ordinal",
+          "kind",
+          "page",
+          "line",
+          "end_line",
+          "row",
+          "column",
+          "sheet",
+          "start",
+          "end",
+          "location_ordinal",
+          "x0",
+          "y0",
+          "x1",
+          "y1",
+          "sha256",
+          "fingerprint_version"
+        ],
+        "rows": 83,
+        "sha256": "e4b16617a85381504f0308d4253a07cdffb82f3a580c68aaf6e87a8c135e24f2"
+      },
+      "SourceFactNodes": {
+        "columns": [
+          "node_id",
+          "extraction_id",
+          "logical_id",
+          "kind"
+        ],
+        "rows": 45,
+        "sha256": "79cd14f97c4c31761cd775459d3ec567571c3bc9b2cc96269ce95a9b6a10fad5"
+      },
+      "SourceFactQualifications": {
+        "columns": [
+          "qualification_id",
+          "run_id",
+          "kind",
+          "ordinal",
+          "code",
+          "classification",
+          "message",
+          "occurrence_count"
+        ],
+        "rows": 13,
+        "sha256": "192030d3dde4b678b77bbc866c4ec6cd94b8dfb5adee6396e20db62cef60f82d"
+      },
+      "SourceFactRawFields": {
+        "columns": [
+          "node_id",
+          "ordinal",
+          "raw_value"
+        ],
+        "rows": 49,
+        "sha256": "99c9bef7830647f53a1c9aa541c68ce435151d071d3e8d56f6c76eddebda9c0a"
+      },
+      "SourceFacts": {
+        "columns": [
+          "extraction_id",
+          "node_id",
+          "kind",
+          "currency",
+          "capture_verified",
+          "independent_balance_verified",
+          "coverage_verified",
+          "start_raw",
+          "start_iso",
+          "start_provenance",
+          "end_raw",
+          "end_iso",
+          "end_provenance"
+        ],
+        "rows": 6,
+        "sha256": "6e45228681f56e1f470c346eb4458ea9aa4ca843ff9669309c2ae171f796018e"
+      },
+      "SourceInterpretationActions": {
+        "columns": [
+          "action_id",
+          "row_id",
+          "entry_id",
+          "reversal_id",
+          "kind",
+          "request_basis",
+          "original_sha256",
+          "inverse_sha256",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "SourceObservationComponents": {
+        "columns": [
+          "component_id",
+          "extraction_id",
+          "row_id",
+          "ordinal",
+          "role",
+          "amount_raw",
+          "amount_minor",
+          "amount_provenance"
+        ],
+        "rows": 1,
+        "sha256": "05d551329796dc9c0a21c706c17175d689219d2c9e4eec9dc2bff3d477555c68"
+      },
+      "SourceObservationFragments": {
+        "columns": [
+          "fragment_id",
+          "extraction_id",
+          "row_id",
+          "ordinal",
+          "channel"
+        ],
+        "rows": 11,
+        "sha256": "f122785a1e5bc65a9ead42246154af7eabbee1f30e612112dbfc1eca4bdf8e38"
+      },
+      "SourceObservations": {
+        "columns": [
+          "row_id",
+          "extraction_id",
+          "section_id",
+          "ordinal",
+          "occurrence",
+          "source_account",
+          "source_account_form",
+          "row_role",
+          "date_role",
+          "observed_date",
+          "amount_minor",
+          "currency",
+          "date_raw",
+          "date_provenance",
+          "amount_raw",
+          "amount_provenance",
+          "transaction_date_present",
+          "transaction_date_raw",
+          "transaction_date_iso",
+          "transaction_date_provenance",
+          "posting_date_guess_present",
+          "posting_date_guess_raw",
+          "posting_date_guess_iso",
+          "posting_date_guess_provenance",
+          "description_raw",
+          "description_text",
+          "description_provenance",
+          "running_balance_present",
+          "running_balance_raw",
+          "running_balance_minor",
+          "running_balance_provenance"
+        ],
+        "rows": 11,
+        "sha256": "0e13cecee5a8d55802e67480787dfa2a7f49baf99754865286927338fe6159ed"
+      },
+      "SourceOriginals": {
+        "columns": [
+          "source_id",
+          "content"
+        ],
+        "rows": 6,
+        "sha256": "000868e42c510fdfba540dc114f1dd65cc05ed7e4568f26ed5b016fce3e9ad1e"
+      },
+      "SourceOverlapReviews": {
+        "columns": [
+          "revision_id",
+          "left_row_id",
+          "right_row_id",
+          "decision",
+          "retained_row_id",
+          "basis_sha256",
+          "reason",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "SourceSections": {
+        "columns": [
+          "section_id",
+          "extraction_id",
+          "ordinal",
+          "kind",
+          "source_identity",
+          "source_identity_form",
+          "balance_scope",
+          "opening_present",
+          "opening_raw",
+          "opening_minor",
+          "opening_provenance",
+          "closing_present",
+          "closing_raw",
+          "closing_minor",
+          "closing_provenance"
+        ],
+        "rows": 6,
+        "sha256": "fe40b2f4d21b7fc3d6663e928ab97c8f3c3c5053af1aef809a42b3540570cd99"
+      },
+      "Sources": {
+        "columns": [
+          "id",
+          "sha256",
+          "suffix",
+          "size"
+        ],
+        "rows": 6,
+        "sha256": "6a027b32be99fda97c31c186b7da8dd5a8f3c698e12192126a3e95d45d0d5bd9"
+      },
+      "StatementSourceReviews": {
+        "columns": [
+          "revision_id",
+          "account_id",
+          "extraction_id",
+          "opening_origin",
+          "closing_origin",
+          "timing_confirmed",
+          "posting_dates",
+          "source_reference",
+          "note",
+          "created_at",
+          "source_identity",
+          "source_identity_form"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "TagKindColorOverrides": {
+        "columns": [
+          "kind_id",
+          "color"
+        ],
+        "rows": 2,
+        "sha256": "24413793de9d6c45593bea61c19db7b176ab14e96296fd44618b5393a9cbb530"
+      },
+      "TagKinds": {
+        "columns": [
+          "id",
+          "name",
+          "name_key",
+          "archived"
+        ],
+        "rows": 4,
+        "sha256": "28784fd419977867676da749ce02fc50f1c5f845d40b57a3672d578c7acdbae3"
+      },
+      "TagMutationReceipts": {
+        "columns": [
+          "id",
+          "request_id",
+          "request_sha256",
+          "request_payload",
+          "result_payload",
+          "result_sha256",
+          "authorization_generation",
+          "record_sha256"
+        ],
+        "rows": 3,
+        "sha256": "a20e17e79c592c61c9aa98aebfd90b9c49415c560f234b3e122cd9a7e6085702"
+      },
+      "TagState": {
+        "columns": [
+          "singleton",
+          "revision"
+        ],
+        "rows": 1,
+        "sha256": "2b223e591bb02f778e8742fba80274d11c47eca244d5d018406fffb8c75f8cc0"
+      },
+      "TangibleAssetValues": {
+        "columns": [
+          "revision_id",
+          "account_id",
+          "value_date",
+          "amount_minor",
+          "annual_rate_basis_points",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 1,
+        "sha256": "7593564db3088bb143f71475336b0f609808c2e3b4998170019c7caf7716d408"
+      },
+      "TransactionTagMemberships": {
+        "columns": [
+          "draft_id",
+          "tag_id"
+        ],
+        "rows": 4,
+        "sha256": "e214cac03310d5151ed329dcb173489d3ba542af1e51af0f9229148db9ecb60b"
+      },
+      "TransactionTags": {
+        "columns": [
+          "id",
+          "kind_id",
+          "name",
+          "name_key",
+          "archived"
+        ],
+        "rows": 2,
+        "sha256": "64e0d71fea82d352457939f825f60de5b12fa2e628b28b7960656dd2206e5da3"
+      },
+      "TransferEventActions": {
+        "columns": [
+          "event_id",
+          "action",
+          "replacement_event_id",
+          "request_basis",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "TransferEvents": {
+        "columns": [
+          "event_id",
+          "key",
+          "sequence",
+          "outgoing_row_id",
+          "incoming_row_id",
+          "pair_payload",
+          "entry_versions",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 1,
+        "sha256": "d1e8d1083f1d6ab63613ee13029af80941c70708ccf440f4a34dc61ac4624ff2"
+      },
+      "TransferPairReviews": {
+        "columns": [
+          "revision_id",
+          "outgoing_row_id",
+          "incoming_row_id",
+          "pair_payload",
+          "context_sha256",
+          "decision",
+          "request_basis",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "TransferResolutionActions": {
+        "columns": [
+          "action_id",
+          "link_id",
+          "expected_version",
+          "reason",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "TransferResolutionLinks": {
+        "columns": [
+          "link_id",
+          "key",
+          "outgoing_id",
+          "incoming_id",
+          "outgoing_version",
+          "incoming_version",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "UnresolvedTransferActions": {
+        "columns": [
+          "action_id",
+          "event_id",
+          "expected_version",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "UnresolvedTransferLegs": {
+        "columns": [
+          "event_id",
+          "key",
+          "row_id",
+          "extraction_id",
+          "account_id",
+          "movement_payload",
+          "entry_id",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ZeroAmountReviews": {
+        "columns": [
+          "revision_id",
+          "row_id",
+          "extraction_id",
+          "account_id",
+          "category_id",
+          "purpose",
+          "prior_revision_id",
+          "action",
+          "reason",
+          "request_basis",
+          "record_sha256",
+          "created_at"
+        ],
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "v2_alembic_version": {
+        "columns": [
+          "version_num"
+        ],
+        "rows": 1,
+        "sha256": "6296d3412fc0725f2a02e98f1608c299f754f73318ddca5dd1bbb20ebca04547"
+      }
+    },
+    "user_version": 37
+  },
+  "gzip_sha256": "3cc8c3305ae6f7b034ff98c901fcdcb13ae13eeeff2a9a740e03eb4f65f0c424",
+  "historical_fixtures_sha256": {
+    "v2_format34_financed_asset.json": "637dadac66270b071a3aab1ce9b16581150dcf025f7daebded2a0f4dec5ed2af",
+    "v2_format34_financed_asset.sql.gz": "532f018f245e59c2ede06797f25a38c1a12b5c3d90237a4bf12495794f33653c",
+    "v2_format34_public_profile.json": "06d5f519847d2e5ab734a649ba20b3ff677df1a2c16d3a5a729c72322de88a91",
+    "v2_format34_public_profile.sql.gz": "37e3a5d6c57fb8ef3926e5aa46cc7333c6448726938d90dee7d70263b0199e77",
+    "v2_format35_tags_public_profile.json": "6260984c1f05b49b82909ebdbe0c085c2baede7cde85a6c92bb0549902f164d7",
+    "v2_format35_tags_public_profile.sql.gz": "7194598e58d4c76d04c73b413da2a0807afb9e2f943e55851afdfb6b662da076",
+    "v2_format36_presentation_public_profile.json": "351e28facda6a8b88acc57884d1bacc649cb85d7d215cc4bf5382c2c6604b6cc",
+    "v2_format36_presentation_public_profile.sql.gz": "07aee5889f48aae7ce194fcc2c7e1436fc82b80ae83a2866bb5dd154443a45b8"
+  },
+  "limits": [
+    "Synthetic fixture does not establish owner-profile acceptance",
+    "Loan fixture has assumed printed origination date explicitly enabled; unknown openings remain unknown",
+    "Catalog/public-trust configuration and managed external Originals are covered by separate startup/adoption tests; original bytes and declarations within the DB are frozen here",
+    "Ordinary previews bind to resolved path/device/inode: restored-copy retry refusal is frozen separately from successful same-file retries; portable snapshots omit only that ephemeral physical-authority hash"
+  ],
+  "read_models": {
+    "account_setup_sha256": "884ba9b62e7f6257e6cf703bb34463b02d80743b3caa3db3d2b7002e105027f1",
+    "accounts": [
+      {
+        "full_account_number": null,
+        "id": "bank",
+        "institution_key": "synthetic",
+        "kind": "asset",
+        "name": "Checking",
+        "product_type": null,
+        "tracking_scope": "account_total"
+      },
+      {
+        "full_account_number": null,
+        "id": "hsa",
+        "institution_key": "synthetic",
+        "kind": "asset",
+        "name": "Golden HSA cash",
+        "product_type": null,
+        "tracking_scope": "cash_component"
+      },
+      {
+        "full_account_number": null,
+        "id": "cash",
+        "institution_key": "synthetic",
+        "kind": "asset",
+        "name": "Golden everyday cash",
+        "product_type": null,
+        "tracking_scope": "account_total"
+      },
+      {
+        "full_account_number": null,
+        "id": "savings",
+        "institution_key": "synthetic",
+        "kind": "asset",
+        "name": "Golden savings",
+        "product_type": null,
+        "tracking_scope": "account_total"
+      },
+      {
+        "full_account_number": null,
+        "id": "loan",
+        "institution_key": "synthetic",
+        "kind": "liability",
+        "name": "Loan principal",
+        "product_type": null,
+        "tracking_scope": "principal_component"
+      },
+      {
+        "full_account_number": null,
+        "id": "vehicle",
+        "institution_key": null,
+        "kind": "asset",
+        "name": "My vehicle",
+        "product_type": "tangible_asset",
+        "tracking_scope": "account_total"
+      }
+    ],
+    "active_consumed": {
+      "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3": 2000,
+      "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060": 30000,
+      "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4": -10000,
+      "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08": -2000,
+      "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e": 2000,
+      "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a": -500000,
+      "source:v1:a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b:fc8ae197b0d82ff2432265e80f752b93a10171a259a50e202fdc59ba265eefbe:b60a192910cc3fdcd05a869443142eedffe3458fdd063c61a0884b38b4867981": 1000000
+    },
+    "expense": {
+      "activity_rows_without_full_allocation": 4,
+      "categories": [
+        {
+          "amount_minor": 0,
+          "category_id": "builtin:loan-interest",
+          "name": "Loan interest"
+        },
+        {
+          "amount_minor": -2000,
+          "category_id": "expense:food",
+          "name": "Restaurants"
+        },
+        {
+          "amount_minor": 10000,
+          "category_id": "expense:travel",
+          "name": "Transportation"
+        }
+      ],
+      "end": "2027-01-01",
+      "excluded_unreviewed_entries": 0,
+      "kind": "expense",
+      "reviewed_entry_count": 4,
+      "sources_with_incomplete_activity": 2,
+      "start": "2026-01-01",
+      "total_minor": 8000,
+      "unresolved_transfer_count": 0
+    },
+    "financial_revision": 512,
+    "income": {
+      "activity_rows_without_full_allocation": 4,
+      "categories": [
+        {
+          "amount_minor": 30000,
+          "category_id": "income:pay",
+          "name": "Authored income"
+        }
+      ],
+      "end": "2027-01-01",
+      "excluded_unreviewed_entries": 0,
+      "kind": "income",
+      "reviewed_entry_count": 1,
+      "sources_with_incomplete_activity": 2,
+      "start": "2026-01-01",
+      "total_minor": 30000,
+      "unresolved_transfer_count": 0
+    },
+    "journals": [
+      {
+        "description": "Reviewed loan origination financing",
+        "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+        "key": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:financing",
+        "origin": "manual",
+        "posting_date": "2026-01-15",
+        "postings": [
+          {
+            "account_id": "loan",
+            "allocations": [],
+            "amount_minor": -1000000
+          },
+          {
+            "account_id": "internal:transfer-clearing:USD",
+            "allocations": [],
+            "amount_minor": 1000000
+          }
+        ],
+        "reason": "Reviewed vehicle acquisition",
+        "reviewed": true
+      },
+      {
+        "description": "Reviewed asset acquisition",
+        "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+        "key": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:asset",
+        "origin": "manual",
+        "posting_date": "2026-01-16",
+        "postings": [
+          {
+            "account_id": "vehicle",
+            "allocations": [],
+            "amount_minor": 1500000
+          },
+          {
+            "account_id": "internal:transfer-clearing:USD",
+            "allocations": [],
+            "amount_minor": -1500000
+          }
+        ],
+        "reason": "Reviewed vehicle acquisition",
+        "reviewed": true
+      },
+      {
+        "description": "Reviewed acquisition down payment",
+        "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+        "key": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:downpayment",
+        "origin": "imported",
+        "posting_date": "2026-01-14",
+        "postings": [
+          {
+            "account_id": "bank",
+            "allocations": [
+              {
+                "amount_minor": -500000,
+                "observation_id": "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a"
+              }
+            ],
+            "amount_minor": -500000
+          },
+          {
+            "account_id": "internal:transfer-clearing:USD",
+            "allocations": [],
+            "amount_minor": 500000
+          }
+        ],
+        "reason": "Reviewed vehicle acquisition",
+        "reviewed": true
+      },
+      {
+        "description": "Public explicit refund",
+        "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+        "key": "review:cash:expense_refund:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+        "origin": "imported",
+        "posting_date": "2026-10-02",
+        "postings": [
+          {
+            "account_id": "cash",
+            "allocations": [
+              {
+                "amount_minor": 2000,
+                "observation_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3"
+              }
+            ],
+            "amount_minor": 2000
+          },
+          {
+            "account_id": "expense:food",
+            "allocations": [],
+            "amount_minor": -2000
+          }
+        ],
+        "reason": "Public explicit refund",
+        "reviewed": true
+      },
+      {
+        "description": "Public payroll",
+        "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+        "key": "review:cash:income:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+        "origin": "imported",
+        "posting_date": "2026-10-03",
+        "postings": [
+          {
+            "account_id": "cash",
+            "allocations": [
+              {
+                "amount_minor": 30000,
+                "observation_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060"
+              }
+            ],
+            "amount_minor": 30000
+          },
+          {
+            "account_id": "income:pay",
+            "allocations": [],
+            "amount_minor": -30000
+          }
+        ],
+        "reason": "Public authored income",
+        "reviewed": true
+      },
+      {
+        "description": "Transfer sent",
+        "event_id": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1",
+        "key": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1:out",
+        "origin": "imported",
+        "posting_date": "2026-10-05",
+        "postings": [
+          {
+            "account_id": "cash",
+            "allocations": [
+              {
+                "amount_minor": -2000,
+                "observation_id": "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08"
+              }
+            ],
+            "amount_minor": -2000
+          },
+          {
+            "account_id": "internal:transfer-clearing:USD",
+            "allocations": [],
+            "amount_minor": 2000
+          }
+        ],
+        "reason": "Public explicit owned transfer across two dates",
+        "reviewed": true
+      },
+      {
+        "description": "Transfer received",
+        "event_id": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1",
+        "key": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1:in",
+        "origin": "imported",
+        "posting_date": "2026-10-06",
+        "postings": [
+          {
+            "account_id": "internal:transfer-clearing:USD",
+            "allocations": [],
+            "amount_minor": -2000
+          },
+          {
+            "account_id": "savings",
+            "allocations": [
+              {
+                "amount_minor": 2000,
+                "observation_id": "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e"
+              }
+            ],
+            "amount_minor": 2000
+          }
+        ],
+        "reason": "Public explicit owned transfer across two dates",
+        "reviewed": true
+      },
+      {
+        "description": "Public restaurant",
+        "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+        "key": "review:cash:correction:cb41367d8e37145092069cda0310d2f5de12af5a0dedbe5678cfd73ff21a6086",
+        "origin": "imported",
+        "posting_date": "2026-10-01",
+        "postings": [
+          {
+            "account_id": "cash",
+            "allocations": [
+              {
+                "amount_minor": -10000,
+                "observation_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4"
+              }
+            ],
+            "amount_minor": -10000
+          },
+          {
+            "account_id": "expense:travel",
+            "allocations": [],
+            "amount_minor": 10000
+          }
+        ],
+        "reason": "Public corrected category preserving restaurant evidence",
+        "reviewed": true
+      }
+    ],
+    "ordinary": {
+      "acquisitions": [
+        {
+          "accounting_date": "2026-01-16",
+          "acquisition_id": "acquisition:4424658d8b1c7cd8fe7f15bf5608f35c7c785738fed1da9dcd07f0b960cc7b69",
+          "amount_minor": 1500000,
+          "asset_account_id": "vehicle",
+          "asset_name": "My vehicle",
+          "cost_qualification": "complete",
+          "entry_key": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:asset",
+          "kind": "financed",
+          "remaining_minor": 1500000,
+          "return_acquisition_id": null,
+          "source_account_id": null,
+          "source_row_id": null,
+          "source_sha256": "a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b",
+          "status": "active"
+        }
+      ],
+      "assets": [
+        {
+          "full_account_number": null,
+          "id": "vehicle",
+          "institution_key": null,
+          "kind": "asset",
+          "name": "My vehicle",
+          "product_type": "tangible_asset",
+          "tracking_scope": "account_total"
+        }
+      ],
+      "basis_sha256": "7cc7206348ee952ab6710f749b8319ebcf4bca6eedeac6400767f37978213ba7",
+      "capabilities": [
+        {
+          "accounting_date": null,
+          "allowed_purposes": [
+            "expense_refund",
+            "income",
+            "transfer"
+          ],
+          "asset_account_id": null,
+          "can_classify": true,
+          "can_return_to_review": true,
+          "category_id": null,
+          "entry_key": null,
+          "owning_workflow": null,
+          "purpose": "transfer",
+          "reason": "",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+          "state": "pending_transfer"
+        },
+        {
+          "accounting_date": null,
+          "allowed_purposes": [
+            "expense",
+            "income_adjustment",
+            "transfer"
+          ],
+          "asset_account_id": null,
+          "can_classify": true,
+          "can_return_to_review": false,
+          "category_id": null,
+          "entry_key": null,
+          "owning_workflow": null,
+          "purpose": null,
+          "reason": "",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:7a56e4e4f2b245a418808ad40251733c386ac61d82205ff887f2e728ef9be0c9",
+          "state": "pending"
+        },
+        {
+          "accounting_date": null,
+          "allowed_purposes": [
+            "expense_refund",
+            "income",
+            "transfer"
+          ],
+          "asset_account_id": null,
+          "can_classify": true,
+          "can_return_to_review": false,
+          "category_id": null,
+          "entry_key": null,
+          "owning_workflow": null,
+          "purpose": null,
+          "reason": "",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:2cf12b812691ce5a2bb60bea1fb0c7c31f5f65590f5eb9d78f24a0394c57f0ab",
+          "state": "pending"
+        },
+        {
+          "accounting_date": "2026-10-01",
+          "allowed_purposes": [
+            "expense",
+            "income_adjustment",
+            "transfer",
+            "asset_purchase"
+          ],
+          "asset_account_id": null,
+          "can_classify": true,
+          "can_return_to_review": true,
+          "category_id": "expense:travel",
+          "entry_key": "review:cash:correction:cb41367d8e37145092069cda0310d2f5de12af5a0dedbe5678cfd73ff21a6086",
+          "owning_workflow": null,
+          "purpose": "expense",
+          "reason": "",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+          "state": "reviewed"
+        },
+        {
+          "accounting_date": "2026-10-02",
+          "allowed_purposes": [
+            "expense_refund",
+            "income",
+            "transfer",
+            "asset_purchase_return"
+          ],
+          "asset_account_id": null,
+          "can_classify": true,
+          "can_return_to_review": true,
+          "category_id": "expense:food",
+          "entry_key": "review:cash:expense_refund:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+          "owning_workflow": null,
+          "purpose": "expense_refund",
+          "reason": "",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+          "state": "reviewed"
+        },
+        {
+          "accounting_date": "2026-10-03",
+          "allowed_purposes": [
+            "expense_refund",
+            "income",
+            "transfer",
+            "asset_purchase_return"
+          ],
+          "asset_account_id": null,
+          "can_classify": true,
+          "can_return_to_review": true,
+          "category_id": "income:pay",
+          "entry_key": "review:cash:income:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+          "owning_workflow": null,
+          "purpose": "income",
+          "reason": "",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+          "state": "reviewed"
+        },
+        {
+          "accounting_date": null,
+          "allowed_purposes": [
+            "expense",
+            "income_adjustment",
+            "transfer",
+            "asset_purchase"
+          ],
+          "asset_account_id": null,
+          "can_classify": true,
+          "can_return_to_review": false,
+          "category_id": null,
+          "entry_key": null,
+          "owning_workflow": null,
+          "purpose": null,
+          "reason": "",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:db8c5f023f384f4619fbcdd6f76bc5ae22a36dea7056a5037add5089d6018ed8",
+          "state": "pending"
+        },
+        {
+          "accounting_date": null,
+          "allowed_purposes": [],
+          "asset_account_id": null,
+          "can_classify": false,
+          "can_return_to_review": false,
+          "category_id": null,
+          "entry_key": null,
+          "owning_workflow": "transfer",
+          "purpose": null,
+          "reason": "Reviewed transfer",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08",
+          "state": "blocked"
+        },
+        {
+          "accounting_date": null,
+          "allowed_purposes": [],
+          "asset_account_id": null,
+          "can_classify": false,
+          "can_return_to_review": false,
+          "category_id": null,
+          "entry_key": null,
+          "owning_workflow": "transfer",
+          "purpose": null,
+          "reason": "Reviewed transfer",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e",
+          "state": "blocked"
+        },
+        {
+          "accounting_date": null,
+          "allowed_purposes": [],
+          "asset_account_id": null,
+          "can_classify": false,
+          "can_return_to_review": false,
+          "category_id": null,
+          "entry_key": null,
+          "owning_workflow": "origination",
+          "purpose": null,
+          "reason": "Reviewed loan origination",
+          "return_acquisition_id": null,
+          "row_id": "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a",
+          "state": "blocked"
+        }
+      ],
+      "categories": [
+        {
+          "id": "income:pay",
+          "kind": "income",
+          "name": "Authored income"
+        },
+        {
+          "id": "builtin:loan-interest",
+          "kind": "expense",
+          "name": "Loan interest"
+        },
+        {
+          "id": "expense:food",
+          "kind": "expense",
+          "name": "Restaurants"
+        },
+        {
+          "id": "expense:travel",
+          "kind": "expense",
+          "name": "Transportation"
+        }
+      ],
+      "excluded_row_count": 1,
+      "preferences": {
+        "allow_abbreviated_account_matching": false,
+        "allow_assumed_posting_dates": true,
+        "auto_post_loan_payments": true,
+        "auto_record_statement_values": true,
+        "full_startup_audit": true,
+        "import_intro_profiles": [],
+        "import_preview_mode": "when_needed",
+        "preparation_workers": null,
+        "show_original_for_new_accounts": true
+      },
+      "rows": [
+        {
+          "eligible_transfer": true,
+          "financial_account_id": "hsa",
+          "kind": "cash",
+          "owner": null,
+          "pending_transfer_revision_id": 1,
+          "row": {
+            "accounting_description": "EmployeeContribution",
+            "allowed_purposes": [
+              "expense_refund",
+              "income"
+            ],
+            "amount_minor": 20000,
+            "category_id": null,
+            "date": "2026-08-10",
+            "date_provenance": "observed",
+            "description": "EmployeeContribution",
+            "entry_key": null,
+            "financial_account": "Golden HSA cash",
+            "purpose": null,
+            "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+            "source_description_known": true,
+            "status": "Ready for purpose review",
+            "tracking_scope": "cash_component"
+          },
+          "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb"
+        },
+        {
+          "eligible_transfer": true,
+          "financial_account_id": "hsa",
+          "kind": "cash",
+          "owner": null,
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Investment:SYNTHETIC",
+            "allowed_purposes": [
+              "expense",
+              "income_adjustment"
+            ],
+            "amount_minor": -10000,
+            "category_id": null,
+            "date": "2026-08-20",
+            "date_provenance": "observed",
+            "description": "Investment:SYNTHETIC",
+            "entry_key": null,
+            "financial_account": "Golden HSA cash",
+            "purpose": null,
+            "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:7a56e4e4f2b245a418808ad40251733c386ac61d82205ff887f2e728ef9be0c9",
+            "source_description_known": true,
+            "status": "Ready for purpose review",
+            "tracking_scope": "cash_component"
+          },
+          "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb"
+        },
+        {
+          "eligible_transfer": true,
+          "financial_account_id": "hsa",
+          "kind": "cash",
+          "owner": null,
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Reviewed HSA cash movement; source description unavailable",
+            "allowed_purposes": [
+              "expense_refund",
+              "income"
+            ],
+            "amount_minor": 10,
+            "category_id": null,
+            "date": "2026-08-31",
+            "date_provenance": "observed",
+            "description": null,
+            "entry_key": null,
+            "financial_account": "Golden HSA cash",
+            "purpose": null,
+            "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:2cf12b812691ce5a2bb60bea1fb0c7c31f5f65590f5eb9d78f24a0394c57f0ab",
+            "source_description_known": false,
+            "status": "Ready for purpose review",
+            "tracking_scope": "cash_component"
+          },
+          "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb"
+        },
+        {
+          "eligible_transfer": false,
+          "financial_account_id": "cash",
+          "kind": "cash",
+          "owner": null,
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Public restaurant",
+            "allowed_purposes": [
+              "expense"
+            ],
+            "amount_minor": -10000,
+            "category_id": "expense:travel",
+            "date": "2026-10-01",
+            "date_provenance": "observed",
+            "description": "Public restaurant",
+            "entry_key": "review:cash:correction:cb41367d8e37145092069cda0310d2f5de12af5a0dedbe5678cfd73ff21a6086",
+            "financial_account": "Golden everyday cash",
+            "purpose": "expense",
+            "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+            "source_description_known": true,
+            "status": "Posted: Transportation",
+            "tracking_scope": "account_total"
+          },
+          "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e"
+        },
+        {
+          "eligible_transfer": false,
+          "financial_account_id": "cash",
+          "kind": "cash",
+          "owner": null,
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Public explicit refund",
+            "allowed_purposes": [
+              "expense_refund"
+            ],
+            "amount_minor": 2000,
+            "category_id": "expense:food",
+            "date": "2026-10-02",
+            "date_provenance": "observed",
+            "description": "Public explicit refund",
+            "entry_key": "review:cash:expense_refund:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+            "financial_account": "Golden everyday cash",
+            "purpose": "expense_refund",
+            "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+            "source_description_known": true,
+            "status": "Posted: Restaurants",
+            "tracking_scope": "account_total"
+          },
+          "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e"
+        },
+        {
+          "eligible_transfer": false,
+          "financial_account_id": "cash",
+          "kind": "cash",
+          "owner": null,
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Public payroll",
+            "allowed_purposes": [
+              "income"
+            ],
+            "amount_minor": 30000,
+            "category_id": "income:pay",
+            "date": "2026-10-03",
+            "date_provenance": "observed",
+            "description": "Public payroll",
+            "entry_key": "review:cash:income:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+            "financial_account": "Golden everyday cash",
+            "purpose": "income",
+            "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+            "source_description_known": true,
+            "status": "Posted: Authored income",
+            "tracking_scope": "account_total"
+          },
+          "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e"
+        },
+        {
+          "eligible_transfer": true,
+          "financial_account_id": "cash",
+          "kind": "cash",
+          "owner": null,
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Public pending",
+            "allowed_purposes": [
+              "expense",
+              "income_adjustment"
+            ],
+            "amount_minor": -500,
+            "category_id": null,
+            "date": "2026-10-04",
+            "date_provenance": "observed",
+            "description": "Public pending",
+            "entry_key": null,
+            "financial_account": "Golden everyday cash",
+            "purpose": null,
+            "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:db8c5f023f384f4619fbcdd6f76bc5ae22a36dea7056a5037add5089d6018ed8",
+            "source_description_known": true,
+            "status": "Ready for purpose review",
+            "tracking_scope": "account_total"
+          },
+          "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e"
+        },
+        {
+          "eligible_transfer": false,
+          "financial_account_id": "cash",
+          "kind": "cash",
+          "owner": {
+            "event_id": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1",
+            "label": "Reviewed transfer",
+            "owner_kind": "transfer",
+            "row_id": "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08"
+          },
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Public owned transfer",
+            "allowed_purposes": [],
+            "amount_minor": -2000,
+            "category_id": null,
+            "date": "2026-10-05",
+            "date_provenance": "observed",
+            "description": "Public owned transfer",
+            "entry_key": null,
+            "financial_account": "Golden everyday cash",
+            "purpose": null,
+            "row_id": "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08",
+            "source_description_known": true,
+            "status": "Already posted to the ledger",
+            "tracking_scope": "account_total"
+          },
+          "source_sha256": "515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6"
+        },
+        {
+          "eligible_transfer": false,
+          "financial_account_id": "savings",
+          "kind": "cash",
+          "owner": {
+            "event_id": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1",
+            "label": "Reviewed transfer",
+            "owner_kind": "transfer",
+            "row_id": "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e"
+          },
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Public owned receipt",
+            "allowed_purposes": [],
+            "amount_minor": 2000,
+            "category_id": null,
+            "date": "2026-10-06",
+            "date_provenance": "observed",
+            "description": "Public owned receipt",
+            "entry_key": null,
+            "financial_account": "Golden savings",
+            "purpose": null,
+            "row_id": "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e",
+            "source_description_known": true,
+            "status": "Already posted to the ledger",
+            "tracking_scope": "account_total"
+          },
+          "source_sha256": "54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7"
+        },
+        {
+          "eligible_transfer": false,
+          "financial_account_id": "bank",
+          "kind": "cash",
+          "owner": {
+            "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+            "label": "Reviewed loan origination",
+            "owner_kind": "origination",
+            "row_id": "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a"
+          },
+          "pending_transfer_revision_id": null,
+          "row": {
+            "accounting_description": "Loan payment",
+            "allowed_purposes": [],
+            "amount_minor": -500000,
+            "category_id": null,
+            "date": "2026-01-14",
+            "date_provenance": "observed",
+            "description": "Loan payment",
+            "entry_key": null,
+            "financial_account": "Checking",
+            "purpose": null,
+            "row_id": "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a",
+            "source_description_known": true,
+            "status": "Already posted to the ledger",
+            "tracking_scope": "account_total"
+          },
+          "source_sha256": "9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197"
+        }
+      ]
+    },
+    "origination": {
+      "bank_movements": [
+        {
+          "account_id": "hsa",
+          "account_kind": "asset",
+          "account_name": "Golden HSA cash",
+          "amount_minor": -10000,
+          "date_allowed": true,
+          "date_provenance": "observed",
+          "description": "Investment:SYNTHETIC",
+          "posting_date": "2026-08-20",
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:7a56e4e4f2b245a418808ad40251733c386ac61d82205ff887f2e728ef9be0c9",
+          "source_description_known": true,
+          "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb",
+          "tracking_scope": "cash_component"
+        },
+        {
+          "account_id": "cash",
+          "account_kind": "asset",
+          "account_name": "Golden everyday cash",
+          "amount_minor": -500,
+          "date_allowed": true,
+          "date_provenance": "observed",
+          "description": "Public pending",
+          "posting_date": "2026-10-04",
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:db8c5f023f384f4619fbcdd6f76bc5ae22a36dea7056a5037add5089d6018ed8",
+          "source_description_known": true,
+          "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e",
+          "tracking_scope": "account_total"
+        }
+      ],
+      "basis_sha256": "7cc7206348ee952ab6710f749b8319ebcf4bca6eedeac6400767f37978213ba7",
+      "candidates_prepared": true,
+      "events": [
+        {
+          "account_id": "loan",
+          "acquisition_date": "2026-01-16",
+          "acquisition_value_minor": 1500000,
+          "bank_downpayment_row_id": "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a",
+          "date_provenance": "assumed",
+          "destination_account_id": "vehicle",
+          "effective_date": "2026-01-15",
+          "entry_keys": [
+            "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:financing",
+            "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:asset",
+            "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:downpayment"
+          ],
+          "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+          "mode": "acquisition",
+          "principal_minor": 1000000,
+          "reason": "Reviewed vehicle acquisition",
+          "row_id": "source:v1:a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b:fc8ae197b0d82ff2432265e80f752b93a10171a259a50e202fdc59ba265eefbe:b60a192910cc3fdcd05a869443142eedffe3458fdd063c61a0884b38b4867981",
+          "source_sha256": "a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b",
+          "status": "active",
+          "version": "7430d3749380fb0aa70c968f2dea6f288b9c6c02acc5ffa113c192b70a5e2f00"
+        }
+      ],
+      "rows": [
+        {
+          "account_id": "loan",
+          "account_name": "Loan principal",
+          "activity_date": "2026-01-15",
+          "blockers": [],
+          "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+          "principal_minor": 1000000,
+          "row_id": "source:v1:a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b:fc8ae197b0d82ff2432265e80f752b93a10171a259a50e202fdc59ba265eefbe:b60a192910cc3fdcd05a869443142eedffe3458fdd063c61a0884b38b4867981",
+          "source_sha256": "a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b",
+          "status": "Reviewed origination"
+        }
+      ]
+    },
+    "pending_transfers": {
+      "basis_sha256": "7cc7206348ee952ab6710f749b8319ebcf4bca6eedeac6400767f37978213ba7",
+      "history": [
+        {
+          "account_id": "hsa",
+          "action": "pending",
+          "context_sha256": "9e534a936854dc43d5d565f51384b690921f91c32c166beb85bd3d399e0743ad",
+          "created_at": "2026-12-01T07:45:21.753Z",
+          "movement": {
+            "account_id": "hsa",
+            "account_kind": "asset",
+            "account_name": "Golden HSA cash",
+            "amount_minor": 20000,
+            "date_allowed": true,
+            "date_provenance": "observed",
+            "description": "EmployeeContribution",
+            "posting_date": "2026-08-10",
+            "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+            "source_description_known": true,
+            "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb",
+            "tracking_scope": "cash_component"
+          },
+          "prior_revision_id": null,
+          "reason": "Public HSA receipt designation; counterpart unknown",
+          "request_basis": "8ab48cca8088ef4b04e7306af4543342f4919d550cdb69d004fa3a21d94c6571",
+          "revision_id": 1,
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+          "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb",
+          "version": "03cb5f26074593670e1e7ed9458563d294649ce0a78296b97c5c6e9c42f3d878"
+        }
+      ],
+      "rows": [
+        {
+          "blockers": [],
+          "counterpart_row_ids": [],
+          "review": {
+            "account_id": "hsa",
+            "action": "pending",
+            "context_sha256": "9e534a936854dc43d5d565f51384b690921f91c32c166beb85bd3d399e0743ad",
+            "created_at": "2026-12-01T07:45:21.753Z",
+            "movement": {
+              "account_id": "hsa",
+              "account_kind": "asset",
+              "account_name": "Golden HSA cash",
+              "amount_minor": 20000,
+              "date_allowed": true,
+              "date_provenance": "observed",
+              "description": "EmployeeContribution",
+              "posting_date": "2026-08-10",
+              "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+              "source_description_known": true,
+              "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb",
+              "tracking_scope": "cash_component"
+            },
+            "prior_revision_id": null,
+            "reason": "Public HSA receipt designation; counterpart unknown",
+            "request_basis": "8ab48cca8088ef4b04e7306af4543342f4919d550cdb69d004fa3a21d94c6571",
+            "revision_id": 1,
+            "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+            "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb",
+            "version": "03cb5f26074593670e1e7ed9458563d294649ce0a78296b97c5c6e9c42f3d878"
+          },
+          "status": "waiting"
+        }
+      ]
+    },
+    "positions": {
+      "accounts": [
+        {
+          "account_id": "bank",
+          "closure_residual_date": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "conflicting_dated_values": [],
+          "coverage_warnings": [
+            "no_statement_coverage"
+          ],
+          "currency": "USD",
+          "current_dated_values": [],
+          "current_saved_reconciled_cutoff": null,
+          "excluded_unreviewed_entries": 0,
+          "history": [
+            {
+              "correction_role": null,
+              "debit_change_minor": -500000,
+              "description": "Reviewed acquisition down payment",
+              "entry_key": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:downpayment",
+              "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+              "origin": "imported",
+              "position_debit_minor": null,
+              "posting_date": "2026-01-14",
+              "recorded_debit_minor": -500000
+            }
+          ],
+          "kind": "asset",
+          "latest_activity_date": "2026-01-14",
+          "latest_dated_value": null,
+          "latest_saved_reconciled_cutoff": null,
+          "latest_source_cutoff": null,
+          "lifecycle": null,
+          "live_reconciled_cutoff": null,
+          "name": "Checking",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "opening_origin": null,
+          "opening_status": "missing",
+          "pending_activity_rows": 0,
+          "position_debit_minor": null,
+          "recorded_debit_minor": -500000,
+          "tracking_scope": "account_total",
+          "value_status": "missing"
+        },
+        {
+          "account_id": "hsa",
+          "closure_residual_date": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "conflicting_dated_values": [],
+          "coverage_warnings": [
+            "source_capture_incomplete",
+            "source_cutoff_before_as_of"
+          ],
+          "currency": "USD",
+          "current_dated_values": [],
+          "current_saved_reconciled_cutoff": null,
+          "excluded_unreviewed_entries": 0,
+          "history": [],
+          "kind": "asset",
+          "latest_activity_date": "2026-08-31",
+          "latest_dated_value": null,
+          "latest_saved_reconciled_cutoff": null,
+          "latest_source_cutoff": "2026-08-31",
+          "lifecycle": null,
+          "live_reconciled_cutoff": null,
+          "name": "Golden HSA cash",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "opening_origin": null,
+          "opening_status": "missing",
+          "pending_activity_rows": 3,
+          "position_debit_minor": null,
+          "recorded_debit_minor": 0,
+          "tracking_scope": "cash_component",
+          "value_status": "missing"
+        },
+        {
+          "account_id": "cash",
+          "closure_residual_date": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "conflicting_dated_values": [],
+          "coverage_warnings": [
+            "no_statement_coverage"
+          ],
+          "currency": "USD",
+          "current_dated_values": [],
+          "current_saved_reconciled_cutoff": null,
+          "excluded_unreviewed_entries": 0,
+          "history": [
+            {
+              "correction_role": "reversal",
+              "debit_change_minor": 10000,
+              "description": "Reversal: Public restaurant",
+              "entry_key": "reversal:4ad533db1756fcf284e5d5da0c45d176c11eab4d02b63f8f89d3d9c3d4dbc084",
+              "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+              "origin": "reversal",
+              "position_debit_minor": null,
+              "posting_date": "2026-10-01",
+              "recorded_debit_minor": 10000
+            },
+            {
+              "correction_role": "replacement",
+              "debit_change_minor": -10000,
+              "description": "Public restaurant",
+              "entry_key": "review:cash:correction:cb41367d8e37145092069cda0310d2f5de12af5a0dedbe5678cfd73ff21a6086",
+              "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+              "origin": "imported",
+              "position_debit_minor": null,
+              "posting_date": "2026-10-01",
+              "recorded_debit_minor": 0
+            },
+            {
+              "correction_role": "original",
+              "debit_change_minor": -10000,
+              "description": "Public restaurant",
+              "entry_key": "review:cash:expense:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+              "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+              "origin": "imported",
+              "position_debit_minor": null,
+              "posting_date": "2026-10-01",
+              "recorded_debit_minor": -10000
+            },
+            {
+              "correction_role": null,
+              "debit_change_minor": 2000,
+              "description": "Public explicit refund",
+              "entry_key": "review:cash:expense_refund:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+              "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+              "origin": "imported",
+              "position_debit_minor": null,
+              "posting_date": "2026-10-02",
+              "recorded_debit_minor": -8000
+            },
+            {
+              "correction_role": null,
+              "debit_change_minor": 30000,
+              "description": "Public payroll",
+              "entry_key": "review:cash:income:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+              "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+              "origin": "imported",
+              "position_debit_minor": null,
+              "posting_date": "2026-10-03",
+              "recorded_debit_minor": 22000
+            },
+            {
+              "correction_role": null,
+              "debit_change_minor": -2000,
+              "description": "Transfer sent",
+              "entry_key": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1:out",
+              "event_id": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1",
+              "origin": "imported",
+              "position_debit_minor": null,
+              "posting_date": "2026-10-05",
+              "recorded_debit_minor": 20000
+            }
+          ],
+          "kind": "asset",
+          "latest_activity_date": "2026-10-05",
+          "latest_dated_value": null,
+          "latest_saved_reconciled_cutoff": null,
+          "latest_source_cutoff": null,
+          "lifecycle": null,
+          "live_reconciled_cutoff": null,
+          "name": "Golden everyday cash",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "opening_origin": null,
+          "opening_status": "missing",
+          "pending_activity_rows": 1,
+          "position_debit_minor": null,
+          "recorded_debit_minor": 20000,
+          "tracking_scope": "account_total",
+          "value_status": "missing"
+        },
+        {
+          "account_id": "savings",
+          "closure_residual_date": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "conflicting_dated_values": [],
+          "coverage_warnings": [
+            "no_statement_coverage"
+          ],
+          "currency": "USD",
+          "current_dated_values": [],
+          "current_saved_reconciled_cutoff": null,
+          "excluded_unreviewed_entries": 0,
+          "history": [
+            {
+              "correction_role": null,
+              "debit_change_minor": 2000,
+              "description": "Transfer received",
+              "entry_key": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1:in",
+              "event_id": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1",
+              "origin": "imported",
+              "position_debit_minor": null,
+              "posting_date": "2026-10-06",
+              "recorded_debit_minor": 2000
+            }
+          ],
+          "kind": "asset",
+          "latest_activity_date": "2026-10-06",
+          "latest_dated_value": null,
+          "latest_saved_reconciled_cutoff": null,
+          "latest_source_cutoff": null,
+          "lifecycle": null,
+          "live_reconciled_cutoff": null,
+          "name": "Golden savings",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "opening_origin": null,
+          "opening_status": "missing",
+          "pending_activity_rows": 0,
+          "position_debit_minor": null,
+          "recorded_debit_minor": 2000,
+          "tracking_scope": "account_total",
+          "value_status": "missing"
+        },
+        {
+          "account_id": "loan",
+          "closure_residual_date": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "conflicting_dated_values": [],
+          "coverage_warnings": [
+            "source_capture_incomplete",
+            "source_cutoff_before_as_of"
+          ],
+          "currency": "USD",
+          "current_dated_values": [],
+          "current_saved_reconciled_cutoff": null,
+          "excluded_unreviewed_entries": 0,
+          "history": [
+            {
+              "correction_role": null,
+              "debit_change_minor": -1000000,
+              "description": "Reviewed loan origination financing",
+              "entry_key": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:financing",
+              "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+              "origin": "manual",
+              "position_debit_minor": null,
+              "posting_date": "2026-01-15",
+              "recorded_debit_minor": -1000000
+            }
+          ],
+          "kind": "liability",
+          "latest_activity_date": "2026-01-15",
+          "latest_dated_value": null,
+          "latest_saved_reconciled_cutoff": null,
+          "latest_source_cutoff": "2026-01-31",
+          "lifecycle": null,
+          "live_reconciled_cutoff": null,
+          "name": "Loan principal",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "opening_origin": null,
+          "opening_status": "missing",
+          "pending_activity_rows": 0,
+          "position_debit_minor": null,
+          "recorded_debit_minor": -1000000,
+          "tracking_scope": "principal_component",
+          "value_status": "missing"
+        },
+        {
+          "account_id": "vehicle",
+          "closure_residual_date": null,
+          "closure_residual_debit_minor": null,
+          "closure_residual_unknown": false,
+          "conflicting_dated_values": [],
+          "coverage_warnings": [
+            "no_statement_coverage"
+          ],
+          "currency": "USD",
+          "current_dated_values": [],
+          "current_saved_reconciled_cutoff": null,
+          "excluded_unreviewed_entries": 0,
+          "history": [
+            {
+              "correction_role": null,
+              "debit_change_minor": 1500000,
+              "description": "Reviewed asset acquisition",
+              "entry_key": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5:asset",
+              "event_id": "review:origination:93eb321b3035bda9a4194c791d8f86dd5b3c704ff51756dd5e6bb5569aa4c8c5",
+              "origin": "manual",
+              "position_debit_minor": null,
+              "posting_date": "2026-01-16",
+              "recorded_debit_minor": 1500000
+            }
+          ],
+          "kind": "asset",
+          "latest_activity_date": null,
+          "latest_dated_value": null,
+          "latest_saved_reconciled_cutoff": null,
+          "latest_source_cutoff": null,
+          "lifecycle": null,
+          "live_reconciled_cutoff": null,
+          "name": "My vehicle",
+          "opening_cutoff": null,
+          "opening_minor": null,
+          "opening_origin": null,
+          "opening_status": "missing",
+          "pending_activity_rows": 0,
+          "position_debit_minor": null,
+          "recorded_debit_minor": 1500000,
+          "tracking_scope": "account_total",
+          "value_status": "missing"
+        }
+      ],
+      "activity_rows_without_full_allocation": 4,
+      "as_of": "2026-10-31",
+      "currency": "USD",
+      "sources_with_incomplete_activity": 2,
+      "transfer_clearing_debit_minor": 0,
+      "unbound_activity_rows": 0,
+      "unresolved_transfer_count": 0,
+      "unresolved_transfer_items": []
+    },
+    "presentation": {
+      "basis_sha256": "5d2a409a5840fd17d31883e7d04dfcb5de88f1de9fdba4d366a2bb800be254d7",
+      "kind_colors": [
+        {
+          "color": "#123ABC",
+          "kind_id": 1
+        },
+        {
+          "color": "#A43B18",
+          "kind_id": 2
+        }
+      ],
+      "layouts": [
+        {
+          "family": "profile",
+          "hidden": [
+            "account",
+            "kind",
+            "posting_date"
+          ],
+          "order": [
+            "description",
+            "date",
+            "tags",
+            "account",
+            "review_choice",
+            "source_amount",
+            "kind",
+            "state",
+            "source_date",
+            "posting_date"
+          ],
+          "sort_column": "source_amount",
+          "sort_descending": true,
+          "widths": [
+            [
+              "date",
+              104
+            ],
+            [
+              "description",
+              330
+            ],
+            [
+              "tags",
+              260
+            ]
+          ]
+        },
+        {
+          "family": "statement",
+          "hidden": [
+            "account",
+            "kind",
+            "posting_date"
+          ],
+          "order": [
+            "description",
+            "date",
+            "tags",
+            "account",
+            "review_choice",
+            "source_amount",
+            "kind",
+            "state",
+            "source_date",
+            "posting_date"
+          ],
+          "sort_column": "source_amount",
+          "sort_descending": true,
+          "widths": [
+            [
+              "date",
+              104
+            ],
+            [
+              "description",
+              330
+            ],
+            [
+              "tags",
+              260
+            ]
+          ]
+        }
+      ],
+      "profile_id": "8464718b-02e5-4b06-8631-12ce65414049",
+      "revision": 5,
+      "show_kind_names": true
+    },
+    "profile_id": "8464718b-02e5-4b06-8631-12ce65414049",
+    "reconciliation_rule_and_version": [
+      "v2-statement-reconciliation-7",
+      "cf456d92ac17efba485d5125137cee822c2b8e833ce0a8a145d5ab225847a8f9"
+    ],
+    "tagged_expense": {
+      "ambiguous_posting_count": 0,
+      "categories": [
+        {
+          "amount_minor": 0,
+          "category_id": "builtin:loan-interest",
+          "name": "Loan interest"
+        },
+        {
+          "amount_minor": -2000,
+          "category_id": "expense:food",
+          "name": "Restaurants"
+        },
+        {
+          "amount_minor": 10000,
+          "category_id": "expense:travel",
+          "name": "Transportation"
+        }
+      ],
+      "end": "2027-01-01",
+      "filter_summary": "Any of Travel: Japan 2026",
+      "kind": "expense",
+      "kinds": [
+        {
+          "archived": false,
+          "id": 1,
+          "name": "Travel"
+        },
+        {
+          "archived": false,
+          "id": 2,
+          "name": "Business"
+        },
+        {
+          "archived": false,
+          "id": 3,
+          "name": "Project"
+        },
+        {
+          "archived": false,
+          "id": 4,
+          "name": "Hobby"
+        }
+      ],
+      "pending_transaction_count": 0,
+      "qualifications": [
+        "All financial accounts, USD; reviewed current category postings use their accounting dates. Pending counts use source dates and add no money. Tag membership does not establish complete history.",
+        "Whole profile: 4 activity row(s) across 2 source(s) lack full allocation; this is not a matching-period pending count."
+      ],
+      "rows": [
+        {
+          "accounting_date": "2026-10-01",
+          "amount_minor": 10000,
+          "category_id": "expense:travel",
+          "category_name": "Transportation",
+          "description": "Public restaurant",
+          "entry_key": "review:cash:correction:cb41367d8e37145092069cda0310d2f5de12af5a0dedbe5678cfd73ff21a6086",
+          "posting_ordinal": 1,
+          "tag_ids": [
+            1,
+            2
+          ],
+          "transaction_ids": [
+            3
+          ]
+        },
+        {
+          "accounting_date": "2026-10-02",
+          "amount_minor": -2000,
+          "category_id": "expense:food",
+          "category_name": "Restaurants",
+          "description": "Public explicit refund",
+          "entry_key": "review:cash:expense_refund:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+          "posting_ordinal": 1,
+          "tag_ids": [
+            1,
+            2
+          ],
+          "transaction_ids": [
+            4
+          ]
+        }
+      ],
+      "start": "2026-01-01",
+      "tag_filter": {
+        "exclude_kind_ids": [],
+        "exclude_tag_ids": [],
+        "include_mode": "any",
+        "include_tag_ids": [
+          1
+        ],
+        "untagged": false
+      },
+      "tags": [
+        {
+          "archived": false,
+          "id": 1,
+          "kind_id": 1,
+          "name": "Japan 2026"
+        },
+        {
+          "archived": false,
+          "id": 2,
+          "kind_id": 2,
+          "name": "Aiku Apothecary"
+        }
+      ],
+      "total_minor": 8000,
+      "undated_pending_transaction_count": 0
+    },
+    "tags": {
+      "basis_sha256": "bde6437b1f908a42dc3cf020bbc08e422d0099ae609ae8308be1f60911d7c77d",
+      "kinds": [
+        {
+          "archived": false,
+          "id": 1,
+          "name": "Travel"
+        },
+        {
+          "archived": false,
+          "id": 2,
+          "name": "Business"
+        },
+        {
+          "archived": false,
+          "id": 3,
+          "name": "Project"
+        },
+        {
+          "archived": false,
+          "id": 4,
+          "name": "Hobby"
+        }
+      ],
+      "tags": [
+        {
+          "archived": false,
+          "id": 1,
+          "kind_id": 1,
+          "name": "Japan 2026"
+        },
+        {
+          "archived": false,
+          "id": 2,
+          "kind_id": 2,
+          "name": "Aiku Apothecary"
+        }
+      ],
+      "transactions": [
+        {
+          "row_id": "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a",
+          "tag_ids": [],
+          "transaction_id": 1
+        },
+        {
+          "row_id": "source:v1:a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b:fc8ae197b0d82ff2432265e80f752b93a10171a259a50e202fdc59ba265eefbe:b60a192910cc3fdcd05a869443142eedffe3458fdd063c61a0884b38b4867981",
+          "tag_ids": [],
+          "transaction_id": 2
+        },
+        {
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+          "tag_ids": [
+            1,
+            2
+          ],
+          "transaction_id": 3
+        },
+        {
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+          "tag_ids": [
+            1,
+            2
+          ],
+          "transaction_id": 4
+        },
+        {
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+          "tag_ids": [],
+          "transaction_id": 5
+        },
+        {
+          "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:db8c5f023f384f4619fbcdd6f76bc5ae22a36dea7056a5037add5089d6018ed8",
+          "tag_ids": [],
+          "transaction_id": 6
+        },
+        {
+          "row_id": "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08",
+          "tag_ids": [],
+          "transaction_id": 7
+        },
+        {
+          "row_id": "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e",
+          "tag_ids": [],
+          "transaction_id": 8
+        },
+        {
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+          "tag_ids": [],
+          "transaction_id": 9
+        },
+        {
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:7a56e4e4f2b245a418808ad40251733c386ac61d82205ff887f2e728ef9be0c9",
+          "tag_ids": [],
+          "transaction_id": 10
+        },
+        {
+          "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:2cf12b812691ce5a2bb60bea1fb0c7c31f5f65590f5eb9d78f24a0394c57f0ab",
+          "tag_ids": [],
+          "transaction_id": 11
+        }
+      ]
+    }
+  },
+  "restored_copy_ordinary_retry_error": "ordinary_change_profile_changed",
+  "retries": {
+    "correction": {
+      "preview": {
+        "basis_sha256": "c2010502e331a33fb8bea140043640ad99633848305b10b66173dafeb6fca85e",
+        "effects": [
+          {
+            "accounting_date": "2026-10-01",
+            "after_category_id": "expense:travel",
+            "after_purpose": "expense",
+            "before_category_id": "expense:food",
+            "before_entry_key": "review:cash:expense:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+            "before_purpose": "expense",
+            "entries": [
+              {
+                "description": "Reversal: Public restaurant",
+                "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+                "key": "reversal:4ad533db1756fcf284e5d5da0c45d176c11eab4d02b63f8f89d3d9c3d4dbc084",
+                "origin": "reversal",
+                "posting_date": "2026-10-01",
+                "postings": [
+                  {
+                    "account_id": "cash",
+                    "allocations": [],
+                    "amount_minor": 10000
+                  },
+                  {
+                    "account_id": "expense:food",
+                    "allocations": [],
+                    "amount_minor": -10000
+                  }
+                ],
+                "reason": "Public corrected category preserving restaurant evidence",
+                "reviewed": true
+              },
+              {
+                "description": "Public restaurant",
+                "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+                "key": "review:cash:correction:cb41367d8e37145092069cda0310d2f5de12af5a0dedbe5678cfd73ff21a6086",
+                "origin": "imported",
+                "posting_date": "2026-10-01",
+                "postings": [
+                  {
+                    "account_id": "cash",
+                    "allocations": [
+                      {
+                        "amount_minor": -10000,
+                        "observation_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4"
+                      }
+                    ],
+                    "amount_minor": -10000
+                  },
+                  {
+                    "account_id": "expense:travel",
+                    "allocations": [],
+                    "amount_minor": 10000
+                  }
+                ],
+                "reason": "Public corrected category preserving restaurant evidence",
+                "reviewed": true
+              }
+            ],
+            "kind": "cash",
+            "selection": {
+              "accounting_date": null,
+              "action": "classify",
+              "category_id": "expense:travel",
+              "expected_entry_key": "review:cash:expense:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+              "purpose": "expense",
+              "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4"
+            },
+            "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e",
+            "transfer_date": null,
+            "transfer_date_provenance": null
+          }
+        ],
+        "preferences": {
+          "allow_abbreviated_account_matching": false,
+          "allow_assumed_posting_dates": true,
+          "auto_post_loan_payments": true,
+          "auto_record_statement_values": true,
+          "full_startup_audit": true,
+          "import_intro_profiles": [],
+          "import_preview_mode": "when_needed",
+          "preparation_workers": null,
+          "show_original_for_new_accounts": true
+        },
+        "preview_sha256": "3bbeb5fc1afa434c4b3a7ffa2c2371a75844edf5240199d1256b48a0b8d76b63",
+        "profile_sha256": "11fd26846cefa61fec6ca942d74ecad8595045967d27559785dd4062f2a845cd",
+        "reason": "Public corrected category preserving restaurant evidence",
+        "request_sha256": "b663c650ba802eac637f868590768b1f9d6129eee1a2f53cc08b0ccf38cb9974"
+      },
+      "result": {
+        "already_saved": true,
+        "entry_keys": [
+          "reversal:4ad533db1756fcf284e5d5da0c45d176c11eab4d02b63f8f89d3d9c3d4dbc084",
+          "review:cash:correction:cb41367d8e37145092069cda0310d2f5de12af5a0dedbe5678cfd73ff21a6086"
+        ],
+        "pending_transfer_revision_ids": [],
+        "row_ids": [
+          "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4"
+        ],
+        "source_interpretation_action_ids": [],
+        "zero_review_revision_ids": []
+      }
+    },
+    "historical_ordinary": {
+      "error": "ordinary_change_retry_changed",
+      "preview": {
+        "basis_sha256": "053c3fc4640b7e5146c54e438c94f7c7187871973ad4f733ed507454db4d5963",
+        "effects": [
+          {
+            "accounting_date": "2026-10-01",
+            "after_category_id": "expense:food",
+            "after_purpose": "expense",
+            "before_category_id": null,
+            "before_entry_key": null,
+            "before_purpose": null,
+            "entries": [
+              {
+                "description": "Public restaurant",
+                "event_id": "source:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+                "key": "review:cash:expense:source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+                "origin": "imported",
+                "posting_date": "2026-10-01",
+                "postings": [
+                  {
+                    "account_id": "cash",
+                    "allocations": [
+                      {
+                        "amount_minor": -10000,
+                        "observation_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4"
+                      }
+                    ],
+                    "amount_minor": -10000
+                  },
+                  {
+                    "account_id": "expense:food",
+                    "allocations": [],
+                    "amount_minor": 10000
+                  }
+                ],
+                "reason": "Public initial restaurant review",
+                "reviewed": true
+              }
+            ],
+            "kind": "cash",
+            "selection": {
+              "accounting_date": null,
+              "action": "classify",
+              "category_id": "expense:food",
+              "expected_entry_key": null,
+              "purpose": "expense",
+              "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4"
+            },
+            "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e",
+            "transfer_date": null,
+            "transfer_date_provenance": null
+          }
+        ],
+        "preferences": {
+          "allow_abbreviated_account_matching": false,
+          "allow_assumed_posting_dates": true,
+          "auto_post_loan_payments": true,
+          "auto_record_statement_values": true,
+          "full_startup_audit": true,
+          "import_intro_profiles": [],
+          "import_preview_mode": "when_needed",
+          "preparation_workers": null,
+          "show_original_for_new_accounts": true
+        },
+        "preview_sha256": "6ab6e4c81d8bb3bfd84e07880df7fd379fa656a0045ed23bf7b853549ac24020",
+        "profile_sha256": "11fd26846cefa61fec6ca942d74ecad8595045967d27559785dd4062f2a845cd",
+        "reason": "Public initial restaurant review",
+        "request_sha256": "72428604220ccb5901d65b915c35d588e3d77582a5705e2b176af0fa0da2fd41"
+      }
+    },
+    "hsa_designation": {
+      "preview": {
+        "basis_sha256": "8ab48cca8088ef4b04e7306af4543342f4919d550cdb69d004fa3a21d94c6571",
+        "effects": [
+          {
+            "accounting_date": "2026-08-10",
+            "after_category_id": null,
+            "after_purpose": "transfer",
+            "before_category_id": null,
+            "before_entry_key": null,
+            "before_purpose": null,
+            "entries": [],
+            "kind": "cash",
+            "selection": {
+              "accounting_date": null,
+              "action": "classify",
+              "category_id": null,
+              "expected_entry_key": null,
+              "purpose": "transfer",
+              "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597"
+            },
+            "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb",
+            "transfer_date": "2026-08-10",
+            "transfer_date_provenance": "observed"
+          }
+        ],
+        "preferences": {
+          "allow_abbreviated_account_matching": false,
+          "allow_assumed_posting_dates": true,
+          "auto_post_loan_payments": true,
+          "auto_record_statement_values": true,
+          "full_startup_audit": true,
+          "import_intro_profiles": [],
+          "import_preview_mode": "when_needed",
+          "preparation_workers": null,
+          "show_original_for_new_accounts": true
+        },
+        "preview_sha256": "ee48cd209bbf001d02d81830cecf45e030d922b26c166d55692eeffb2ca876aa",
+        "profile_sha256": "11fd26846cefa61fec6ca942d74ecad8595045967d27559785dd4062f2a845cd",
+        "reason": "Public HSA receipt designation; counterpart unknown",
+        "request_sha256": "4e7f665617d9e0c5f6e16807308995615539eceea3c79475deea7e96baa858bf"
+      },
+      "result": {
+        "already_saved": true,
+        "entry_keys": [],
+        "pending_transfer_revision_ids": [
+          1
+        ],
+        "row_ids": [
+          "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597"
+        ],
+        "source_interpretation_action_ids": [],
+        "zero_review_revision_ids": []
+      }
+    },
+    "tag_assignment": {
+      "preview": {
+        "add_tag_ids": [
+          1,
+          2
+        ],
+        "added_count": 4,
+        "basis_sha256": "317c29f82beebf1b6afb5643588cc032a1ae7678b7482eeaf97add5ba1c46193",
+        "changed_transaction_count": 2,
+        "remove_tag_ids": [],
+        "removed_count": 0,
+        "transaction_ids": [
+          3,
+          4
+        ]
+      },
+      "request_id": "golden-add-two-tags",
+      "result": {
+        "already_applied": true,
+        "changed_transaction_ids": [
+          3,
+          4
+        ],
+        "saved_kind_id": null,
+        "saved_tag_id": null,
+        "snapshot": {
+          "basis_sha256": "bde6437b1f908a42dc3cf020bbc08e422d0099ae609ae8308be1f60911d7c77d",
+          "kinds": [
+            {
+              "archived": false,
+              "id": 1,
+              "name": "Travel"
+            },
+            {
+              "archived": false,
+              "id": 2,
+              "name": "Business"
+            },
+            {
+              "archived": false,
+              "id": 3,
+              "name": "Project"
+            },
+            {
+              "archived": false,
+              "id": 4,
+              "name": "Hobby"
+            }
+          ],
+          "tags": [
+            {
+              "archived": false,
+              "id": 1,
+              "kind_id": 1,
+              "name": "Japan 2026"
+            },
+            {
+              "archived": false,
+              "id": 2,
+              "kind_id": 2,
+              "name": "Aiku Apothecary"
+            }
+          ],
+          "transactions": [
+            {
+              "row_id": "source:v1:9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197:2694190b03519f5b9b674af0c5a68d28f0b04395d7b0881cc8a37088c9735e83:e8b195e8b75d60c85d2738c561a93a5fc92f865943f49e5d56878833a790e50a",
+              "tag_ids": [],
+              "transaction_id": 1
+            },
+            {
+              "row_id": "source:v1:a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b:fc8ae197b0d82ff2432265e80f752b93a10171a259a50e202fdc59ba265eefbe:b60a192910cc3fdcd05a869443142eedffe3458fdd063c61a0884b38b4867981",
+              "tag_ids": [],
+              "transaction_id": 2
+            },
+            {
+              "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:d37dbced0f8fcb556f49b45f0ceafd8c1662e32f2b167ebb6087c93c9d6a5ca4",
+              "tag_ids": [
+                1,
+                2
+              ],
+              "transaction_id": 3
+            },
+            {
+              "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:55a2309fa2886dbdd3700dcf7d083a94fc8fdd14fe4756b4f6ab702074015af3",
+              "tag_ids": [
+                1,
+                2
+              ],
+              "transaction_id": 4
+            },
+            {
+              "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:87e54f7fd75e9c0c640b21adad858e3e5c30e589c29abf392b4b279a093c6060",
+              "tag_ids": [],
+              "transaction_id": 5
+            },
+            {
+              "row_id": "source:v1:34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e:dc656ac0bc1283251295d45e6489aaa3f71e89dbd2d6de0db6496ea882fb0afc:db8c5f023f384f4619fbcdd6f76bc5ae22a36dea7056a5037add5089d6018ed8",
+              "tag_ids": [],
+              "transaction_id": 6
+            },
+            {
+              "row_id": "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08",
+              "tag_ids": [],
+              "transaction_id": 7
+            },
+            {
+              "row_id": "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e",
+              "tag_ids": [],
+              "transaction_id": 8
+            },
+            {
+              "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:bb1688f6ca9a4ef96f9d570765a34e3768b34d007e9b8ba7a8e617771055a597",
+              "tag_ids": [],
+              "transaction_id": 9
+            },
+            {
+              "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:7a56e4e4f2b245a418808ad40251733c386ac61d82205ff887f2e728ef9be0c9",
+              "tag_ids": [],
+              "transaction_id": 10
+            },
+            {
+              "row_id": "source:v1:32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb:d397e14fc6288881cdd2e63bf228f76a3d3ad2a73a2c6575115d0d6cbb7bcf9b:2cf12b812691ce5a2bb60bea1fb0c7c31f5f65590f5eb9d78f24a0394c57f0ab",
+              "tag_ids": [],
+              "transaction_id": 11
+            }
+          ]
+        }
+      }
+    },
+    "transfer": {
+      "event_id": "review:transfer:2bbe54c97f0e03848df4b0094eb7d937b97f5973bdaf3326104ad048daafea7a:v1",
+      "incoming": "source:v1:54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7:2683ceef9e31c411674ebecf30ff268b1255fedce9da2e78cb9ba7a193490dfc:004d533d79899ceab9fb7c7b9fde6af444ce2090c028dac5ae56975ef518a76e",
+      "outgoing": "source:v1:515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6:fde0497e95b22786a40282f5a6b12ac2c61bca75db7d1b099afb92a0038af10a:4795d64f3d375b087a17dd771afd964b10ababd164171127a605cf00ce8d5a08",
+      "reason": "Public explicit owned transfer across two dates"
+    }
+  },
+  "schema_version": 37,
+  "source_originals": [
+    {
+      "raw_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb",
+      "source_sha256": "32bbdb3c4a8ff4dcd5961b69aeb5ec0a45e3ba9535c2655ac93de64550704aeb"
+    },
+    {
+      "raw_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e",
+      "source_sha256": "34562b621c90a0c9cd03a85fce646a140d670d485b88e1db0f563873872b7b1e"
+    },
+    {
+      "raw_sha256": "515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6",
+      "source_sha256": "515e1b0bdf2881f218e71e8d164ee4c6af6b638a5c8ff85ed115cea729d38fe6"
+    },
+    {
+      "raw_sha256": "54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7",
+      "source_sha256": "54ced17292ae8ce54f64da84a3da426bb6e945c509feb224494e2175db6ca0f7"
+    },
+    {
+      "raw_sha256": "9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197",
+      "source_sha256": "9e1385f745f8d0757d8e38798ef85de3a9fe20bcc0612deeae667296e1042197"
+    },
+    {
+      "raw_sha256": "a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b",
+      "source_sha256": "a01de6a6a86f3503b20a3a18ba0e5cca91f7ab089e7ab0d2e559297331b7294b"
+    }
+  ],
+  "sql_sha256": "d4a5813e6947ab5e63faf034317b02c1916e908b70bb7f55ec682560dce2b439"
+}

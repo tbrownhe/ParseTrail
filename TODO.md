@@ -6,10 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md): concrete plan
-ready for implementation. Retire V1 to Git history, run the current client from
+[Sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md): approved and
+in implementation. Retire V1 to Git history, run the current client from
 the checkout/terminal and remove generation-specific Python names while preserving
-the existing profile, catalog/trust and configuration. No source cutover yet.
+the existing profile, catalog/trust and configuration. Category-spending and
+net-worth plots plus the budgeting dashboard are the next reporting phase.
 
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,

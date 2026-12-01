@@ -44,7 +44,14 @@ The owner-selected [sole-client cutover plan](docs/work/2026-11-30-sole-client-c
 defines checkout/terminal launch, V1 retirement and neutral Python module/API
 names while retaining current data and stored format identities. Its seven
 implementation chunks are planned; source removal/renaming and daily-profile
-adoption have not yet been performed. Earlier fallback requirements are superseded.
+adoption are now owner-approved and in progress. Earlier fallback requirements
+are superseded; private V1 data remains outside this implementation.
+
+The next reporting phase will provide spending-by-category plots, account and
+net-worth history plots, and a budgeting dashboard over the current ledger.
+Preserve source coverage, partial-account scope, transfers versus spending and
+dated/unknown asset values in those read models. Reporting parity is follow-up
+scope and does not block this source cutover.
 
 [Review columns and tag colors](docs/work/2026-11-29-review-columns-tag-colors.md)
 are implemented: shared configurable review columns, independent remembered
