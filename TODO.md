@@ -6,7 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-No active implementation packet. The [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md)
+Implement [named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md):
+portable profile folders, app/local configuration, explicit recent-profile startup
+and preserving adoption of the selected configuration. No database reset/reimport.
+
+The [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md)
 is complete, including same-profile terminal adoption. Reporting plots and the
 budgeting dashboard remain the next roadmap phase; they are not selected here.
 
