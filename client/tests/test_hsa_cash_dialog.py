@@ -14,6 +14,7 @@ from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .qt_owned_windows import owned_windows as owned_windows
 from .test_settlement_review_dialog import _check
 from .test_transfers import BANK_DEFINITION
 
@@ -62,7 +63,9 @@ def workspace(path):
     )
 
 
-def test_hsa_source_opening_review_is_component_only_cancel_and_withdraw(tmp_path, hsa_source, monkeypatch, qtbot):
+def test_hsa_source_opening_review_is_component_only_cancel_and_withdraw(
+    tmp_path, hsa_source, monkeypatch, qtbot, owned_windows
+):
     from parsetrail.gui.opening_review import OpeningReview
     from parsetrail.gui.statement_source_review import StatementSourceReview
     from PySide6.QtWidgets import QLabel, QMessageBox
@@ -71,7 +74,7 @@ def test_hsa_source_opening_review_is_component_only_cancel_and_withdraw(tmp_pat
     evidence = profile(path, hsa_source)
     with ProfileStore.open(path, read_only=True) as store:
         section = store.statement_source_review_snapshot("hsa", evidence.source_sha256).section
-    review = StatementSourceReview(path, section, preferences_path=path.parent / "preferences.json")
+    review = owned_windows(StatementSourceReview(path, section, preferences_path=path.parent / "preferences.json"))
     wait_for_jobs(review)
     assert any("Cash-component assertions" in label.text() for label in review.findChildren(QLabel))
     review.opening.setCurrentIndex(review.opening.findData("reported"))
@@ -85,7 +88,7 @@ def test_hsa_source_opening_review_is_component_only_cancel_and_withdraw(tmp_pat
     review.save.click()
     qtbot.waitUntil(lambda: bool(accepted))
     _wait_closed(path)
-    view = OpeningReview(workspace(path))
+    view = owned_windows(OpeningReview(workspace(path)))
     wait_for_jobs(view)
     assert "cash component" in view.candidate_label.text() and "whole HSA" in view.source_details.text()
     assert view.confirm.isEnabled()
@@ -117,14 +120,16 @@ def test_hsa_source_opening_review_is_component_only_cancel_and_withdraw(tmp_pat
     ],
 )
 def test_hsa_cash_purpose_explicit_unknown_source_text_and_withdrawal(
-    tmp_path, hsa_source, monkeypatch, row_index, purpose, category
+    tmp_path, hsa_source, monkeypatch, row_index, purpose, category, owned_windows
 ):
     from parsetrail.gui.cash_activity_review import CashActivityReview
     from PySide6.QtWidgets import QMessageBox
 
     path = tmp_path / "cash.db"
     evidence = profile(path, hsa_source)
-    view = CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+    view = owned_windows(
+        CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+    )
     wait_for_jobs(view)
     view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
     wait_for_jobs(view)
@@ -173,13 +178,15 @@ def test_hsa_cash_purpose_explicit_unknown_source_text_and_withdrawal(
     view.close()
 
 
-def test_hsa_whole_account_scope_is_refused_for_cash_and_source_opening(tmp_path, hsa_source):
+def test_hsa_whole_account_scope_is_refused_for_cash_and_source_opening(tmp_path, hsa_source, owned_windows):
     from parsetrail.gui.cash_activity_review import CashActivityReview
     from parsetrail.gui.opening_review import OpeningReview
 
     path = tmp_path / "wrong-scope.db"
     evidence = profile(path, hsa_source, scope="account_total")
-    cash = CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+    cash = owned_windows(
+        CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+    )
     wait_for_jobs(cash)
     cash.navigation.status_filter.setCurrentIndex(cash.navigation.status_filter.findData("all"))
     wait_for_jobs(cash)
@@ -189,7 +196,7 @@ def test_hsa_whole_account_scope_is_refused_for_cash_and_source_opening(tmp_path
     wait_for_jobs(cash)
     assert not cash.batch.stage_button.isEnabled()
     assert not cash.model.rows[0].allowed_purposes
-    opening = OpeningReview(workspace(path))
+    opening = owned_windows(OpeningReview(workspace(path)))
     wait_for_jobs(opening)
     assert not opening.confirm.isEnabled()
     with ProfileStore.open(path, read_only=True) as store:
@@ -198,7 +205,7 @@ def test_hsa_whole_account_scope_is_refused_for_cash_and_source_opening(tmp_path
     opening.close()
 
 
-def test_unbound_cash_row_has_unknown_scope_and_no_interpretation_controls(tmp_path, hsa_source):
+def test_unbound_cash_row_has_unknown_scope_and_no_interpretation_controls(tmp_path, hsa_source, owned_windows):
     from parsetrail.gui.cash_activity_review import CashActivityReview
 
     path = tmp_path / "unbound.db"
@@ -208,7 +215,9 @@ def test_unbound_cash_row_has_unknown_scope_and_no_interpretation_controls(tmp_p
         store.clear_source_account_binding(
             evidence.source_sha256, section.source_identity, section.source_identity_form
         )
-    view = CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+    view = owned_windows(
+        CashActivityReview(path, evidence.source_sha256, preferences_path=path.parent / "preferences.json")
+    )
     wait_for_jobs(view)
     view.navigation.status_filter.setCurrentIndex(view.navigation.status_filter.findData("all"))
     wait_for_jobs(view)
@@ -264,7 +273,7 @@ def receipt(path):
 
 
 def test_missing_receipt_requires_explicit_ownership_cancel_preview_post_reopen_and_legacy_history(
-    tmp_path, hsa_source, monkeypatch
+    tmp_path, hsa_source, monkeypatch, owned_windows
 ):
     from parsetrail.gui.transfer_review import TransferReview
     from PySide6.QtWidgets import QMessageBox
@@ -272,7 +281,7 @@ def test_missing_receipt_requires_explicit_ownership_cancel_preview_post_reopen_
     path = tmp_path / "missing.db"
     evidence = profile(path, hsa_source)
     outgoing = source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id)
-    view = settlement_view(path)
+    view = owned_windows(settlement_view(path))
     wait_for_jobs(view)
     assert not view.expected_panel.isVisible() and view.expected_destination.currentData() is None
     view.outgoing.setCurrentIndex(view.outgoing.findData(outgoing))
@@ -319,12 +328,12 @@ def test_missing_receipt_requires_explicit_ownership_cancel_preview_post_reopen_
         )
     view.close()
     _wait_closed(path)
-    reopened = settlement_view(path, event.event_id)
+    reopened = owned_windows(settlement_view(path, event.event_id))
     wait_for_jobs(reopened)
     assert reopened.expected_ack.isChecked() and reopened.expected_destination.currentData() == "investment"
     assert "NO RECEIPT EVIDENCE" in reopened.history_details.toPlainText()
     assert not reopened.confirm.isEnabled()
-    legacy = TransferReview(workspace(path))
+    legacy = owned_windows(TransferReview(workspace(path)))
     from .test_transfer_review_async import wait_for_transfers
 
     wait_for_transfers(legacy)
@@ -344,7 +353,7 @@ def test_missing_receipt_requires_explicit_ownership_cancel_preview_post_reopen_
 
 
 def test_later_actual_receipt_clears_expectation_and_replaces_whole_event_then_withdraws(
-    tmp_path, hsa_source, monkeypatch
+    tmp_path, hsa_source, monkeypatch, owned_windows
 ):
     from datetime import date
 
@@ -353,7 +362,7 @@ def test_later_actual_receipt_clears_expectation_and_replaces_whole_event_then_w
     path = tmp_path / "replace.db"
     evidence = profile(path, hsa_source)
     outgoing = source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id)
-    view = settlement_view(path)
+    view = owned_windows(settlement_view(path))
     wait_for_jobs(view)
     owned_form(view, outgoing)
     view.confirm.click()
@@ -396,12 +405,14 @@ def test_later_actual_receipt_clears_expectation_and_replaces_whole_event_then_w
     view.close()
 
 
-def test_missing_receipt_failed_reload_clears_expected_destination_and_actions(tmp_path, hsa_source, monkeypatch):
+def test_missing_receipt_failed_reload_clears_expected_destination_and_actions(
+    tmp_path, hsa_source, monkeypatch, owned_windows
+):
     from parsetrail.core.profile_store import ProfileFormatError
 
     path = tmp_path / "read-error.db"
     evidence = profile(path, hsa_source)
-    view = settlement_view(path)
+    view = owned_windows(settlement_view(path))
     wait_for_jobs(view)
     owned_form(view, source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id))
     assert view.preview is not None and view.confirm.isEnabled()
@@ -421,7 +432,7 @@ def test_missing_receipt_failed_reload_clears_expected_destination_and_actions(t
 
 
 def test_reconciliation_live_confirmation_and_saved_history_are_explicit_cash_component(
-    tmp_path, hsa_source, monkeypatch
+    tmp_path, hsa_source, monkeypatch, owned_windows
 ):
     from parsetrail.core.preferences import Preferences
     from parsetrail.core.settlements import ExpectedOwnedDestination
@@ -461,7 +472,7 @@ def test_reconciliation_live_confirmation_and_saved_history_are_explicit_cash_co
             expected_basis_sha256=frame.basis_sha256,
             reason="Source cash outflow only; retain unresolved clearing",
         )
-    view = StatementCoverageDialog(path, preferences_path=path.parent / "preferences.json")
+    view = owned_windows(StatementCoverageDialog(path, preferences_path=path.parent / "preferences.json"))
     wait_for_jobs(view)
     view.table.selectRow(0)
     assert "Cash component only" in view.coverage_details.toPlainText()
@@ -486,19 +497,21 @@ def test_reconciliation_live_confirmation_and_saved_history_are_explicit_cash_co
     assert "only to the cash component" in view.reconciliation_history_details.text()
     view.close()
     _wait_closed(path)
-    reopened = StatementCoverageDialog(path, preferences_path=path.parent / "preferences.json")
+    reopened = owned_windows(StatementCoverageDialog(path, preferences_path=path.parent / "preferences.json"))
     wait_for_jobs(reopened)
     assert "tracked account scope: cash component" in reopened.reconciliation_history_details.text()
     reopened.close()
 
 
 @pytest.mark.parametrize("change", ["preference", "destination"])
-def test_missing_receipt_confirmation_stale_context_resets_without_posting(tmp_path, hsa_source, monkeypatch, change):
+def test_missing_receipt_confirmation_stale_context_resets_without_posting(
+    tmp_path, hsa_source, monkeypatch, change, owned_windows
+):
     from PySide6.QtWidgets import QMessageBox
 
     path = tmp_path / "stale.db"
     evidence = profile(path, hsa_source)
-    view = settlement_view(path)
+    view = owned_windows(settlement_view(path))
     wait_for_jobs(view)
     owned_form(view, source_observation_reference(evidence, evidence.payload.accounts[0].rows[1].row_id))
     assert view.confirm.isEnabled()

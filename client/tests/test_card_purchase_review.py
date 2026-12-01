@@ -24,6 +24,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import evidence 
 
 from .institution_helpers import add_test_financial_account
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .qt_owned_windows import owned_windows as owned_windows
 from .test_document_browser import wait_for_inventory
 from .test_ordinary_review_async import wait_for_review
 
@@ -188,7 +189,9 @@ def test_printed_post_date_card_purchase_needs_no_assumption_toggle(tmp_path: Pa
         assert store._active_consumed() == {rows[1].row_id: -1000}
 
 
-def test_card_review_dialog_preserves_saved_date_when_staging_category(tmp_path: Path, monkeypatch, qapp) -> None:
+def test_card_review_dialog_preserves_saved_date_when_staging_category(
+    tmp_path: Path, monkeypatch, qapp, owned_windows
+) -> None:
     """Store date restatement stays distinct from the UI's date-preserving category change."""
     from parsetrail.gui.card_purchase_review import CardPurchaseReview
     from parsetrail.gui.workspace_window import WorkspaceWindow
@@ -210,9 +213,9 @@ def test_card_review_dialog_preserves_saved_date_when_staging_category(tmp_path:
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    window = WorkspaceWindow(workspace)
+    window = owned_windows(WorkspaceWindow(workspace))
     wait_for_inventory(window)
-    dialog = CardPurchaseReview(workspace, evidence.source_sha256, window)
+    dialog = owned_windows(CardPurchaseReview(workspace, evidence.source_sha256, window))
     wait_for_review(dialog)
 
     def warning(_parent, title, message):

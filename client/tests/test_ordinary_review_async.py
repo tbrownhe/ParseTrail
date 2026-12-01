@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .institution_helpers import add_test_financial_account
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .qt_owned_windows import dispose_owned_window
 
 DEFINITION = (Path(__file__).parents[2] / "devtools/source_fixtures/synthetic-posted-cash-definition.json").read_bytes()
 
@@ -76,7 +77,7 @@ def cleanup(view):
     review_reason(view).clear()
     view.batch.clear()
     view.request_cancel()
-    view.close()
+    dispose_owned_window(view, lambda predicate: wait_until(predicate, timeout=15))
 
 
 def test_exact_reveal_during_refresh_overrides_empty_selection_restore(cash, monkeypatch):

@@ -156,7 +156,7 @@ def run_workspace(argv: list[str]) -> int:
         return app.exec()
     except (OSError, ValueError, sqlite3.Error) as exc:
         if sys.stderr is not None:
-            print(f"ParseTrail 2.0 could not start: {exc}", file=sys.stderr)
+            print(f"ParseTrail could not start: {exc}", file=sys.stderr)
         return 2
     finally:
         if "profile_jobs" in locals() and profile_jobs is not None:

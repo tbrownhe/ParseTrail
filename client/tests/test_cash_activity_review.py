@@ -17,6 +17,7 @@ from devtools.parser_engine_pilot.test_table_bank_source_output import evidence 
 
 from .institution_helpers import add_test_financial_account
 from .ordinary_staging_helpers import review_action, review_reason, stage_and_confirm
+from .qt_owned_windows import owned_windows as owned_windows
 from .test_ordinary_review_async import wait_for_review
 
 DEFINITION = (
@@ -35,7 +36,7 @@ def _preferences(profile):
     return path
 
 
-def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path, monkeypatch) -> None:
+def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path, monkeypatch, owned_windows) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from parsetrail.gui.cash_activity_review import CashActivityReview
     from parsetrail.gui.evidence_preview import EvidencePreview
@@ -50,7 +51,7 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         store.add_category_account("expense:food", "Food", "expense")
         store.add_category_account("expense:travel", "Travel", "expense")
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
-    dialog = CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
+    dialog = owned_windows(CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile)))
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
@@ -134,7 +135,7 @@ def test_cash_activity_dialog_keeps_unclassified_deposit_pending(tmp_path: Path,
         assert store.load_import(evidence.source_sha256).evidence == evidence
 
 
-def test_cash_activity_dialog_explicitly_posts_and_corrects_income(tmp_path: Path, monkeypatch) -> None:
+def test_cash_activity_dialog_explicitly_posts_and_corrects_income(tmp_path: Path, monkeypatch, owned_windows) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from parsetrail.gui.cash_activity_review import CashActivityReview
     from PySide6.QtWidgets import QApplication, QMessageBox
@@ -156,7 +157,7 @@ def test_cash_activity_dialog_explicitly_posts_and_corrects_income(tmp_path: Pat
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
+    dialog = owned_windows(CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile)))
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:
@@ -193,7 +194,7 @@ def test_cash_activity_dialog_explicitly_posts_and_corrects_income(tmp_path: Pat
         }
 
 
-def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, monkeypatch) -> None:
+def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, monkeypatch, owned_windows) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from parsetrail.gui.cash_activity_review import CashActivityReview
     from PySide6.QtWidgets import QApplication, QMessageBox
@@ -215,7 +216,7 @@ def test_bank_statement_rows_use_explicit_cash_review_dialog(tmp_path: Path, mon
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
-    dialog = CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile))
+    dialog = owned_windows(CashActivityReview(profile, evidence.source_sha256, preferences_path=_preferences(profile)))
     wait_for_review(dialog)
     dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
     try:

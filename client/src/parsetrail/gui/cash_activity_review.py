@@ -512,7 +512,7 @@ class CashActivityReview(OrdinaryReviewMixin, QDialog):
         self.overlap_note.setText(
             f"Possible overlap with {len(overlaps)} saved document(s). Check repeated evidence before posting."
             if overlaps
-            else "Transfer source sides post against clearing. Resolve counterpart relationships separately in Transfers."
+            else "Save a transfer designation here, then match and post it in Transfers."
         )
         self.note.setText(
             "Select a row assigned to an asset account with a source posting date. "

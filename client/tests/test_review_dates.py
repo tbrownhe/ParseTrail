@@ -21,6 +21,7 @@ from devtools.parser_engine_pilot.test_synchrony_source_output import channels
 from devtools.parser_engine_pilot.test_table_card_source_output import DEFINITION as TABLE_DEFINITION
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as table_evidence
 
+from .qt_owned_windows import owned_windows as owned_windows
 from .test_document_browser import wait_for_inventory
 
 
@@ -70,7 +71,7 @@ def test_assumed_date_choice_is_global_and_preserves_other_preference(tmp_path: 
     assert workspace.preferences_path.read_bytes() == before
 
 
-def test_assumed_date_menu_toggle_persists_across_windows(tmp_path: Path, monkeypatch) -> None:
+def test_assumed_date_menu_toggle_persists_across_windows(tmp_path: Path, monkeypatch, owned_windows) -> None:
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from parsetrail.gui.workspace_window import WorkspaceWindow
     from PySide6.QtWidgets import QApplication
@@ -82,7 +83,7 @@ def test_assumed_date_menu_toggle_persists_across_windows(tmp_path: Path, monkey
         trusted_keys={},
         preferences_path=tmp_path / "preferences.json",
     )
-    first = WorkspaceWindow(workspace)
+    first = owned_windows(WorkspaceWindow(workspace))
     wait_for_inventory(first)
     try:
         assert not first.assumed_posting_action.isChecked()
@@ -91,7 +92,7 @@ def test_assumed_date_menu_toggle_persists_across_windows(tmp_path: Path, monkey
     finally:
         first.close()
         app.processEvents()
-    second = WorkspaceWindow(workspace)
+    second = owned_windows(WorkspaceWindow(workspace))
     wait_for_inventory(second)
     try:
         assert second.assumed_posting_action.isChecked()
