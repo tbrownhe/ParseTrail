@@ -123,3 +123,53 @@ def test_real_changes_after_layout_refusal_still_invalidate_confirmed_financial_
         assert service.close(10)
     with ProfileStore.open(path, read_only=True) as verified:
         assert verified._active_journal_entries() == ()
+
+
+def test_malformed_preferences_during_refusal_invalidate_admission_without_masking_stale_error(tmp_path, monkeypatch):
+    path, store, _, rows = profile(tmp_path)
+    store.__exit__()
+    preferences_path = tmp_path / "preferences.json"
+    service = ProfileService(path, profile_operations(), preferences_path=preferences_path)
+    try:
+        service.ready.result(10)
+        old_style, stale_style, prepared = prepare_after_preferences_change(service, rows[0])
+        original_preferences = preferences_path.read_bytes()
+        original_database = path.read_bytes()
+        original_token = ProfileService._token
+        token_calls = []
+
+        def corrupt_before_rollback_stability_check(actor):
+            token = original_token(actor)
+            if actor is service:
+                token_calls.append(token)
+                # The first call pins the valid transaction snapshot. The
+                # second checks unchanged authority after the refusal rolls
+                # back; make the separate preferences file malformed then.
+                if len(token_calls) == 2:
+                    preferences_path.write_bytes(b"public malformed preferences {")
+            return token
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(ProfileService, "_token", corrupt_before_rollback_stability_check)
+            with pytest.raises(ProfileServiceError, match="^profile_command_stale$"):
+                service.submit("store.write", stale_style, expected=old_style.token).result(10)
+        assert len(token_calls) == 2
+        assert not service._admitted
+        with pytest.raises(ValueError, match="^v2_preferences_shape$"):
+            service.submit(
+                "store.write", StoreCommand("post_ordinary_changes", (prepared.value,)), expected=prepared.token
+            ).result(10)
+        assert not service._admitted and path.read_bytes() == original_database
+        preferences_path.write_bytes(original_preferences)
+        current = read(service, "review_presentation_snapshot")
+        assert current.token.generation > prepared.token.generation
+        assert current.value == old_style.value
+        with pytest.raises(ProfileServiceError, match="^profile_command_stale$"):
+            service.submit(
+                "store.write", StoreCommand("post_ordinary_changes", (prepared.value,)), expected=prepared.token
+            ).result(10)
+        assert path.read_bytes() == original_database
+    finally:
+        assert service.close(10)
+    with ProfileStore.open(path, read_only=True) as verified:
+        assert verified._active_journal_entries() == ()

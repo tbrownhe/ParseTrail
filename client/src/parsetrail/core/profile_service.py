@@ -929,7 +929,7 @@ class ProfileService:
                     and connection.execute("PRAGMA data_version").fetchone()[0] == self._version
                     and _preferences(self.preferences_path) == self._preferences_sha256
                 )
-            except (OSError, sqlite3.Error):
+            except (OSError, ValueError, sqlite3.Error):
                 stable_read = False
             if stable_read and presentation_write:
                 self._store._invalidate_rollback_caches()
