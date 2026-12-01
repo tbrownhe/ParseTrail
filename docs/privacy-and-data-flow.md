@@ -18,13 +18,17 @@ The following local data is not encrypted by ParseTrail:
 - user-created backups, migration recovery copies and restored profiles;
 - the separate managed Originals collection and selected intake files;
 - exported reports and diagnostic artifacts;
-- preferences such as `v2-preferences.json`, profile-adjacent import settings,
+- profile-settings.json, app/machine settings, recent-profile/window state,
   view/layout sidecars and local paths;
-- cached signed catalogs, their public trust configuration and installer files.
+- installed signed catalogs, their public trust configuration and installer files.
 
-The checkout cutover preserves these existing data/configuration locations.
-Python module renaming does not rename stored files or move the current profile.
-Normal source startup uses explicit options or the New/Open/Restore chooser;
+Named profile folders retain the database, profile settings and Originals.
+App configuration holds app-wide preferences and explicitly provisioned public
+trust; local app data holds machine settings, installed parsers and separate
+recent-profile/window state. Verified explicit adoption relocates configuration
+without changing financial data. Public trust is never discovered from profile
+folders automatically. Normal source startup uses explicit options or the
+New/Open/Restore/recent-profile chooser;
 it needs no root `.env`, account login or service connection. The maintained
 desktop's server login/contribution interface remains deferred. Existing OS
 credential-service identities remain unchanged by source renaming.

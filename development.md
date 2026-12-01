@@ -121,10 +121,13 @@ Startup opens the New/Open/Restore chooser. Choose a disposable profile for
 development; its catalog, public trust and preferences are separate from its
 database. `--profile PATH` opens the selected existing profile;
 `--profile NEW_PATH --create-profile` deliberately creates one. Select existing
-configuration with `--catalog-cache DIR --preferences FILE --catalog-trust FILE`.
+configuration with `--catalog-cache DIR --profile-settings FILE
+--app-settings FILE --machine-settings FILE --catalog-trust FILE`.
 The trust option accepts public release keys through the strict existing loader.
-Preserve filenames such as `v2-preferences.json` and `v2-catalog`; neutral Python
-names do not relocate stored data or replace an existing catalog with an empty one.
+Development must explicitly isolate all settings scopes, local UI state and
+catalog. Current defaults use named profile folders, OS app configuration and
+local persistent installed data; earlier flat files are adopted once by the
+explicit configuration tool, never discovered through runtime fallbacks.
 See [the full startup examples](client/README.md#run-and-test).
 
 From another working directory, use an absolute `--project` path to the checkout's

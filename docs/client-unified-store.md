@@ -197,7 +197,12 @@ comparison with retained originals. It does not claim those facts were fully
 audited. Normal financial command checks continue; import, selected-source
 verification, explicit full open/audit, backup/restore, outside-change readmission
 and uncertain-write recovery remain strict. Preference publication uses the
-actor-owned path. Admission captures the exact setting fingerprint before mode
+actor-owned settings scopes. Profile, application and machine files are composed
+through explicit immutable paths, with an exact combined raw-byte fingerprint.
+Each settings command publishes only one scope atomically; the profile file's
+filing options are preserved by the same cooperating writer lock. Local UI state
+has a separate file/writer and grants no financial authority. Admission captures
+the exact setting fingerprint before mode
 selection and refuses if it changes before publication; file identity and
 same-connection data-version checks still apply.
 

@@ -34,11 +34,13 @@ The equivalent module entry is:
 uv run --project client --no-env-file --frozen python -m parsetrail
 ```
 
-Startup offers New, Open and Restore; it does not reopen the last profile
-implicitly. Use a disposable profile for development. Existing profiles can be
-selected with `--profile`, with separate `--catalog-cache`, `--preferences` and
-`--catalog-trust` paths. Keep existing names such as `v2-preferences.json` and
-`v2-catalog`: Python module renaming does not relocate stored configuration.
+Startup offers New, Open, Restore and explicitly selected recent profiles; it
+does not reopen the last profile implicitly. New profiles default to
+`Documents/ParseTrail/<name>/profile.db`, with portable profile settings and
+Originals alongside. App preferences use the OS configuration folder; machine
+settings, recent/window state and the installed signed catalog use local app
+data. Existing profiles can normally be selected with `--profile` alone.
+Use disposable profiles and explicit isolated settings for development.
 See [the client guide](client/README.md#run-and-test) for complete examples,
 public-key trust selection, and startup from another working directory.
 

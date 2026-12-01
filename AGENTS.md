@@ -191,6 +191,11 @@ every future native failure.
   Live profiles, statements and archives remain read-only unless the task
   explicitly authorizes otherwise. Keep private content, credentials and signing
   material out of Git and routine logs; do not load root `.env` to discover data.
+  Resolve client defaults through `core/application_paths.py`: named profiles own
+  portable profile settings and Originals; OS app configuration and local app
+  data own app/machine settings and installed parsers. Development must isolate
+  all `PreferencesPaths` scopes, UI state and catalog explicitly. Never discover
+  previous workspaces or trust files from profile folders as a runtime fallback.
 - Preserve the current authoritative profile and Alembic baseline at format 34.
   The owner-selected [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md)
   retires the 1.x application to Git history and adopts checkout/terminal startup;

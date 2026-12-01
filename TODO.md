@@ -6,9 +6,9 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-Implement [named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md):
-portable profile folders, app/local configuration, explicit recent-profile startup
-and preserving adoption of the selected configuration. No database reset/reimport.
+No active implementation packet. [Named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md)
+is complete: portable profile folders, app/local configuration, explicit recent-profile
+startup and preserving configuration adoption, without database reset/reimport.
 
 The [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md)
 is complete, including same-profile terminal adoption. Reporting plots and the

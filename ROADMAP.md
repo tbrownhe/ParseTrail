@@ -47,6 +47,13 @@ neutral APIs, the complete retained suite and preserving same-profile terminal
 adoption are implemented and verified. Earlier fallback requirements are
 superseded; private V1 data remains outside this implementation.
 
+[Named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md)
+are implemented and verified: portable profile settings/Originals, OS app/local
+configuration and installed catalog, explicit recent-profile startup and preserving
+configuration adoption. Database schema/data remain unchanged; no permanent old
+workspace fallback is introduced. Agent verification and owner acceptance remain
+separate.
+
 The next reporting phase will provide spending-by-category plots, account and
 net-worth history plots, and a budgeting dashboard over the current ledger.
 Preserve source coverage, partial-account scope, transfers versus spending and

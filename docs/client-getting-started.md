@@ -2,12 +2,21 @@
 
 Run the maintained client from the checkout with
 `uv run --project client --no-env-file --frozen parsetrail`. Choose **Open** to
-continue an existing current profile; use **New** only when creating a separate
-profile deliberately. The source cutover preserves the existing format-37 data,
-reviews, tags and display settings in place. Existing catalog, preferences and
-public trust configuration must stay selected; see the
+continue an existing current profile, or select it in Recent profiles and choose
+**Open selected**. Use **New** only when deliberately creating a separate profile:
+enter a name and parent folder, check the displayed destination, then Create.
+The default is `Documents/ParseTrail/<name>/profile.db` with Originals and profile
+settings alongside. App settings and installed parsers are shared through their
+OS application directories. The source cutover preserves existing format-37 data,
+reviews, tags and display settings. Existing catalog/preferences/public trust
+require verified one-time adoption when relocating configuration; see the
 [startup contract](client-cutover.md#checkout-and-terminal-startup) for explicit
 paths and public catalog trust. No runtime copy or profile reset is required.
+
+Settings separates **This profile**, **Application** and **This computer**.
+Matching/date permissions and import automation belong to the selected profile;
+preview and startup-audit preferences apply across profiles; the import worker
+limit belongs to this computer. **Data locations** exposes copyable actual paths.
 
 Start in **Documents**, import a supported statement or activity export, then
 check the document, account and dates shown. Statement periods and the span of an

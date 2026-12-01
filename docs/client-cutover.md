@@ -30,8 +30,10 @@ version; exact schema fingerprints; `v2_alembic_version`; recorded revisions
 `v2_0034` through `v2_0037`; original/definition/catalog bytes and signatures;
 source-reference grammars; rule salts; journal and review keys; receipt payloads,
 canonical JSON defaults and digests. Existing configuration names such as
-`v2-preferences.json` and `v2-catalog` remain storage locations. These literals
-identify persisted formats and configuration, not obsolete Python APIs.
+`v2-preferences.json` and `v2-catalog` belonged to the earlier checkout adoption;
+the owner-approved [named-profile defaults](work/2026-12-01-named-profile-defaults.md)
+supersede those configuration locations through explicit one-time adoption.
+Persisted SQLite/protocol identities above remain unchanged.
 
 ## Checkout and terminal startup
 
@@ -42,9 +44,12 @@ uv run --project client --no-env-file --frozen parsetrail
 ```
 
 The console command and `python -m parsetrail` call the same entry point. Ordinary
-startup opens New/Open/Restore when no profile path is supplied. Explicit
-`--profile`, `--catalog-cache`, `--preferences` and `--catalog-trust` select the
-existing configuration. `--create-profile` requires an explicit `--profile` and
+startup opens New/Open/Restore and recent profiles when no profile path is
+supplied. Selecting a recent row never activates it without explicit Open.
+`--profile` normally resolves all other settings by default. Explicit
+`--profile-settings`, `--app-settings`, `--machine-settings`, `--catalog-cache`
+and `--catalog-trust` override their own scopes; `--preferences` is removed.
+`--create-profile` requires an explicit `--profile` and
 remains a deliberate creation action. A chooser never implicitly activates the
 last profile; cancellation writes nothing. Unknown options, including the retired
 `--v2` selector, fail before configuration and GUI imports.
@@ -54,10 +59,11 @@ manifest, external runtime copy or per-update launcher preparation. Source asset
 and fixed decoder workers resolve from the same editable installation. Frozen
 installer provenance checks remain separate from source startup.
 
-Catalog verification uses bundled public trust by default. If an existing signed
-catalog uses a separately configured public key, explicitly select its verified
-public trust JSON with `--catalog-trust` for both chooser and direct-profile
-startup. Do not replace a tracked public asset, trust catalog-embedded keys or
+Catalog verification uses explicitly provisioned application public trust when
+present, otherwise bundled public trust. An invalid provisioned file refuses;
+it does not fall back. `--catalog-trust` explicitly overrides this selection for
+both chooser and direct-profile startup. Never discover trust from a profile
+folder automatically. Do not replace a tracked public asset, trust catalog-embedded keys or
 introduce unsigned acceptance. Signing keys are not startup configuration.
 Preserve catalog bytes, signers and release-sequence checks.
 
@@ -67,6 +73,34 @@ selection. Source startup does not initialize retired settings, authentication o
 a legacy window, and does not discover a root `.env` file. Detailed setup belongs
 in [development.md](../development.md); ordinary use is in
 [Getting started](client-getting-started.md).
+
+## Named profiles and settings ownership
+
+New profiles default to OS Documents / ParseTrail / name / profile.db, with a
+name/location/destination preview and no overwrite. `profile-settings.json`
+contains validated, versioned profile preferences and filing options. Default
+Originals and relative custom paths resolve from the profile folder. Arbitrary
+database names use their own stem for profile settings and presentation sidecars.
+Moving a profile folder preserves its durable UUID; import introduction state
+uses that identity rather than a path/inode hash. Database schema stays at 37.
+
+Application preferences use OS app configuration; on Windows this is
+Roaming AppData / ParseTrail / settings.json. Machine preferences use Local
+AppData / ParseTrail / settings.json; recent-profile/window state uses a separate
+state.json, and installed signed catalog/releases use catalog/. Installed parsers
+are persistent offline data, not a disposable cache. Scope-owned single-file
+atomic publications retain the combined raw-byte configuration fingerprint;
+changes across multiple scopes are not claimed as one atomic settings write.
+Malformed files preserve existing bytes and refuse. Ordinary absent files use
+current defaults, without scanning earlier directories or loading root .env.
+
+Settings label This profile, Application and This computer. Data locations lists
+copyable effective paths and explains that embedded originals remain authoritative.
+Only successful admission records recent profiles; cancelled/failed chooser work
+does not create profiles or change configuration. Machine-state persistence errors
+cannot turn a confirmed financial save into a failure. Existing configurations
+are adopted explicitly with verified source/destination bytes and recoverable
+original settings; application runtime contains no flat-format compatibility path.
 
 ## Profile format and lifecycle
 

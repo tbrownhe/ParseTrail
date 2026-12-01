@@ -50,29 +50,49 @@ The same entry is available through Python:
 uv run --project client --no-env-file --frozen python -m parsetrail
 ```
 
-New/Open/Restore appears when `--profile` is omitted. Cancellation leaves the
-profile, catalog and preferences unchanged. Opening uses the selected existing
-profile; creation is deliberate through New or `--profile NEW_PATH --create-profile`.
+New/Open/Restore and recent profiles appear when `--profile` is omitted. Opening
+a recent profile requires an explicit action; selection alone never opens it.
+Cancellation leaves profile/catalog/preferences unchanged. New previews
+`Documents/ParseTrail/<name>/profile.db`; creation is deliberate through New or
+`--profile NEW_PATH --create-profile`.
 Unknown options and incomplete arguments are rejected before GUI/configuration
 imports. `parsetrail --help` lists the supported options.
 
-Use explicit paths to keep an existing profile and its separate configuration.
-This illustrative PowerShell command uses public trust keys only:
+An ordinary existing-profile launch needs only its database path:
 
 ```powershell
-uv run --project client --no-env-file --frozen parsetrail `
-  --profile "C:\ParseTrailData\profile.db" `
-  --catalog-cache "C:\ParseTrailData\v2-catalog" `
-  --preferences "C:\ParseTrailData\v2-preferences.json" `
-  --catalog-trust "C:\ParseTrailData\catalog-public-keys.json"
+uv run --project client --no-env-file --frozen parsetrail --profile "C:\ParseTrailData\Personal\profile.db"
 ```
 
-Replace these examples with the existing selected paths. Preserve the current
-profile directory, `v2-preferences.json`, `v2-catalog`, managed Originals and view
-sidecars. Their stored names are independent of neutral Python module names.
-The default catalog is `v2-catalog` beside the default application preferences;
-select a nondefault catalog explicitly even when using a nondefault preferences
-file. An empty or different catalog is not a replacement for the existing one.
+Settings have explicit owners:
+
+| Scope | Windows default | Contents |
+| --- | --- | --- |
+| This profile | Beside `profile.db`: `profile-settings.json`, `Originals/` and view sidecars | Matching/date permissions, import automation, filing and profile presentation |
+| Application | `%APPDATA%/ParseTrail/settings.json` | Import preview/original-view preferences and default-on full startup audit |
+| This computer | `%LOCALAPPDATA%/ParseTrail/settings.json` and `state.json` | Worker cap and separate recent-profile/window state |
+| Installed parsers | `%LOCALAPPDATA%/ParseTrail/catalog/` | Persistent signed catalog/releases; outside disposable `cache/` |
+
+Defaults resolve through OS locations, without creating directories or looking
+for previous workspace names. macOS uses Application Support (machine state in
+its `ParseTrail/Local` subfolder), Caches and Logs; Linux uses XDG config/data/
+state/cache roots. For nondefault database filenames, settings/view sidecars use
+the database stem, so adjacent separate databases do not share profile settings.
+The database retains accounts, categories, tags, budgets, reviews, journals,
+embedded originals and database-backed presentation metadata.
+
+Use `--profile-settings`, `--app-settings`, `--machine-settings`, `--catalog-cache`
+and `--catalog-trust` for explicit isolated overrides. The ambiguous
+`--preferences` flag is removed. Missing scope files use current defaults;
+malformed files refuse rather than resetting choices. Changes publish one scope
+atomically and retain exact combined-file stale-consent checks. Settings and
+Profile → Data locations and privacy expose scope and copyable effective paths.
+
+Existing flat configuration is adopted once with the explicit developer tool
+`devtools/local_profiles/adopt_configuration.py`; it preserves source settings
+and the exact selected catalog/public keys in a configuration backup, verifies
+profile/Originals preservation, then archives the obsolete configuration inputs.
+The application has no automatic earlier-file lookup or permanent fallback.
 
 If substituting a PowerShell variable such as `$profileRoot` in these paths,
 assign it in the same terminal session before running the command. An unset
@@ -83,8 +103,11 @@ dependency.
 `--catalog-trust PATH` reads the existing release-public-key JSON format through
 `load_trusted_catalog_keys`. Missing, malformed, empty, duplicate or mismatched
 keys fail closed. Both the chooser and explicit-profile startup use the selected
-keys. Omit the option to use bundled public trust. Keep private signing keys out
-of this file; catalog signatures, hashes and sequence checks remain mandatory.
+keys. Without an override, an explicitly provisioned
+`%APPDATA%/ParseTrail/catalog-public-trust.json` is used if present, otherwise
+bundled public trust. Invalid provisioned trust refuses; it never falls back.
+Trust is never selected from a profile folder automatically. Keep private signing
+keys out of this file; catalog signatures, hashes and sequence checks remain mandatory.
 
 From an unrelated working directory, point uv at the checkout's client project:
 
