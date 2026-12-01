@@ -21,12 +21,10 @@ from parsetrail.core.client_manifest import (
     verify_client_manifest,
     verify_installer_file,
 )
-from parsetrail.core.plugin_manifest import (
-    key_id_for_public_key,
-    load_trusted_plugin_keys,
-)
+from parsetrail.core.release_protocol import load_trusted_release_keys
+from parsetrail.core.release_trust import key_id_for_public_key
 
-from scripts.plugin_release import (
+from scripts.release_signing import (
     DEFAULT_TRUST_STORE,
     _atomic_write,
     _default_release_sequence,
@@ -79,7 +77,7 @@ def sign_release(
     private_key = load_private_key(private_key_path, passphrase)
     raw_public_key = _public_key_bytes(private_key)
     key_id = key_id_for_public_key(raw_public_key)
-    trusted_keys = load_trusted_plugin_keys(trust_store_path)
+    trusted_keys = load_trusted_release_keys(trust_store_path)
     trusted_key = trusted_keys.get(key_id)
     if trusted_key is None:
         raise ValueError(f"Signing key {key_id} is not present in the client trust store")
@@ -127,7 +125,7 @@ def sign_release(
 def verify_release(release_dir: Path, trust_store_path: Path) -> ClientManifest:
     """Verify a local client release without access to the private key."""
     release_dir = release_dir.expanduser().resolve()
-    trusted_keys = load_trusted_plugin_keys(trust_store_path)
+    trusted_keys = load_trusted_release_keys(trust_store_path)
     manifest_bytes = (release_dir / CLIENT_MANIFEST_FILENAME).read_bytes()
     signature = (release_dir / CLIENT_SIGNATURE_FILENAME).read_bytes()
     release = verify_client_manifest(manifest_bytes, signature, trusted_keys)

@@ -14,7 +14,7 @@ from packaging.version import Version
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from parsetrail.core.client_targets import INSTALLER_SUFFIXES
-from parsetrail.core.plugin_manifest import (
+from parsetrail.core.release_protocol import (
     ED25519_SIGNATURE_BYTES,
     KEY_ID_PATTERN,
     SHA256_PATTERN,

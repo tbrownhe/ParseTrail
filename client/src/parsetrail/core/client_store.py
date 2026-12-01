@@ -10,7 +10,7 @@ from typing import Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from parsetrail.core.artifacts import resolve_artifact_destination
+from parsetrail.core.artifact_paths import resolve_artifact_destination
 from parsetrail.core.client_manifest import (
     INSTALLER_SUFFIXES,
     ClientArtifactError,
@@ -18,7 +18,7 @@ from parsetrail.core.client_manifest import (
     latest_installer,
     verify_client_manifest,
 )
-from parsetrail.core.plugin_manifest import load_trusted_plugin_keys
+from parsetrail.core.release_protocol import load_trusted_release_keys
 
 
 class ClientDownloadCancelled(ClientArtifactError):
@@ -45,7 +45,7 @@ def fetch_latest_installer(
     release = verify_client_manifest(
         manifest_bytes,
         signature,
-        trusted_keys if trusted_keys is not None else load_trusted_plugin_keys(),
+        trusted_keys if trusted_keys is not None else load_trusted_release_keys(),
     )
     return latest_installer(release, platform)
 

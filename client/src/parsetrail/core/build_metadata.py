@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from parsetrail.core.utils import resource_path
+from parsetrail.core.resource_paths import resource_path
 from parsetrail.core.versioning import validate_semver
 
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")

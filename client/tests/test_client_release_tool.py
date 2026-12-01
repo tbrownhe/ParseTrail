@@ -6,7 +6,7 @@ from parsetrail.core.client_manifest import (
     CLIENT_SIGNATURE_FILENAME,
 )
 from scripts.client_release import sign_release, verify_release
-from scripts.plugin_release import generate_key
+from scripts.release_signing import generate_key
 
 
 def _release_key(tmp_path: Path) -> tuple[Path, Path, bytes]:
