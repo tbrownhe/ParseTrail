@@ -20,7 +20,16 @@ def test_runtime_smoke_test_exits_before_gui_startup(monkeypatch):
     assert main_module.main() == 0
 
 
-@pytest.mark.parametrize("args", [["--unknown"], ["--create-profile"], ["--staging", "https://staging.example/api/v1"]])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--unknown"],
+        ["--create-profile"],
+        ["--staging", "https://staging.example/api/v1"],
+        ["--catalog-trust"],
+        ["--catalog-trust", "missing-trust.json", "--unknown"],
+    ],
+)
 def test_unsupported_ordinary_arguments_are_rejected_before_gui_or_configuration_imports(tmp_path, args):
     code = """
 import importlib.abc,sys
@@ -33,11 +42,11 @@ from parsetrail.main import main
 raise SystemExit(main())
 """
     env = os.environ | {
-        "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
         "HOME": str(tmp_path),
         "USERPROFILE": str(tmp_path),
         "APPDATA": str(tmp_path),
     }
+    env.pop("PYTHONPATH", None)
     result = subprocess.run(
         [sys.executable, "-c", code, *args],
         cwd=tmp_path,
@@ -150,7 +159,6 @@ except SystemExit as interrupted:assert interrupted.code==0
 print(json.dumps({"returncode":result,"legacy_loaded":any(name in sys.modules for name in ("parsetrail.core.settings","parsetrail.gui.main_window"))}))
 """
     env = os.environ | {
-        "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
         "QT_QPA_PLATFORM": "offscreen",
         "HOME": str(tmp_path),
         "USERPROFILE": str(tmp_path),
@@ -161,6 +169,7 @@ print(json.dumps({"returncode":result,"legacy_loaded":any(name in sys.modules fo
         "PLUGIN_DIR": str(canary),
         "PYTHON_KEYRING_BACKEND": "invalid.backend",
     }
+    env.pop("PYTHONPATH", None)
     result = subprocess.run(
         [sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=20
     )

@@ -102,18 +102,22 @@ def run_v2_workspace(argv: list[str]) -> int:
     parser.add_argument("--v2", action="store_true", help="Optional explicit selector for the current runtime")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--catalog-cache", type=Path)
+    parser.add_argument("--catalog-trust", type=Path, metavar="PATH", help="Public catalog trust store JSON file")
     parser.add_argument("--preferences", type=Path)
     parser.add_argument("--create-profile", action="store_true")
     args = parser.parse_args(argv)
     if args.create_profile and args.profile is None:
         parser.error("--create-profile requires --profile; omit both to use the chooser")
-    from parsetrail.core.v2_preferences import default_preferences_path
-    from parsetrail.core.v2_workspace import V2Workspace
-
-    catalog = args.catalog_cache or default_preferences_path().parent / "v2-catalog"
     previous_signal = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, handle_signal)
     try:
+        from parsetrail.core.v2_data_catalog import load_trusted_catalog_keys
+
+        trusted_keys = load_trusted_catalog_keys(args.catalog_trust)
+        from parsetrail.core.v2_preferences import default_preferences_path
+        from parsetrail.core.v2_workspace import V2Workspace
+
+        catalog = args.catalog_cache or default_preferences_path().parent / "v2-catalog"
         from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance() or create_application(sys.argv[:1])
@@ -124,7 +128,7 @@ def run_v2_workspace(argv: list[str]) -> int:
 
             from parsetrail.gui.v2_profile_startup import V2ProfileStartupDialog
 
-            startup = V2ProfileStartupDialog(catalog, preferences_path=args.preferences)
+            startup = V2ProfileStartupDialog(catalog, trusted_keys=trusted_keys, preferences_path=args.preferences)
             if startup.exec() != QDialog.Accepted or startup.workspace is None:
                 startup.deleteLater()
                 return 0
@@ -136,7 +140,7 @@ def run_v2_workspace(argv: list[str]) -> int:
             from parsetrail.gui.v2_profile_request import run_file_request
             from parsetrail.gui.v2_workspace_admission import admit_workspace
 
-            workspace = V2Workspace(args.profile, catalog, preferences_path=args.preferences)
+            workspace = V2Workspace(args.profile, catalog, trusted_keys=trusted_keys, preferences_path=args.preferences)
             workspace.verify_local_configuration()
             if args.create_profile:
                 run_file_request(

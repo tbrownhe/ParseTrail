@@ -33,6 +33,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.scripts]
+parsetrail = "parsetrail.main:main"
+
 [tool.hatch.version]
 path = "src/parsetrail/version.py"
 
