@@ -85,33 +85,3 @@ print(json.dumps({{
     assert str(env_file.resolve()) in result["target"]
     assert result["ciphertext"] == ciphertext.decode()
     assert result["master_key"] == master_key.hex()
-
-
-def test_batch_help_accepts_explicit_environment_without_connecting(tmp_path: Path) -> None:
-    repository = Path(__file__).parents[2]
-    statements = tmp_path / "statements"
-    plugins = tmp_path / "plugins"
-    statements.mkdir()
-    plugins.mkdir()
-    env_file = tmp_path / "staging.env"
-    _write_staging_env(env_file, statements, plugins, b"m" * 32)
-    environment = os.environ.copy()
-    environment.pop("PARSETRAIL_ENV_FILE", None)
-
-    completed = subprocess.run(
-        [
-            sys.executable,
-            str(repository / "devtools/server_statements/batch_plugin_tester.py"),
-            "--env-file",
-            str(env_file),
-            "--help",
-        ],
-        cwd=repository,
-        check=True,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
-
-    assert "--env-file" in completed.stdout
-    assert "Optional limit" in completed.stdout

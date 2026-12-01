@@ -121,11 +121,14 @@ def test_diagnostic_report_cannot_overwrite_an_existing_file(tmp_path):
     assert report.read_bytes() == b"preserve me"
 
 
-def test_offline_diagnostic_cannot_reuse_already_loaded_settings():
-    # Other suite modules have already imported the isolated pytest settings.
-    import parsetrail.core.settings  # noqa: F401
+def test_offline_diagnostic_cannot_reuse_already_loaded_settings(monkeypatch):
+    from types import ModuleType
+
     from parsetrail.core.v2_offline_smoke import run_offline_session_smoke
 
+    # Exercise the contamination refusal without importing retired settings or
+    # discovering an environment file, profile path or credential backend.
+    monkeypatch.setitem(sys.modules, "parsetrail.core.settings", ModuleType("parsetrail.core.settings"))
     assert run_offline_session_smoke("fresh", lambda: pytest.fail("Must not run with loaded settings")) == 2
 
 

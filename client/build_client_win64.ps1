@@ -142,8 +142,6 @@ try {
         --add-data "$buildMetadataPath;parsetrail" `
         --add-data "THIRD_PARTY_NOTICES.md;." `
         --add-data "licenses;licenses" `
-        --add-data "migrations;migrations" `
-        --add-data "alembic.ini;." `
         --add-data "src\parsetrail\core\v2_migrations;parsetrail\core\v2_migrations" `
         --hidden-import="openpyxl.cell._writer" `
         --hidden-import="scipy._lib.array_api_compat.numpy.fft" `

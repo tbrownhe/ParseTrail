@@ -18,7 +18,7 @@ from parsetrail.core.client_store import (
     download_installer,
     fetch_latest_installer,
 )
-from parsetrail.core.plugin_manifest import key_id_for_public_key
+from parsetrail.core.release_trust import key_id_for_public_key
 
 
 class FakeSource:

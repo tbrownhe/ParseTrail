@@ -16,9 +16,8 @@ from parsetrail.core.v2_parser_engine import (
     parse_table,
 )
 
-from devtools.parser_engine_pilot.compare_mohela import DEFINITION, compare
-
 HEADER = ["Date", "LoanName", "Description", "Principal", "Interest", "Fees", "Total", "UnpaidPrincipalBalanceValue"]
+DEFINITION = Path(__file__).with_name("mohela-pilot-definition.json")
 
 
 def definition(*, suffix: str = ".csv", components: bool = True) -> bytes:
@@ -222,11 +221,92 @@ def mohela_download() -> bytes:
     )
 
 
-def test_detailed_mohela_operations_match_accepted_reader() -> None:
+def test_detailed_mohela_operations_preserve_frozen_public_synthetic_claims() -> None:
     source = mohela_download()
     declaration = DEFINITION.read_bytes()
-    assert all(compare(source, declaration).values())
     evidence = parse_csv(declaration, source)
+    assert evidence.source_sha256 == "1a6772dee1468683997da0f23816fbf943b6f967974327af0baebc2b172d077d"
+    assert evidence.definition_sha256 == "bb2defb3f38c7dbfe239da9abc8bc8f86edbc03fe71a002fbd41e38e8a63dabf"
+    assert (evidence.activity_start, evidence.activity_end) == ("2026-10-01", "2026-10-02")
+    assert evidence.coverage_verified is False and evidence.balance_reconciled is False
+    assert evidence.statement_opening_minor is None and evidence.statement_closing_minor is None
+    assert tuple(row.row_id for row in evidence.rows) == (
+        "f9489a4dd352acd73d4ba5fa31cb154454ae571fce911da660dd5d7b6da78894",
+        "872e4c37c9fafce06cd190861be269ac810a17f73bd0ed7d0898cadc6b35323f",
+        "4a4e68f0ebf62e1f39bb054ae8dac338b16ddb48eb94c02dda47d1036bf3eb62",
+    )
+    observed = []
+    for row in evidence.rows:
+        components = dict(row.components)
+        observed.append(
+            (
+                row.account.normalized,
+                row.account.raw,
+                row.date.normalized,
+                row.description.raw,
+                components["principal"].normalized,
+                components["interest"].normalized,
+                components["fees"].normalized,
+                row.total.normalized,
+                row.balance.normalized,
+                row.date.location.row,
+                row.occurrence,
+                (
+                    row.date.raw,
+                    row.account.raw,
+                    row.description.raw,
+                    components["principal"].raw,
+                    components["interest"].raw,
+                    components["fees"].raw,
+                    row.total.raw,
+                    row.balance.raw,
+                ),
+            )
+        )
+    assert observed == [
+        (
+            "1-01",
+            "1-01 Direct Loan",
+            "2026-10-01",
+            "DISBURSEMENT",
+            500,
+            0,
+            0,
+            500,
+            None,
+            2,
+            0,
+            ("10/01/2026", "1-01 Direct Loan", "DISBURSEMENT", "$5.00", "$0.00", "$0.00", "$5.00", "Unavailable"),
+        ),
+        (
+            "1-01",
+            "1-01 Direct Loan",
+            "2026-10-02",
+            "PAYMENT",
+            -100,
+            -20,
+            0,
+            -120,
+            400,
+            3,
+            0,
+            ("10/02/2026", "1-01 Direct Loan", "PAYMENT", "-$1.00", "-$0.20", "$0.00", "-$1.20", "$4.00"),
+        ),
+        (
+            "1-01",
+            "1-01 Direct Loan",
+            "2026-10-02",
+            "PAYMENT",
+            -100,
+            -20,
+            0,
+            -120,
+            400,
+            4,
+            1,
+            ("10/02/2026", "1-01 Direct Loan", "PAYMENT", "-$1.00", "-$0.20", "$0.00", "-$1.20", "$4.00"),
+        ),
+    ]
     assert evidence.account_identities == ("1-01",)
     assert evidence.rows[0].account.raw == "1-01 Direct Loan"
     assert evidence.rows[0].balance.normalized is None

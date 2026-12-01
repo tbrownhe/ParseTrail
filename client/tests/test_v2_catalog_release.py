@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from parsetrail.core.plugin_manifest import key_id_for_public_key as plugin_key_id
+from parsetrail.core.release_trust import key_id_for_public_key as plugin_key_id
 from parsetrail.core.v2_catalog_admission import admit_pilot_definition
 from parsetrail.core.v2_data_catalog import (
     CatalogError,
