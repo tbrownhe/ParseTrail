@@ -18,11 +18,11 @@ import pytest
 from parsetrail.core.profile_store import ProfileStore, SavedImport
 from parsetrail.core.two_date_card_lines import parse_two_date_card
 from parsetrail.gui import document_viewer as module
-from PySide6.QtCore import QIODevice, QSize, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QIODevice, QSize, Qt, qInstallMessageHandler
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from devtools.parser_engine_pilot import test_two_date_card_lines as yamaha
 
@@ -117,6 +117,92 @@ def wait_until(predicate, timeout=5000):
         QApplication.processEvents()
         time.sleep(0.005)
     assert predicate()
+
+
+@pytest.mark.parametrize("mode", ["ready", "searching", "password", "broken", "before-load"])
+def test_pdf_switch_retires_consumers_before_document_bytes_without_null_connections(qtbot, journey_artifacts, mode):
+    from PySide6.QtWidgets import QVBoxLayout
+
+    host = QDialog()
+    layout = QVBoxLayout(host)
+    host.resize(1000, 760)
+    host.show()
+    messages = []
+    previous = qInstallMessageHandler(lambda _kind, _context, message: messages.append(message))
+    gui_thread = threading.get_ident()
+    try:
+        for _ in range(3):
+            source = (
+                synthetic_pdf(password="synthetic-password")
+                if mode == "password"
+                else b"%PDF-broken"
+                if mode == "broken"
+                else synthetic_pdf()
+            )
+            view = module.DocumentView(saved_original(source), host)
+            layout.addWidget(view)
+            if mode == "before-load":
+                view.close()
+                assert view.pdf_document is None and view._saved is None
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                continue
+            qtbot.waitUntil(lambda current=view: not current.pending)
+            assert view.needs_password if mode == "password" else view.error if mode == "broken" else view.ready
+            if mode == "searching":
+                # Leave real Qt search/render callbacks pending at replacement.
+                view.find_text.setText("orchid")
+                view._search()
+            qtbot.wait(10)
+            if _ == 0 and mode in {"ready", "searching"}:
+                if mode == "searching":
+                    qtbot.waitUntil(lambda current=view: current.find_count.text() == "1 of 1")
+                    assert view.page.value() == 2
+                    assert view.search_model.resultsOnPage(1)[0].rectangles()
+                qtbot.wait(80)
+                assert host.grab().save(str(journey_artifacts / "original-before-switch.png"))
+            consumers = tuple(getattr(view, name) for name in ("pdf_view", "search_model", "_auto_search_model"))
+            assert all(consumer is not None and isValid(consumer) for consumer in consumers)
+            document, buffer = view.pdf_document, view.pdf_buffer
+            destroyed = []
+            for name, consumer in zip(("view", "search", "page-search"), consumers, strict=True):
+                consumer.destroyed.connect(
+                    lambda _object=None, label=name, records=destroyed: records.append((label, threading.get_ident())),
+                    Qt.DirectConnection,
+                )
+            closing = []
+
+            def document_status(_status, current=view, targets=consumers, backing=buffer, records=closing):
+                if current._closed:
+                    records.append(
+                        (all(not isValid(consumer) for consumer in targets), backing.isOpen(), threading.get_ident())
+                    )
+
+            document.statusChanged.connect(document_status, Qt.DirectConnection)
+            buffer_closing = []
+
+            def backing_closing(targets=consumers, pdf=document, records=buffer_closing):
+                records.append(
+                    (all(not isValid(consumer) for consumer in targets), pdf.pageCount(), threading.get_ident())
+                )
+
+            buffer.aboutToClose.connect(backing_closing, Qt.DirectConnection)
+            view.close()
+            assert destroyed == [(name, gui_thread) for name in ("view", "search", "page-search")]
+            if mode in {"ready", "searching"}:
+                assert closing
+            assert all(item == (True, True, gui_thread) for item in closing)
+            assert buffer_closing == [(True, 0, gui_thread)]
+            assert view.pdf_view is view.search_model is view._auto_search_model is None
+            assert document.pageCount() == 0 and not buffer.isOpen() and buffer.data().isEmpty()
+            assert view._saved is None
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            qtbot.wait(10)
+        assert not [message for message in messages if "invalid nullptr parameter" in message], messages
+    finally:
+        qInstallMessageHandler(previous)
+        host.close()
+        host.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def test_valid_pdf_is_memory_backed_renders_and_navigation_search_text_work(tmp_path):

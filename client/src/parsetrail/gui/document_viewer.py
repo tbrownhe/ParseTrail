@@ -949,12 +949,18 @@ class DocumentView(QWidget):
             reader.requestInterruption()
             if not reader.isRunning():
                 reader.source, reader.headers, reader.rows = b"", (), ()
-        if self.search_model is not None:
-            self.search_model.setDocument(None)
-        if self._auto_search_model is not None:
-            self._auto_search_model.setDocument(None)
-        if self.pdf_view is not None:
-            self.pdf_view.setDocument(None)
+        # These consumers are disposable with this view. Qt 6.11's PDF model
+        # setters reconnect even for a null document, including QPdfView's
+        # internal link model. Retire the renderer/view first, then both search
+        # models, while their document and backing device are still valid.
+        # Receiver-specific deferred deletion completes on this GUI thread
+        # without dispatching unrelated pending UI work during close.
+        for name in ("pdf_view", "search_model", "_auto_search_model"):
+            consumer = getattr(self, name)
+            setattr(self, name, None)
+            if consumer is not None and isValid(consumer):
+                consumer.deleteLater()
+                QCoreApplication.sendPostedEvents(consumer, QEvent.DeferredDelete)
         if self.pdf_document is not None:
             self.pdf_document.close()
             self.pdf_document.setPassword("")

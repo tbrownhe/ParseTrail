@@ -234,3 +234,42 @@ def test_shutdown_releases_finished_read_without_delivering_a_queued_viewer(monk
     assert not gui._ORIGINAL_OPENERS and not gui._ORIGINAL_READERS
     flush_deletions()
     assert not isValid(action)
+
+
+@pytest.mark.parametrize("finish", ["close", "reject", "accept", "destroy-host"])
+def test_pdf_consumers_are_destroyed_before_backing_release_on_every_host_exit(qtbot, finish):
+    parent = QDialog()
+    parent.show()
+    action = gui.open_saved_original(saved_original(), parent)
+    qtbot.waitUntil(lambda: not action.pending)
+    viewer = action.viewer
+    assert viewer.ready
+    consumers = (viewer.pdf_view, viewer.search_model, viewer._auto_search_model)
+    document, buffer = viewer.pdf_document, viewer.pdf_buffer
+    observed = []
+    gui_thread = threading.get_ident()
+    for consumer in consumers:
+        consumer.destroyed.connect(lambda _object=None: observed.append(threading.get_ident()), Qt.DirectConnection)
+    release = []
+    buffer.aboutToClose.connect(
+        lambda: release.append((all(not isValid(consumer) for consumer in consumers), document.pageCount())),
+        Qt.DirectConnection,
+    )
+    if finish == "destroy-host":
+        delete(parent)
+    else:
+        getattr(viewer, finish)()
+    assert all(not isValid(consumer) for consumer in consumers)
+    assert observed == [gui_thread] * 3
+    assert release == [(True, 0)]
+    if finish == "destroy-host":
+        assert not isValid(document) and not isValid(buffer)
+    else:
+        assert document.pageCount() == 0 and not buffer.isOpen() and buffer.data().isEmpty()
+    assert action.viewer is None and action not in gui._ORIGINAL_OPENERS
+    flush_deletions()
+    assert not isValid(viewer) and not isValid(action)
+    if isValid(parent):
+        parent.close()
+        parent.deleteLater()
+        flush_deletions()

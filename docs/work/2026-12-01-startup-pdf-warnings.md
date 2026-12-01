@@ -3,9 +3,9 @@
 Date: 2026-12-01. Component: client maintenance. Baseline: `8008fe4`.
 Authorization: investigate and fix reported terminal startup/PDF warnings;
 owner confirmed the checkout-running application is closed before edits.
-Implementation: active.
-Automated verification: pending.
-Design verification: preserve current document navigation and highlighting.
+Implementation: complete.
+Automated verification: 40 startup/catalog and 156 combined native checks pass.
+Design verification: actual native PDF rendering/navigation/search inspected.
 Independent review: no findings; native targeted-deletion probe passed.
 Owner acceptance: not performed.
 Release authorization: not applicable; editable checkout maintenance only.
@@ -49,8 +49,13 @@ synthetic PDF under Qt 6.11.2. Both search-model null setters and the PDF view's
 internal link-model null setter produce them. Consumer disposal while the
 document/device remain valid removes the warnings without filtering messages.
 
-Pending combined native PDF/lifetime checks, normal GC, warning capture and raw
-process completion. No new financial, persistence or UX policy is planned.
+Final combined native integration: **156 passed in 47.53 seconds**, raw process
+exit **0**, normal GC, Windows / Python 3.13.15 / Qt 6.11.2. The 11-module batch
+includes document viewer, PDF load callbacks, original lifetime/navigation,
+document/account browsers, import originals, GUI/workspace lifetime and HSA/
+ordinary async review. Command: the client Python executable with `-B -m pytest
+-p no:cacheprovider --journey-native`, the corresponding test files and `-q`.
+No new financial, persistence or UX policy was introduced.
 
 Focused PDF/viewer/lifetime checks: **44 passed** offscreen and **44 passed** on
 native Windows, both raw exit **0**, normal GC. Cover repeated replacement,
@@ -74,3 +79,9 @@ the navigation regression test dereferenced a search model after close. Updated
 that assertion to require the retained model's native invalidation and cleared
 view pointer, preserving the document-close and timer-warning assertions. This
 matches disposal semantics rather than restoring the noisy null setter.
+
+## Remaining limits
+
+The next ordinary launch uses the edited checkout directly; no runtime copying,
+environment update, profile migration or reimport is required. Other operating
+systems and owner acceptance were not exercised in this Windows maintenance task.

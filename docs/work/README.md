@@ -10,7 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
-| [Startup paths and PDF switching warnings](2026-12-01-startup-pdf-warnings.md) | Client maintenance | Active: remove shell-variable dependence from launch instructions and correct Qt PDF consumer teardown; preserve trust validation and profile data. |
+| [Startup paths and PDF switching warnings](2026-12-01-startup-pdf-warnings.md) | Client maintenance | Complete: literal-path launch instructions and ordered native PDF consumer disposal; 40 startup/catalog and 156 combined native checks pass, independent lifecycle review clear. Trust enforcement and profile data unchanged. |
 | [Sole-client cutover](2026-11-30-sole-client-cutover.md) | Client maintenance/runtime | Implemented and verified: V1 retired, neutral APIs, direct terminal entry and same-profile adoption with exact data/configuration preservation. 4,910 flat-suite passes; native ownership findings resolved and rerun passes. Owner/platform/release limits remain qualified. |
 | [HSA transfer review](2026-11-30-hsa-transfer-review.md) | V2 ordinary/transfer review | Shared finite cash-component eligibility fixed; 107 integration and 22 native checks pass. Standalone copied-runtime handoff superseded by sole-client cutover; source fix retained, no profile changes. |
 | [Review columns and tag colors](2026-11-29-review-columns-tag-colors.md) | V2 review presentation | Implemented shared columns, independent remembered layouts, visible kind-colored badges and clearer tag management. Native discovery, scale and preserving migration checks recorded; owner/platform acceptance separate. |

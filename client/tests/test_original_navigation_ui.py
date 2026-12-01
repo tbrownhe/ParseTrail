@@ -555,8 +555,10 @@ def test_repeated_page_highlight_timer_clear_and_detach_have_no_native_timer_war
             viewer.view._focus_find()
             qtbot.wait(130)
             assert viewer._auto_description is None and viewer._auto_search_model.searchString() == ""
+        automatic_search = viewer._auto_search_model
         viewer.close()
-        assert viewer._auto_search_model.document() is None and viewer.pdf_document.pageCount() == 0
+        assert not isValid(automatic_search) and viewer._auto_search_model is None
+        assert viewer.pdf_document.pageCount() == 0
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         assert not isValid(viewer)
         assert not [
