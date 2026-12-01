@@ -74,6 +74,12 @@ The default catalog is `v2-catalog` beside the default application preferences;
 select a nondefault catalog explicitly even when using a nondefault preferences
 file. An empty or different catalog is not a replacement for the existing one.
 
+If substituting a PowerShell variable such as `$profileRoot` in these paths,
+assign it in the same terminal session before running the command. An unset
+variable turns `"$profileRoot\catalog-public-keys.json"` into a path beginning
+with `\`, omitting the intended directory. Literal absolute paths avoid that
+dependency.
+
 `--catalog-trust PATH` reads the existing release-public-key JSON format through
 `load_trusted_catalog_keys`. Missing, malformed, empty, duplicate or mismatched
 keys fail closed. Both the chooser and explicit-profile startup use the selected

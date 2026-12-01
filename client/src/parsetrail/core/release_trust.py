@@ -66,13 +66,13 @@ def load_release_public_keys(path: Path | None = None) -> dict[str, bytes]:
     try:
         payload = source.read_bytes()
     except OSError as exc:
-        raise ReleaseTrustError(f"Plugin trust store is unavailable: {source}") from exc
+        raise ReleaseTrustError(f"Public trust store is unavailable: {source}") from exc
     if len(payload) > MAX_TRUST_STORE_BYTES:
-        raise ReleaseTrustError("Plugin trust store exceeds its size limit")
+        raise ReleaseTrustError("Public trust store exceeds its size limit")
     try:
         store = TrustedReleaseKeyStore.model_validate_json(payload)
     except Exception as exc:
-        raise ReleaseTrustError("Plugin trust store is invalid") from exc
+        raise ReleaseTrustError("Public trust store is invalid") from exc
     if not store.keys:
-        raise ReleaseTrustError("Plugin trust store contains no public keys")
+        raise ReleaseTrustError("Public trust store contains no public keys")
     return {item.key_id: base64.b64decode(item.public_key, validate=True) for item in store.keys}
