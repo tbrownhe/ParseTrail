@@ -142,12 +142,10 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--print-python", action="store_true", help="print only the verified interpreter path")
     client = commands.add_parser("client", help="bootstrap, then run the guarded client release")
     client.add_argument("--platform", choices=tuple(TARGET_SYSTEMS), required=True)
-    plugins = commands.add_parser("plugins", help="bootstrap, then run the guarded plugin release")
-    plugins.add_argument("--tag", required=True)
     existing = commands.add_parser(
         "publish-existing", help="verify/publish saved output using the installed environment"
     )
-    existing.add_argument("--kind", choices=("client", "plugins"), required=True)
+    existing.add_argument("--kind", choices=("client",), required=True)
     existing.add_argument("--release-dir", type=Path, required=True)
     existing.add_argument("--tag", required=True)
     existing.add_argument("--platform", choices=tuple(TARGET_SYSTEMS))
@@ -208,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             print(runtime.interpreter if args.print_python else json.dumps(asdict(runtime), sort_keys=True))
             return 0
         # Mac source builds need their native toolchain before the first package operation.
-        if runtime.target == "macos-x86_64" and args.command == "client":
+        if runtime.target == "macos-x86_64":
             try:
                 native = subprocess.run(
                     [runtime.interpreter, "-I", "-S", str(CLIENT_ROOT / "scripts/macos_release.py"), "sync"],
@@ -237,10 +235,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=1800,
             )
         forwarded = ["--config", str(args.config.expanduser().resolve()), args.command]
-        if args.command == "client":
-            forwarded.extend(["--platform", args.platform])
-        else:
-            forwarded.extend(["--tag", args.tag])
+        forwarded.extend(["--platform", args.platform])
         # Inherit the terminal: signing and activation prompts must stay interactive.
         completed = subprocess.run(
             [

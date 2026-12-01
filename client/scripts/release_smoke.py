@@ -76,11 +76,7 @@ def smoke_release(
     """Compare local release evidence with public routes after activation."""
     release_dir = release_dir.expanduser().resolve()
     api_base_url = api_base_url.rstrip("/")
-    if release_kind == "plugins":
-        route = f"{api_base_url}/plugins"
-        manifest_name = "plugin-manifest.json"
-        signature_name = "plugin-manifest.sig"
-    elif release_kind == "client" and platform in {"macos-x86_64", "windows-x86_64"}:
+    if release_kind == "client" and platform in {"macos-x86_64", "windows-x86_64"}:
         route = f"{api_base_url}/clients/{platform}"
         manifest_name = "client-manifest.json"
         signature_name = "client-manifest.sig"
@@ -108,25 +104,6 @@ def smoke_release(
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, list) or not artifacts or not all(isinstance(item, dict) for item in artifacts):
         raise ReleaseSmokeError("Local release manifest contains no artifacts")
-
-    if release_kind == "plugins":
-        listing = json.loads(
-            _request_bytes(
-                f"{route}/",
-                maximum_bytes=MAX_METADATA_BYTES,
-                opener=opener,
-            )
-        )
-        expected_names = {artifact.get("plugin_name") for artifact in artifacts}
-        if None in expected_names:
-            raise ReleaseSmokeError("Local plugin manifest is missing a plugin name")
-        if (
-            not isinstance(listing, list)
-            or not all(isinstance(item, dict) for item in listing)
-            or {item.get("PLUGIN_NAME") for item in listing} != expected_names
-        ):
-            raise ReleaseSmokeError("Public plugin listing does not match the activated manifest")
-        return
 
     if len(artifacts) != 1:
         raise ReleaseSmokeError("Client release manifest must contain exactly one installer")

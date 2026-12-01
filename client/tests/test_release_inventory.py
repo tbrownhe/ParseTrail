@@ -76,42 +76,18 @@ def test_explicit_packager_executable_must_exist(tmp_path: Path) -> None:
         )
 
 
-def test_plugin_inventory_requires_signed_source_commit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    payload = b"plugin"
-    (tmp_path / "parser.pyc").write_bytes(payload)
-    (tmp_path / "plugin-manifest.sig").write_bytes(b"s" * 64)
-    (tmp_path / "plugin-manifest.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "release_sequence": 8,
-                "source_commit": "a" * 40,
-                "artifacts": [
-                    {
-                        "filename": "parser.pyc",
-                        "size": len(payload),
-                        "sha256": hashlib.sha256(payload).hexdigest(),
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(release_inventory, "_command_version", lambda _command: "test")
-
-    with pytest.raises(ValueError, match="source commit"):
+def test_refuses_retired_plugin_inventory_before_reading_artifacts(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="release_kind must be client"):
         release_inventory.create_inventory(
             release_dir=tmp_path,
             source_commit="b" * 40,
-            source_tag="plugins-2026.08.29",
+            source_tag="retired-plugin-release",
             release_kind="plugins",
             target_platform="python-3.13.15",
             version=None,
             packager="none",
         )
+    assert not (tmp_path / "release-inventory.json").exists()
 
 
 @pytest.mark.parametrize("invalid", [None, "target", "static", "missing_crypto", "failed_smoke", "malformed"])

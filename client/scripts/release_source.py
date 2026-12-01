@@ -121,24 +121,19 @@ def _parser() -> argparse.ArgumentParser:
     client.add_argument("--platform", choices=("macos-x86_64", "windows-x86_64"), required=True)
     client.add_argument("--metadata-output", type=Path, required=True)
 
-    plugins = subparsers.add_parser("plugins")
-    plugins.add_argument("--tag", required=True)
     return parser
 
 
 def main() -> int:
     args = _parser().parse_args()
     try:
-        if args.command == "client":
-            source = validate_client_release(args.version)
-            write_build_metadata(
-                args.metadata_output,
-                source=source,
-                version=args.version,
-                target_platform=args.platform,
-            )
-        else:
-            source = validate_release_source(expected_tag=args.tag)
+        source = validate_client_release(args.version)
+        write_build_metadata(
+            args.metadata_output,
+            source=source,
+            version=args.version,
+            target_platform=args.platform,
+        )
         print(json.dumps(asdict(source), sort_keys=True))
     except (OSError, ValueError, ReleaseSourceError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.client_manifest import ClientArtifactError
-from parsetrail.core.plugin_manifest import key_id_for_public_key
+from parsetrail.core.release_trust import key_id_for_public_key
 from scripts.client_release import sign_release, verify_release
 from scripts.immutable_publish import PublishError
 
@@ -114,7 +114,7 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     settings = {
         "staging": {
             "public_api_base_url": "https://staging.example.invalid/api/v1",
-            "remote": {"user": "operator", "host": "server", "clients_dir": "/clients", "plugins_dir": "/plugins"},
+            "remote": {"user": "operator", "host": "server", "clients_dir": "/clients"},
         }
     }
     return SimpleNamespace(
@@ -251,7 +251,6 @@ def test_production_activation_requires_verified_staging_pair(pair):
             "user": "operator",
             "host": "server",
             "clients_dir": "/production-clients",
-            "plugins_dir": "/production-plugins",
         },
     }
     with pytest.raises(ValueError, match="both targets on staging"):

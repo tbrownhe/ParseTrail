@@ -7,8 +7,7 @@
     "remote": {
       "user": "release-operator",
       "host": "release-host",
-      "clients_dir": "/srv/parsetrail-staging/resources/clients",
-      "plugins_dir": "/srv/parsetrail-staging/resources/plugins"
+      "clients_dir": "/srv/parsetrail-staging/resources/clients"
     }
   },
   "production": {
@@ -16,8 +15,7 @@
     "remote": {
       "user": "release-operator",
       "host": "release-host",
-      "clients_dir": "/srv/resources/clients",
-      "plugins_dir": "/srv/resources/plugins"
+      "clients_dir": "/srv/resources/clients"
     }
   }
 }

@@ -62,21 +62,21 @@ class FakeTransport:
 def _release(tmp_path: Path, sequence: int = 2) -> Path:
     release_dir = tmp_path / "release"
     release_dir.mkdir()
-    artifact = b"compiled plugin"
-    (release_dir / "parser.pyc").write_bytes(artifact)
+    artifact = b"synthetic installer"
+    (release_dir / "setup.exe").write_bytes(artifact)
     manifest = {
         "schema_version": 1,
         "release_sequence": sequence,
         "artifacts": [
             {
-                "filename": "parser.pyc",
+                "filename": "setup.exe",
                 "size": len(artifact),
                 "sha256": hashlib.sha256(artifact).hexdigest(),
             }
         ],
     }
-    (release_dir / "plugin-manifest.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
-    (release_dir / "plugin-manifest.sig").write_bytes(b"s" * 64)
+    (release_dir / "client-manifest.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
+    (release_dir / "client-manifest.sig").write_bytes(b"s" * 64)
     return release_dir
 
 
@@ -88,8 +88,8 @@ def _publish(
 ) -> int:
     return publish_release(
         release_dir=release_dir,
-        manifest_name="plugin-manifest.json",
-        signature_name="plugin-manifest.sig",
+        manifest_name="client-manifest.json",
+        signature_name="client-manifest.sig",
         inventory_name=inventory_name,
         remote_root="/catalog",
         transport=transport,
@@ -112,7 +112,7 @@ def test_remote_hash_mismatch_never_changes_visible_pointer(tmp_path: Path) -> N
     release_dir = _release(tmp_path)
     transport = FakeTransport()
     original_pointer = transport.files["/catalog/current-release.json"]
-    transport.corrupt_hash_for = "/catalog/releases/2/parser.pyc"
+    transport.corrupt_hash_for = "/catalog/releases/2/setup.exe"
 
     with pytest.raises(PublishError, match="hash mismatch"):
         _publish(release_dir, transport)
@@ -155,7 +155,7 @@ def test_existing_release_sequence_is_never_reused(tmp_path: Path) -> None:
 def test_publishes_and_verifies_release_inventory(tmp_path: Path) -> None:
     release_dir = _release(tmp_path)
     inventory_files = []
-    for filename in ("parser.pyc", "plugin-manifest.json", "plugin-manifest.sig"):
+    for filename in ("setup.exe", "client-manifest.json", "client-manifest.sig"):
         payload = (release_dir / filename).read_bytes()
         inventory_files.append(
             {

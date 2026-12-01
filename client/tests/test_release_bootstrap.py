@@ -15,6 +15,17 @@ import pytest
 from scripts import release_bootstrap as launcher
 
 
+def test_retired_plugin_release_is_refused_before_bootstrap(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Unsupported release must not provision or run commands")
+
+    monkeypatch.setattr(launcher, "bootstrap", forbidden)
+    monkeypatch.setattr(launcher.subprocess, "run", forbidden)
+    with pytest.raises(SystemExit) as exc:
+        launcher.main(["--config", "release.json", "plugins", "--tag", "retired-release"])
+    assert exc.value.code == 2
+
+
 @pytest.fixture
 def builder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / ".python-version").write_text("3.13.15\n", encoding="utf-8")
@@ -358,7 +369,7 @@ def test_windows_builder_stages_canonical_metadata_and_cleans_up_on_failure(tmp_
         f"& {quote(builder_path)} -ClientsDir {quote(installer_root)} -SigningKey {quote(key)}\n"
     )
     result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", harness],
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", harness],
         env={**os.environ, "TEMP": str(tmp_path), "TMP": str(tmp_path)},
         capture_output=True,
         text=True,

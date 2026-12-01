@@ -65,9 +65,7 @@ def _artifact_records(release_dir: Path, manifest: dict[str, object]) -> list[di
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, list) or not artifacts:
         raise ValueError("Release manifest has no artifacts")
-    names = ["plugin-manifest.json", "plugin-manifest.sig"]
-    if (release_dir / "client-manifest.json").is_file():
-        names = ["client-manifest.json", "client-manifest.sig"]
+    names = ["client-manifest.json", "client-manifest.sig"]
     expected: dict[str, tuple[int, str]] = {}
     for artifact in artifacts:
         if not isinstance(artifact, dict) or not isinstance(artifact.get("filename"), str):
@@ -145,25 +143,22 @@ def create_inventory(
         raise FileNotFoundError(f"Release directory does not exist: {release_dir}")
     if len(source_commit) != 40 or any(character not in SHA256_HEX for character in source_commit):
         raise ValueError("source_commit must be a full lowercase Git commit")
-    if release_kind not in {"client", "plugins"}:
-        raise ValueError("release_kind must be client or plugins")
+    if release_kind != "client":
+        raise ValueError("release_kind must be client")
     if version is not None:
         version = validate_semver(version)
 
-    manifest_name = "client-manifest.json" if release_kind == "client" else "plugin-manifest.json"
+    manifest_name = "client-manifest.json"
     manifest = json.loads((release_dir / manifest_name).read_text(encoding="utf-8"))
-    if release_kind == "client":
-        catalog = ClientManifest.model_validate(manifest)
-        if any(artifact.platform != target_platform or artifact.version != version for artifact in catalog.artifacts):
-            raise ValueError("Signed client manifest does not match the inventory target/version")
-    if release_kind == "plugins" and manifest.get("source_commit") != source_commit:
-        raise ValueError("Signed plugin manifest does not match the source commit")
+    catalog = ClientManifest.model_validate(manifest)
+    if any(artifact.platform != target_platform or artifact.version != version for artifact in catalog.artifacts):
+        raise ValueError("Signed client manifest does not match the inventory target/version")
 
     candidate = None
     if build_record is not None:
         from scripts.client_candidate import BUILD_RECORD, verify_candidate
 
-        if release_kind != "client" or native_report is not None or build_record.name != BUILD_RECORD:
+        if native_report is not None or build_record.name != BUILD_RECORD:
             raise ValueError("A build record is only valid for a client without a separate native report")
         candidate = verify_candidate(build_record.parent, source_commit=source_commit, source_tag=source_tag)
         if candidate["target_platform"] != target_platform or candidate["version"] != version:
@@ -185,13 +180,12 @@ def create_inventory(
         "tools": tools,
         "files": _artifact_records(release_dir, manifest),
     }
-    if release_kind == "client":
-        inventory["architecture"] = "x86_64"
-        inventory["manifest_schema_version"] = catalog.schema_version
+    inventory["architecture"] = "x86_64"
+    inventory["manifest_schema_version"] = catalog.schema_version
     if candidate is not None and "native_build" in candidate:
         inventory["native_build"] = candidate["native_build"]
     if native_report is not None:
-        if release_kind != "client" or target_platform != "macos-x86_64":
+        if target_platform != "macos-x86_64":
             raise ValueError("Native Mac evidence requires a macos client release")
         evidence = json.loads(native_report.read_text(encoding="utf-8"))
         if (
@@ -221,7 +215,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--release-dir", type=Path, required=True)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--source-tag", required=True)
-    parser.add_argument("--kind", choices=("client", "plugins"), required=True)
+    parser.add_argument("--kind", choices=("client",), required=True)
     parser.add_argument("--platform", required=True)
     parser.add_argument("--version")
     parser.add_argument("--packager", choices=tuple(PACKAGER_COMMANDS), default="none")

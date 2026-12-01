@@ -4,7 +4,6 @@
   "remote": {
     "user": "release-operator",
     "host": "staging.parsetrail.com",
-    "clients_dir": "/srv/parsetrail/data/clients",
-    "plugins_dir": "/srv/parsetrail/data/plugins"
+    "clients_dir": "/srv/parsetrail/data/clients"
   }
 }

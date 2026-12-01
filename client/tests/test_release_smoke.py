@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request
 
+import pytest
 from scripts.release_smoke import smoke_release
 
 
@@ -28,36 +29,6 @@ class _Opener:
     def __call__(self, request: Request, **_kwargs: Any) -> _Response:
         self.requests.append(request)
         return _Response(self.responses[request.full_url])
-
-
-def test_smokes_public_plugin_manifest_signature_and_listing(tmp_path: Path) -> None:
-    manifest = json.dumps(
-        {
-            "release_sequence": 4,
-            "artifacts": [
-                {"plugin_name": "alpha", "filename": "alpha.pyc"},
-                {"plugin_name": "beta", "filename": "beta.pyc"},
-            ],
-        }
-    ).encode()
-    signature = b"s" * 64
-    (tmp_path / "plugin-manifest.json").write_bytes(manifest)
-    (tmp_path / "plugin-manifest.sig").write_bytes(signature)
-    base = "https://api.example.test/api/v1/plugins"
-    opener = _Opener(
-        {
-            f"{base}/manifest": manifest,
-            f"{base}/manifest-signature": signature,
-            f"{base}/": json.dumps([{"PLUGIN_NAME": "beta"}, {"PLUGIN_NAME": "alpha"}]).encode(),
-        }
-    )
-
-    smoke_release(
-        release_dir=tmp_path,
-        release_kind="plugins",
-        api_base_url="https://api.example.test/api/v1",
-        opener=opener,
-    )
 
 
 def test_smokes_public_client_installer_range(tmp_path: Path) -> None:
@@ -96,3 +67,17 @@ def test_smokes_public_client_installer_range(tmp_path: Path) -> None:
     )
 
     assert opener.requests[-1].get_header("Range") == "bytes=0-0"
+
+
+@pytest.mark.parametrize("kind,platform", [("plugins", None), ("client", None), ("client", "macos-arm64")])
+def test_refuses_unsupported_release_before_reading_or_requesting(tmp_path: Path, kind: str, platform: str | None):
+    opener = _Opener({})
+    with pytest.raises(ValueError, match="requires platform"):
+        smoke_release(
+            release_dir=tmp_path,
+            release_kind=kind,
+            platform=platform,
+            api_base_url="https://api.example.test/api/v1",
+            opener=opener,
+        )
+    assert opener.requests == []

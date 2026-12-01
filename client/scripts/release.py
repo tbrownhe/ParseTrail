@@ -1,9 +1,8 @@
-"""Run one guarded ParseTrail client or plugin release from local builders."""
+"""Run one guarded ParseTrail desktop client release from local builders."""
 
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import shutil
 import subprocess
@@ -13,7 +12,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from scripts.publish_existing import DEFAULT_TRUST_STORE, publish_existing
-from scripts.release_source import REPOSITORY_ROOT, validate_release_source
 
 
 class ReleaseConfigError(RuntimeError):
@@ -25,13 +23,11 @@ class RemoteConfig:
     user: str
     host: str
     clients_dir: str
-    plugins_dir: str
 
 
 @dataclass(frozen=True)
 class ReleaseConfig:
     clients_dir: Path
-    plugins_dir: Path
     signing_key: Path
     public_api_base_url: str
     remote: RemoteConfig | None
@@ -60,7 +56,7 @@ def load_config(path: Path, *, publication_only: bool = False) -> ReleaseConfig 
     except (OSError, json.JSONDecodeError) as exc:
         raise ReleaseConfigError(f"Could not read release config: {path}") from exc
     public_fields = {"schema_version", "public_api_base_url", "remote"}
-    build_fields = {"clients_dir", "plugins_dir", "signing_key"}
+    build_fields = {"clients_dir", "signing_key"}
     allowed = [public_fields, public_fields | build_fields] if publication_only else [public_fields | build_fields]
     if not isinstance(payload, dict) or set(payload) not in allowed:
         raise ReleaseConfigError("Release config has unknown or missing fields")
@@ -74,7 +70,6 @@ def load_config(path: Path, *, publication_only: bool = False) -> ReleaseConfig 
             "user",
             "host",
             "clients_dir",
-            "plugins_dir",
         }:
             raise ReleaseConfigError("Remote release config has unknown or missing fields")
         if not all(isinstance(value, str) and value for value in remote_payload.values()):
@@ -101,7 +96,6 @@ def load_config(path: Path, *, publication_only: bool = False) -> ReleaseConfig 
         return PublicationConfig(public_api_base_url=public_api_base_url.rstrip("/"), remote=remote)
     return ReleaseConfig(
         clients_dir=_existing_path(payload["clients_dir"], name="clients_dir", directory=True),
-        plugins_dir=_existing_path(payload["plugins_dir"], name="plugins_dir", directory=True),
         signing_key=_existing_path(payload["signing_key"], name="signing_key", directory=False),
         public_api_base_url=public_api_base_url.rstrip("/"),
         remote=remote,
@@ -147,38 +141,6 @@ def _client_command(config: ReleaseConfig, platform_name: str) -> list[str]:
     return command
 
 
-def release_plugins(config: ReleaseConfig, source_tag: str) -> None:
-    from parsetrail.build_plugins import compile_plugins
-
-    from scripts.plugin_release import sign_release, verify_release
-    from scripts.release_inventory import create_inventory, inventory_digest
-
-    source = validate_release_source(repository=REPOSITORY_ROOT, expected_tag=source_tag)
-    _run([sys.executable, "-m", "pytest", "-q"])
-    compile_plugins(config.plugins_dir)
-    passphrase = getpass.getpass("Plugin signing-key passphrase: ").encode("utf-8")
-    manifest = sign_release(
-        config.plugins_dir,
-        config.signing_key,
-        DEFAULT_TRUST_STORE,
-        passphrase,
-        source_commit=source.source_commit,
-    )
-    verify_release(config.plugins_dir, DEFAULT_TRUST_STORE)
-    create_inventory(
-        release_dir=config.plugins_dir,
-        source_commit=source.source_commit,
-        source_tag=source.source_tag,
-        release_kind="plugins",
-        target_platform=f"python-{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-        version=None,
-        packager="none",
-    )
-    print(f"Signed and verified plugin release {manifest.release_sequence} from {source.source_commit[:12]}.")
-    print(f"Inventory SHA-256: {inventory_digest(config.plugins_dir)}")
-    print("Dry run complete; preserve this output and use publish-existing after review.")
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
@@ -187,10 +149,8 @@ def _parser() -> argparse.ArgumentParser:
     client = subparsers.add_parser("client")
     client.add_argument("--platform", choices=("macos-x86_64", "windows-x86_64"), required=True)
 
-    plugins = subparsers.add_parser("plugins")
-    plugins.add_argument("--tag", required=True)
     existing = subparsers.add_parser("publish-existing", help="verify saved output; optionally confirm activation")
-    existing.add_argument("--kind", choices=("client", "plugins"), required=True)
+    existing.add_argument("--kind", choices=("client",), required=True)
     existing.add_argument("--release-dir", type=Path, required=True)
     existing.add_argument("--tag", required=True)
     existing.add_argument("--platform", choices=("macos-x86_64", "windows-x86_64"))
@@ -205,11 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "publish-existing":
             config = load_config(args.config, publication_only=True)
-            remote_root = config.remote.plugins_dir
-            if args.kind == "client":
-                if args.platform is None:
-                    raise ReleaseConfigError("Client publication requires --platform")
-                remote_root = f"{config.remote.clients_dir.rstrip('/')}/{args.platform}"
+            if args.platform is None:
+                raise ReleaseConfigError("Client publication requires --platform")
+            remote_root = f"{config.remote.clients_dir.rstrip('/')}/{args.platform}"
             publish_existing(
                 release_dir=args.release_dir,
                 kind=args.kind,
@@ -224,10 +182,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             config = load_config(args.config)
-            if args.command == "client":
-                _run(_client_command(config, args.platform))
-            else:
-                release_plugins(config, args.tag)
+            _run(_client_command(config, args.platform))
     except (OSError, ValueError, RuntimeError, EOFError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

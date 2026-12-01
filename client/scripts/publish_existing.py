@@ -11,7 +11,7 @@ from pathlib import Path
 
 from parsetrail.core.client_manifest import verify_client_manifest, verify_installer_file
 from parsetrail.core.client_targets import INSTALLER_SUFFIXES
-from parsetrail.core.plugin_manifest import load_trusted_plugin_keys, verify_artifact_file, verify_manifest
+from parsetrail.core.release_protocol import load_trusted_release_keys
 
 from scripts.immutable_publish import (
     MAX_INVENTORY_BYTES,
@@ -50,8 +50,9 @@ def _snapshot(release_dir: Path, snapshot: Path, *, kind: str, inventory_sha256:
     inventory = json.loads(inventory_bytes)
     if not isinstance(inventory, dict) or not isinstance(inventory.get("files"), list):
         raise PublishError("Release inventory is invalid")
-    prefix = "plugin" if kind == "plugins" else "client"
-    manifest_name = f"{prefix}-manifest.json"
+    if kind != "client":
+        raise PublishError("Release kind must be client")
+    manifest_name = "client-manifest.json"
     signature_name = manifest_name.removesuffix(".json") + ".sig"
     manifest_bytes = _read_local(release_dir / manifest_name, MAX_INVENTORY_BYTES)
     signature_bytes = _read_local(release_dir / signature_name, 64)
@@ -70,7 +71,7 @@ def _snapshot(release_dir: Path, snapshot: Path, *, kind: str, inventory_sha256:
         seen.add(name)
         if name in {manifest_name, signature_name}:
             continue
-        if not name.endswith(".pyc" if kind == "plugins" else (".exe", ".dmg")):
+        if not name.endswith((".exe", ".dmg")):
             raise PublishError("Inventory contains an unexpected release filename")
         path = release_dir / name
         if path.is_symlink() or not path.is_file():
@@ -89,36 +90,26 @@ def _verify_output(
     trust_store: Path,
     repository: Path,
 ) -> tuple[str, str, int]:
-    keys = load_trusted_plugin_keys(trust_store)
-    prefix = "plugin" if kind == "plugins" else "client"
-    manifest_name, signature_name = f"{prefix}-manifest.json", f"{prefix}-manifest.sig"
+    if kind != "client":
+        raise PublishError("Release kind must be client")
+    keys = load_trusted_release_keys(trust_store)
+    manifest_name, signature_name = "client-manifest.json", "client-manifest.sig"
     manifest_bytes = (snapshot / manifest_name).read_bytes()
     signature_bytes = (snapshot / signature_name).read_bytes()
-    if kind == "client":
-        manifest = verify_client_manifest(manifest_bytes, signature_bytes, keys).manifest
-        if target not in INSTALLER_SUFFIXES or len(manifest.artifacts) != 1:
-            raise PublishError("Client publication requires one installer and an explicit supported target")
-        artifact = manifest.artifacts[0]
-        if (
-            artifact.platform != target
-            or inventory.get("target_platform") != target
-            or inventory.get("architecture") != artifact.architecture
-            or inventory.get("manifest_schema_version") != manifest.schema_version
-            or inventory.get("version") != artifact.version
-            or tag != f"client-v{artifact.version}"
-        ):
-            raise PublishError("Client target/version/tag disagrees with the signed manifest or inventory")
-        verify_installer_file(snapshot / artifact.filename, artifact)
-    else:
-        if target is not None:
-            raise PublishError("Plugin publication does not accept an installer target")
-        manifest = verify_manifest(manifest_bytes, signature_bytes, keys).manifest
-        if inventory.get("source_commit") != manifest.source_commit or manifest.source_commit is None:
-            raise PublishError("Plugin inventory disagrees with the signed source commit")
-        if inventory.get("version") is not None:
-            raise PublishError("Plugin inventory must not specify an installer version")
-        for artifact in manifest.artifacts:
-            verify_artifact_file(snapshot / artifact.filename, artifact)
+    manifest = verify_client_manifest(manifest_bytes, signature_bytes, keys).manifest
+    if target not in INSTALLER_SUFFIXES or len(manifest.artifacts) != 1:
+        raise PublishError("Client publication requires one installer and an explicit supported target")
+    artifact = manifest.artifacts[0]
+    if (
+        artifact.platform != target
+        or inventory.get("target_platform") != target
+        or inventory.get("architecture") != artifact.architecture
+        or inventory.get("manifest_schema_version") != manifest.schema_version
+        or inventory.get("version") != artifact.version
+        or tag != f"client-v{artifact.version}"
+    ):
+        raise PublishError("Client target/version/tag disagrees with the signed manifest or inventory")
+    verify_installer_file(snapshot / artifact.filename, artifact)
 
     source = resolve_release_tag(expected_tag=tag, repository=repository)
     if inventory.get("source_commit") != source.source_commit or inventory.get("source_tag") != source.source_tag:
@@ -134,12 +125,6 @@ def _verify_output(
         or not re.fullmatch(r"3\.\d+\.\d+", python_version)
     ):
         raise PublishError("Release inventory kind/schema/Python disagrees with the tagged build")
-    if kind == "plugins":
-        expected_python_tag = "cp" + "".join(python_version.split(".")[:2])
-        if inventory.get("target_platform") != f"python-{python_version}" or any(
-            artifact.python_tag != expected_python_tag for artifact in manifest.artifacts
-        ):
-            raise PublishError("Plugin target disagrees with the tagged Python version")
     sequence, _files = _load_release(snapshot, manifest_name, signature_name, INVENTORY_FILENAME)
     return manifest_name, signature_name, sequence
 
@@ -160,8 +145,8 @@ def publish_existing(
     transport: RemoteTransport | None = None,
 ) -> int | None:
     """Verify locally, show exact evidence, and optionally confirm activation."""
-    if kind not in {"client", "plugins"}:
-        raise PublishError("Release kind must be client or plugins")
+    if kind != "client":
+        raise PublishError("Release kind must be client")
     if not REMOTE_ROOT_PATTERN.fullmatch(remote_root) or ".." in remote_root.split("/") or remote_root == "/":
         raise PublishError("Remote root must be an absolute safe release directory")
     transport = transport if transport is not None else SshTransport(remote_spec)
@@ -210,5 +195,5 @@ def publish_existing(
                 f"Release {sequence} is active, but public smoke failed. Preserve it and investigate the API; "
                 "do not rebuild or retry activation. See docs/artifact-rollback.md."
             ) from exc
-        print(f"Release {sequence} activated; public manifest/signature and artifact listing/range verified.")
+        print(f"Release {sequence} activated; public manifest/signature and installer range verified.")
         return sequence

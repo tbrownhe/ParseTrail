@@ -15,7 +15,7 @@ import pytest
         "scripts.client_candidate",
         "scripts.desktop_release",
         "scripts.immutable_publish",
-        "scripts.plugin_release",
+        "scripts.release_signing",
         "scripts.release",
         "scripts.release_inventory",
         "scripts.release_source",

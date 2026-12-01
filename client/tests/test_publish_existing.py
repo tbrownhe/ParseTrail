@@ -11,13 +11,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from parsetrail.core.client_manifest import ClientInstallerArtifact, ClientManifest, serialize_client_manifest
-from parsetrail.core.plugin_manifest import (
-    PluginArtifact,
-    PluginManifest,
-    current_python_magic,
-    key_id_for_public_key,
-    serialize_manifest,
-)
+from parsetrail.core.release_trust import key_id_for_public_key
 from scripts.immutable_publish import PublishError
 from scripts.release_smoke import ReleaseSmokeError
 
@@ -36,11 +30,11 @@ def _git(repository, *arguments):
     ).stdout.strip()
 
 
-@pytest.fixture(params=["windows-x86_64", "macos-x86_64", "plugins"])
+@pytest.fixture(params=["windows-x86_64", "macos-x86_64"])
 def output(tmp_path, monkeypatch, request):
     target = request.param
-    kind = "plugins" if target == "plugins" else "client"
-    tag = "plugins-test-1" if kind == "plugins" else "client-v1.4.0"
+    kind = "client"
+    tag = "client-v1.4.0"
     repository = tmp_path / "repository"
     (repository / "client").mkdir(parents=True)
     (repository / "client/.python-version").write_text("3.13.15\n", encoding="utf-8")
@@ -67,29 +61,13 @@ def output(tmp_path, monkeypatch, request):
     payload = b"synthetic artifact; never executable"
     shared = {"version": "1.4.0", "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
     common = {"release_sequence": 2, "published_at": datetime.now(timezone.utc), "key_id": key_id}
-    if kind == "client":
-        suffix = ".exe" if target == "windows-x86_64" else ".dmg"
-        artifact = ClientInstallerArtifact(
-            filename=f"parsetrail_1.4.0_{target}_setup{suffix}", platform=target, architecture="x86_64", **shared
-        )
-        manifest = ClientManifest(artifacts=(artifact,), **common)
-        manifest_bytes = serialize_client_manifest(manifest)
-        prefix = "client"
-    else:
-        artifact = PluginArtifact(
-            filename="example.pyc",
-            plugin_name="example",
-            minimum_client_version="1.3.0",
-            python_tag="cp313",
-            python_magic=current_python_magic(),
-            company="Synthetic Bank",
-            statement_suffix=".pdf",
-            statement_type="Synthetic",
-            **shared,
-        )
-        manifest = PluginManifest(artifacts=(artifact,), source_commit=commit, **common)
-        manifest_bytes = serialize_manifest(manifest)
-        prefix = "plugin"
+    suffix = ".exe" if target == "windows-x86_64" else ".dmg"
+    artifact = ClientInstallerArtifact(
+        filename=f"parsetrail_1.4.0_{target}_setup{suffix}", platform=target, architecture="x86_64", **shared
+    )
+    manifest = ClientManifest(artifacts=(artifact,), **common)
+    manifest_bytes = serialize_client_manifest(manifest)
+    prefix = "client"
     (directory / artifact.filename).write_bytes(payload)
     (directory / f"{prefix}-manifest.json").write_bytes(manifest_bytes)
     (directory / f"{prefix}-manifest.sig").write_bytes(key.sign(manifest_bytes))
@@ -100,8 +78,8 @@ def output(tmp_path, monkeypatch, request):
         source_commit=commit,
         source_tag=tag,
         release_kind=kind,
-        target_platform="python-3.13.15" if kind == "plugins" else target,
-        version=None if kind == "plugins" else "1.4.0",
+        target_platform=target,
+        version="1.4.0",
         packager="none",
     )
     transport = FakeTransport()
@@ -115,7 +93,7 @@ def output(tmp_path, monkeypatch, request):
         "release_dir": directory,
         "kind": kind,
         "tag": tag,
-        "target": None if kind == "plugins" else target,
+        "target": target,
         "inventory_sha256": release_inventory.inventory_digest(directory),
         "remote_spec": "operator@staging.example.invalid",
         "remote_root": "/catalog",
@@ -138,7 +116,7 @@ def output(tmp_path, monkeypatch, request):
 
 
 def _approve(output, monkeypatch, *, callback=None):
-    target = output.arguments["target"] or "python-3.13.15"
+    target = output.arguments["target"]
 
     def answer(_prompt):
         if callback:
@@ -149,17 +127,16 @@ def _approve(output, monkeypatch, *, callback=None):
 
 
 def test_publishes_reviewed_bytes_without_private_key_or_rebuild(output, monkeypatch):
-    from scripts import client_release, plugin_release
+    from scripts import client_release, release_signing
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("publish-existing must not build, sign, create inventory, or request a private key")
 
     monkeypatch.setattr(release, "_run", forbidden)
     monkeypatch.setattr(client_release, "sign_release", forbidden)
-    monkeypatch.setattr(plugin_release, "load_private_key", forbidden)
-    monkeypatch.setattr(plugin_release, "sign_release", forbidden)
+    monkeypatch.setattr(release_signing, "load_private_key", forbidden)
     monkeypatch.setattr(release_inventory, "create_inventory", forbidden)
-    monkeypatch.setattr(release.getpass, "getpass", forbidden)
+    monkeypatch.setattr(release_signing.getpass, "getpass", forbidden)
     before = {path.name: path.read_bytes() for path in output.directory.iterdir()}
     _approve(output, monkeypatch)
 
@@ -184,6 +161,17 @@ def test_review_is_local_and_declining_activation_never_uploads(output, monkeypa
         publisher.publish_existing(**output.arguments, activate=True)
     assert output.transport.upload_count == 0
     assert output.smokes == []
+
+
+def test_refuses_retired_plugin_publication_before_transport_access(output, monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Unsupported publication must not contact the remote")
+
+    monkeypatch.setattr(output.transport, "exists", forbidden)
+    output.arguments["kind"] = "plugins"
+    with pytest.raises(PublishError, match="kind must be client"):
+        publisher.publish_existing(**output.arguments, activate=True)
+    assert output.transport.upload_count == 0
 
 
 @pytest.mark.parametrize("changed", ["artifact", "manifest", "signature", "inventory", "missing-inventory"])
@@ -286,7 +274,6 @@ def test_cli_loads_publication_only_config_without_touching_build_paths(tmp_path
                     "user": "operator",
                     "host": "staging.example.invalid",
                     "clients_dir": "/clients",
-                    "plugins_dir": "/plugins",
                 },
             }
         ),

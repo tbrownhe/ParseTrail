@@ -7,9 +7,7 @@ from scripts.release import ReleaseConfigError, load_config
 
 def test_loads_explicit_release_configuration(tmp_path: Path) -> None:
     clients = tmp_path / "clients"
-    plugins = tmp_path / "plugins"
     clients.mkdir()
-    plugins.mkdir()
     key = tmp_path / "release-key.pem"
     key.write_text("encrypted key fixture", encoding="utf-8")
     config_path = tmp_path / "release.json"
@@ -18,7 +16,6 @@ def test_loads_explicit_release_configuration(tmp_path: Path) -> None:
             {
                 "schema_version": 1,
                 "clients_dir": str(clients),
-                "plugins_dir": str(plugins),
                 "signing_key": str(key),
                 "public_api_base_url": "https://api.parsetrail.com/api/v1",
                 "remote": None,
@@ -30,7 +27,6 @@ def test_loads_explicit_release_configuration(tmp_path: Path) -> None:
     config = load_config(config_path)
 
     assert config.clients_dir == clients.resolve()
-    assert config.plugins_dir == plugins.resolve()
     assert config.signing_key == key.resolve()
     assert config.public_api_base_url == "https://api.parsetrail.com/api/v1"
     assert config.remote is None
@@ -45,7 +41,6 @@ def test_rejects_missing_release_directory(tmp_path: Path) -> None:
             {
                 "schema_version": 1,
                 "clients_dir": str(tmp_path / "missing"),
-                "plugins_dir": str(tmp_path),
                 "signing_key": str(key),
                 "public_api_base_url": "https://api.parsetrail.com/api/v1",
                 "remote": None,
@@ -67,14 +62,12 @@ def test_publication_does_not_resolve_private_key_or_builder_paths(tmp_path, mon
             {
                 "schema_version": 1,
                 "clients_dir": "disconnected",
-                "plugins_dir": "disconnected",
                 "signing_key": "disconnected",
                 "public_api_base_url": "https://staging.example.invalid/api/v1",
                 "remote": {
                     "user": "operator",
                     "host": "staging.example.invalid",
                     "clients_dir": "/clients",
-                    "plugins_dir": "/plugins",
                 },
             }
         ),
@@ -87,3 +80,24 @@ def test_publication_does_not_resolve_private_key_or_builder_paths(tmp_path, mon
     monkeypatch.setattr(release, "_existing_path", forbidden)
     config = load_config(config_path, publication_only=True)
     assert isinstance(config, release.PublicationConfig)
+
+
+def test_rejects_retired_plugin_directory_in_publication_config(tmp_path):
+    config_path = tmp_path / "release.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "public_api_base_url": "https://staging.example.invalid/api/v1",
+                "remote": {
+                    "user": "operator",
+                    "host": "staging.example.invalid",
+                    "clients_dir": "/clients",
+                    "plugins_dir": "/plugins",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ReleaseConfigError, match="unknown or missing fields"):
+        load_config(config_path, publication_only=True)

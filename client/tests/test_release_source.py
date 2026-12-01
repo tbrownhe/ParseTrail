@@ -69,3 +69,13 @@ def test_rejects_dirty_or_mismatched_release_source(tmp_path: Path) -> None:
 def test_rejects_non_semantic_client_version(tmp_path: Path, version: str) -> None:
     with pytest.raises(ValueError, match="semantic version"):
         validate_client_release(version, repository=tmp_path)
+
+
+def test_retired_plugin_source_command_is_refused_before_git(monkeypatch):
+    from scripts import release_source
+
+    monkeypatch.setattr("sys.argv", ["release_source", "plugins", "--tag", "retired-release"])
+    monkeypatch.setattr(release_source, "_git", lambda *_args, **_kwargs: pytest.fail("Git must not be queried"))
+    with pytest.raises(SystemExit) as exc:
+        release_source.main()
+    assert exc.value.code == 2
