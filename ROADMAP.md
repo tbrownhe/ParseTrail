@@ -42,9 +42,10 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 The owner-selected [sole-client cutover plan](docs/work/2026-11-30-sole-client-cutover.md)
 defines checkout/terminal launch, V1 retirement and neutral Python module/API
-names while retaining current data and stored format identities. Source retirement and the neutral API graph are committed; integrated verification
-and preserving daily-profile adoption are in progress. Earlier fallback requirements
-are superseded; private V1 data remains outside this implementation.
+names while retaining current data and stored format identities. Source retirement,
+neutral APIs, the complete retained suite and preserving same-profile terminal
+adoption are implemented and verified. Earlier fallback requirements are
+superseded; private V1 data remains outside this implementation.
 
 The next reporting phase will provide spending-by-category plots, account and
 net-worth history plots, and a budgeting dashboard over the current ledger.

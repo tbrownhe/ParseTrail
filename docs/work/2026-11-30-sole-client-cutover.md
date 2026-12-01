@@ -1,10 +1,10 @@
 # Sole-client cutover
 
 Date: 2026-11-30. Planning baseline: `c425026` on
-`feature/client-financial-insights`. Status: source cutover implemented;
-final integration and daily-profile adoption in progress. This direction supersedes the
-retained V1 fallback requirement. Production release/signing/publication remain
-separate actions.
+`feature/client-financial-insights`. Status: implemented and verified, including
+preserving same-profile terminal adoption. This direction supersedes the retained
+V1 fallback requirement. Production release/signing/publication remain separate
+actions.
 
 ## Target state
 
@@ -476,3 +476,51 @@ disposal found no remaining scoped issue. Retained Python/runtime and all 882
 common native DLL/PYD hashes match the earlier environment exactly; removed
 dependencies do not introduce replacement native binaries. The original flat
 full suite is rerunning without diagnostic instrumentation.
+
+
+### Completed integration and same-profile adoption
+
+The original complete flat suite, with normal GC and no diagnostic instrumentation,
+passes **4,910 checks, 9 platform skips, raw exit 0** in 1,750.29s. No native heap
+exception recurred in that sequence. Its 11 warnings are the existing deprecated
+`QApplication.setActiveWindow` calls in test input helpers. Evidence:
+`scratch/cutover-owned-full-suite.log`. The ownership-adjusted native HSA/date
+sequence additionally passes 18 checks/raw0; earlier native complete journeys and
+fresh screenshot evidence retain their stated limits. This resolves the observed
+combined-order gate, not a guarantee against every future native failure.
+
+The final unsigned wheel is rebuilt and checked: 267 entries, current migration
+resources/console entry, no V1 executable-plugin code, generation-named Python
+APIs or bytecode caches. Locked editable setup removes the unused old dependency
+stack while preserving retained native binary versions. Current documentation
+links/anchors and changed-file hooks pass. The new source CI allows 60 minutes
+for the observed 29-minute complete local suite plus runner/setup overhead.
+
+After the owner's explicit authorization and a fresh process-absence check, the
+normal repository `client/.venv` was synchronized with the locked development
+extra. Same-profile adoption and a separate read-only verifier both exit 0.
+Database bytes, size, device/inode, profile identity, financial revision and exact
+schema remain unchanged. Catalog signatures/sequence and aggregate bytes, global
+preferences, presentation sidecars and managed Originals remain exact. No reset,
+migration, reimport, row transfer or automated financial test write occurred.
+
+The exact previously selected public trust is now external configuration at
+`C:\Users\tbrow\Documents\ParseTrail\V2-Review\catalog-public-trust.json`.
+The ordinary copied-runtime `launch.py`, `Open-ParseTrail.cmd` and
+`runtime-manifest.json` are moved into the verified backup's `retired-controls`
+directory. No forwarding launcher or old-module shim is installed. Inactive old
+code directories remain recovery material; current startup does not read them.
+The complete direct terminal command is in that profile directory's `README.txt`.
+The owner app was not launched; checkout origin, admitted current data and ready
+signed catalog were verified through the real terminal environment without
+PYTHONPATH. Private V1 data was neither read nor changed.
+
+Private recovery/adoption evidence remains with the verified offline backup:
+`cutover-preservation.json`, `cutover-adopted.json`, `cutover-postverified.json`.
+The before snapshot is a recovery choice, never an automatic replacement for
+subsequent owner work. Machine-only one-shot scripts/evidence remain ignored in
+repository scratch and are not an end-user feature. All source changes were
+committed in focused-test-gated hunks. Production release, Intel/native installed
+acceptance and current owner UX acceptance are separate; uncoached discovery
+remains unavailable because the computer-use tool blocked the Python app.
+Reporting plots/net-worth history and the budgeting dashboard remain follow-up.

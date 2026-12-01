@@ -9,9 +9,9 @@ user journey. [ROADMAP](../ROADMAP.md) owns remaining product and release scope.
 
 The [sole-client cutover](../docs/work/2026-11-30-sole-client-cutover.md) retires
 the former application to Git history and adopts editable checkout execution.
-Terminal entry is implemented; integrated cutover verification and same-profile
-daily adoption are tracked separately. Production signing, publication and
-installed-candidate acceptance are separate actions.
+Terminal entry and preserving same-profile adoption are implemented and verified.
+Production signing, publication, owner acceptance and installed-candidate
+platform checks remain separate actions.
 
 ## Requirements
 

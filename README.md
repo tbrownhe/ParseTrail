@@ -8,11 +8,10 @@ Ordinary financial data and analysis stay on the user's device.
 
 There is one maintained desktop client. Run its editable package directly from
 the checkout; the former application is available in Git history. The
-[sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md) is in
-implementation and integrated verification. Terminal entry points are available;
-same-profile daily adoption, native/platform acceptance and production release
-remain separate steps. The cutover preserves existing format-37 work and its
-catalog, public trust and configuration paths.
+[sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md) is implemented
+and verified, including preserving adoption of the same existing format-37
+profile, catalog, public trust and configuration. Native/platform owner acceptance
+and production release remain separate gates.
 
 ## Run from the checkout
 

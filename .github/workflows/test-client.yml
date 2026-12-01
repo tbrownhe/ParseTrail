@@ -14,7 +14,7 @@ permissions:
 jobs:
   source:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
