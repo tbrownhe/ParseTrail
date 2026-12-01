@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from parsetrail.core.v2_catalog_admission import admit_pilot_definition
-from parsetrail.core.v2_data_catalog import key_id_for_public_key, verify_catalog
+from parsetrail.core.catalog_admission import admit_pilot_definition
+from parsetrail.core.data_catalog import key_id_for_public_key, verify_catalog
 
 
 def test_every_current_pilot_definition_admits_in_one_signed_local_snapshot() -> None:

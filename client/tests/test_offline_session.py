@@ -124,7 +124,7 @@ def test_diagnostic_report_cannot_overwrite_an_existing_file(tmp_path):
 def test_offline_diagnostic_cannot_reuse_already_loaded_settings(monkeypatch):
     from types import ModuleType
 
-    from parsetrail.core.v2_offline_smoke import run_offline_session_smoke
+    from parsetrail.core.offline_smoke import run_offline_session_smoke
 
     # Exercise the contamination refusal without importing retired settings or
     # discovering an environment file, profile path or credential backend.
@@ -143,7 +143,7 @@ def test_startup_failure_unwinds_modal_dialogs_before_main_event_loop(tmp_path, 
 import sys
 from pathlib import Path
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
-from parsetrail.core.v2_offline_smoke import run_offline_session_smoke
+from parsetrail.core.offline_smoke import run_offline_session_smoke
 
 def entrypoint():
     app = QApplication.instance() or QApplication(sys.argv)
@@ -185,7 +185,7 @@ def test_stack_dump_does_not_depend_on_gui_event_loop(tmp_path):
 import sys
 import threading
 from pathlib import Path
-from parsetrail.core import v2_offline_smoke as offline_smoke
+from parsetrail.core import offline_smoke as offline_smoke
 
 offline_smoke.STACK_DUMP_SECONDS = 0.1
 with offline_smoke._Diagnostics(Path(sys.argv[1])) as diagnostics:

@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPlainTextEdit
 
-from .v2_job_wait import wait_for_jobs
+from .job_wait import wait_for_jobs
 
 
 def review_reason(view):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-from parsetrail.core.v2_channel_occurrences import (
+from parsetrail.core.channel_occurrences import (
     Candidate,
     OccurrenceError,
     OccurrenceRule,
@@ -84,7 +84,7 @@ def test_shared_inventory_keeps_extra_exact_and_ambiguous_occurrences() -> None:
 
 
 def test_work_reservation_refuses_before_index_allocation(monkeypatch) -> None:
-    from parsetrail.core import v2_channel_occurrences as operation
+    from parsetrail.core import channel_occurrences as operation
 
     monkeypatch.setattr(operation, "MAX_MATCH_WORK_BYTES", 1)
 

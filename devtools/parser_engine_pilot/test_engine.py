@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 
 import pytest
-from parsetrail.core import v2_parser_engine as engine
-from parsetrail.core.v2_parser_engine import (
+from parsetrail.core import parser_engine as engine
+from parsetrail.core.parser_engine import (
     MAX_SOURCE_BYTES,
     Definition,
     EngineError,

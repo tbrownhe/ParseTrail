@@ -3,14 +3,14 @@
 from pathlib import Path
 
 import pytest
-from parsetrail.core.v2_catalog_admission import admit_pilot_definition
-from parsetrail.core.v2_profile_store import V2ProfileStore
-from parsetrail.core.v2_source_pipeline import SourcePipelineError, build_source_evidence
+from parsetrail.core.catalog_admission import admit_pilot_definition
+from parsetrail.core.profile_store import ProfileStore
+from parsetrail.core.source_pipeline import SourcePipelineError, build_source_evidence
 
 from devtools.parser_engine_pilot.citi_authoring import DEFINITION_BYTES
 from devtools.parser_engine_pilot.test_bounded_citi import sample_table_pdf
 
-CSV_DEFINITION = Path(__file__).parents[1] / "v2_fresh_slice" / "synthetic-posted-cash-definition.json"
+CSV_DEFINITION = Path(__file__).parents[1] / "source_fixtures" / "synthetic-posted-cash-definition.json"
 CSV = b"Date,Account,Description,Amount,ReportedBalance\n10/01/2026,Checking A,Coffee,-$4.00,$996.00\n"
 HAPPEN_DEFINITION = Path(__file__).with_name("happen-savings-pilot-definition.json").read_bytes()
 MOHELA_DEFINITION = Path(__file__).with_name("mohela-pilot-definition.json").read_bytes()
@@ -51,9 +51,9 @@ def test_detailed_mohela_export_keeps_loan_components_and_unknown_principal(tmp_
         ("fee", 0),
     ]
     profile = tmp_path / "mohela.db"
-    with V2ProfileStore.create(profile) as store:
+    with ProfileStore.create(profile) as store:
         assert store.import_source(source, MOHELA_DEFINITION, output, suffix=".csv")
-    with V2ProfileStore.open(profile, read_only=True) as store:
+    with ProfileStore.open(profile, read_only=True) as store:
         assert store.load_import(output.source_sha256).evidence == output
 
 
@@ -77,9 +77,9 @@ def test_mohela_account_history_keeps_components_without_inventing_loan_identity
         ("fee", 0),
     ]
     profile = tmp_path / "mohela-history.db"
-    with V2ProfileStore.create(profile) as store:
+    with ProfileStore.create(profile) as store:
         assert store.import_source(source, MOHELA_ACCOUNT_HISTORY_DEFINITION, output, suffix=".csv")
-    with V2ProfileStore.open(profile, read_only=True) as store:
+    with ProfileStore.open(profile, read_only=True) as store:
         assert store.load_import(output.source_sha256).evidence == output
 
 
@@ -100,8 +100,8 @@ def test_recent_citi_valid_revision_reaches_source_checks() -> None:
 def test_changed_valid_pdf_revision_uses_supplied_declaration(monkeypatch) -> None:
     import json
 
-    from parsetrail.core import v2_source_pipeline as source_pipeline
-    from parsetrail.core.v2_bounded_pdf_text import DecodedPDFText
+    from parsetrail.core import source_pipeline as source_pipeline
+    from parsetrail.core.bounded_pdf_text import DecodedPDFText
 
     from devtools.parser_engine_pilot.test_savings_lines import pages
 

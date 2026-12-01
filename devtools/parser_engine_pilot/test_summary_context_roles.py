@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import pytest
-from parsetrail.core.v2_investment_summary_lines import parse_investment_summary
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_single_column_summary import parse_single_column_summary
-from parsetrail.core.v2_source_quality import source_quality_findings
+from parsetrail.core.investment_summary_lines import parse_investment_summary
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.single_column_summary import parse_single_column_summary
+from parsetrail.core.source_quality import source_quality_findings
 
 from devtools.parser_engine_pilot.test_investment_summary_lines import DEFINITION as HSA_DEFINITION
 from devtools.parser_engine_pilot.test_investment_summary_lines import lines as hsa_lines

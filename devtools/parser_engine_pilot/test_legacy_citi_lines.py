@@ -7,15 +7,15 @@ import json
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_legacy_citi_lines import (
+from parsetrail.core.legacy_citi_lines import (
     LegacyCitiDefinition,
     LegacyCitiError,
     parse_legacy_citi,
 )
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_source_pipeline import SourcePipelineError, build_source_evidence
-from parsetrail.core.v2_source_quality import source_quality_findings
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.source_pipeline import SourcePipelineError, build_source_evidence
+from parsetrail.core.source_quality import source_quality_findings
 
 from devtools.parser_engine_pilot.audit_legacy_citi_money import audit as audit_monetary_archive
 

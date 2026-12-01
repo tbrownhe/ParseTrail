@@ -9,12 +9,12 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from parsetrail.core.v2_extraction_canonical import source_observation_reference
-from parsetrail.core.v2_preferences import V2Preferences
-from parsetrail.core.v2_profile_store import V2ProfileStore
-from parsetrail.core.v2_source_pipeline import build_source_evidence
-from parsetrail.core.v2_workspace import V2Workspace
-from parsetrail.gui.v2_categories import V2CategoryDialog
+from parsetrail.core.extraction_canonical import source_observation_reference
+from parsetrail.core.preferences import Preferences
+from parsetrail.core.profile_store import ProfileStore
+from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.workspace import Workspace
+from parsetrail.gui.categories import CategoryDialog
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
@@ -31,10 +31,10 @@ from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
 from .ordinary_staging_helpers import choose_review_menu
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps, activate, choose_combo, enter_text
-from .test_v2_card_purchase_review import _chase_profile
-from .test_v2_liability_register_dialog import profile as register_profile
-from .test_v2_multirow_review import workspace_rows
-from .test_v2_review_cues import open_review
+from .test_card_purchase_review import _chase_profile
+from .test_liability_register_dialog import profile as register_profile
+from .test_multirow_review import workspace_rows
+from .test_review_cues import open_review
 
 LONG_NOTE = ("Original saved review: matched source amount and merchant. " * 10)[:485] + " END SAVED NOTE"
 assert len(LONG_NOTE) <= 500
@@ -47,7 +47,7 @@ def cash_workspace(tmp_path):
         row.description.text: row.model_copy(update={"row_id": source_observation_reference(evidence, row.row_id)})
         for row in evidence.payload.rows
     }
-    with V2ProfileStore.open(workspace.profile_path) as store:
+    with ProfileStore.open(workspace.profile_path) as store:
         store.add_category_account("expense:travel", "Travel", "expense")
         store.add_category_account("income:salary", "Salary", "income")
         store.add_category_account("income:other", "Other income", "income")
@@ -221,7 +221,7 @@ def decision(
 
 
 def check_source(workspace, evidence, original, *, entries, corrections):
-    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+    with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.load_import(evidence.source_sha256) == original
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (entries,)
         assert store.connection.execute("SELECT COUNT(*) FROM JournalCorrections").fetchone() == (corrections,)
@@ -289,7 +289,7 @@ def test_cash_saved_note_context_and_new_reason(qtbot, qapp, tmp_path, journey_a
     modals = ModalSteps(qtbot)
     modals.arm(
         (
-            V2CategoryDialog,
+            CategoryDialog,
             lambda dialog: qtbot.mouseClick(
                 dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Close), Qt.LeftButton
             ),
@@ -356,7 +356,7 @@ def test_cash_save_withdraw_and_unrelated_row_draft(qtbot, qapp, tmp_path, journ
     assert view._current().entry_key is None and view.reason.text() in {"", "Initial Review"}
     assert not view.saved_review_note.isVisible() and not view.withdraw_button.isEnabled()
     check_source(workspace, evidence, original, entries=6, corrections=1)
-    with V2ProfileStore.open(workspace.profile_path, read_only=True) as store:
+    with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.connection.execute(
             "SELECT reason FROM SourceInterpretationActions WHERE kind='withdraw'"
         ).fetchall() == [("Withdraw only Coffee after another source check",)]
@@ -384,7 +384,7 @@ def test_stale_replacement_drops_only_the_old_entry_draft(qtbot, qapp, tmp_path,
     enter_text(qtbot, view.reason, "Old Coffee draft must not follow external replacement")
 
     def external_replacement(_dialog):
-        with V2ProfileStore.open(workspace.profile_path) as store:
+        with ProfileStore.open(workspace.profile_path) as store:
             store.correct_reviewed_cash_category(old_key, "expense:travel", reason="External replacement saved note")
 
     decision(qtbot, window, view, accept=True, before_confirm=external_replacement, refuse=True)
@@ -413,17 +413,17 @@ def test_card_date_correction_requires_new_reason_and_preserves_date_policy(qtbo
     path = tmp_path / "card.db"
     evidence = _chase_profile(path)
     section = evidence.payload.accounts[0]
-    with V2ProfileStore.open(path) as store:
+    with ProfileStore.open(path) as store:
         store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "card")
         store.post_reviewed_card_purchase(
             source_observation_reference(evidence, section.rows[0].row_id),
             "expense:food",
             reason="Saved card date review",
-            preferences=V2Preferences(),
+            preferences=Preferences(),
             accounting_date=date(2026, 3, 17),
         )
         original = store.load_import(evidence.source_sha256)
-    workspace = V2Workspace.open(
+    workspace = Workspace.open(
         path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
     )
     window, view = open_review(qtbot, workspace)
@@ -488,7 +488,7 @@ def test_register_category_correction_keeps_fixed_date_and_new_reason(qtbot, qap
     path = tmp_path / "register.db"
     register_profile(path, (case.source, definition, evidence))
     charge = next(row for row in evidence.payload.accounts[0].rows if row.amount.minor < 0)
-    with V2ProfileStore.open(path) as store:
+    with ProfileStore.open(path) as store:
         store.post_reviewed_register_category(
             source_observation_reference(evidence, charge.row_id),
             "expense:vehicle",
@@ -496,7 +496,7 @@ def test_register_category_correction_keeps_fixed_date_and_new_reason(qtbot, qap
             reason="Saved register review",
         )
         original = store.load_import(evidence.source_sha256)
-    workspace = V2Workspace.open(
+    workspace = Workspace.open(
         path, tmp_path / "catalog", trusted_keys={}, preferences_path=tmp_path / "preferences.json"
     )
     window, _initial = open_review(qtbot, workspace)

@@ -6,11 +6,11 @@ import argparse
 import tempfile
 from pathlib import Path
 
-from parsetrail.core.v2_profile_store import FinancialAccount, V2ProfileStore
-from parsetrail.core.v2_source_pipeline import build_source_evidence
-from parsetrail.gui.v2_account_binding_review import review_accountless_export
-from parsetrail.gui.v2_gui_lifetime import exec_disposable
-from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+from parsetrail.core.profile_store import FinancialAccount, ProfileStore
+from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.gui.account_binding_review import review_accountless_export
+from parsetrail.gui.gui_lifetime import exec_disposable
+from parsetrail.gui.profile_jobs import finish_profile_jobs
 from PySide6.QtWidgets import QApplication
 
 DEFINITION = Path(__file__).with_name("mohela-account-history-definition.json")
@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication([])
     with tempfile.TemporaryDirectory(prefix="parsetrail-v2-account-review-") as temporary:
         profile = Path(temporary) / "demo.db"
-        with V2ProfileStore.create(profile) as store:
+        with ProfileStore.create(profile) as store:
             store.import_source(SOURCE, definition, evidence, suffix=".csv")
             store.add_financial_account(FinancialAccount("loan-a", "Loan A", "liability", "mohela"))
             store.add_financial_account(FinancialAccount("loan-b", "Loan B", "liability", "mohela"))

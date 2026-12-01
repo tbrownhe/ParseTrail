@@ -1,112 +1,118 @@
-# Server-hosted statement devtools
+# Server-hosted statement utilities
 
-This development-only UI browses encrypted statement submissions, decrypts a
-selected statement in memory, and passes its bytes directly to the ParseTrail
-client's `ParseTestDialog`. It is not part of production client builds.
+This directory retains supporting modules for explicitly authorized ciphertext
+and backend-configuration work. The former statement-browser GUI and batch
+executable-plugin tester are retired. There is no maintained command here that
+opens a parser dialog, compiles plugins, changes submission status or imports
+statements into the desktop profile.
 
-## How it works
+These utilities are local operator/development code and are excluded from desktop
+packages. The maintained client needs no service environment to start. See the
+[backend guide](../../backend/README.md) for isolated service setup and the
+[privacy contract](../../docs/privacy-and-data-flow.md) for contribution boundaries.
 
-- Selects configuration with an explicit `--env-file` for staging/production;
-  local development may fall back to the repository `.env`.
-- Optionally starts an SSH local forward to Postgres when
-  `SSH_TUNNEL_ENABLE=true`.
-- Queries `statement_uploads` and displays recent rows in a filterable table.
-- For **Decrypt & Parse**, fetches encrypted bytes over SSH, decrypts them with
-  AES-GCM, recompiles plugins, constructs `ParseInput(data=plaintext)`, and opens
-  `ParseTestDialog`.
-- The batch tester uses the same in-memory `ParseInput` path.
-- When `SSH_TUNNEL_ENABLE=true`, database settings and the master key are read
-  from `REMOTE_ENV_PATH` and ciphertext is read over SSH. Otherwise the explicit
-  local PostgreSQL settings, `MASTER_KEY`, and `STATEMENTS_DIR` are used.
+## Retained modules
 
-Neither parse path creates a plaintext statement file. The encrypted download and
-the decrypted byte blob remain in process memory. Normal OS behavior such as swap,
-hibernation, and crash dumps is outside that application-level guarantee.
+| Module | Responsibility |
+| --- | --- |
+| `environment_cli.py` | Select an explicit `--env-file` before settings-dependent imports. |
+| `settings.py` | Read explicit configuration, validate required runtime fields and summarize the selected target. |
+| `db.py` | Lazily create the SQLAlchemy engine/session factory; optionally own an SSH forward to PostgreSQL. |
+| `orm.py` | Map the existing `statement_uploads` row and its metadata, IV/tag and status fields. |
+| `ssh.py` | Retrieve ciphertext and the AES master key from the selected local/SSH target. |
+| `aes.py` | Authenticate/decrypt one selected row in memory and return plaintext bytes plus parsed metadata. |
 
-## Prerequisites
+Importing the database module does not open a connection. Calling its engine or
+session factory can connect and start the configured SSH tunnel. The ORM exposes
+a mutable backend table; retaining a model does not authorize status changes.
+There is no automatic selection of a statement or target.
 
-- The client is installed editable or otherwise importable. Running from the
-  repository root adds `client/src` to `sys.path` automatically.
-- PySide6, SQLAlchemy, psycopg/psycopg2, cryptography, pydantic-settings, and loguru.
-- SSH access to the host containing encrypted statements and Postgres.
-- Access to the statement master key.
+## Environment and dependencies
 
-## Configuration
+Use a separately prepared backend environment with SQLAlchemy, psycopg,
+cryptography, pydantic-settings and typing-extensions. The backend lock supplies
+these directly or through its dependencies; PySide6 and the client package are
+not required by the retained helpers. From the repository root:
 
-`settings.py` uses the top-level `.env` for local compatibility. Pass
-`--env-file` for every staging or production operation; the tool selects it before
-importing database or crypto settings and displays the environment, host/container,
-database, and file path prominently. `PARSETRAIL_ENV_FILE` remains available for
-automation, and an explicit empty value disables dotenv loading for import/test
-isolation. Runtime operations reject incomplete configuration. Configure at least:
+```bash
+uv sync --project backend --extra dev --frozen --python 3.13.15
+```
+
+The normal [backend isolation rules](../../development.md#backend) still apply.
+No connection, decryption or credential access is performed by setup itself.
+Keep private configuration and keys outside Git.
+
+## Explicit configuration
+
+Select a private external configuration before importing `settings`, `ssh`, `db`
+or `aes`. `preselect_environment_file(['--env-file', PATH])` resolves an existing
+file and sets `PARSETRAIL_ENV_FILE`. An explicit environment-variable value also
+selects that file; an empty value disables dotenv loading for isolated tests.
+Without either selection, the retained settings helper can fall back to the
+repository `.env`. Operator code should always select its intended external
+file first, and development must not discover production through that fallback.
+
+The following configuration-only example prints the target summary. Run from
+the repository root with an actual selected external file; it opens no database
+or ciphertext and prints no key:
+
+```bash
+uv run --project backend --no-env-file --frozen python -c "import sys; sys.path.insert(0, 'devtools/server_statements'); from environment_cli import preselect_environment_file; preselect_environment_file(sys.argv[1:]); from settings import target_summary; print(target_summary())" --env-file /absolute/path/to/staging-devtool.env
+```
+
+`--no-env-file` controls uv. The Python selector then loads only the explicit
+helper configuration. Review the environment, host/container, database and
+configuration path in the summary before any separately authorized operation.
+`require_runtime_settings()` validates required fields when a caller begins
+runtime work; a summary alone does not establish complete or safe configuration.
+
+For local ciphertext/DB access, configure:
 
 ```dotenv
 ENVIRONMENT=staging
-
-PLUGINS_DIR=C:\path\to\parsetrail-resources\plugins
-
-POSTGRES_SERVER=...
+SSH_TUNNEL_ENABLE=false
+MASTER_KEY=BASE64_ENCODED_EXISTING_32_BYTE_KEY
+STATEMENTS_DIR=/absolute/path/to/disposable-ciphertext
+POSTGRES_SERVER=127.0.0.1
 POSTGRES_PORT=5432
-POSTGRES_USER=...
-POSTGRES_PASSWORD=...
-POSTGRES_DB=...
+POSTGRES_USER=isolated_operator
+POSTGRES_PASSWORD=REPLACE_WITH_PRIVATE_TEST_PASSWORD
+POSTGRES_DB=isolated_statements
+```
 
+For an explicitly authorized SSH target, configure:
+
+```dotenv
+ENVIRONMENT=staging
 SSH_TUNNEL_ENABLE=true
-SSH_TUNNEL_LOCAL_PORT=55432
-DB_CONTAINER_NAME=parsetrail-db-1
+SSH_TUNNEL_LOCAL_PORT=55433
+REMOTE_HOST=staging.example.invalid
+REMOTE_USER=operator
+SSH_KEY_PATH=/absolute/path/to/selected-ssh-key
+REMOTE_ENV_PATH=/srv/selected-staging/.env
+REMOTE_STATEMENTS_DIR=/srv/selected-staging/resources/statements
+DB_CONTAINER_NAME=selected-staging-db
 DB_CONTAINER_PORT=5432
-REMOTE_HOST=...
-REMOTE_USER=...
-SSH_KEY_PATH=~/.ssh/id_rsa
-
-REMOTE_STATEMENTS_DIR=/srv/parsetrail/resources/statements
-REMOTE_ENV_PATH=/srv/parsetrail/.env
 ```
 
-## Running
+SSH mode reads database settings and `MASTER_KEY` from `REMOTE_ENV_PATH`, fetches
+ciphertext over SSH and forwards to the selected container. Local mode uses the
+explicit PostgreSQL fields, `MASTER_KEY` and `STATEMENTS_DIR`. Staging/production
+runtime validation requires an explicit environment-file selection. The
+[staging example](.env.example.staging) is a template, not authority to connect
+to a live target.
 
-From the repository root using the locked client environment:
+## Plaintext and cleanup boundary
 
-```bash
-uv run --project client --frozen --python 3.13.15 python devtools/server_statements/statement_tool.py --env-file C:\secure\parsetrail-staging-devtool.env
-```
+`decrypt_statement(row)` fetches encrypted bytes, authenticates AES-GCM with the
+row's IV/tag and selected master key, and returns plaintext only in memory.
+No retained helper writes that plaintext to a file. Caller code must preserve
+that boundary: no temporary compatibility file, plaintext report, extracted-text
+log or unredacted exception dump. Ordinary OS swap, hibernation, debuggers and
+crash dumps remain outside the application-level guarantee.
 
-Refresh the table, filter or select a statement, and choose **Decrypt & Parse**.
-Plugin code is recompiled for every parse so local edits are picked up.
-
-For a headless regression pass over rows marked `plugin_status='ready'`:
-
-```bash
-uv run --project client --frozen --python 3.13.15 python devtools/server_statements/batch_plugin_tester.py --env-file C:\secure\parsetrail-staging-devtool.env
-```
-
-Use `--status pending` to diagnose submitted statements that do not yet have a
-blessed parser baseline, or `--status all` for an explicitly requested complete
-pass. These modes are read-only and do not change submission status.
-Add `--diagnose-routing` to failures to log only the candidate plugin identifiers
-remaining after the suffix, PDF metadata, header, and body stages. It never logs
-the extracted statement text or PDF metadata values.
-
-Warnings fail the headless run by default. After reviewing them, pass
-`--accept-warnings` explicitly to bless warning-bearing results. Importing the
-batch module or requesting `--help` does not open a database connection or import
-Qt; the database and optional SSH tunnel are initialized only when a run starts.
-
-## Safety notes
-
-- Use the same virtual environment as the desktop client.
-- Verify the red target banner before decrypting a row or changing its status.
-- Do not add a temporary-file compatibility fallback. Parsers receive a filename,
-  suffix, and byte blob through `ParseInput`.
-- Avoid logging decrypted bytes, extracted text, keys, or unredacted parser output.
-- Keep `devtools/` out of distributed builds and packages.
-
-## File map
-
-- `statement_tool.py` - Qt UI, decryption, and in-memory parser handoff.
-- `batch_plugin_tester.py` - in-memory batch regression runner.
-- `settings.py` - Pydantic settings loaded from the repository `.env`.
-- `db.py` - SQLAlchemy engine and optional SSH tunnel.
-- `orm.py` - `statement_uploads` model.
-- `aes.py` - AES-GCM decryption and metadata parsing.
-- `ssh.py` - SSH helpers for key lookup and ciphertext retrieval.
+The selected master key is cached for the process lifetime. Database/tunnel
+resources are also process-owned and initialized on demand. Keep operations
+bounded, close owned sessions and finish the isolated process after use.
+Ciphertext retrieval, decryption and access to operational metadata remain
+separate from permission to alter backend data or publish an artifact.

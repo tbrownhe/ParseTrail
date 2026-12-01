@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 
 import pytest
+from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_two_date_card_lines import (
+from parsetrail.core.two_date_card_lines import (
     TwoDateCardDefinition,
     TwoDateCardError,
     parse_two_date_card,

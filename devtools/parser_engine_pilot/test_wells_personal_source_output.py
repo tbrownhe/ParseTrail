@@ -6,11 +6,11 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from parsetrail.core.anchored_table import ENGINE_VERSION as TABLE_VERSION
+from parsetrail.core.anchored_table import AnchoredPage, AnchoredRow, AnchoredTableEvidence
+from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_anchored_table import ENGINE_VERSION as TABLE_VERSION
-from parsetrail.core.v2_anchored_table import AnchoredPage, AnchoredRow, AnchoredTableEvidence
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_wells_personal_source_output import WellsPersonalError, from_wells_personal
+from parsetrail.core.wells_personal_source_output import WellsPersonalError, from_wells_personal
 
 DEFINITION = Path(__file__).with_name("wells-personal-table-pilot-definition.json").read_bytes()
 SOURCE = b"%PDF-synthetic-wells-personal"

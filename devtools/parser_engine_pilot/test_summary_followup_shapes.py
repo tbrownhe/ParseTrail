@@ -4,13 +4,13 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from parsetrail.core.hsa_cash_lines import HsaCashError, parse_cash_section
+from parsetrail.core.hsa_cash_source_output import from_hsa_cash
+from parsetrail.core.investment_summary_lines import parse_investment_summary
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.single_column_summary import parse_plan_label_summary, parse_single_column_summary
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_hsa_cash_lines import HsaCashError, parse_cash_section
-from parsetrail.core.v2_hsa_cash_source_output import from_hsa_cash
-from parsetrail.core.v2_investment_summary_lines import parse_investment_summary
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_single_column_summary import parse_plan_label_summary, parse_single_column_summary
-from parsetrail.core.v2_source_quality import source_quality_findings
+from parsetrail.core.source_quality import source_quality_findings
 
 from devtools.parser_engine_pilot.test_investment_summary_lines import DEFINITION as FIDELITY
 from devtools.parser_engine_pilot.test_investment_summary_lines import lines as fidelity_lines

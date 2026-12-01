@@ -1,4 +1,4 @@
-"""Ordinary fresh V2 startup and explicitly isolated diagnostics/workers."""
+"""Ordinary ParseTrail startup and explicitly isolated diagnostics/workers."""
 
 import os
 import signal
@@ -15,7 +15,7 @@ def handle_signal(_signal, _frame):
 
 
 def run_runtime_smoke_test() -> int:
-    """Native dependency/provenance operations, not V2 financial acceptance."""
+    """Native dependency/provenance operations, not financial acceptance."""
     from parsetrail.core.runtime_smoke import check_build_provenance, check_native_operations
 
     if getattr(sys, "frozen", False):
@@ -37,8 +37,8 @@ def _isolated_runtime_smoke(staging_url=None) -> int:
     from pathlib import Path
     from unittest.mock import patch
 
+    from parsetrail.core.offline_smoke import _deny_network
     from parsetrail.core.profile import normalize_staging_server_url
-    from parsetrail.core.v2_offline_smoke import _deny_network
 
     if staging_url is not None:
         staging_url = normalize_staging_server_url(staging_url)
@@ -92,14 +92,13 @@ def _prepare_application(app):
         pyi_splash.close()
 
 
-def run_v2_workspace(argv: list[str]) -> int:
+def run_workspace(argv: list[str]) -> int:
     """Default desktop path; parse all options before GUI/configuration imports."""
     import argparse
     import sqlite3
     from pathlib import Path
 
-    parser = argparse.ArgumentParser(description="Open a fresh ParseTrail 2.0 workspace")
-    parser.add_argument("--v2", action="store_true", help="Optional explicit selector for the current runtime")
+    parser = argparse.ArgumentParser(description="Open a ParseTrail workspace")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--catalog-cache", type=Path)
     parser.add_argument("--catalog-trust", type=Path, metavar="PATH", help="Public catalog trust store JSON file")
@@ -111,11 +110,11 @@ def run_v2_workspace(argv: list[str]) -> int:
     previous_signal = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, handle_signal)
     try:
-        from parsetrail.core.v2_data_catalog import load_trusted_catalog_keys
+        from parsetrail.core.data_catalog import load_trusted_catalog_keys
 
         trusted_keys = load_trusted_catalog_keys(args.catalog_trust)
-        from parsetrail.core.v2_preferences import default_preferences_path
-        from parsetrail.core.v2_workspace import V2Workspace
+        from parsetrail.core.preferences import default_preferences_path
+        from parsetrail.core.workspace import Workspace
 
         catalog = args.catalog_cache or default_preferences_path().parent / "v2-catalog"
         from PySide6.QtWidgets import QApplication
@@ -126,9 +125,9 @@ def run_v2_workspace(argv: list[str]) -> int:
         if args.profile is None:
             from PySide6.QtWidgets import QDialog
 
-            from parsetrail.gui.v2_profile_startup import V2ProfileStartupDialog
+            from parsetrail.gui.profile_startup import ProfileStartupDialog
 
-            startup = V2ProfileStartupDialog(catalog, trusted_keys=trusted_keys, preferences_path=args.preferences)
+            startup = ProfileStartupDialog(catalog, trusted_keys=trusted_keys, preferences_path=args.preferences)
             if startup.exec() != QDialog.Accepted or startup.workspace is None:
                 startup.deleteLater()
                 return 0
@@ -136,11 +135,11 @@ def run_v2_workspace(argv: list[str]) -> int:
             profile_jobs = startup.take_profile_jobs()
             startup.deleteLater()
         else:
-            from parsetrail.core.v2_profile_commands import ExternalCommand
-            from parsetrail.gui.v2_profile_request import run_file_request
-            from parsetrail.gui.v2_workspace_admission import admit_workspace
+            from parsetrail.core.profile_commands import ExternalCommand
+            from parsetrail.gui.profile_request import run_file_request
+            from parsetrail.gui.workspace_admission import admit_workspace
 
-            workspace = V2Workspace(args.profile, catalog, trusted_keys=trusted_keys, preferences_path=args.preferences)
+            workspace = Workspace(args.profile, catalog, trusted_keys=trusted_keys, preferences_path=args.preferences)
             workspace.verify_local_configuration()
             if args.create_profile:
                 run_file_request(
@@ -150,9 +149,9 @@ def run_v2_workspace(argv: list[str]) -> int:
                     title="Creating fresh profile",
                 )
             profile_jobs = admit_workspace(workspace)
-        from parsetrail.gui.v2_workspace_window import V2WorkspaceWindow
+        from parsetrail.gui.workspace_window import WorkspaceWindow
 
-        window = V2WorkspaceWindow(workspace, profile_jobs=profile_jobs)
+        window = WorkspaceWindow(workspace, profile_jobs=profile_jobs)
         window.show()
         return app.exec()
     except (OSError, ValueError, sqlite3.Error) as exc:
@@ -163,7 +162,7 @@ def run_v2_workspace(argv: list[str]) -> int:
         if "profile_jobs" in locals() and profile_jobs is not None:
             profile_jobs.close()
         if "app" in locals():
-            from parsetrail.gui.v2_profile_jobs import finish_profile_jobs
+            from parsetrail.gui.profile_jobs import finish_profile_jobs
 
             finish_profile_jobs()
         signal.signal(signal.SIGINT, previous_signal)
@@ -171,37 +170,37 @@ def run_v2_workspace(argv: list[str]) -> int:
 
 def main() -> int:
     args = sys.argv[1:]
-    if args[:1] == ["--v2-parser-worker"]:
+    if args[:1] == ["--parser-worker"]:
         # Keep imports explicit so frozen analysis includes every worker entry.
         if args[1:2] == ["annotation-period"]:
-            from parsetrail.core.v2_pdf_annotation_worker import main as worker_main
+            from parsetrail.core.pdf_annotation_worker import main as worker_main
 
             return worker_main(args[2:])
         if args[1:2] == ["xlsx-evidence"]:
-            from parsetrail.core.v2_xlsx_worker import main as worker_main
+            from parsetrail.core.xlsx_worker import main as worker_main
 
             return worker_main(args[2:])
         if args[1:2] == ["anchored-table"]:
-            from parsetrail.core.v2_anchored_table_worker import main as worker_main
+            from parsetrail.core.anchored_table_worker import main as worker_main
 
             return worker_main(args[2:])
         if args[1:2] == ["wells-table"]:
-            from parsetrail.core.v2_wells_table_worker import main as worker_main
+            from parsetrail.core.wells_table_worker import main as worker_main
 
             return worker_main(args[2:])
         if args[1:2] == ["citi-table"]:
-            from parsetrail.core.v2_citi_table_worker import main as worker_main
+            from parsetrail.core.citi_table_worker import main as worker_main
 
             return worker_main(args[2:])
         if args[1:2] == ["citi-benefits"]:
-            from parsetrail.core.v2_citi_benefit_worker import main as worker_main
+            from parsetrail.core.citi_benefit_worker import main as worker_main
 
             return worker_main(args[2:])
-        from parsetrail.core.v2_pdf_text_worker import main as worker_main
+        from parsetrail.core.pdf_text_worker import main as worker_main
 
         return worker_main(args[1:])
-    if "--v2-verify-fixtures" in args:
-        from parsetrail.core.v2_fixture_verification import main as fixture_main
+    if "--verify-fixtures" in args:
+        from parsetrail.core.fixture_verification import main as fixture_main
 
         return fixture_main(args)
     if "--offline-session-smoke-test" in args:
@@ -209,14 +208,14 @@ def main() -> int:
         from pathlib import Path
 
         parser = argparse.ArgumentParser(
-            description="Exercise a disposable V2 workspace with every network attempt denied"
+            description="Exercise a disposable ParseTrail workspace with every network attempt denied"
         )
         parser.add_argument(
             "--offline-session-smoke-test", choices=("fresh", "cached", "network-failure"), required=True
         )
         parser.add_argument("--offline-smoke-report", type=Path)
         selected = parser.parse_args(args)
-        from parsetrail.core.v2_offline_smoke import run_offline_session_smoke
+        from parsetrail.core.offline_smoke import run_offline_session_smoke
 
         sys.argv[:] = sys.argv[:1]
         return run_offline_session_smoke(
@@ -239,7 +238,7 @@ def main() -> int:
             if sys.stderr is not None:
                 print(f"Native runtime diagnostic failed: {exc}", file=sys.stderr)
             return 1
-    return run_v2_workspace(args)
+    return run_workspace(args)
 
 
 if __name__ == "__main__":

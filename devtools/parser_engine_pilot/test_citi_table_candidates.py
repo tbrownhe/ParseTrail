@@ -4,9 +4,9 @@ from datetime import datetime
 from functools import partial
 
 import pytest
-from parsetrail.core.v2_citi_table import CitiTableEvidence, CitiTablePage, CitiTableRow
-from parsetrail.core.v2_citi_table_candidates import candidates_from_table as candidates_from_table_with_rule
-from parsetrail.core.v2_table_continuations import ContinuationError
+from parsetrail.core.citi_table import CitiTableEvidence, CitiTablePage, CitiTableRow
+from parsetrail.core.citi_table_candidates import candidates_from_table as candidates_from_table_with_rule
+from parsetrail.core.table_continuations import ContinuationError
 
 from devtools.parser_engine_pilot.citi_authoring import DEFINITION
 

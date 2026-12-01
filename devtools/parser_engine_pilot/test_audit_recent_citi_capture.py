@@ -3,8 +3,8 @@
 from dataclasses import replace
 
 import pytest
+from parsetrail.core.citi_source_output import from_citi
 from parsetrail.core.source_evidence import PdfLine
-from parsetrail.core.v2_citi_source_output import from_citi
 
 from devtools.parser_engine_pilot.audit_recent_citi_capture import line_location_counts
 from devtools.parser_engine_pilot.test_citi_source_output import DEFINITION_BYTES, sample

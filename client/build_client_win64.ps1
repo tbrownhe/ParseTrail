@@ -142,7 +142,7 @@ try {
         --add-data "$buildMetadataPath;parsetrail" `
         --add-data "THIRD_PARTY_NOTICES.md;." `
         --add-data "licenses;licenses" `
-        --add-data "src\parsetrail\core\v2_migrations;parsetrail\core\v2_migrations" `
+        --add-data "src\parsetrail\core\migrations;parsetrail\core\migrations" `
         --hidden-import="openpyxl.cell._writer" `
         --hidden-import="scipy._lib.array_api_compat.numpy.fft" `
         --hidden-import="scipy.special._special_ufuncs" `

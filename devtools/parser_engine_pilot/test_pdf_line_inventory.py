@@ -1,8 +1,8 @@
 """Bounded operation-owned PDF line indexes retain exact source text."""
 
 import pytest
+from parsetrail.core.pdf_line_inventory import PDFLineInventoryError, index_pdf_text_lines, unlocated_text_lines
 from parsetrail.core.source_evidence import PdfLine
-from parsetrail.core.v2_pdf_line_inventory import PDFLineInventoryError, index_pdf_text_lines, unlocated_text_lines
 
 
 @pytest.mark.parametrize(

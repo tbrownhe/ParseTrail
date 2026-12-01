@@ -16,11 +16,11 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from parsetrail.core.v2_catalog_admission import admit_pilot_definition
-from parsetrail.core.v2_data_catalog import key_id_for_public_key, verify_catalog
-from parsetrail.core.v2_profile_store import V2ProfileStore
-from parsetrail.core.v2_source_import import CatalogImportError, ImportCancelled, import_catalog_source
-from parsetrail.core.v2_source_pipeline import SourcePipelineError
+from parsetrail.core.catalog_admission import admit_pilot_definition
+from parsetrail.core.data_catalog import key_id_for_public_key, verify_catalog
+from parsetrail.core.profile_store import ProfileStore
+from parsetrail.core.source_import import CatalogImportError, ImportCancelled, import_catalog_source
+from parsetrail.core.source_pipeline import SourcePipelineError
 
 from devtools.parser_engine_pilot.synthetic_family_sources import (
     FamilySource,
@@ -320,7 +320,7 @@ def test_family_source_routes_decodes_imports_and_reopens(case: FamilySource, ca
     definition = (ROOT / case.definition_name).read_bytes()
     expected_id, expected_scope, expected_balances, expected_rows = EXPECTED[case.definition_name]
     profile = tmp_path / "family.db"
-    with V2ProfileStore.create(profile) as store:
+    with ProfileStore.create(profile) as store:
         result = import_catalog_source(store, case.source, catalog=catalog, suffix=case.suffix)
         assert result.status == "imported"
         evidence = result.evidence
@@ -397,7 +397,7 @@ def test_family_source_routes_decodes_imports_and_reopens(case: FamilySource, ca
         retry = import_catalog_source(store, case.source, catalog=catalog, suffix=case.suffix)
         assert retry.status == "already_imported" and retry.evidence == evidence
         assert store.connection.execute("SELECT count(*) FROM SourceObservations").fetchone() == (len(rows),)
-    with V2ProfileStore.open(profile, read_only=True) as reopened:
+    with ProfileStore.open(profile, read_only=True) as reopened:
         saved = reopened.load_import(result.source_sha256)
         assert (saved.source, saved.definition, saved.evidence) == (case.source, definition, evidence)
         assert reopened.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
@@ -447,7 +447,7 @@ def _assert_family_specific_unknowns_and_components(parser_id, payload, rows):
 
 def test_real_pdf_cancelled_and_truncated_admission_leaves_no_source(catalog, tmp_path):
     source = SOURCES[0].source
-    with V2ProfileStore.create(tmp_path / "refused.db") as store:
+    with ProfileStore.create(tmp_path / "refused.db") as store:
         with pytest.raises(ImportCancelled, match="cancelled"):
             import_catalog_source(store, source, catalog=catalog, suffix=".pdf", cancelled=lambda: True)
         with pytest.raises(CatalogImportError, match="pdf_routing_failed"):
@@ -462,7 +462,7 @@ def test_actual_pdf_ambiguous_signed_routes_refuse_before_write(tmp_path):
     alternate["parser_id"] = "happen_savings_line_alt"
     catalog = signed_catalog((definition, json.dumps(alternate).encode()))
     source = next(case.source for case in SOURCES if case.definition_name == "happen-savings-pilot-definition.json")
-    with V2ProfileStore.create(tmp_path / "ambiguous.db") as store:
+    with ProfileStore.create(tmp_path / "ambiguous.db") as store:
         with pytest.raises(CatalogImportError, match="catalog_ambiguous_match"):
             import_catalog_source(store, source, catalog=catalog, suffix=".pdf")
         assert store.connection.execute("SELECT count(*) FROM Sources").fetchone() == (0,)
@@ -473,7 +473,7 @@ def test_actual_pdf_bad_printed_arithmetic_refuses_before_write(catalog, tmp_pat
     # Equal-length mutation preserves valid PDF lengths/offsets, but changes the
     # printed running/closing values independently of the unchanged $10 activity.
     broken = source.replace(b"110.00", b"111.00")
-    with V2ProfileStore.create(tmp_path / "bad-equation.db") as store:
+    with ProfileStore.create(tmp_path / "bad-equation.db") as store:
         with pytest.raises(SourcePipelineError, match="source_evidence_failed"):
             import_catalog_source(store, broken, catalog=catalog, suffix=".pdf")
         assert store.connection.execute("SELECT count(*) FROM Sources").fetchone() == (0,)
@@ -496,7 +496,7 @@ def test_actual_pdf_equal_activity_occurrences_survive_independently(catalog, tm
         ),
         metadata={"Producer": "OpenText Output Transformation Engine"},
     )
-    with V2ProfileStore.create(tmp_path / "equal-occurrences.db") as store:
+    with ProfileStore.create(tmp_path / "equal-occurrences.db") as store:
         result = import_catalog_source(store, source, catalog=catalog, suffix=".pdf")
         rows = result.evidence.payload.accounts[0].rows
         assert [(r.date.iso, r.amount.minor, r.occurrence) for r in rows] == [
@@ -510,7 +510,7 @@ def test_actual_pdf_equal_activity_occurrences_survive_independently(catalog, tm
 
 
 def test_actual_pdf_occu_annotation_fallback_retains_widget_provenance(catalog, tmp_path):
-    with V2ProfileStore.create(tmp_path / "annotations.db") as store:
+    with ProfileStore.create(tmp_path / "annotations.db") as store:
         result = import_catalog_source(store, occu_annotation_source(), catalog=catalog, suffix=".pdf")
         payload = result.evidence.payload
         assert result.evidence.parser_id == "pdf_occubank_201409"

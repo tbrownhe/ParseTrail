@@ -6,14 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_loan_history_lines import (
+from parsetrail.core.loan_history_lines import (
     LoanHistoryDefinition,
     LoanHistoryError,
     parse_loan_history,
 )
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_source_pipeline import SourcePipelineError, build_source_evidence
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.source_pipeline import SourcePipelineError, build_source_evidence
 
 from devtools.parser_engine_pilot.synthetic_family_sources import pdf_document, text_page
 

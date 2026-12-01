@@ -3,11 +3,11 @@
 from pathlib import Path
 
 import pytest
+from parsetrail.core.hsa_cash_lines import parse_cash_section
+from parsetrail.core.hsa_cash_source_output import from_hsa_cash
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.profile_store import ProfileStore
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_hsa_cash_lines import parse_cash_section
-from parsetrail.core.v2_hsa_cash_source_output import from_hsa_cash
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_profile_store import V2ProfileStore
 
 from devtools.parser_engine_pilot.test_hsa_cash_lines import pages
 
@@ -35,9 +35,9 @@ def test_cash_scope_unknown_description_and_unclassified_lines_round_trip(tmp_pa
     assert output.payload.independent_balance_verified is True
     assert output.payload.capture_verified is False
     profile = tmp_path / "hsa-pilot.db"
-    with V2ProfileStore.create(profile) as store:
+    with ProfileStore.create(profile) as store:
         assert store.import_source(source, DEFINITION, output, suffix=".pdf")
-    with V2ProfileStore.open(profile, read_only=True) as store:
+    with ProfileStore.open(profile, read_only=True) as store:
         assert store.load_import(output.source_sha256).evidence == output
 
 
@@ -96,7 +96,7 @@ def empty_cash_output(text):
 @pytest.mark.parametrize("alternate", [False, True])
 @pytest.mark.parametrize("closed", ["08/31/26", "09/30/26"])
 def test_complete_empty_rate_frames_and_closure_metadata_keep_financial_facts(alternate, closed):
-    from parsetrail.core.v2_source_quality import source_quality_findings
+    from parsetrail.core.source_quality import source_quality_findings
 
     output = empty_cash_output(empty_cash_pages(alternate=alternate, closed=closed))
     assert output.engine_version == "hsa-cash-lines-pilot-3"
@@ -128,7 +128,7 @@ def test_complete_empty_rate_frames_and_closure_metadata_keep_financial_facts(al
     ],
 )
 def test_empty_cash_context_needs_complete_unambiguous_frames(change):
-    from parsetrail.core.v2_source_quality import source_quality_findings
+    from parsetrail.core.source_quality import source_quality_findings
 
     text = empty_cash_pages()[0]
     if change == "missing_header":
@@ -159,7 +159,7 @@ def test_empty_cash_context_needs_complete_unambiguous_frames(change):
 
 
 def test_empty_cash_old_engine_qualification_remains_and_future_engine_does_not_inherit_it():
-    from parsetrail.core.v2_source_quality import source_quality_findings
+    from parsetrail.core.source_quality import source_quality_findings
 
     output = empty_cash_output(empty_cash_pages())
     for engine, expected in (("hsa-cash-lines-pilot-2", "informational"), ("future-engine", "requires_review")):

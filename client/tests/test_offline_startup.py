@@ -35,7 +35,7 @@ import parsetrail
 for module in pkgutil.walk_packages(parsetrail.__path__, parsetrail.__name__ + "."):
     # Alembic executes this script only with its explicit transaction context;
     # forward-migration tests exercise that owned entry separately.
-    if module.name == "parsetrail.core.v2_migrations.env":
+    if module.name == "parsetrail.core.migrations.env":
         continue
     importlib.import_module(module.name)
 

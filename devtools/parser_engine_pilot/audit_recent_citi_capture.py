@@ -13,11 +13,11 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from parsetrail.core.citi_evidence import CitiEvidence, read_recent_citi
+from parsetrail.core.citi_layout import AMOUNT, DATE_PREFIX
+from parsetrail.core.citi_source_output import from_citi
 from parsetrail.core.source_evidence import PdfLine, SourceEvidence, StatementPayload
-from parsetrail.core.v2_citi_evidence import CitiEvidence, read_recent_citi
-from parsetrail.core.v2_citi_layout import AMOUNT, DATE_PREFIX
-from parsetrail.core.v2_citi_source_output import from_citi
-from parsetrail.core.v2_source_pipeline import MAX_SOURCE_BYTES
+from parsetrail.core.source_pipeline import MAX_SOURCE_BYTES
 
 DEFINITION = Path(__file__).with_name("recent-citi-pilot-definition.json").read_bytes()
 

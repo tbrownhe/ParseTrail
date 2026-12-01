@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from parsetrail.core.v2_table_continuations import (
+from parsetrail.core.table_continuations import (
     ContinuationError,
     ContinuationRule,
     RawTableRow,

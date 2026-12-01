@@ -45,7 +45,7 @@ def test_analysis_hook_never_collects_user_corpora(tmp_path, monkeypatch):
 def test_engine_stays_lazy_and_clusters_with_network_and_corpus_access_refused(tmp_path):
     script = r"""
 import json, sys, socket
-from parsetrail.core.v2_description_clustering import DescriptionClusterInput, cluster_descriptions
+from parsetrail.core.description_clustering import DescriptionClusterInput, cluster_descriptions
 for name in ('nltk', 'numpy', 'scipy', 'sklearn', 'PySide6', 'sqlite3'):
     assert name not in sys.modules, name
 def refuse(*args, **kwargs):
@@ -65,7 +65,8 @@ assert result.groups[0].method == 'similar'
 assert set(result.groups[0].member_ids) == {'0', '1'}
 print(json.dumps({'offline': True, 'members': len(result.groups[0].member_ids)}))
 """
-    env = dict(os.environ, PYTHONPATH=str(CLIENT / "src"), NLTK_DATA=str(tmp_path / "absent-corpora"))
+    env = dict(os.environ, NLTK_DATA=str(tmp_path / "absent-corpora"))
+    env.pop("PYTHONPATH", None)
     completed = subprocess.run(
         [sys.executable, "-c", script], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=45
     )

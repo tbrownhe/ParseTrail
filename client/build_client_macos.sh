@@ -114,7 +114,7 @@ uv run --no-env-file --no-sync --python "$RELEASE_PYTHON" --no-python-downloads 
     --add-data "${BUILD_METADATA}:parsetrail" \
     --add-data "THIRD_PARTY_NOTICES.md:." \
     --add-data "licenses:licenses" \
-    --add-data "src/parsetrail/core/v2_migrations:parsetrail/core/v2_migrations" \
+    --add-data "src/parsetrail/core/migrations:parsetrail/core/migrations" \
     --add-data "assets:assets" \
     --icon "assets/parsetrail.icns" \
     "$MODULE_PATH" \

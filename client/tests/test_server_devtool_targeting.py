@@ -7,14 +7,13 @@ import sys
 from pathlib import Path
 
 
-def _write_staging_env(path: Path, statements: Path, plugins: Path, master_key: bytes) -> None:
+def _write_staging_env(path: Path, statements: Path, master_key: bytes) -> None:
     path.write_text(
         "\n".join(
             (
                 "ENVIRONMENT=staging",
                 f"MASTER_KEY={base64.b64encode(master_key).decode()}",
                 f"STATEMENTS_DIR={statements}",
-                f"PLUGINS_DIR={plugins}",
                 "POSTGRES_SERVER=127.0.0.1",
                 "POSTGRES_PORT=5432",
                 "POSTGRES_USER=staging",
@@ -31,14 +30,12 @@ def _write_staging_env(path: Path, statements: Path, plugins: Path, master_key: 
 def test_explicit_staging_env_selects_local_ciphertext_and_key(tmp_path: Path) -> None:
     devtool_dir = Path(__file__).parents[2] / "devtools" / "server_statements"
     statements = tmp_path / "statements"
-    plugins = tmp_path / "plugins"
     statements.mkdir()
-    plugins.mkdir()
     ciphertext = b"ciphertext-only-fixture"
     (statements / "fixture.enc").write_bytes(ciphertext)
     master_key = b"k" * 32
     env_file = tmp_path / "staging.env"
-    _write_staging_env(env_file, statements, plugins, master_key)
+    _write_staging_env(env_file, statements, master_key)
 
     script = f"""
 import json

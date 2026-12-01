@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_savings_lines import (
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.savings_lines import (
     SavingsLineError,
     SummarySavingsDefinition,
     parse_summary_savings_lines,
 )
+from parsetrail.core.source_evidence import SourceEvidence
 
 DEFINITION = Path(__file__).with_name("lendingclub-savings-pilot-definition.json").read_bytes()
 

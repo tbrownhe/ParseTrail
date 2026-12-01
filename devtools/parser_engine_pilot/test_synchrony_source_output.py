@@ -8,20 +8,20 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_anchored_table import (
+from parsetrail.core.anchored_table import (
     ENGINE_VERSION as TABLE_ENGINE_VERSION,
 )
-from parsetrail.core.v2_anchored_table import (
+from parsetrail.core.anchored_table import (
     AnchoredPage,
     AnchoredRow,
     AnchoredTableDefinition,
     AnchoredTableError,
     AnchoredTableEvidence,
 )
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_profile_store import V2ProfileStore
-from parsetrail.core.v2_synchrony_source_output import SynchronySourceError, from_synchrony_table
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.profile_store import ProfileStore
+from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.synchrony_source_output import SynchronySourceError, from_synchrony_table
 
 DEFINITION = Path(__file__).with_name("synchrony-table-pilot-definition.json").read_bytes()
 SOURCE = b"%PDF-synthetic"
@@ -79,9 +79,9 @@ def test_single_date_card_keeps_earlier_date_without_posting_claim(tmp_path: Pat
     assert account.rows[0].fragments[-1].channel == "simple_text_line"
     assert len(account.rows[0].fragments) + len(output.payload.dispositions) == len(RAW_ROWS) + 3
     profile = tmp_path / "synchrony.db"
-    with V2ProfileStore.create(profile) as store:
+    with ProfileStore.create(profile) as store:
         assert store.import_source(SOURCE, DEFINITION, output, suffix=".pdf")
-    with V2ProfileStore.open(profile, read_only=True) as store:
+    with ProfileStore.open(profile, read_only=True) as store:
         assert store.load_import(output.source_sha256).evidence == output
 
 

@@ -65,34 +65,27 @@ def test_staging_managed_output_cannot_escape_profile(tmp_path: Path, monkeypatc
         require_profile_owned_path(tmp_path / "production" / "backup.dbb", label="backup")
 
 
-def test_staging_subprocess_isolates_files_settings_and_credentials(tmp_path: Path) -> None:
+def test_staging_subprocess_isolates_paths_and_credentials(tmp_path: Path) -> None:
     script = """
 import json
 from pathlib import Path
-from pydantic import ValidationError
 from parsetrail.core.credentials import SERVICE_NAME
-from parsetrail.core.settings import APPDATA_DIR, AppSettings
+from parsetrail.core.profile import application_data_dir, require_profile_owned_path, staging_server_url, ProfileError
 
-current = AppSettings()
+root = application_data_dir()
 outside = Path.home() / 'Documents' / 'ParseTrail' / 'parsetrail.db'
 try:
-    current.db_path = outside
-except ValidationError:
-    assignment_blocked = True
+    require_profile_owned_path(outside, label='output')
+except ProfileError:
+    outside_blocked = True
 else:
-    assignment_blocked = False
+    outside_blocked = False
 print(json.dumps({
-    'appdata': str(APPDATA_DIR),
-    'config': str(current.config_path),
-    'database': str(current.db_path),
-    'import_dir': str(current.import_dir),
-    'plugins': str(current.plugin_dir),
-    'logs': str(current.log_file),
-    'reports': str(current.report_dir),
-    'downloads': str(current.download_dir),
-    'server_url': str(current.server_url).rstrip('/'),
+    'appdata': str(root),
+    'download': str(require_profile_owned_path(root / 'downloads' / 'installer.exe', label='download')),
+    'server_url': staging_server_url(),
     'credential_service': SERVICE_NAME,
-    'assignment_blocked': assignment_blocked,
+    'outside_blocked': outside_blocked,
 }))
 """
     environment = os.environ.copy()
@@ -116,9 +109,8 @@ print(json.dumps({
     staging_root = str(Path(result["appdata"]).resolve())
 
     assert Path(staging_root).name == "ParseTrail-Staging"
-    for name in ("config", "database", "import_dir", "plugins", "logs", "reports", "downloads"):
-        assert str(Path(result[name]).resolve()).startswith(staging_root)
+    assert Path(result["download"]).resolve().is_relative_to(Path(staging_root))
     assert result["server_url"] == "https://api.staging.example/api/v1"
     assert result["credential_service"] == "ParseTrail-Staging"
-    assert result["assignment_blocked"] is True
+    assert result["outside_blocked"] is True
     assert not (tmp_path / "AppData" / "Roaming" / "ParseTrail").exists()

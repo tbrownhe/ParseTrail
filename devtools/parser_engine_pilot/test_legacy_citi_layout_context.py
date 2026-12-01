@@ -3,9 +3,9 @@
 import hashlib
 
 import pytest
+from parsetrail.core.legacy_citi_lines import LegacyCitiError, parse_legacy_citi
+from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_legacy_citi_lines import LegacyCitiError, parse_legacy_citi
-from parsetrail.core.v2_pdf_lines import page_lines
 
 from devtools.parser_engine_pilot.test_legacy_citi_lines import DEFINITION
 

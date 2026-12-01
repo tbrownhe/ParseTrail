@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from parsetrail.core.v2_citi_evidence import fee_candidates
-from parsetrail.core.v2_citi_source_dispositions import dispose_dated_lines
+from parsetrail.core.citi_evidence import fee_candidates
+from parsetrail.core.citi_source_dispositions import dispose_dated_lines
 
 from devtools.parser_engine_pilot.audit_citi_channels import (
     Candidate,

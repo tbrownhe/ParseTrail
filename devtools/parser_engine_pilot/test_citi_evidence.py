@@ -1,8 +1,8 @@
 """Standalone recent-Citi evidence path refuses a non-Citi PDF."""
 
 import pytest
+from parsetrail.core.citi_evidence import CitiEvidenceError, read_recent_citi
 from parsetrail.core.runtime_smoke import _sample_pdf
-from parsetrail.core.v2_citi_evidence import CitiEvidenceError, read_recent_citi
 
 from devtools.parser_engine_pilot.citi_authoring import DEFINITION_BYTES
 

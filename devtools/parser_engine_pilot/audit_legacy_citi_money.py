@@ -8,10 +8,10 @@ from collections import Counter
 from pathlib import Path
 
 import pdfplumber
+from parsetrail.core.bounded_pdf_text import decode_pdf_default_layout
+from parsetrail.core.legacy_citi_lines import MONEY_TOKEN, parse_legacy_citi
+from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.source_evidence import PdfLine
-from parsetrail.core.v2_bounded_pdf_text import decode_pdf_default_layout
-from parsetrail.core.v2_legacy_citi_lines import MONEY_TOKEN, parse_legacy_citi
-from parsetrail.core.v2_pdf_lines import page_lines
 
 DEFINITION = Path(__file__).with_name("legacy-citi-pilot-definition.json")
 

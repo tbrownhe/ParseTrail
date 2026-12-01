@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
+from parsetrail.core.parser_engine import parse_csv
 from parsetrail.core.source_evidence import ActivityExportPayload, SourceEvidence
-from parsetrail.core.v2_parser_engine import parse_csv
-from parsetrail.core.v2_table_source_output import from_table
+from parsetrail.core.table_source_output import from_table
 
-DEFINITION = Path(__file__).parents[1] / "v2_fresh_slice" / "synthetic-posted-cash-definition.json"
+DEFINITION = Path(__file__).parents[1] / "source_fixtures" / "synthetic-posted-cash-definition.json"
 SOURCE = (
     b"Date,Account,Description,Amount,ReportedBalance\n"
     b"10/01/2026,Checking A,Coffee,-$4.00,$996.00\n"

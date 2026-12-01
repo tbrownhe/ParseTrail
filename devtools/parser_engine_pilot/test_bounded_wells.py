@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pdfplumber
 import pytest
-from parsetrail.core.v2_bounded_wells import extract_bounded_wells
-from parsetrail.core.v2_wells_table import extract_table_rows
-from parsetrail.core.v2_worker_limits import WorkerError
+from parsetrail.core.bounded_wells import extract_bounded_wells
+from parsetrail.core.wells_table import extract_table_rows
+from parsetrail.core.worker_limits import WorkerError
 
 DEFINITION = Path(__file__).with_name("wells-table-pilot-definition.json")
 
@@ -70,7 +70,7 @@ def test_worker_refuses_invalid_source_without_echoing_it() -> None:
 
 
 def test_actual_bounded_footer_preserves_unknowns_product_and_cancelled_input():
-    from parsetrail.core.v2_source_pipeline import SourcePipelineError, build_source_evidence
+    from parsetrail.core.source_pipeline import SourcePipelineError, build_source_evidence
 
     from devtools.parser_engine_pilot.synthetic_family_sources import pdf_document, table_page, text_page
 

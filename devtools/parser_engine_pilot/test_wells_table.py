@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from parsetrail.core.v2_wells_table import (
+from parsetrail.core.wells_table import (
     WellsTableDefinition,
     WellsTableError,
     extract_table_rows,

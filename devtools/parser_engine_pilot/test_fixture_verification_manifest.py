@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import json
 
-from parsetrail.core.v2_fixture_verification import run_fixture_verification, validate_manifest
-from scripts.v2_fixture_manifest import build_fixture_manifest
+from parsetrail.core.fixture_verification import run_fixture_verification, validate_manifest
+
+from client.scripts.fixture_manifest import build_fixture_manifest
 
 
 def test_full_public_family_manifest_and_source_diagnostic_are_baseline_equal(monkeypatch):
     import hashlib
     from collections import Counter
 
-    from parsetrail.core import v2_bounded_pdf_text as decoded
+    from parsetrail.core import bounded_pdf_text as decoded
 
     content = build_fixture_manifest()
     manifest = validate_manifest(content)

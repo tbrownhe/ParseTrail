@@ -6,17 +6,17 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from parsetrail.core.channel_occurrences import Candidate
+from parsetrail.core.citi_channels import CitiResolution, ResolvedRow
+from parsetrail.core.citi_evidence import CitiEvidence
+from parsetrail.core.citi_layout import EVIDENCE_ENGINE_VERSION
+from parsetrail.core.citi_source_dispositions import DatedLineDisposition
+from parsetrail.core.citi_source_output import CitiOutputError, from_citi
+from parsetrail.core.citi_statement_header import CitiStatementHeader, PrintedBalance
+from parsetrail.core.citi_table import CitiTableEvidence, CitiTablePage, CitiTableRow
+from parsetrail.core.citi_table_candidates import CitiTableCandidates
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_channel_occurrences import Candidate
-from parsetrail.core.v2_citi_channels import CitiResolution, ResolvedRow
-from parsetrail.core.v2_citi_evidence import CitiEvidence
-from parsetrail.core.v2_citi_layout import EVIDENCE_ENGINE_VERSION
-from parsetrail.core.v2_citi_source_dispositions import DatedLineDisposition
-from parsetrail.core.v2_citi_source_output import CitiOutputError, from_citi
-from parsetrail.core.v2_citi_statement_header import CitiStatementHeader, PrintedBalance
-from parsetrail.core.v2_citi_table import CitiTableEvidence, CitiTablePage, CitiTableRow
-from parsetrail.core.v2_citi_table_candidates import CitiTableCandidates
-from parsetrail.core.v2_table_continuations import JoinedTableRow, RawTableRow
+from parsetrail.core.table_continuations import JoinedTableRow, RawTableRow
 
 from devtools.parser_engine_pilot.citi_authoring import DEFINITION_BYTES, DEFINITION_SHA256
 
@@ -164,8 +164,8 @@ def test_complete_adapter_splits_each_page_once_including_exterior_inventory() -
 
 
 def test_adapter_checks_cancellation_during_source_copy_construction(monkeypatch) -> None:
-    from parsetrail.core import v2_citi_source_output as adapter
-    from parsetrail.core.v2_channel_occurrences import OccurrenceError
+    from parsetrail.core import citi_source_output as adapter
+    from parsetrail.core.channel_occurrences import OccurrenceError
 
     stopped = False
     original = adapter._raw_line

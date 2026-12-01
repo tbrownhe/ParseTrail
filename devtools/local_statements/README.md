@@ -1,8 +1,13 @@
-# Local statement batch checks
+# Local statement audits and profiling
 
-## V2 recognition and import-warning audit
+Run from the repository root in the locked editable client environment described
+in [the development guide](../../development.md#desktop-client). These commands
+need no root `.env` or copied runtime. Use only explicitly authorized originals;
+ordinary automated checks use generated synthetic inputs.
 
-`audit_v2_imports.py` checks authorized PDF/CSV originals through the same V2
+## Recognition and import-warning audit
+
+`audit_imports.py` checks authorized PDF/CSV originals through the same client
 format recognition, unique PDF routing, strict parser and source-warning policy
 as interactive import. It opens no profile, assigns no accounts, posts nothing,
 and neither moves originals nor saves source bytes or extracted text. It checks
@@ -11,8 +16,8 @@ the file digest again after recognition to refuse a changed original.
 For current development declarations:
 
 ```powershell
-uv run --project client --frozen --python 3.13.15 python `
-  devtools/local_statements/audit_v2_imports.py C:\path\to\statements `
+uv run --project client --no-env-file --frozen python `
+  devtools/local_statements/audit_imports.py C:\path\to\statements `
   --development-definitions devtools/parser_engine_pilot `
   --pattern 'CITIAA*.pdf' --pattern 'CITISIMP*.pdf'
 ```
@@ -20,17 +25,19 @@ uv run --project client --frozen --python 3.13.15 python `
 Development mode admits the explicit declaration directory, including its public
 account-context/product manifests, using an ephemeral in-memory test key. It is
 labelled **development_definitions_not_installed_catalog**; it does not establish
-installed-catalog trust or reproduce an older pinned application's engine.
+installed-catalog trust or authorize a normal catalog installation.
 
 To audit an explicitly selected signed release instead, replace
 `--development-definitions ...` with `--catalog-release C:\path\to\release`, where
 the directory contains `catalog.json` and `catalog.sig`. The shipped public trust
 keys are used by default. A development release can supply `--trust-keys
 C:\path\to\public-keys.json`, a JSON mapping of `data-ed25519-...` key IDs to
-32-byte public keys in hexadecimal. No key, catalog or preference is installed.
+32-byte public keys in hexadecimal. This tool-specific mapping differs from
+ordinary startup's `--catalog-trust` release-key JSON format. Neither form accepts
+private signing keys. No key, catalog or preference is installed by the audit.
 
 The default console output contains only aggregate counts and warning-code counts.
-Add `--report .\scratch\v2-import-audit.json` to create a **new** local JSON report
+Add `--report .\scratch\import-audit.json` to create a **new** local JSON report
 from the repository root. Its parent folder must already exist; create `scratch`
 first if needed. A missing/inaccessible parent is reported before scanning statements.
 Choose a new filename on subsequent runs; existing files are never overwritten.
@@ -61,8 +68,8 @@ For a reproducible comparison using generated public PDFs and isolated fresh
 profiles, run:
 
 ```powershell
-uv run --project client --frozen --python 3.13.15 python `
-  devtools/local_statements/benchmark_v2_imports.py `
+uv run --project client --no-env-file --frozen python `
+  devtools/local_statements/benchmark_imports.py `
   --output scratch/parallel-import-benchmark --files 24 --rows 100 --workers 4 6 8
 ```
 
@@ -72,14 +79,14 @@ evidence/binding parity, and measures active decoder calls and retained canonica
 source/evidence bytes. It does not measure total process RSS or the owner's archive;
 serial account checks and writes may limit total speedup.
 
-To profile serial growth separately, `profile_v2_serial_import.py` creates only
+To profile serial growth separately, `profile_serial_import.py` creates only
 public synthetic bank/loan PDFs and a new disposable profile. It imports through
 the ordinary production batch path, reports early/per-file phase timings and
 financial/source parity hashes. For example:
 
 ```powershell
-uv run --project client --frozen --python 3.13.15 python `
-  devtools/local_statements/profile_v2_serial_import.py `
+uv run --project client --no-env-file --frozen python `
+  devtools/local_statements/profile_serial_import.py `
   --output scratch/import-phase-profile --files 120 --rows 24 --padding-kib 512 --workers 1
 ```
 
@@ -120,8 +127,8 @@ the retained candidates. No undocumented source-warning bypass is introduced.
 Run the public synthetic checks with:
 
 ```powershell
-uv run --project client --frozen --python 3.13.15 pytest -q `
-  devtools/local_statements/test_audit_v2_imports.py
+uv run --project client --no-env-file --frozen python -m pytest -q `
+  devtools/local_statements/test_audit_imports.py
 ```
 
 ## Public summary-import profiling
@@ -130,8 +137,8 @@ Measure new summary imports against a generated mixed-history prefix, comparing
 continuous and fresh sessions separately from duplicate skips:
 
 ```powershell
-uv run --project client --frozen --python 3.13.15 python `
-  devtools/local_statements/profile_v2_summary_imports.py `
+uv run --project client --no-env-file --frozen python `
+  devtools/local_statements/profile_summary_imports.py `
   --output scratch/summary-profile-new --prefix 350
 ```
 
@@ -142,24 +149,3 @@ the final worker check includes the real bounded PDF/workspace import and automa
 value recording. Results include inclusive timings and validation-call counts.
 `--compare-gc` adds a diagnostic forced-GC comparison; normal runs preserve GC.
 Synthetic timings do not establish owner archive speed or complete source capture.
-
-## Retained 1.x source plugins
-
-This headless development adapter checks a directory of authorized local
-statements against plugins compiled from the current source checkout:
-
-```powershell
-uv run --project client --frozen python `
-  devtools/local_statements/batch_plugin_tester.py `
-  C:\path\to\statements
-```
-
-It reads each statement into memory, compiles plugins into an OS temporary
-directory, and never moves statements or creates plaintext statement copies.
-Output uses a short content digest by default; pass `--show-filenames` only when
-the local filenames are safe to display. Validation warnings fail unless
-`--accept-warnings` is explicitly supplied.
-
-Add `--diagnose-routing` to print only public plugin identifiers surviving the
-suffix, PDF metadata, header, and body stages. Extracted text and PDF metadata
-values are never logged.

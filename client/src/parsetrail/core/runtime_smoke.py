@@ -59,12 +59,12 @@ def check_native_operations() -> None:
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.naive_bayes import MultinomialNB
 
-    from parsetrail.core.v2_catalog_admission import admit_pilot_definition
-    from parsetrail.core.v2_data_catalog import CatalogCache, key_id_for_public_key
-    from parsetrail.core.v2_description_clustering import DescriptionClusterInput, cluster_descriptions
-    from parsetrail.core.v2_profile_store import V2ProfileStore
-    from parsetrail.core.v2_source_import import import_catalog_source
-    from parsetrail.core.v2_source_pipeline import build_source_evidence
+    from parsetrail.core.catalog_admission import admit_pilot_definition
+    from parsetrail.core.data_catalog import CatalogCache, key_id_for_public_key
+    from parsetrail.core.description_clustering import DescriptionClusterInput, cluster_descriptions
+    from parsetrail.core.profile_store import ProfileStore
+    from parsetrail.core.source_import import import_catalog_source
+    from parsetrail.core.source_pipeline import build_source_evidence
 
     key = Ed25519PrivateKey.generate()
     message = b"ParseTrail frozen runtime smoke"
@@ -117,7 +117,7 @@ def check_native_operations() -> None:
     csv_source = b"Date,Account,Description,Amount,ReportedBalance\n10/01/2026,Checking A,Payment,$1.00,Unavailable\n"
     evidence = build_source_evidence(csv_source, definition, suffix=".csv")
     if evidence.parser_id != "synthetic_posted_cash_csv" or len(evidence.payload.rows) != 1:
-        raise RuntimeError("V2 parser smoke failed")
+        raise RuntimeError("ParseTrail parser smoke failed")
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     key_id = key_id_for_public_key(public)
     snapshot = json.dumps(
@@ -147,15 +147,15 @@ def check_native_operations() -> None:
         cache.activate(snapshot, key.sign(snapshot))
         reopened = cache.load_current()
         if reopened is None:
-            raise RuntimeError("V2 catalog smoke failed")
+            raise RuntimeError("ParseTrail catalog smoke failed")
         profile_path = root / "profile.db"
-        with V2ProfileStore.create(profile_path) as profile:
+        with ProfileStore.create(profile_path) as profile:
             imported = import_catalog_source(profile, csv_source, catalog=reopened, suffix=".csv")
             if imported.evidence != evidence:
-                raise RuntimeError("V2 import smoke failed")
-        with V2ProfileStore.open(profile_path, read_only=True) as profile:
+                raise RuntimeError("ParseTrail import smoke failed")
+        with ProfileStore.open(profile_path, read_only=True) as profile:
             if profile.load_import(imported.source_sha256).evidence != evidence:
-                raise RuntimeError("V2 profile reopen smoke failed")
+                raise RuntimeError("ParseTrail profile reopen smoke failed")
     if not np.allclose(solve(np.eye(2), np.array([2.0, 3.0])), [2.0, 3.0]):
         raise RuntimeError("Scientific-library smoke failed")
     vectorizer = TfidfVectorizer()

@@ -6,9 +6,9 @@ import argparse
 import tempfile
 from pathlib import Path
 
-from parsetrail.core.v2_profile_store import V2ProfileStore
-from parsetrail.core.v2_source_pipeline import build_source_evidence
-from parsetrail.gui.v2_evidence_preview import preview_saved_source
+from parsetrail.core.profile_store import ProfileStore
+from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.gui.evidence_preview import preview_saved_source
 from PySide6.QtWidgets import QApplication
 
 DEMO_SOURCE = (
@@ -20,7 +20,7 @@ DEMO_SOURCE = (
     b"\n"
     b"10/04/2026,Checking A,Coffee,-$4.00,Unavailable\n"
 )
-DEMO_DEFINITION = Path(__file__).parents[1] / "v2_fresh_slice" / "synthetic-posted-cash-definition.json"
+DEMO_DEFINITION = Path(__file__).parents[1] / "source_fixtures" / "synthetic-posted-cash-definition.json"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication([])
     with tempfile.TemporaryDirectory(prefix="parsetrail-v2-preview-") as temporary:
         profile = Path(temporary) / "preview.db"
-        with V2ProfileStore.create(profile) as store:
+        with ProfileStore.create(profile) as store:
             store.import_source(source, definition, evidence, suffix=suffix)
         dialog = preview_saved_source(
             profile, evidence.source_sha256, preferences_path=Path(temporary) / "preferences.json"

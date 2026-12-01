@@ -3,9 +3,9 @@
 from datetime import date
 
 import pytest
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_wells_dispositions import classify_wells_tail
-from parsetrail.core.v2_wells_table import TableRow
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.wells_dispositions import classify_wells_tail
+from parsetrail.core.wells_table import TableRow
 
 PERIOD = "Fee period 11/01/2026 - 11/28/2026 Standard monthly service fee $0.00 You paid $0.00"
 HEADER = "How to avoid the monthly service fee Minimum required This fee period"

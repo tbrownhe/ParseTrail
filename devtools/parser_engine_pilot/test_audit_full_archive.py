@@ -31,8 +31,8 @@ def test_archive_audit_refuses_empty_source_set(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("refuse", (False, True), ids=("success", "refusal"))
 def test_pdf_archive_uses_one_fresh_decode_scope_per_file(tmp_path, monkeypatch, refuse):
-    from parsetrail.core import v2_bounded_pdf_text as decoded
-    from parsetrail.core.v2_source_pipeline import SourcePipelineError
+    from parsetrail.core import bounded_pdf_text as decoded
+    from parsetrail.core.source_pipeline import SourcePipelineError
 
     from devtools.parser_engine_pilot import audit_full_archive as audit_module
     from devtools.parser_engine_pilot.synthetic_family_sources import family_sources

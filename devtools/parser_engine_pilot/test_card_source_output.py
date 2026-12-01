@@ -3,10 +3,10 @@
 from pathlib import Path
 
 import pytest
+from parsetrail.core.card_lines import parse_card_lines
+from parsetrail.core.card_source_output import from_card
+from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_card_lines import parse_card_lines
-from parsetrail.core.v2_card_source_output import from_card
-from parsetrail.core.v2_pdf_lines import page_lines
 
 from devtools.parser_engine_pilot.test_card_lines import pages
 

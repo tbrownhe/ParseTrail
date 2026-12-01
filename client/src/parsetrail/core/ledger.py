@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from parsetrail.core.v2_loan_payments import LoanComponentProof
+    from parsetrail.core.loan_payments import LoanComponentProof
 
 
 class LedgerError(ValueError):
@@ -179,7 +179,7 @@ def validate_entry(
     if sum(posting.amount_minor for posting in entry.postings) != 0:
         raise LedgerError("Debits and credits must balance exactly.")
     if component_proofs:
-        from parsetrail.core.v2_loan_payments import LoanComponentProof, validate_component_postings
+        from parsetrail.core.loan_payments import LoanComponentProof, validate_component_postings
 
         if (
             type(component_proofs) is not tuple

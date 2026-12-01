@@ -7,17 +7,17 @@ import json
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_anchored_table import (
+from parsetrail.core.anchored_table import (
     ENGINE_VERSION as TABLE_VERSION,
 )
-from parsetrail.core.v2_anchored_table import (
+from parsetrail.core.anchored_table import (
     AnchoredPage,
     AnchoredRow,
     AnchoredTableEvidence,
 )
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_table_bank_source_output import TableBankError, from_anchored_bank
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.table_bank_source_output import TableBankError, from_anchored_bank
 
 TAIL_DEFINITION = Path(__file__).with_name("lendingclub-table-pilot-definition.json").read_bytes()
 BASE_RULE = json.loads(TAIL_DEFINITION)

@@ -11,15 +11,15 @@ from io import BytesIO
 
 import pdfplumber
 import pytest
-from parsetrail.core import v2_bounded_citi_benefits as bounded
-from parsetrail.core import v2_citi_benefit_worker as worker
-from parsetrail.core.v2_citi_benefits import (
+from parsetrail.core import bounded_citi_benefits as bounded
+from parsetrail.core import citi_benefit_worker as worker
+from parsetrail.core.citi_benefits import (
     EXTRACTOR_VERSION,
     FINGERPRINT_VERSION,
     STATIC_CAPTION_TEMPLATES,
     CitiBenefitEvidence,
 )
-from parsetrail.core.v2_worker_limits import WorkerError
+from parsetrail.core.worker_limits import WorkerError
 from pdfminer.psparser import LIT
 
 

@@ -147,7 +147,7 @@ def check_frozen_workers(binary: Path) -> None:
         ),
     ):
         process = subprocess.run(
-            [str(binary), "--v2-parser-worker", mode, str(512 * 1024 * 1024)],
+            [str(binary), "--parser-worker", mode, str(512 * 1024 * 1024)],
             input=source,
             capture_output=True,
             timeout=30,

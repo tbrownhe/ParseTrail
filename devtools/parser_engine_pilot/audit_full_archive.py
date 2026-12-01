@@ -15,12 +15,12 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from parsetrail.core.v2_bounded_pdf_text import pdf_decode_operation
-from parsetrail.core.v2_data_catalog import key_id_for_public_key
-from parsetrail.core.v2_pdf_routing import PDFRoutingError, select_pdf_definition
-from parsetrail.core.v2_source_pipeline import MAX_SOURCE_BYTES, SourcePipelineError, build_source_evidence
+from parsetrail.core.bounded_pdf_text import pdf_decode_operation
+from parsetrail.core.data_catalog import key_id_for_public_key
+from parsetrail.core.pdf_routing import PDFRoutingError, select_pdf_definition
+from parsetrail.core.source_pipeline import MAX_SOURCE_BYTES, SourcePipelineError, build_source_evidence
 
-from client.scripts.v2_catalog_release import signed_catalog_bytes
+from client.scripts.catalog_release import signed_catalog_bytes
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DEFINITIONS = Path(__file__).parent

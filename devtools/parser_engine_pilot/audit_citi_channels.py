@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from parsetrail.core.v2_channel_occurrences import Candidate, match_occurrences
+from parsetrail.core.channel_occurrences import Candidate, match_occurrences
 
 from devtools.parser_engine_pilot.citi_authoring import DEFINITION
 

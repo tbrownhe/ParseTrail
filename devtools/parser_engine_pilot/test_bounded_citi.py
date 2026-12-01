@@ -7,9 +7,9 @@ from io import BytesIO
 
 import pdfplumber
 import pytest
-from parsetrail.core.v2_bounded_citi import extract_bounded_citi
-from parsetrail.core.v2_citi_table import extract_citi_table
-from parsetrail.core.v2_worker_limits import WorkerError
+from parsetrail.core.bounded_citi import extract_bounded_citi
+from parsetrail.core.citi_table import extract_citi_table
+from parsetrail.core.worker_limits import WorkerError
 
 
 def sample_table_pdf() -> bytes:

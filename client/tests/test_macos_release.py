@@ -212,7 +212,7 @@ def test_missing_bundle_metadata_or_declared_executable_is_refused(bundle):
     metadata.unlink()
     with pytest.raises(native.MacReleaseError, match="metadata"):
         native._bundle_executable(bundle.root)
-    metadata.write_bytes(plistlib.dumps({"CFBundleExecutable": "Missing V2 executable"}))
+    metadata.write_bytes(plistlib.dumps({"CFBundleExecutable": "Missing ParseTrail executable"}))
     with pytest.raises(native.MacReleaseError, match="executable not found"):
         native._bundle_executable(bundle.root)
 

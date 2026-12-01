@@ -7,13 +7,13 @@ import json
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_single_column_summary import (
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.single_column_summary import (
     PlanLabelSummaryDefinition,
     SingleColumnSummaryError,
     parse_plan_label_summary,
 )
+from parsetrail.core.source_evidence import SourceEvidence
 
 DEFINITION = Path(__file__).with_name("fidelity-401k-summary-pilot-definition.json").read_bytes()
 

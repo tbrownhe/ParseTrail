@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from parsetrail.core.v2_citi_layout import CitiLayoutError, load_definition
+from parsetrail.core.citi_layout import CitiLayoutError, load_definition
 
 from devtools.parser_engine_pilot.citi_authoring import DEFINITION_BYTES
 

@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 
 import pytest
+from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_transamerica_summary_lines import (
+from parsetrail.core.transamerica_summary_lines import (
     RetirementSummaryDefinition,
     RetirementSummaryError,
     parse_retirement_summary,

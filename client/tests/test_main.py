@@ -24,6 +24,7 @@ def test_runtime_smoke_test_exits_before_gui_startup(monkeypatch):
     "args",
     [
         ["--unknown"],
+        ["--v2"],
         ["--create-profile"],
         ["--staging", "https://staging.example/api/v1"],
         ["--catalog-trust"],
@@ -35,7 +36,7 @@ def test_unsupported_ordinary_arguments_are_rejected_before_gui_or_configuration
 import importlib.abc,sys
 class Guard(importlib.abc.MetaPathFinder):
     def find_spec(self,fullname,path=None,target=None):
-        if fullname.startswith(("PySide6","parsetrail.core.v2_","parsetrail.core.settings","parsetrail.core.profile","parsetrail.gui")):
+        if fullname.startswith(("PySide6","parsetrail.core.","parsetrail.core.settings","parsetrail.core.profile","parsetrail.gui")):
             raise AssertionError("Import before argument validation: "+fullname)
 sys.meta_path.insert(0,Guard())
 from parsetrail.main import main
@@ -63,13 +64,13 @@ raise SystemExit(main())
 @pytest.mark.parametrize(
     "name,module",
     [
-        ("annotation-period", "v2_pdf_annotation_worker"),
-        ("xlsx-evidence", "v2_xlsx_worker"),
-        ("anchored-table", "v2_anchored_table_worker"),
-        ("wells-table", "v2_wells_table_worker"),
-        ("citi-table", "v2_citi_table_worker"),
-        ("citi-benefits", "v2_citi_benefit_worker"),
-        ("simple", "v2_pdf_text_worker"),
+        ("annotation-period", "pdf_annotation_worker"),
+        ("xlsx-evidence", "xlsx_worker"),
+        ("anchored-table", "anchored_table_worker"),
+        ("wells-table", "wells_table_worker"),
+        ("citi-table", "citi_table_worker"),
+        ("citi-benefits", "citi_benefit_worker"),
+        ("simple", "pdf_text_worker"),
     ],
 )
 def test_every_worker_dispatch_exits_before_gui(monkeypatch, name, module):
@@ -78,7 +79,7 @@ def test_every_worker_dispatch_exits_before_gui(monkeypatch, name, module):
         sys.modules, "parsetrail.core." + module, SimpleNamespace(main=lambda args: calls.append(args) or 23)
     )
     monkeypatch.setattr(main_module, "create_application", lambda *_args: pytest.fail("Worker opened GUI"))
-    monkeypatch.setattr(sys, "argv", ["parsetrail", "--v2-parser-worker", name, "limit"])
+    monkeypatch.setattr(sys, "argv", ["parsetrail", "--parser-worker", name, "limit"])
     assert main_module.main() == 23
     assert calls == [[name, "limit"] if name == "simple" else ["limit"]]
 
@@ -88,11 +89,11 @@ def test_fixture_and_offline_dispatch_do_not_open_ordinary_gui(monkeypatch, tmp_
     monkeypatch.setattr(main_module, "create_application", lambda *_args: pytest.fail("Diagnostic opened ordinary GUI"))
     monkeypatch.setitem(
         sys.modules,
-        "parsetrail.core.v2_fixture_verification",
+        "parsetrail.core.fixture_verification",
         SimpleNamespace(main=lambda args: calls.append(args) or 24),
     )
-    monkeypatch.setattr(sys, "argv", ["parsetrail", "--v2-verify-fixtures", "input", "--report", "output"])
-    assert main_module.main() == 24 and calls == [["--v2-verify-fixtures", "input", "--report", "output"]]
+    monkeypatch.setattr(sys, "argv", ["parsetrail", "--verify-fixtures", "input", "--report", "output"])
+    assert main_module.main() == 24 and calls == [["--verify-fixtures", "input", "--report", "output"]]
 
     def offline(mode, entrypoint, *, report_path):
         assert mode == "cached" and entrypoint is main_module.main and report_path == tmp_path / "report.json"
@@ -100,7 +101,7 @@ def test_fixture_and_offline_dispatch_do_not_open_ordinary_gui(monkeypatch, tmp_
         return 25
 
     monkeypatch.setitem(
-        sys.modules, "parsetrail.core.v2_offline_smoke", SimpleNamespace(run_offline_session_smoke=offline)
+        sys.modules, "parsetrail.core.offline_smoke", SimpleNamespace(run_offline_session_smoke=offline)
     )
     monkeypatch.setattr(
         sys,
@@ -146,12 +147,12 @@ def test_default_cancel_ignores_poisoned_legacy_environment_and_imports(tmp_path
 import importlib.abc,sys,json
 class Guard(importlib.abc.MetaPathFinder):
     def find_spec(self,fullname,path=None,target=None):
-        if fullname.startswith(("parsetrail.core.settings","parsetrail.core.profile","parsetrail.core.credentials","parsetrail.core.utils","parsetrail.core.initialize","parsetrail.core.auth","parsetrail.core.logging","parsetrail.gui.bootstrap","parsetrail.gui.main_window","dotenv")):
+        if fullname in ("parsetrail.core.settings","parsetrail.core.profile","parsetrail.core.credentials","parsetrail.core.utils","parsetrail.core.initialize","parsetrail.core.auth","parsetrail.core.logging","parsetrail.gui.bootstrap","parsetrail.gui.main_window","dotenv"):
             raise AssertionError("Forbidden legacy import: "+fullname)
 sys.meta_path.insert(0,Guard())
 from PySide6.QtWidgets import QDialog
-from parsetrail.gui.v2_profile_startup import V2ProfileStartupDialog
-V2ProfileStartupDialog.exec=lambda self:QDialog.Rejected
+from parsetrail.gui.profile_startup import ProfileStartupDialog
+ProfileStartupDialog.exec=lambda self:QDialog.Rejected
 from parsetrail.main import main,handle_signal
 result=main()
 try:handle_signal(2,None)

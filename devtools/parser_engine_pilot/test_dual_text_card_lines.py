@@ -7,13 +7,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_dual_text_card_lines import (
+from parsetrail.core.dual_text_card_lines import (
     DualTextCardDefinition,
     DualTextCardError,
     parse_dual_text_card,
 )
-from parsetrail.core.v2_pdf_lines import page_lines
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.source_evidence import SourceEvidence
 
 DEFINITION = Path(__file__).with_name("usbank-rei-card-pilot-definition.json").read_bytes()
 

@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 
 import pytest
-from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_investment_summary_lines import (
+from parsetrail.core.investment_summary_lines import (
     InvestmentSummaryDefinition,
     InvestmentSummaryError,
     parse_investment_summary,
 )
-from parsetrail.core.v2_pdf_lines import page_lines
+from parsetrail.core.pdf_lines import page_lines
+from parsetrail.core.source_evidence import SourceEvidence
 
 DEFINITION = Path(__file__).with_name("fidelity-hsa-summary-pilot-definition.json").read_bytes()
 

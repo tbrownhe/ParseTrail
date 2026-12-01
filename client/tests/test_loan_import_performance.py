@@ -1,0 +1,70 @@
+"""Repeated archive validation is shared only within an unchanged operation."""
+
+import pytest
+from parsetrail.core.evidence_reference import decode_source_allocation
+from parsetrail.core.loan_history_lines import parse_loan_history
+from parsetrail.core.profile_store import ProfileStore
+from parsetrail.core.transactions import transaction_scope
+
+from devtools.parser_engine_pilot import test_loan_history_lines as capital
+
+from .test_loan_payments import PREFERENCES, _profile
+
+
+def test_multiple_loan_components_share_one_overlap_inventory(tmp_path, monkeypatch):
+    evidence = parse_loan_history(
+        capital.DEFINITION,
+        capital.lines(
+            changes={
+                5: "01/16/2026 Payment Received -$100.00 -$10.00 = -$110.00",
+            }
+        ),
+    )
+    path = tmp_path / "components.db"
+    _profile(path, evidence=evidence)
+    with ProfileStore.open(path) as store:
+        calls = 0
+        original = store._source_overlap_index
+
+        def counted(**kwargs):
+            nonlocal calls
+            calls += 1
+            return original(**kwargs)
+
+        monkeypatch.setattr(store, "_source_overlap_index", counted)
+        with transaction_scope(store):
+            rows = store._loan_component_rows(PREFERENCES, source_sha256=evidence.source_sha256)
+            assert len(rows) == 2 and all(row.eligible for row in rows)
+            assert calls == 1
+
+
+def test_lender_only_manifest_does_not_build_unused_bank_inventory(tmp_path, monkeypatch):
+    path = tmp_path / "lender-only.db"
+    _bank, rows = _profile(path)
+    with ProfileStore.open(path) as store:
+
+        def unused_bank_inventory(*_args, **_kwargs):
+            raise AssertionError("A lender-only posting has no selected bank evidence")
+
+        monkeypatch.setattr(store, "_transfer_movements", unused_bank_inventory)
+        with transaction_scope(store):
+            manifest = store._loan_build((None, rows), PREFERENCES)
+            assert manifest.bank is None and manifest.principal_minor == 20000 and manifest.interest_minor == 2000
+
+
+def test_posting_index_reuse_ends_on_any_write_epoch_even_rolled_back(tmp_path):
+    path = tmp_path / "index-epoch.db"
+    _bank, rows = _profile(path)
+    with ProfileStore.open(path) as store:
+        source = decode_source_allocation(rows[0]).source_sha256
+        with transaction_scope(store, write=True):
+            with store._verified_source_operation(retained_sources=frozenset({source})):
+                first = store._source_overlap_index(_posting_only=True)
+                assert store._source_overlap_index(_posting_only=True) is first
+                with pytest.raises(RuntimeError, match="Rollback category edit"):
+                    with store._atomic_write("changed"):
+                        store.add_category_account("expense:changed", "Changed", "expense")
+                        raise RuntimeError("Rollback category edit")
+                assert store._source_overlap_index(_posting_only=True) is not first
+                assert all(category.id != "expense:changed" for category in store.category_accounts())
+            assert store._source_read_posting_overlap is None and store._source_read_evidence is None

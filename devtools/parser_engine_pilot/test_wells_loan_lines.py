@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 
 import pytest
+from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.source_evidence import SourceEvidence
-from parsetrail.core.v2_pdf_lines import page_lines
-from parsetrail.core.v2_wells_loan_lines import WellsLoanDefinition, WellsLoanError, parse_wells_loan
+from parsetrail.core.wells_loan_lines import WellsLoanDefinition, WellsLoanError, parse_wells_loan
 
 DEFINITION = Path(__file__).with_name("wells-loan-pilot-definition.json").read_bytes()
 
@@ -87,7 +87,7 @@ def empty_register_lines(*, extra=(), change=None):
 
 
 def test_explicit_empty_register_has_located_proof_and_unknown_period_start():
-    from parsetrail.core.v2_source_quality import source_quality_findings
+    from parsetrail.core.source_quality import source_quality_findings
 
     source = empty_register_lines()
     output = parse_wells_loan(DEFINITION, source)
@@ -120,7 +120,7 @@ def test_explicit_empty_register_has_located_proof_and_unknown_period_start():
     ],
 )
 def test_explicit_empty_register_does_not_hide_unknown_exterior_money_or_dates(extra):
-    from parsetrail.core.v2_source_quality import source_quality_findings
+    from parsetrail.core.source_quality import source_quality_findings
 
     output = parse_wells_loan(DEFINITION, empty_register_lines(extra=(extra,)))
     assert output.payload.accounts[0].rows == ()
@@ -143,7 +143,7 @@ def test_explicit_empty_register_does_not_hide_unknown_exterior_money_or_dates(e
     ],
 )
 def test_zero_capture_and_equal_endpoints_do_not_establish_complete_register(change):
-    from parsetrail.core.v2_source_quality import source_quality_findings
+    from parsetrail.core.source_quality import source_quality_findings
 
     output = parse_wells_loan(DEFINITION, empty_register_lines(change=change))
     assert output.payload.accounts[0].rows == ()
@@ -154,7 +154,7 @@ def test_zero_capture_and_equal_endpoints_do_not_establish_complete_register(cha
 
 
 def test_complete_coupon_and_quoted_auxiliary_dates_do_not_become_activity():
-    from parsetrail.core.v2_source_quality import source_quality_findings
+    from parsetrail.core.source_quality import source_quality_findings
 
     context = (
         "Total of Payments Received Since the Last Statement: $0.00",

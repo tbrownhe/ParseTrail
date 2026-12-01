@@ -42,7 +42,6 @@ class Settings(BaseSettings):
 
     # Local resources
     STATEMENTS_DIR: str = ""
-    PLUGINS_DIR: str = ""
 
     # Remote resources
     SSH_KEY_PATH: str = ""
@@ -83,8 +82,6 @@ settings = Settings(_env_file=SELECTED_ENV_FILE)  # type: ignore
 def require_runtime_settings(current: Settings | None = None) -> Settings:
     """Reject incomplete configuration only when a devtool operation starts."""
     current = current or settings
-    if not current.PLUGINS_DIR:
-        raise ValueError("PLUGINS_DIR is required for statement parser development")
     if current.ENVIRONMENT in {"staging", "production"} and os.getenv("PARSETRAIL_ENV_FILE") is None:
         raise ValueError("Staging and production devtool operations require an explicit --env-file")
     if current.SSH_TUNNEL_ENABLE:

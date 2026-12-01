@@ -72,8 +72,8 @@ sys.meta_path.insert(0, Guard())
 import parsetrail.main as entry
 assert Path(entry.__file__).resolve() == Path(sys.argv.pop(1)).resolve()
 from PySide6.QtWidgets import QDialog
-from parsetrail.gui.v2_profile_startup import V2ProfileStartupDialog
-V2ProfileStartupDialog.exec = lambda self: QDialog.Rejected
+from parsetrail.gui.profile_startup import ProfileStartupDialog
+ProfileStartupDialog.exec = lambda self: QDialog.Rejected
 runpy.run_module('parsetrail', run_name='__main__')
 """
     # A local .env is deliberately unusable; no startup path should load it.
@@ -129,13 +129,13 @@ def test_bad_explicit_trust_refuses_before_gui(tmp_path, monkeypatch, capsys, pa
     if payload is not None:
         trust.write_text(payload, encoding="utf-8")
     monkeypatch.setattr(main_module, "create_application", lambda *_: pytest.fail("Invalid trust opened Qt"))
-    assert main_module.run_v2_workspace(["--catalog-trust", str(trust)]) == 2
+    assert main_module.run_workspace(["--catalog-trust", str(trust)]) == 2
     assert "could not start" in capsys.readouterr().err
     assert {item.name for item in tmp_path.iterdir()} == ({"trust.json"} if payload is not None else set())
 
 
 def test_explicit_trust_reaches_chooser(tmp_path, monkeypatch, qapp):
-    import parsetrail.gui.v2_profile_startup as startup_module
+    import parsetrail.gui.profile_startup as startup_module
     from PySide6.QtWidgets import QDialog
 
     trust = tmp_path / "public-keys.json"
@@ -155,9 +155,9 @@ def test_explicit_trust_reaches_chooser(tmp_path, monkeypatch, qapp):
         def deleteLater(self):
             pass
 
-    monkeypatch.setattr(startup_module, "V2ProfileStartupDialog", CancelledStartup)
+    monkeypatch.setattr(startup_module, "ProfileStartupDialog", CancelledStartup)
     assert (
-        main_module.run_v2_workspace(
+        main_module.run_workspace(
             [
                 "--catalog-trust",
                 str(trust),
@@ -173,21 +173,21 @@ def test_explicit_trust_reaches_chooser(tmp_path, monkeypatch, qapp):
 
 
 def test_explicit_profile_verifies_existing_catalog_with_selected_trust(tmp_path, monkeypatch, qapp):
-    import parsetrail.gui.v2_workspace_admission as admission_module
-    import parsetrail.gui.v2_workspace_window as window_module
-    from parsetrail.core.v2_data_catalog import CatalogError
-    from parsetrail.core.v2_workspace import V2Workspace
-    from scripts.v2_catalog_release import signed_catalog_bytes
+    import parsetrail.gui.workspace_admission as admission_module
+    import parsetrail.gui.workspace_window as window_module
+    from parsetrail.core.data_catalog import CatalogError
+    from parsetrail.core.workspace import Workspace
+    from scripts.catalog_release import signed_catalog_bytes
 
     trust = tmp_path / "public-keys.json"
     private, expected = _trust_file(trust)
     definitions = tmp_path / "definitions"
     definitions.mkdir()
     (definitions / "cash-definition.json").write_bytes(
-        (REPOSITORY / "devtools/v2_fresh_slice/synthetic-posted-cash-definition.json").read_bytes()
+        (REPOSITORY / "devtools/source_fixtures/synthetic-posted-cash-definition.json").read_bytes()
     )
     snapshot, signature, _ = signed_catalog_bytes(definitions, private, release_sequence=1, source_revision="a" * 40)
-    workspace = V2Workspace.create(
+    workspace = Workspace.create(
         tmp_path / "profile.db",
         tmp_path / "catalog",
         trusted_keys=expected,
@@ -205,7 +205,7 @@ def test_explicit_profile_verifies_existing_catalog_with_selected_trust(tmp_path
             pass
 
     monkeypatch.setattr(admission_module, "admit_workspace", lambda selected: None)
-    monkeypatch.setattr(window_module, "V2WorkspaceWindow", Window)
+    monkeypatch.setattr(window_module, "WorkspaceWindow", Window)
     monkeypatch.setattr(qapp, "exec", lambda: 0)
     arguments = [
         "--profile",
@@ -215,17 +215,17 @@ def test_explicit_profile_verifies_existing_catalog_with_selected_trust(tmp_path
         "--preferences",
         str(workspace.preferences_path),
     ]
-    assert main_module.run_v2_workspace([*arguments, "--catalog-trust", str(trust)]) == 0
+    assert main_module.run_workspace([*arguments, "--catalog-trust", str(trust)]) == 0
     assert len(seen) == 1 and seen[0].catalog_cache.trusted_keys == expected
     assert seen[0].catalog_cache.load_current().snapshot == snapshot
     assert workspace.profile_path.read_bytes() == before
 
     other_trust = tmp_path / "unrelated-keys.json"
     _trust_file(other_trust)
-    assert main_module.run_v2_workspace([*arguments, "--catalog-trust", str(other_trust)]) == 2
+    assert main_module.run_workspace([*arguments, "--catalog-trust", str(other_trust)]) == 2
     assert len(seen) == 1 and workspace.profile_path.read_bytes() == before
     with pytest.raises(CatalogError, match="untrusted_key"):
-        V2Workspace(workspace.profile_path, workspace.catalog_cache.root, trusted_keys={}).verify_local_configuration()
+        Workspace(workspace.profile_path, workspace.catalog_cache.root, trusted_keys={}).verify_local_configuration()
 
 
 def test_real_bounded_child_uses_editable_checkout_without_pythonpath(tmp_path):
@@ -237,15 +237,15 @@ class Guard(importlib.abc.MetaPathFinder):
         if fullname.startswith(('PySide6', 'parsetrail.gui')):
             raise AssertionError('Worker imported Qt')
 sys.meta_path.insert(0, Guard())
-import parsetrail.core.v2_pdf_text_worker as worker
+import parsetrail.core.pdf_text_worker as worker
 assert Path(worker.__file__).resolve() == Path(sys.argv[1]).resolve()
 from parsetrail.core.runtime_smoke import _sample_pdf
-from parsetrail.core.v2_worker_limits import run_worker
+from parsetrail.core.worker_limits import run_worker
 result = run_worker('pdf_text_simple', _sample_pdf(), output_limit=1024 * 1024)
 assert json.loads(result)['pages'] == ['ParseTrail smoke']
 """
     result = subprocess.run(
-        [sys.executable, "-c", code, str(Path(main_module.__file__).parent / "core/v2_pdf_text_worker.py")],
+        [sys.executable, "-c", code, str(Path(main_module.__file__).parent / "core/pdf_text_worker.py")],
         cwd=tmp_path,
         env=_environment(tmp_path),
         capture_output=True,

@@ -14,17 +14,17 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from parsetrail.core.v2_account_setup import export_setup
-from parsetrail.core.v2_command_serialization import command_payload
-from parsetrail.core.v2_ordinary_changes import (
+from parsetrail.core.account_setup import export_setup
+from parsetrail.core.command_serialization import command_payload
+from parsetrail.core.ordinary_changes import (
     OrdinaryChangeEffect,
     OrdinaryChangePreview,
     OrdinaryChangeSelection,
 )
-from parsetrail.core.v2_preferences import V2Preferences
-from parsetrail.core.v2_profile_store import ProfileFormatError, V2ProfileStore, _decode_journal
-from parsetrail.core.v2_schema_migrations import inspect_revision, schema_fingerprint
-from parsetrail.core.v2_transaction_tags import TagAssignmentPreview, TagFilter
+from parsetrail.core.preferences import Preferences
+from parsetrail.core.profile_store import ProfileFormatError, ProfileStore, _decode_journal
+from parsetrail.core.schema_migrations import inspect_revision, schema_fingerprint
+from parsetrail.core.transaction_tags import TagAssignmentPreview, TagFilter
 
 FIXTURE = Path(__file__).with_name("fixtures") / "current_profile_0037.sql.gz"
 METADATA = FIXTURE.with_name("current_profile_0037.metadata.json")
@@ -64,7 +64,7 @@ def exact_database_claims(connection):
 
 def read_model_claims(store):
     start, end = date(2026, 1, 1), date(2027, 1, 1)
-    preferences = V2Preferences(allow_assumed_posting_dates=True)
+    preferences = Preferences(allow_assumed_posting_dates=True)
     ordinary = command_payload(store.ordinary_change_snapshot(preferences=preferences))
     # This authorization value binds to path/device/inode. It must differ for
     # a restored copy; portable domain claims and persisted receipt bytes do not.
@@ -108,7 +108,7 @@ def restore_preview(payload):
         effect["entries"] = tuple(_decode_journal(json.dumps(entry)) for entry in effect["entries"])
         effects.append(OrdinaryChangeEffect(**effect))
     value["effects"] = tuple(effects)
-    value["preferences"] = V2Preferences(**value["preferences"])
+    value["preferences"] = Preferences(**value["preferences"])
     return OrdinaryChangePreview(**value)
 
 
@@ -135,7 +135,7 @@ def test_frozen_current_profile_audit_reads_and_literal_backup_preserve_all_clai
     path, expected = golden_profile
     before = path.read_bytes()
     inode = path.stat().st_ino
-    with V2ProfileStore.open(path, read_only=True) as store:
+    with ProfileStore.open(path, read_only=True) as store:
         store.audit_profile()
         assert exact_database_claims(store.connection) == expected["database"]
         assert read_model_claims(store) == expected["read_models"]
@@ -143,10 +143,10 @@ def test_frozen_current_profile_audit_reads_and_literal_backup_preserve_all_clai
             loaded = store.load_import(original["source_sha256"])
             assert hashlib.sha256(loaded.source).hexdigest() == original["raw_sha256"]
     assert path.read_bytes() == before and path.stat().st_ino == inode
-    backup = V2ProfileStore.snapshot_to(path, tmp_path / "current-profile.dbb")
+    backup = ProfileStore.snapshot_to(path, tmp_path / "current-profile.dbb")
     assert backup.read_bytes().startswith(b"SQLite format 3\0")
-    restored = V2ProfileStore.snapshot_to(backup, tmp_path / "restored.db")
-    with V2ProfileStore.open(restored, read_only=True) as store:
+    restored = ProfileStore.snapshot_to(backup, tmp_path / "restored.db")
+    with ProfileStore.open(restored, read_only=True) as store:
         assert exact_database_claims(store.connection) == expected["database"]
         assert read_model_claims(store) == expected["read_models"]
 
@@ -166,7 +166,7 @@ def verify_same_file_receipt_retries(store, expected):
 def test_frozen_receipts_preserve_copy_refusal_and_portable_exact_retries(golden_profile):
     path, expected = golden_profile
     retry = expected["retries"]
-    with V2ProfileStore.open(path) as store:
+    with ProfileStore.open(path) as store:
         for name in ("correction", "hsa_designation", "historical_ordinary"):
             with pytest.raises(ProfileFormatError) as refused:
                 store.post_ordinary_changes(restore_preview(retry[name]["preview"]))
@@ -180,7 +180,7 @@ def test_frozen_receipts_preserve_copy_refusal_and_portable_exact_retries(golden
         transfer = retry["transfer"]
         assert (
             store.post_reviewed_transfer(
-                transfer["outgoing"], transfer["incoming"], preferences=V2Preferences(), reason=transfer["reason"]
+                transfer["outgoing"], transfer["incoming"], preferences=Preferences(), reason=transfer["reason"]
             )
             == transfer["event_id"]
         )

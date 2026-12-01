@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 
 import pytest
-from parsetrail.core import v2_pdf_lines as pdf_lines
-from parsetrail.core.v2_pdf_lines import PDFLineError, page_lines
+from parsetrail.core import pdf_lines as pdf_lines
+from parsetrail.core.pdf_lines import PDFLineError, page_lines
 
 
 def test_page_locations_keep_raw_text_and_replay_provenance() -> None:

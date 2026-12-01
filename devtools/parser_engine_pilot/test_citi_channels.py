@@ -6,8 +6,8 @@ from datetime import date
 from functools import partial
 
 import pytest
-from parsetrail.core.v2_channel_occurrences import Candidate, OccurrenceError
-from parsetrail.core.v2_citi_channels import resolve as resolve_with_rule
+from parsetrail.core.channel_occurrences import Candidate, OccurrenceError
+from parsetrail.core.citi_channels import resolve as resolve_with_rule
 
 from devtools.parser_engine_pilot.citi_authoring import DEFINITION
 
