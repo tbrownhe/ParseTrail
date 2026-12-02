@@ -297,3 +297,62 @@ synthetic fixtures and aggregate measurements are committed. Owner-profile backu
 and preserving schema-39 activation were requested as the final scoped action;
 no permission is inferred from elapsed time or these test results. Matching real
 transactions always requires the application's explicit selected confirmation.
+
+## Follow-up: Review all latency investigation
+
+Owner feedback: proposed matches look accurate; opening review for all 385 ready
+pairs causes a noticeable CPU burst and approximately six seconds of waiting.
+This follow-up profiles that action only. The current owner database was opened
+read-only for a SQLite backup; all native experiments used disposable copies.
+No runtime source, schema, matching policy or owner data was changed, and no
+confirmation was accepted.
+
+The populated copy has 1,820 sides, 945 candidate edges, 1,014 connected groups and
+exactly 385 ready pairs. Native Windows measurements use Segoe UI 9 at 1280x800;
+absolute timings differ from the owner's observation, but the measured hotspot
+is consistent across two ordinary runs and two isolated table profiles.
+
+| Stage | First measured click | Repeat click |
+| --- | ---: | ---: |
+| Rebuild proposed table on GUI thread | 12.113 s | 11.948 s |
+| Preview actor execution, including result boundary | 1.375 s | 1.231 s |
+| Of actor time: rebuild current matching plan | 1.154 s | 1.005 s |
+| Of actor time: construct selected preview | 0.153 s | 0.157 s |
+| Construct confirmation dialog | 0.005 s | 0.005 s |
+| Show and initially paint dialog | 0.011 s | 0.008 s |
+| Total click to visible confirmation | 13.578 s | 13.268 s |
+
+`TransferWorkspace._review_all()` calls `_render_prepared()` although only the
+included state changed. That replaces every cell in the existing five-column
+table: **1,925 `QTableWidget.setItem` calls**. Isolated cProfile attributes
+12.455 of 12.579 seconds, then 11.764 of 11.869 seconds, to these native calls
+(over 99% of the table rebuild). The final `resizeRowsToContents()` costs only
+0.022–0.023 seconds. Double traversal of the submitted immutable command costs
+about 0.06–0.07 seconds in total; it is not the principal delay.
+
+A process-local prototype synchronizes existing check states with signals blocked,
+then updates action availability, preserving the same selected pair IDs and the
+unchanged authoritative preview path. Isolated assertions verify all 385 boxes
+actually change in each direction: excluding takes 0.019 seconds and including
+takes 0.010 seconds, including event processing. The complete native journey with
+this prototype opens confirmation in **1.470 / 1.314 seconds**, with click handlers
+returning in 0.039 / 0.044 seconds. Both runs cancel confirmation, retain the
+prepared selection and finish with raw process exit 0; journal counts remain
+unchanged. The isolated table profiling process also exits 0 with normal cleanup.
+
+Recommended remediation: update existing inclusion cells in place for Review all
+and clearing choices; reserve complete table reconstruction for changed prepared
+data or visible membership. Keep stable IDs, sorting, selection, scroll position,
+explicit inclusion and the existing preview/confirmation checks. No schema change
+is needed. The remaining approximately one-second current-plan recomputation is a
+separate, smaller optimization candidate; changing its freshness boundary is not
+needed to remove this GUI stall.
+
+Diagnostics remain ignored under `scratch/review-all-profiling/`. An extra combined
+GUI/worker cProfile pass timed out before returning a preview and is not counted
+as successful evidence; its two preceding unprofiled measurements and the separate
+completed table profiles are reported above. A subsequent unprofiled full-journey
+prototype completed twice. Read-only source tracing independently confirmed the
+call chain and identified other repeated reads/serialization as secondary
+hypotheses, without attributing unmeasured costs to them. Deployment of the
+prototype is outside this profiling result; the source-running app is unchanged.
