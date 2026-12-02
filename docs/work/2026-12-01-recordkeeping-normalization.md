@@ -7,7 +7,7 @@ Implementation: complete and committed; owner-authorized Tobias profile migrated
 Automated verification: disposable migration, native and final affected-module integration pass.
 Design verification: storage-only change; existing desktop journeys must regress.
 Independent review: complete; financial, migration, receipt, recovery and provenance findings resolved.
-Owner acceptance: pending migration confirmation before transfer algorithm work.
+Owner acceptance: owner confirmed existing workflows work on 2026-12-01 and authorized the transfer phase.
 Release authorization: no publication/signing. Owner-authorized current-profile
 migration completed after disposable-copy, preservation and integrated checks; no reset.
 
@@ -241,8 +241,8 @@ Commits: docs-first `e82dbe5`; normalized persistence `3c67299`; preservation an
 failure fixtures `4ca2366`; provenance query integration `7e6a55a`; benchmark and
 final regression evidence `3aa2c86`. Focused commit gates and hooks passed.
 
-The existing terminal command can reopen the same named profile. **Owner
-confirmation of existing review/report/document behavior remains pending.**
-Transfer matching, pending-to-pending eligibility, late-evidence reconsideration
-and group replacement algorithm work has not started and will wait for that
-confirmation. No agent test or data-preserving migration is owner acceptance.
+The existing terminal command reopens the same named profile. The owner
+subsequently confirmed that existing workflows work and authorized the transfer
+phase on 2026-12-01. That subsequent work has its own record; this normalization
+phase introduced no transfer algorithm changes. Agent checks remain distinct
+from that actual owner confirmation.

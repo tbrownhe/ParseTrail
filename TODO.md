@@ -6,10 +6,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+Implement [complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md):
+all pending transfers, one confirmed proposal set, protected saved choices and
+explicit atomic reconsideration of connected groups. Test on disposable profiles.
+
 [Relational recordkeeping normalization](docs/work/2026-12-01-recordkeeping-normalization.md)
 is implemented, independently reviewed and migrated in place to schema 38 with
-verified recovery backup and exact existing-record preservation. Owner workflow
-confirmation remains pending; transfer algorithm work waits for that confirmation.
+verified recovery backup and exact existing-record preservation. The owner has
+confirmed existing workflows work and authorized the transfer phase.
 
 [Named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md)
 is complete: portable profile folders, app/local configuration, explicit recent-profile
