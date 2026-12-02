@@ -215,7 +215,7 @@ def saved_reason_text(reason):
         # note capacity. Recognizing their syntax grants no write authority;
         # the format-specific receipt independently proves both commitments.
         anchored = re.fullmatch(
-            r"(.{1,500})\n\[Selected authorization [0-9a-f]{64}\]\n\[Resolution set [0-9a-f]{64}\]",
+            r"(.{1,500})\n\[Selected authorization [0-9a-f]{64}\]\n\[(?:Resolution set|Resolution change) [0-9a-f]{64}\]",
             value,
             flags=re.DOTALL,
         )
@@ -414,7 +414,7 @@ def links(store, items):
         number, link_id, version, reason, checksum, created = saved
         if (
             number <= 0
-            or reason != reason_text(reason)
+            or reason != saved_reason_text(reason)
             or checksum != digest(list(saved[:-2]) + [created])
             or link_id in actions
         ):
@@ -506,6 +506,49 @@ def require_unmatched(store, event_id):
     return next((item for item in items if item.id == event_id), None)
 
 
+def _retained_designations(store, raw, latest, pending):
+    inactive = tuple(
+        review for review in latest.values() if review.action == "pending" and review.row_id not in pending
+    )
+    if not inactive:
+        return raw
+    by_id = {item.row_ids[0]: item for item in raw}
+    consumed = store._active_consumed()
+    for review in inactive:
+        if consumed.get(review.row_id, 0):
+            continue
+        current = by_id.get(review.row_id)
+        if current is not None:
+            by_id[review.row_id] = replace(
+                current,
+                status="stale",
+                posting_allowed=False,
+                reason="Transfer designation context changed; review it again.",
+            )
+            continue
+        m = review.movement
+        by_id[review.row_id] = ResolutionItem(
+            "row:" + review.row_id,
+            "source",
+            (review.row_id,),
+            review.source_sha256,
+            review.account_id,
+            m.account_name,
+            m.posting_date,
+            abs(m.amount_minor),
+            "outgoing" if m.amount_minor < 0 else "incoming",
+            "blocked",
+            "Transfer designation source is unavailable or blocked by overlap/account context.",
+            "",
+            m.description,
+            (),
+            False,
+            m.date_provenance,
+            ((m.posting_date, m.date_provenance),),
+        )
+    return tuple(by_id.values())
+
+
 def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
     from parsetrail.core.ordinary_batch import check_cancelled
 
@@ -556,11 +599,11 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
         )
         for m in movements
     )
+    raw = _retained_designations(store, raw, latest, pending)
     all_items = items + raw
-    # Index before computing dates. Raw archive rows are deliberate manual
-    # alternatives, but two raw rows can never resolve each other here. The old
-    # Cartesian scan computed every date pair before checking that exclusion.
-    incoming_by_amount, posted_incoming_by_amount = defaultdict(list), defaultdict(list)
+    # At least one raw endpoint must be a current designation. Keep a smaller
+    # index for undesignated outflows instead of visiting raw/raw non-edges.
+    incoming_by_amount, designated_or_posted_incoming = defaultdict(list), defaultdict(list)
     accounts, date_bounds, canonical_accounts = {}, {}, {}
     for item in all_items:
         budget.check()
@@ -574,20 +617,20 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
             canonical_accounts[item.expected_destination_account_id] = store.canonical_account_id(
                 item.expected_destination_account_id
             )
-        if item.status not in {"unmatched", "unposted"}:
+        if item.status not in {"unmatched", "unposted", "matched", "stale"}:
             continue
         dates = item.source_dates or ((item.posting_date, item.date_provenance),)
         ordinals = tuple(date.fromisoformat(day).toordinal() for day, _provenance in dates)
         date_bounds[item.id] = min(ordinals), max(ordinals)
         if item.direction == "incoming":
             incoming_by_amount[item.gross_minor].append(item)
-            if item.kind != "source":
-                posted_incoming_by_amount[item.gross_minor].append(item)
+            if item.kind != "source" or item.row_ids[0] in pending:
+                designated_or_posted_incoming[item.gross_minor].append(item)
     expected_keys = {
         (item.gross_minor, canonical_accounts[item.expected_destination_account_id])
         for item in all_items
         if item.direction == "outgoing"
-        and item.status in {"unmatched", "unposted"}
+        and item.status in {"unmatched", "unposted", "matched", "stale"}
         and item.expected_destination_account_id is not None
     }
 
@@ -611,13 +654,15 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
         return indexes, account_sets, expected_indexes
 
     incoming_indexes = prepare_indexes(incoming_by_amount)
-    posted_indexes = prepare_indexes(posted_incoming_by_amount)
+    designated_indexes = prepare_indexes(designated_or_posted_incoming)
     candidates = []
     for outgoing in all_items:
         budget.check()
-        if outgoing.direction != "outgoing" or outgoing.status not in {"unmatched", "unposted"}:
+        if outgoing.direction != "outgoing" or outgoing.status not in {"unmatched", "unposted", "matched", "stale"}:
             continue
-        indexes, account_sets, expected_indexes = posted_indexes if outgoing.kind == "source" else incoming_indexes
+        indexes, account_sets, expected_indexes = (
+            designated_indexes if outgoing.kind == "source" and outgoing.row_ids[0] not in pending else incoming_indexes
+        )
         expected = (
             canonical_accounts[outgoing.expected_destination_account_id]
             if outgoing.expected_destination_account_id is not None
@@ -642,6 +687,12 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
             )
         for incoming in peers:
             budget.check()
+            if (
+                outgoing.kind == incoming.kind == "source"
+                and outgoing.row_ids[0] not in pending
+                and incoming.row_ids[0] not in pending
+            ):
+                continue
             if accounts[outgoing.id] == accounts[incoming.id]:
                 continue
             # A component bundle can contain several independently dated legs.
@@ -662,7 +713,11 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
     # and date-disabled competitors. The basis still covers all source facts:
     # a later import or decision must invalidate this plan even if isolated.
     endpoints = {identity for pair in candidates for identity in (pair.outgoing_id, pair.incoming_id)}
-    relevant_items = items + tuple(item for item in raw if item.id in endpoints)
+    relevant_items = items + tuple(
+        item
+        for item in raw
+        if item.id in endpoints or item.row_ids[0] in pending or item.status in {"stale", "blocked"}
+    )
     return ResolutionSnapshot(
         relevant_items,
         tuple(candidates),
@@ -696,7 +751,7 @@ def _append_prepared_leg(store, movement, entry, *, reason, basis):
     The owning service validates the complete allocation set before any write,
     creates code-owned clearing and validates complete saved history afterward.
     """
-    reason = reason_text(reason)
+    reason = saved_reason_text(reason)
     payload = canonical(asdict(movement))
     event_id = "review:unresolved:" + digest([payload, basis, reason])
     if entry != leg_entry(movement, event_id, reason):
@@ -825,8 +880,8 @@ def resolve(store, outgoing_id, incoming_id, *, preferences, expected_basis_sha2
             raise
 
 
-def withdraw_link(store, link_id, *, expected_version, reason):
-    reason = reason_text(reason)
+def withdraw_link(store, link_id, *, expected_version, reason, _saved_reason=None):
+    reason = reason_text(reason) if _saved_reason is None else saved_reason_text(_saved_reason)
     store._require_writable()
     if store.connection.in_transaction and not owns_transaction(store.connection):
         raise error("resolution_requires_committed_snapshot")
@@ -836,6 +891,15 @@ def withdraw_link(store, link_id, *, expected_version, reason):
             link = next((item for item in history if item.link_id == link_id), None)
             if link is None or link.version != expected_version:
                 raise error("resolution_link_changed")
+            from parsetrail.core.storage_event_sides import read_origination_summaries
+
+            if any(
+                event.status == "active"
+                and event.mode == "bank_funding"
+                and event.event_id in (link.outgoing_id, link.incoming_id)
+                for event in read_origination_summaries(store.connection)
+            ):
+                raise error("loan_setup_withdraw_borrowing_before_match")
             prior = store.connection.execute(
                 "SELECT a.reason FROM TransferResolutionActions a JOIN TransferResolutionLinks l ON l.link_id=a.link_id WHERE l.key=?",
                 (link_id,),

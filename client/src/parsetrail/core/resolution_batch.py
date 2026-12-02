@@ -30,6 +30,12 @@ from parsetrail.core.resolution import (
     snapshot,
     validate_history,
 )
+from parsetrail.core.resolution_decisions import (
+    ResolutionDecision,
+    ResolutionGroup,
+    groups_for_snapshot,
+    read_decisions,
+)
 from parsetrail.core.settlements import TransferMovement
 from parsetrail.core.transactions import owns_transaction, transaction_scope
 from parsetrail.core.transfer_batch import profile_identity
@@ -54,6 +60,37 @@ class ResolutionPlan:
     profile_sha256: str
     preferences: Preferences
     plan_sha256: str
+    groups: tuple[ResolutionGroup, ...] = ()
+    proposed_pairs: tuple[ResolutionCandidate, ...] = ()
+    decisions: tuple[ResolutionDecision, ...] = ()
+    blocked_item_ids: tuple[str, ...] = ()
+    profile_revision: int = 0
+    waiting_item_ids: tuple[str, ...] = ()
+
+    @property
+    def pair_effects(self):
+        return tuple(
+            (
+                pair_key(pair),
+                ("link_existing", "record_one", "record_both")[
+                    sum(identifier.startswith("row:") for identifier in pair_key(pair))
+                ],
+            )
+            for pair in self.snapshot.candidates
+        )
+
+    @property
+    def ready_proposed_pairs(self):
+        ready_keys = {key for group in self.groups if group.status == "ready" for key in group.proposed_keys}
+        active = {
+            identifier
+            for link in self.snapshot.links
+            if link.status == "active"
+            for identifier in (link.outgoing_id, link.incoming_id)
+        }
+        return tuple(
+            pair for pair in self.proposed_pairs if pair_key(pair) in ready_keys and not (set(pair_key(pair)) & active)
+        )
 
 
 @dataclass(frozen=True)
@@ -96,20 +133,54 @@ def preview_digest(preview):
 def _prepare(store, *, preferences, max_day_gap, cancelled):
     check_cancelled(cancelled)
     current = snapshot(store, preferences=preferences, max_day_gap=max_day_gap, cancelled=cancelled)
+    decisions = read_decisions(store, current.links)
+    groups = groups_for_snapshot(store, current, preferences, decisions, cancelled=cancelled)
+    active = {
+        identity
+        for link in current.links
+        if link.status == "active"
+        for identity in (link.outgoing_id, link.incoming_id)
+    }
     degrees = Counter(identity for pair in current.candidates for identity in pair_key(pair))
     ready = tuple(
         pair
         for pair in current.candidates
-        if pair.automatic and pair.posting_allowed and degrees[pair.outgoing_id] == degrees[pair.incoming_id] == 1
+        if pair.automatic
+        and pair.posting_allowed
+        and degrees[pair.outgoing_id] == degrees[pair.incoming_id] == 1
+        and not (set(pair_key(pair)) & active)
     )
     ready_keys = {pair_key(pair) for pair in ready}
     conflicts = tuple(pair for pair in current.candidates if pair_key(pair) not in ready_keys)
     missing = (
-        tuple(item.id for item in current.items if item.status == "unmatched" and not degrees[item.id])
+        tuple(item.id for item in current.items if item.status in {"unmatched", "unposted"} and not degrees[item.id])
         if current.candidate_limit_reason is None
         else ()
     )
-    result = ResolutionPlan(current, ready, conflicts, missing, profile_identity(store), preferences, "")
+    proposals = {key for group in groups for key in group.proposed_keys}
+    saved_keys = {(link.outgoing_id, link.incoming_id) for link in current.links if link.status == "active"}
+    proposed = tuple(pair for pair in current.candidates if pair_key(pair) in proposals - saved_keys)
+    proposed_ids = {identifier for key in proposals for identifier in key}
+    waiting_ids = tuple(
+        item.id
+        for item in current.items
+        if item.status in {"unmatched", "unposted"} and item.id not in active | proposed_ids
+    )
+    result = ResolutionPlan(
+        current,
+        ready,
+        conflicts,
+        missing,
+        profile_identity(store),
+        preferences,
+        "",
+        groups,
+        proposed,
+        decisions,
+        tuple(item.id for item in current.items if item.status in {"stale", "blocked"}),
+        store.profile_revision(),
+        waiting_ids,
+    )
     check_cancelled(cancelled)
     return replace(result, plan_sha256=_plan_digest(result))
 

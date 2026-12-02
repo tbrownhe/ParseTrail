@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -8498,6 +8498,47 @@ class ProfileStore:
         from parsetrail.core.resolution_batch import post
 
         return post(self, preview, cancelled=cancelled)
+
+    @_store_transaction(write=False)
+    def preview_transfer_resolution_changes(
+        self,
+        plan,
+        pairs=(),
+        *,
+        reason,
+        manual_pairs=(),
+        withdraw_link_ids=(),
+        keep_group_ids=(),
+        pin_link_ids=(),
+        unpin_link_ids=(),
+        cancelled=None,
+    ):
+        from parsetrail.core.resolution_changes import preview
+
+        return preview(
+            self,
+            plan,
+            pairs,
+            reason=reason,
+            manual_pairs=manual_pairs,
+            withdraw_link_ids=withdraw_link_ids,
+            keep_group_ids=keep_group_ids,
+            pin_link_ids=pin_link_ids,
+            unpin_link_ids=unpin_link_ids,
+            cancelled=cancelled,
+        )
+
+    def post_transfer_resolution_changes(self, preview, *, cancelled=None):
+        from parsetrail.core.resolution_changes import post
+
+        return post(self, preview, cancelled=cancelled)
+
+    @_store_transaction(write=False)
+    def transfer_resolution_decision_history(self, link_id):
+        from parsetrail.core.resolution import validate_history
+        from parsetrail.core.resolution_decisions import read_decisions
+
+        return read_decisions(self, validate_history(self)[1], all_revisions=True, link_id=link_id)
 
     def _prepare_ordinary_batch(self, preview, *, cancelled=None, _source_context=None):
         """Validate a child completely before any member of a shared batch writes."""

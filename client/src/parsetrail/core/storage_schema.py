@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 
 from parsetrail.core.compact_receipt_schema import COMPACT_RECEIPTS_SQL
+from parsetrail.core.resolution_change_schema import SQL as RESOLUTION_CHANGES_SQL
 from parsetrail.core.storage_event_sides import SIDE_FACTS_SQL
 
 ARCHIVE_SQL = """
@@ -635,6 +636,7 @@ SQL = (
     + PRESENTATION_SQL
     + SIDE_FACTS_SQL
     + COMPACT_RECEIPTS_SQL
+    + RESOLUTION_CHANGES_SQL
 )
 TABLES, FOREIGN_KEYS, OBJECTS = metadata(SQL)
 MUTABLE_TABLES = frozenset(

@@ -75,7 +75,10 @@ def exhaustive(store, items, pending, gap):
                 abs((date.fromisoformat(a) - date.fromisoformat(b)).days) for a, _ in dates_out for b, _ in dates_in
             )
             if (
-                outgoing.kind == incoming.kind == "source"
+                (
+                    outgoing.kind == incoming.kind == "source"
+                    and not {outgoing.row_ids[0], incoming.row_ids[0]} & pending
+                )
                 or store.canonical_account_id(outgoing.account_id) == store.canonical_account_id(incoming.account_id)
                 or outgoing.gross_minor != incoming.gross_minor
                 or (
@@ -152,9 +155,12 @@ def test_index_matches_exhaustive_dates_aliases_expected_destinations_and_disabl
     assert any(not pair.posting_allowed for pair in result.candidates)
     assert ("out", "bundled") in {(pair.outgoing_id, pair.incoming_id) for pair in result.candidates}
     assert len(actual_calls) == len(set(actual_calls))
-    assert not any(
-        pair.outgoing_id.startswith("row:") and pair.incoming_id.startswith("row:") for pair in result.candidates
+    raw_pairs = tuple(
+        pair
+        for pair in result.candidates
+        if pair.outgoing_id.startswith("row:") and pair.incoming_id.startswith("row:")
     )
+    assert raw_pairs and all(pair.incoming_id == "row:raw-in" and not pair.automatic for pair in raw_pairs)
 
 
 def test_large_raw_only_archive_does_not_build_cartesian_date_pairs(monkeypatch):

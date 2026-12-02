@@ -808,6 +808,14 @@ def audit_request_receipts(connection, decode_journal, *, entries=None):
     from parsetrail.core import compact_receipts
 
     receipts, covered = compact_receipts.audit_request_receipts(connection, decode_journal, entries=entries)
+    from parsetrail.core.profile_store import ProfileStore
+    from parsetrail.core.resolution_change_receipts import audit_receipts
+
+    changed, changed_entries = audit_receipts(ProfileStore(connection, read_only=True))
+    if receipts & changed:
+        raise _error("posting_receipt_inventory_mismatch")
+    receipts.update(changed)
+    covered.update(changed_entries)
     for row in connection.execute("SELECT " + _RECEIPT_SELECT + " FROM PostingRequestReceipts"):
         if row[0] in receipts:
             raise _error("posting_receipt_inventory_mismatch")
@@ -824,14 +832,18 @@ def audit_request_receipts(connection, decode_journal, *, entries=None):
         "ZeroAmountReviews",
         "UnresolvedTransferLegs",
         "TransferResolutionLinks",
+        "TransferResolutionActions",
     ):
         for (reason,) in connection.execute(f"SELECT reason FROM {table}"):
-            marker = re.search(r"\n\[(Ordinary review|Review|Resolution) set ([0-9a-f]{64})\]\Z", reason)
+            marker = re.search(
+                r"\n\[(Ordinary review set|Review set|Resolution set|Resolution change) ([0-9a-f]{64})\]\Z", reason
+            )
             if marker is not None:
                 prefixes = {
-                    "Review": "profile-review:",
-                    "Ordinary review": "ordinary-review:",
-                    "Resolution": "resolution-review:",
+                    "Review set": "profile-review:",
+                    "Ordinary review set": "ordinary-review:",
+                    "Resolution set": "resolution-review:",
+                    "Resolution change": "resolution-change:",
                 }
                 required.add(prefixes[marker[1]] + marker[2])
     ordinary = {

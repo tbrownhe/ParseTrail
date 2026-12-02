@@ -127,6 +127,7 @@ def selected_request(kind, payload):
     plan, current = payload["plan"], payload["plan"]["snapshot"]
     _require(
         set(plan)
+        - {"groups", "proposed_pairs", "decisions", "blocked_item_ids", "profile_revision", "waiting_item_ids"}
         == {"snapshot", "profile_sha256", "preferences", "plan_sha256"}
         | (set() if compact else {"ready_pairs", "conflicts", "missing_item_ids"})
     )

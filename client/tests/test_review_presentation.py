@@ -246,14 +246,14 @@ def test_frozen_actual36_migration_preserves_all_financial_and_tag_rows(tmp_path
                 {"JournalEntries", "JournalEntryFacts", "PendingTransferReviews", "UnresolvedTransferLegs"}
             ),
         )
-        assert migrations.inspect_revision(store.connection) == "v2_0038"
+        assert migrations.inspect_revision(store.connection) == "v2_0039"
         assert store.review_presentation_snapshot().revision == 0
         assert len(store.tag_snapshot().tags) == 1
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 10, 1), end=date(2026, 11, 1)).total_minor
             == 10_000
         )
-    assert migrations.upgrade_profile(path) == "v2_0038"
+    assert migrations.upgrade_profile(path) == "v2_0039"
 
 
 @pytest.mark.parametrize(

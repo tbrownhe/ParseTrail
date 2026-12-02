@@ -73,7 +73,7 @@ def test_frozen37_normalization_preserves_all_historical_values_and_receipt_byte
             assert migrations.inspect_revision(connection) == "v2_0037"
             migrations._verify_protected_rows(connection, before)
         return
-    assert migrations.upgrade_profile(path) == "v2_0038"
+    assert migrations.upgrade_profile(path) == "v2_0039"
     from parsetrail.core.storage_journals import stored_journal_payloads
 
     with ProfileStore.open(path, read_only=True) as store:

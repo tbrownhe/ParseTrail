@@ -276,8 +276,9 @@ def test_unlink_cannot_free_receipt_while_borrowing_is_active(tmp_path):
         state = store.resolution_snapshot(preferences=Preferences())
         link = state.links[0]
         receipt = next(i for i in state.items if i.kind == "transfer")
-        store.withdraw_transfer_resolution(link.link_id, expected_version=link.version, reason="Check funding link")
-        with pytest.raises(ProfileFormatError, match="withdraw_borrowing_before_receipt"):
+        with pytest.raises(ProfileFormatError, match="withdraw_borrowing_before_match"):
+            store.withdraw_transfer_resolution(link.link_id, expected_version=link.version, reason="Check funding link")
+        with pytest.raises(ProfileFormatError, match="unlink_before_correction|withdraw_borrowing_before_receipt"):
             store.withdraw_unresolved_transfer(receipt.id, expected_version=receipt.version, reason="Remove receipt")
         store.add_category_account("income:test", "Income", "income")
         with pytest.raises(ProfileFormatError):

@@ -23,7 +23,7 @@ def schema():
 
 
 def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema):
-    assert SCHEMA_VERSION == 38
+    assert SCHEMA_VERSION == 39
     assert migrations.BASELINE_REVISION == "v2_0034"
     assert migrations.BASELINE.schema_sha256 == "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993"
     assert migrations.REVISIONS[1] == migrations.SchemaRevision(
@@ -35,16 +35,19 @@ def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema
     assert migrations.REVISIONS[3] == migrations.SchemaRevision(
         "v2_0037", 37, "49e2ec5229f177c55f9e66a13575306bab76af74bc304c019caaf1fdbf922e83"
     )
-    expected = "2280ce4c0fa1d7e46365ecf710c64527dea53a38fdd6f22b507ad99352e937f3"
-    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0038", 38, expected)
+    assert migrations.REVISIONS[4] == migrations.SchemaRevision(
+        "v2_0038", 38, "2280ce4c0fa1d7e46365ecf710c64527dea53a38fdd6f22b507ad99352e937f3"
+    )
+    expected = "39e64a1404f59ec6421b892a7617f42077a26a7a68ed8611faf631c45fb506b9"
+    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0039", 39, expected)
     assert migrations.schema_fingerprint(schema) == expected
     # Unstamped current-shaped files are not admitted as the historical baseline.
     with pytest.raises(ProfileFormatError, match="unsupported_profile_format"):
         migrations.require_current(schema, allow_unstamped=True)
     schema.execute(migrations._VERSION_SQL)
-    schema.execute(f"INSERT INTO {migrations.VERSION_TABLE} VALUES (?)", ("v2_0038",))
-    assert migrations.inspect_revision(schema) == "v2_0038"
-    assert migrations.require_current(schema) == "v2_0038"
+    schema.execute(f"INSERT INTO {migrations.VERSION_TABLE} VALUES (?)", ("v2_0039",))
+    assert migrations.inspect_revision(schema) == "v2_0039"
+    assert migrations.require_current(schema) == "v2_0039"
     tables = {row[0] for row in schema.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     assert "EvidenceSnapshots" not in tables
     assert {"SourceOriginals", "SourceExtractions", "CurrentExtractions", "SourceAssessmentRuns"} <= tables
@@ -76,6 +79,7 @@ def test_historical_baseline_is_not_an_active_migration_branch():
         "revision_0036",
         "revision_0037",
         "revision_0038",
+        "revision_0039",
     ]
 
 

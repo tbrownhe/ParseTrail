@@ -325,7 +325,7 @@ def _confirmed_receipt_proof(connection, table, request_id):
     """Resolve one durable domain receipt across explicit historical formats."""
     if table in {"CompactPostingReceipts", "PostingRequestReceipts"}:
         tables = ("CompactPostingReceipts", "PostingRequestReceipts")
-    elif table == "TagMutationReceipts":
+    elif table in {"TagMutationReceipts", "ResolutionChangeReceipts"}:
         tables = (table,)
     else:
         raise ProfileServiceError("profile_receipt_table_invalid")

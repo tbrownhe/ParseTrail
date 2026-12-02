@@ -74,7 +74,8 @@ def upgrade():
     connection.execute("ALTER TABLE UnresolvedTransferLegs DROP COLUMN movement_payload")
     _execute(connection, COMPACT_RECEIPTS_SQL)
     _execute(connection, JOURNAL_SQL)
-    changed = (set(storage_schema.TABLES) - original_tables) | {"JournalEntries", "JournalEntryFacts"}
+    own_tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    changed = (own_tables - original_tables) | {"JournalEntries", "JournalEntryFacts"}
     for table in sorted(changed):
         for action in ("INSERT", "UPDATE", "DELETE"):
             connection.execute(transaction_schema.revision_trigger_sql(table, action))

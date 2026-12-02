@@ -14,6 +14,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 
+from parsetrail.core.bipartite_matching import maximum_weight_matching
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import ProfileFormatError, TransferCandidate, TransferReviewSnapshot
 from parsetrail.core.settlements import validate_movement
@@ -97,53 +98,9 @@ def _check_cancelled(cancelled):
 
 
 def _maximum_matching(pairs, horizon, *, excluded=None, cancelled=None):
-    """Exact rectangular Hungarian assignment, including an unmatched column per outflow."""
-    outgoing = tuple(sorted({p.outgoing.row_id for p in pairs}))
-    incoming = tuple(sorted({p.incoming.row_id for p in pairs}))
-    weights = {pair_key(p): horizon + 1 - p.day_gap for p in pairs if pair_key(p) != excluded}
-    forbidden = (horizon + 1) * (len(outgoing) + 1) + 1
-    costs = [
-        [-weights.get((out_id, in_id), -forbidden) for in_id in incoming] + [0] * len(outgoing) for out_id in outgoing
-    ]
-    n, m = len(outgoing), len(incoming) + len(outgoing)
-    u, v, assignment, previous = [0] * (n + 1), [0] * (m + 1), [0] * (m + 1), [0] * (m + 1)
-    for row in range(1, n + 1):
-        _check_cancelled(cancelled)
-        assignment[0] = row
-        minimum, used = [None] * (m + 1), [False] * (m + 1)
-        column = 0
-        while True:
-            used[column] = True
-            current = assignment[column]
-            delta, next_column = None, 0
-            for candidate in range(1, m + 1):
-                if not used[candidate]:
-                    reduced = costs[current - 1][candidate - 1] - u[current] - v[candidate]
-                    if minimum[candidate] is None or reduced < minimum[candidate]:
-                        minimum[candidate], previous[candidate] = reduced, column
-                    if delta is None or minimum[candidate] < delta:
-                        delta, next_column = minimum[candidate], candidate
-            for candidate in range(m + 1):
-                if used[candidate]:
-                    u[assignment[candidate]] += delta
-                    v[candidate] -= delta
-                elif minimum[candidate] is not None:
-                    minimum[candidate] -= delta
-            column = next_column
-            if assignment[column] == 0:
-                break
-        while column:
-            prior = previous[column]
-            assignment[column] = assignment[prior]
-            column = prior
-    chosen = tuple(
-        sorted(
-            (outgoing[assignment[column] - 1], incoming[column - 1])
-            for column in range(1, len(incoming) + 1)
-            if assignment[column] and (outgoing[assignment[column] - 1], incoming[column - 1]) in weights
-        )
-    )
-    return sum(weights[key] for key in chosen), chosen
+    """Adapt validated raw-transfer edges to the shared exact solver."""
+    weights = {pair_key(pair): horizon + 1 - pair.day_gap for pair in pairs}
+    return maximum_weight_matching(weights, excluded=excluded, check_cancelled=lambda: _check_cancelled(cancelled))
 
 
 def _validated_candidates(snapshot):

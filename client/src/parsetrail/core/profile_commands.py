@@ -97,7 +97,7 @@ def preferences_command(context, command, _cancelled):
 READ_METHODS = frozenset(
     """
     profile_review_snapshot preview_profile_review_batch ordinary_change_snapshot preview_ordinary_changes
-    prepare_transfer_resolutions preview_transfer_resolutions
+    prepare_transfer_resolutions preview_transfer_resolutions preview_transfer_resolution_changes transfer_resolution_decision_history
     financial_accounts active_financial_accounts effective_account_name
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
     loan_payment_preview loan_history loan_actions loan_source_links
@@ -129,7 +129,7 @@ READ_METHODS = frozenset(
 
 WRITE_METHODS = frozenset(
     """
-    post_profile_review_batch post_ordinary_changes post_transfer_resolutions resolve_transfer
+    post_profile_review_batch post_ordinary_changes post_transfer_resolutions post_transfer_resolution_changes resolve_transfer
     withdraw_transfer_resolution withdraw_unresolved_transfer
     post_reviewed_ordinary_batch post_reviewed_cash_category post_reviewed_card_purchase
     post_reviewed_register_category correct_reviewed_cash_category correct_reviewed_card_purchase
@@ -538,6 +538,8 @@ def confirmed_receipt_id(command, value):
         return "ordinary-change:" + command.args[0].request_sha256
     if command.method == "post_transfer_resolutions":
         return "resolution-review:" + command.args[0].preview_sha256
+    if command.method == "post_transfer_resolution_changes":
+        return "resolution-change:" + command.args[0].preview_sha256
     if command.method == "post_reviewed_ordinary_batch":
         import json
 
@@ -566,6 +568,8 @@ TAG_WRITE_METHODS = frozenset(
 
 
 def confirmed_receipt_table(command):
+    if type(command) is StoreCommand and command.method == "post_transfer_resolution_changes":
+        return "ResolutionChangeReceipts"
     return (
         "TagMutationReceipts"
         if type(command) is StoreCommand and command.method in TAG_WRITE_METHODS
