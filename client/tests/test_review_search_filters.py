@@ -5,7 +5,9 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.ordinary_changes import OrdinaryChangeSelection
 from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.transaction_tags import TagFilter
 from parsetrail.gui.global_review import GlobalReview
+from PySide6.QtCore import Qt
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
@@ -87,6 +89,73 @@ def test_review_choice_search_matches_visible_saved_and_unreviewed_labels(filter
     assert visible(view) == {coffee, refund}
     column = view.model.COLUMN_IDS.index("review_choice")
     assert all("Food · Posted" in view.model.data(view.model.index(i, column)) for i in range(view.model.rowCount()))
+
+
+@pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
+def test_reset_filters_is_one_local_projection_preserving_review_mode_and_staged_ids(
+    filtered_review, qtbot, qapp, journey_artifacts, monkeypatch, size
+):
+    view, coffee, refund = filtered_review
+    wait_for_jobs(view.tag_bar)
+    view.resize(*size)
+    view.show()
+    view.state.setCurrentIndex(view.state.findData("reviewed"))
+    view.account.setCurrentIndex(view.account.findData("cash"))
+    view.saved_type.setCurrentIndex(view.saved_type.findData("expense"))
+    view.saved_category.setCurrentIndex(view.saved_category.findData("expense:food"))
+    view.kind.setCurrentIndex(view.kind.findData("cash"))
+    view.start.setText("2026-10-01")
+    view.end.setText("2026-10-31")
+    view.date_toggle.setChecked(True)
+    view.search_field.setCurrentIndex(view.search_field.findData("account"))
+    view.search.setText("Everyday")
+    view.tag_bar.predicate = TagFilter(untagged=True)
+    view.tag_bar.selection(())
+    view.tag_bar.filter_changed.emit()
+    assert visible(view) == {coffee}
+    select_ids(view, (coffee,))
+    original = view._items[coffee].row.entry_key
+    view.staged[coffee] = OrdinaryChangeSelection(coffee, "classify", "expense", "expense:gear", original)
+    staged = dict(view.staged)
+    projections, requests = [], []
+    original_filter = view._filter
+
+    def counted_filter(*args):
+        projections.append(1)
+        return original_filter(*args)
+
+    monkeypatch.setattr(view, "_filter", counted_filter)
+    monkeypatch.setattr(view.jobs, "submit", lambda *args, **kwargs: requests.append((args, kwargs)))
+    monkeypatch.setattr(view.tag_bar.jobs, "submit", lambda *args, **kwargs: requests.append((args, kwargs)))
+    view.reset_filters_button.setFocus()
+    qtbot.keyClick(view.reset_filters_button, Qt.Key_Space)
+    assert projections == [1] and not requests
+    assert visible(view) == {coffee, refund}
+    assert {item.row_id for item in view.selected_items()} == {coffee}
+    assert view.staged == staged
+    assert view.state.currentData() == "reviewed" and not view.queue_tabs.isVisible()
+    assert not view.search.text() and view.search_field.currentData() == "description"
+    assert all(
+        control.currentData() is None for control in (view.account, view.saved_type, view.saved_category, view.kind)
+    )
+    assert not view.start.text() and not view.end.text() and not view.date_toggle.isChecked()
+    assert view.tag_bar.predicate == TagFilter() and "active" not in view.tag_bar.filters.text()
+    qapp.processEvents()
+    assert view.width() == size[0]
+    JourneyArtifacts(journey_artifacts, qapp, size).capture("reset-filters-retains-reviewed-selection-and-stage", view)
+    # Invalid or empty scopes recover locally too, without restoring a hidden
+    # selection or interpreting the reset as permission to select new rows.
+    view.start.setText("invalid")
+    view.search.setText("No matching merchant")
+    view.tag_bar.predicate = TagFilter(include_tag_ids=(999999,))
+    view._reset_filters()
+    assert visible(view) == {coffee, refund} and view.staged == staged
+    assert not requests
+    view.state.setCurrentIndex(view.state.findData("pending"))
+    queue = view._queue
+    view.search.setText("No matching merchant")
+    view._reset_filters()
+    assert view.state.currentData() == "pending" and view._queue == queue
 
 
 @pytest.mark.parametrize("size", [(900, 672), (1280, 800)])

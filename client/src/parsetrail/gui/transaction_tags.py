@@ -984,6 +984,15 @@ class TagReviewBar(QWidget):
         self.context.setToolTip(selected + "\n" + scope)
         self.filters.setText("Filter tags (active)…" if self.predicate != TagFilter() else "Filter tags…")
 
+    def reset_filter(self):
+        """Clear only the local predicate; saved tags and cached facts stay intact."""
+        if self.predicate == TagFilter():
+            return
+        self.predicate = TagFilter()
+        self._projection_predicate = None
+        self.selection(self.selected_row_ids)
+        self.filter_changed.emit()
+
     def accepts(self, row_id):
         if self.snapshot is None or self.predicate == TagFilter():
             return True

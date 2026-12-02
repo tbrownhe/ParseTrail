@@ -7,10 +7,20 @@ import os
 import re
 import tempfile
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import date
 
-from PySide6.QtCore import QAbstractItemModel, QItemSelection, QItemSelectionModel, QModelIndex, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QAbstractItemModel,
+    QItemSelection,
+    QItemSelectionModel,
+    QModelIndex,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QAction, QColor, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -649,6 +659,14 @@ class GlobalReview(QWidget):
         self.state.addItem("All transactions", "all")
         self.state.setAccessibleName("Review status filter")
         filters.addWidget(self.state)
+        self.reset_filters_button = QPushButton("Reset filters")
+        self.reset_filters_button.setAccessibleName("Reset transaction browse filters")
+        self.reset_filters_button.setToolTip(
+            "Clear search, account, saved type/category, dates, kind and tag filters. "
+            "Keep the current review mode, pending tab and staged choices."
+        )
+        self.reset_filters_button.clicked.connect(self._reset_filters)
+        filters.addWidget(self.reset_filters_button)
         layout.addLayout(filters)
         saved_filters = QHBoxLayout()
         self.saved_type = QComboBox()
@@ -1380,6 +1398,33 @@ class GlobalReview(QWidget):
         selected = {row.row_id for row in self.selected_items()} - {index.internalPointer().row_id}
         self._select_ids(selected)
         self._selected()
+
+    def _reset_filters(self):
+        # Suppress intermediate projections: a reset cannot select rows that
+        # become visible while individual restrictions are being cleared.
+        controls = (
+            self.search,
+            self.search_field,
+            self.account,
+            self.saved_type,
+            self.saved_category,
+            self.start,
+            self.end,
+            self.kind,
+            self.tag_bar,
+        )
+        with ExitStack() as blockers:
+            for control in controls:
+                blockers.enter_context(QSignalBlocker(control))
+            self.search.clear()
+            self.search_field.setCurrentIndex(self.search_field.findData("description"))
+            for control in (self.account, self.saved_type, self.saved_category, self.kind):
+                control.setCurrentIndex(control.findData(None))
+            self.start.clear()
+            self.end.clear()
+            self.tag_bar.reset_filter()
+        self.date_toggle.setChecked(False)
+        self._filter()
 
     def _filter(self, *_args):
         if self.snapshot is None:

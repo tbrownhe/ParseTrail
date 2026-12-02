@@ -152,4 +152,20 @@ as one local projection. Preserve the current review mode, pending queue,
 grouping, explicitly visible selection and staged work. The tooltip describes
 that scope. Verify empty/invalid filters, tag reset, no implicit new selection,
 one final projection without new reads, and native fit at the existing sizes.
-Implementation and focused verification pending.
+Implemented beside the search/status controls. Reset batches control and tag
+predicate changes with scoped signal blockers, then applies one projection of
+the loaded snapshot. It neither reloads facts nor changes saved tag assignments.
+Date/kind controls collapse after clearing; review mode, queue and grouping stay
+as selected. Existing visible selection survives; newly revealed rows are not
+selected and staged choices remain intact.
+
+Verification: seven focused offscreen checks pass; **44 combined native review,
+filter and transaction-tag UI checks pass in 26.64 seconds, raw exit 0**. New
+keyboard reset cases assert every narrowing filter clears, reviewed/pending
+scope is retained, invalid dates recover, no profile/tag request is submitted,
+exactly one projection runs and the staged/selected IDs remain correct. The
+900x672 and 1280x800 screenshots plus the actual 900px main-window screenshot
+were inspected; the control fits and the review footer remains reachable.
+Artifacts remain ignored under `scratch/reset-review-filters/`. Ruff and commit
+hooks pass. This small local interaction received proportionate integrator
+inspection; it is not a new fresh-discovery or owner-acceptance claim.
