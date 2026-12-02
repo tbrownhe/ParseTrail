@@ -6,9 +6,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-Implement [complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md):
-all pending transfers, one confirmed proposal set, protected saved choices and
-explicit atomic reconsideration of connected groups. Test on disposable profiles.
+[Complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md)
+is implemented and agent-verified: all pending transfers, one confirmed proposal
+set, protected saved choices and explicit connected-group reconsideration. Native
+and disposable populated checks pass; owner-profile activation authorization and
+actual owner workflow acceptance are separate pending actions. Interactive fresh
+review was blocked by tool app policy; independent screenshot comprehension and
+native scripted checks remain distinct evidence.
 
 [Relational recordkeeping normalization](docs/work/2026-12-01-recordkeeping-normalization.md)
 is implemented, independently reviewed and migrated in place to schema 38 with

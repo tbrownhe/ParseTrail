@@ -4,11 +4,10 @@ Date: 2026-12-01. Baseline: `875561a`, schema 38 / Alembic baseline 34.
 Authorization: owner confirmed the preserving schema migration works and selected
 implementation of the approved transfer strategy; disposable profile copies may
 be used for testing. Source-running app was checked and is not running.
-Implementation: planned.
-Automated verification: pending.
-Design verification: agent journey design reviewed; implemented native inspection
-and fresh screenshot discovery pending.
-Independent review: financial/provenance/persistence review required.
+Implementation: complete and committed; owner-profile activation awaiting explicit authorization.
+Automated verification: populated preservation/scale checks, focused financial gates and 109 combined native cases pass; broad results below.
+Design verification: native screenshot critique/rechecks clear; fresh independent static comprehension complete. Interactive discovery blocked by tool app policy.
+Independent review: complete; financial, selected-authority, rollback, migration and audit-lifetime findings resolved.
 Owner acceptance: prior normalization confirmed; this transfer phase pending.
 Release authorization: no publication, signing or deployment. Owner profile stays
 read-only during development; preserving activation is a separate final action.
@@ -134,3 +133,167 @@ proofs. Recompute whole-graph in a verified revision initially; avoid persisted
 incremental graph machinery until measurements justify it. Commit logical hunks
 only after their focused checks; complete relevant combined/native checks before
 any owner-profile activation action.
+
+## Baseline and solver slice
+
+The source-running application was checked across console/Python launchers and
+was not running. The schema-38 named profile was opened read-only, fully audited
+and backed up through SQLite into ignored disposable scratch. Every table hash
+matched, source file signature stayed unchanged, and no profile/configuration
+was mutated. The reference has 4,130 journals and 1,494 designation history rows.
+
+Before changes, preparation after full admission took 1.0131 seconds first /
+0.9801 seconds repeated, with 74 top-level SELECTs each. It exposed 1,494 pending
+IDs but only 56 items, 25 conflict edges, zero ready pairs and zero waiting sides;
+three saved links were retained. Admission was 14.943 seconds. These aggregate
+measurements describe the missing-inventory bug, not successful resolution.
+
+The exact Hungarian assignment is now a bounded headless shared helper, with no
+financial eligibility rules or hidden cardinality tie-break. Existing raw-transfer
+validation remains in its caller. An exhaustive oracle covers every small 3x3
+graph, differing-cardinality ties, integer precision, cancellation and retained
+resource limits. Ten new pure tests pass; the independent reviewer ran them with
+all retained raw-planner cases: 27 passed, raw exit 0. Only optimum-forced edges
+may be proposed; the chosen internal optimum witness grants no tie authority.
+
+The frozen service contract extends the existing plan with complete connected
+groups, origin/protection decisions, proposed pairs and blocked IDs. New preview
+and commit operations carry explicit withdrawals/keeps/pins/unpins plus selected
+pairs and effects. Origins remain separate from protection; keep-current
+acknowledgment binds a stable component evidence footprint, not its own revision.
+The new selected-change receipt uses separate typed tables to preserve all old
+format-1/2 proof bytes and readers.
+
+## Integrated slices and review in progress
+
+The first populated disposable migration/flow passes old schema-38 row, UUID and
+revision preservation, foreign keys and full reopen/audit. It represents all
+1,494 pending designations in 1,820 items and 1,014 groups: 376 straightforward
+pairs, 386 total date-based proposals and 381 sides with no counterpart. First /
+repeated preparation took 1.2831 / 1.2517 seconds and 86 top-level SELECTs; preview
+1.4798 seconds, confirmation of 376 pairs 17.3723 seconds, no-write retry 0.5339
+seconds and refresh 1.4376 seconds. Existing journal proofs and category money
+stay unchanged; all normal operations deny archive content and cold proof reads.
+These are **interim** measurements before final acknowledgment review and commit
+profiling, not owner activation or final performance acceptance. The owner profile
+remains schema 38 and read-only throughout testing.
+
+The real actor tests pass four cases: selected-set confirmation and exact retry;
+lost commit acknowledgment with commit/rollback each forces independent audit
+although startup audit was disabled; stale UI consent is refused before writes.
+The native desktop slice covers both pending sides, exact dated clearing and no
+expense, source return, pin/unpin/history and reopening. Initial agent screenshot
+critique found clipped current-match rows, stale conflict messages, incorrect
+alternative counts, missing waiting reasons, overclaimed date wording and raw
+proof metadata in normal notes. The desktop owner is correcting these and
+regenerating screenshots; fresh discovery remains separate and pending.
+
+Independent review found an acknowledgment record could disagree with its
+selected evidence scope while retaining a locally consistent checksum. The
+final design therefore binds a distinct phase-neutral candidate-evidence
+commitment in selected authorization, preserving exact source/account/money/date
+and authored transfer-purpose changes. Explicit Keep binds the full selected
+group evidence; incidental retained choices cannot claim an unselected Keep.
+Final completed-code review and deterministic consistency checks remain pending;
+interim test passes do not close this finding. Prior separately confirmed unpin
+is required before **new hub batch** replacement of a protected choice; existing
+explicit individual/manual specialist correction semantics retain their own guards.
+
+## Completed implementation and final verification
+
+Kernel/schema/API commit `2a80a22` provides the complete inventory/graph, typed
+origin/protection/decision history and atomic selected changes. Audit optimization
+`5c43671` and integrated desktop `2c5a66e` are separate test-gated commits. Plan
+commit `f9d1c36` preceded runtime changes. Schema 39's frozen fingerprint is
+`39e64a1404f59ec6421b892a7617f42077a26a7a68ed8611faf631c45fb506b9`;
+the 34/35/36/37/38 fingerprints and old receipt semantics remain unchanged.
+Revision 0038 now inventories only tables created by its own DDL when installing
+triggers, so later head tables cannot break earlier forward-chain migration.
+
+Final private disposable validation preserves every original schema-38 logical
+row, UUID and revision, and passes foreign keys, full audit and reopen. All
+1,494 pending IDs are represented; counts remain 1,820 items / 1,014 groups /
+376 straightforward pairs / 386 proposed pairs / 381 missing-counterpart sides.
+First/warm preparation measured 1.3123 / 1.2717 seconds with 85 top-level SELECTs;
+preview 1.5108 seconds, confirmation of 376 pairs 4.3589 seconds, exact no-write
+retry 0.7185 seconds and refresh 1.4198 seconds. Old journals and category money
+stay exactly unchanged. Normal operations deny archive content and cold proof
+reads. No real transfer was matched or posted; these mutations used copies only.
+
+Profiling isolated 752 per-leg full consumption-map reads as the initial save
+cost: approximately 10.1 seconds of 15.9 profiled seconds. Whole-set validation
+against one owned snapshot plus the guarded prepared-leg-set writer removes
+that repetition; fresh final history/consumption and exact write-count checks
+remain. The saved-set regression independently bounds inventory reads at scale.
+
+A new borrowed receipt-audit reader initially lacked its source-operation scope:
+1,479 complete transaction inventory rebuilds made a profiled full audit 104.5
+seconds. Scoping that reader to the same pinned connection/read snapshot reduces
+the profile to 27.347 seconds without omitting any check. Normal unprofiled full
+reopen/audit after all 376 saves takes 15.6826 seconds. A many-source regression
+bounds actual inventory builds and verifies unchanged bytes and invalidated scope.
+Independent success/failure/cancellation probes verify cleanup and connection
+usability; all retained source/declaration/evidence audits still run.
+
+Financial verification gates: 209 combined core/schema/receipt/specialist cases;
+independent 132-case integration and 63-case prepared-write seam; 17 final kernel
+cases including multi-link replacement and scale; four real actor confirmation,
+stale-token and uncertain-commit cases; 70 root schema/presentation/solver/actor
+checks; 46 independent audit-lifetime/consistency/cancellation checks. All pass
+with raw exit 0. Deterministic fixtures verify full-result acknowledgment mismatch
+refusal, omitted withdrawal inventory, eleven failed write phases, specialist
+shared-support retention, owned-match correction refusal, exact old-row/revision
+preservation, precommit rollback and backup/reopen. Partial selected effects do
+not infer withdrawal, and rematching leaves existing journals untouched.
+
+The broad selected 83-module run completed with 1,110 passed and one old collected
+schema-version assertion (raw exit 1). The assertion was updated during that run;
+its complete six-case report module passes against final code. No other failure
+was reported. This broad run and the focused correction are separate evidence;
+the whole run was not repeated for that one constant or the later scoped-audit
+performance-only change. Final native combined tests span workspace, group
+review, note rendering, GUI optimization, source adapters and resolution dialogs:
+**109 passed in 38.27 seconds, raw exit 0**, with normal GC. Commit hooks pass.
+
+## UI design disposition and discovery limits
+
+All significant screenshot findings were corrected and rechecked: complete current
+rows, responsive widths at 900x672/1280x800, cleared corrected-conflict messages,
+accurate alternative counts, full waiting reasons, qualified assumed dates, named
+pin/unpin/keep effects, clean primary notes with discoverable proof/history, and
+context-correct guidance. The fresh reviewer found one inconsistent synthetic
+assumed-date fixture; it now correctly lists both new sides and matches the effect
+summary. Independent recheck closes that finding. Loan-owned refusals now explain
+that correction belongs in Loan setup and retain staged choices. No significant
+UX finding remains in inspected states; attention-list density is a minor untested
+populated-screen concern. Automated tests verify two separately dated pending
+card-payment sides, exact signed source use, interim clearing, zero expense,
+explicit pin/unpin history and reopen persistence.
+
+A fresh acceptance agent saw no GUI code/test walkthrough before discovery.
+A helper import first selected the offscreen platform; the isolated launcher was
+corrected to native Windows. The computer-use inventory then exposed the window,
+but explicitly refused control: `product policy blocks this app: python.exe`.
+The agent respected this restriction; no renamed executable, alternative control
+channel or other policy bypass was used. Owned helper processes were stopped as
+resource cleanup, raw exit 1, not successful normal shutdown evidence.
+
+Independent static screenshot comprehension at native sizes identified the
+correct proposal/confirmation, waiting/source, group replacement, keep/pin and
+separate unpin journeys and their financial meaning. Subsequent history images
+clearly show Created/Pin/Unpin and evidence commitments. This is **not observed
+interactive task completion or human comprehension**. Fresh hands-on full-window
+entry, keyboard traversal, original-document return, large-list behavior, other
+scaling/platforms and installed/offline release remain unverified by that reviewer.
+Native scripted functional behavior and raw process exits are separate passing
+checks. Actual owner acceptance of this transfer phase remains pending.
+
+## Owner data and activation boundary
+
+The named owner profile remained read-only during development; every mutation and
+large confirmation described above used a verified disposable SQLite copy.
+Private files/amounts/notes/SQL reports remain outside Git and routine logs. Only
+synthetic fixtures and aggregate measurements are committed. Owner-profile backup
+and preserving schema-39 activation were requested as the final scoped action;
+no permission is inferred from elapsed time or these test results. Matching real
+transactions always requires the application's explicit selected confirmation.

@@ -122,7 +122,7 @@ Expensive operations use cancellable workers and reject stale completions.
 
 Money uses exact minor units, dates retain their meaning, and unknown stays
 unknown. Transfers and card repayments create no second expense. The profile
-has forward Alembic evolution from baseline 34; current format 38 carries forward
+has forward Alembic evolution from baseline 34; current format 39 carries forward
 without reset or reimport. See the [transaction architecture](docs/client-transaction-architecture.md),
 [single-store contract](docs/client-unified-store.md) and
 [profile lifecycle](docs/client-cutover.md).

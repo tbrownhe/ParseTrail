@@ -4,7 +4,7 @@ Status: **implemented and agent-verified, with a native-latency qualification**.
 The starting runtime was format 31; this architectural cutover introduced fresh
 format 32. The subsequent [optimization remediation](work/2026-11-27-v2-optimization-audit.md#remediation-plan)
 used format 33 for indexed journal dates. Format 34 is now the forward migration
-baseline, and the current schema is 38. Structural cutover, populated verification
+baseline, and the current schema is 39. Structural cutover, populated verification
 and the earlier empty development handoff are recorded historical steps; the
 sole-client checkout cutover continues the existing profile in place. Native
 five-sample save/refresh/paint p95
@@ -138,6 +138,14 @@ endpoints instead of cold proof manifests. Migration preserves current financial
 meaning, identities and all historical authorization proofs; transfer eligibility
 and matching policy are unchanged. See the [normalization record](work/2026-12-01-recordkeeping-normalization.md)
 and [schema contract](client-unified-store.md#profile-format-and-lifecycle).
+
+The [complete transfer phase](work/2026-12-01-transfer-resolution.md) extends
+this boundary with typed selected relationship changes and protected decision
+history. All saved pending intentions remain visible; complete connected graphs
+produce proposals for one confirmation. Later evidence never silently changes
+saved links, and rematching posted sides never reposts their money. Acknowledgment
+binds selected evidence while remaining stable across unrelated revisions.
+See the [transfer contract](client-unified-store.md#complete-transfer-workspace-and-changed-evidence).
 
 ## Data and authority model
 

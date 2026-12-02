@@ -15,7 +15,7 @@ their explicit boundaries.
 - Keep ordinary financial data, analysis and ML local. The separate account,
   artifact and explicit contribution service has its own scope and branch.
 - Maintain one authoritative SQLite profile and exact double-entry accounting.
-  Preserve the owner's current format-37 data. The November 30 sole-client
+  Preserve the owner's current data through forward migrations. The November 30 sole-client
   direction retires 1.x to Git history; no 1.x migration, aliases, reset or
   re-entry of current work is part of the cutover.
 - Show spending separately from account movement. Transfers and card repayments

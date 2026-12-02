@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 38 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 39 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -45,7 +45,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 38; check `SCHEMA_VERSION`
+The current development profile schema is revision 39; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -111,6 +111,14 @@ stay enabled, profile identity/revision are preserved, and failure rolls back.
 The migration neither posts transfer designations nor changes matching policy.
 Existing file pages are reusable; logical reduction does not imply an immediate
 physical file shrink or require an automatic VACUUM.
+
+Revision 39 adds append-only transfer decision revisions and selected change
+receipts. Current journals, old decisions/receipts and the financial revision are
+preserved through migration. Origins (automatic/manual/historical), protection,
+reviewed evidence and their immutable history are separate facts. Historical
+links without independently established origin remain protected; text labels do
+not establish algorithm authority. New selected change receipts use typed integer
+members and strict binary commitments, with no persisted full planning graph.
 
 Ordinary new-asset selections may include a typed independent initial valuation;
 this uses the existing `TangibleAssetValues` table without a schema change. Its
@@ -1076,6 +1084,63 @@ admission/audit boundaries; fresh financial checks remain necessary on commands.
 Nearby-source Boolean guards iterate lazily in the existing date/row order and
 skip contiguous same-source runs; candidate policy, full enumeration and review
 requirements do not change.
+
+### Complete transfer workspace and changed evidence
+
+The profile Transfers hub prepares all current saved designations, including
+pending-to-pending pairs, isolated/stale/blocked intentions, posted sides and
+current saved relationships. Undesignated source alternatives remain manual;
+automatic eligibility requires authored transfer purpose on both sides. Display
+whether a side is unrecorded, posted/waiting, proposed or confirmed. Never certify
+an empty waiting list from incomplete preparation. No preparation posts money.
+
+The complete admissible competitor graph retains manual and date-disabled edges.
+Protected choices constrain the solver after that graph is formed. Within the
+existing 64-leg/512-edge bound, observed-date components use exact integer maximum
+weight matching with weight `horizon + 1 - gap` and unmatched zero. Propose only
+edges present in every optimum, with no additional cardinality or import/hash
+order tie-break. Estimated-date conflict components are not date-ranked. Ties,
+resource limits and unknown purpose remain explicit rather than guessed.
+
+One selected manifest names added pairs, explicitly withdrawn relationships,
+retained relationships, newly recorded sides and sides left waiting. Whole-set
+confirmation owns one transaction and rechecks the complete plan/profile,
+preferences, source capacity, dates, old versions and selection before writes.
+Both pending sides retain separate real/qualified accounting dates and clearing;
+pure relinking preserves all journals. A group cannot implicitly withdraw an
+omitted match. New hub batch replacement of a protected choice requires a
+separately confirmed unpin and a fresh plan. Existing individual/manual specialist
+correction services keep their own explicit contracts; Loan setup-owned matches
+still require their owning correction workflow even after unpin.
+
+New evidence or reviewed purpose may challenge a connected automatic group;
+current matches stay active while the user inspects alternatives. Keep acknowledges
+exactly the selected full group evidence, with no same-group relationship or
+protection change. Created/unpinned/reconsidered baselines bind selected candidate
+evidence. Phase-neutral candidate identities preserve source/account/money/date
+claims and authored-purpose/designation revisions across ordinary posting; they
+cannot hide later purpose changes. Acknowledgment excludes its own/global revision,
+so unrelated writes do not reopen a reviewed challenge. Pinning and origin remain
+separate; a protected choice never becomes automatic from free-text interpretation.
+
+Receipts independently bind selected authority to immutable link/leg/withdrawal
+and decision effects, exact typed member inventory and resulting decision hashes.
+Recomputed local checksums cannot substitute another acknowledged evidence scope
+or omit an authored withdrawal. Exact retry verifies saved/current effects and
+cannot revive superseded choices. Uncertain commit recovery independently audits
+the selected receipt without replaying the write. Whole failure/cancellation rolls
+back financial sides, relationship changes and metadata together.
+
+All missing sides are validated together against one transaction-owned account /
+consumption snapshot, then written through the guarded prepared-leg set primitive.
+It checks exact write effects and fresh complete history/consumption afterward;
+a cached presentation snapshot grants no mutation authority. Routine preparation,
+preview, save and refresh use SQL facts and zero original/definition content,
+evidence objects or cold specialist proofs. Complete admission/audit and explicit
+detail inspection retain their deeper verification boundaries.
+
+The separate finite raw-pair APIs below retain their narrower supported shapes;
+they are not the profile hub's pending inventory or reconsideration implementation.
 
 `plan_unique_transfers` captures the reviewed basis, profile identity, preferences,
 date gap and complete current candidate graph. Degree one at both legs is required,
