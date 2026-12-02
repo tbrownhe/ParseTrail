@@ -90,6 +90,7 @@ def test_profile_wide_group_exclusion_hidden_staging_cancel_then_atomic_save(
     view = window._global_review
     assert view is not None and window.review_tabs.currentIndex() == 0
     wait_for_jobs(view)
+    assert window.width() == size[0]
     actual_reads, snapshot_requests = [], []
     original_read = ProfileStore.ordinary_change_snapshot
     original_submit = view.jobs.submit

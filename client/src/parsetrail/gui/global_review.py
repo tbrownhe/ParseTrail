@@ -84,6 +84,13 @@ _DATE_CHOICE_GUIDANCE = (
     "Your date decision is ready. Stage the selected choices, then review their exact effects before saving."
 )
 _STAGE_GUIDANCE = "Choices staged. Review the exact set before saving."
+_SAVED_TYPES = (
+    ("Expenses & refunds", "expense", frozenset({"expense", "expense_refund"})),
+    ("Income & adjustments", "income", frozenset({"income", "income_adjustment"})),
+    ("Transfers / card payments", "transfer", frozenset({"transfer"})),
+    ("Asset purchases & returns", "asset_purchase", frozenset({"asset_purchase", "asset_purchase_return"})),
+)
+_NO_SAVED_VALUE = "__none__"
 
 
 def _pending(item):
@@ -456,6 +463,29 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
             return "Reviewed zero · no financial entry"
         return review_status_label(item.status)
 
+    def choice_text(self, item):
+        """One display/search projection of the visible review choice."""
+        selection = self.staged.get(item.row_id)
+        capability = self.capabilities.get(item.row_id)
+        transfer_saved = capability is not None and capability.state == "pending_transfer"
+        saved = item.row.entry_key is not None or item.row.status == "Reviewed zero amount"
+        choice = (
+            staged_choice(selection, self.category_labels, PURPOSE_LABELS)
+            if selection is not None and hasattr(selection, "action")
+            else "Transfer designation saved · not posted"
+            if transfer_saved
+            else "Transfer staged · not posted"
+            if isinstance(selection, OrdinaryTransferSelection)
+            else f"{PURPOSE_LABELS.get(selection.purpose, selection.purpose)} staged · {self.category_labels.get(selection.category_id, selection.category_id)}"
+            if selection is not None
+            else f"{PURPOSE_LABELS.get(item.row.purpose, item.row.purpose or 'Reviewed')} · {self.category_labels.get(saved_destination(capability) if capability is not None else item.row.category_id, 'No category')}"
+            if saved
+            else "Review owning workflow"
+            if item.owner is not None
+            else "Unreviewed · not posted"
+        )
+        return choice + (" · " + self.state_label(item) if selection is None else "")
+
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
@@ -496,25 +526,6 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
                 )
             return choice if identifier == "review_choice" else str(node.values[column] or "")
         else:
-            selection = self.staged.get(first.row_id)
-            capability = self.capabilities.get(first.row_id)
-            transfer_saved = capability is not None and capability.state == "pending_transfer"
-            saved = first.row.entry_key is not None or first.row.status == "Reviewed zero amount"
-            choice = (
-                staged_choice(selection, self.category_labels, PURPOSE_LABELS)
-                if selection is not None and hasattr(selection, "action")
-                else "Transfer designation saved · not posted"
-                if transfer_saved
-                else "Transfer staged · not posted"
-                if isinstance(selection, OrdinaryTransferSelection)
-                else f"{PURPOSE_LABELS.get(selection.purpose, selection.purpose)} staged · {self.category_labels.get(selection.category_id, selection.category_id)}"
-                if selection is not None
-                else f"{PURPOSE_LABELS.get(first.row.purpose, first.row.purpose or 'Reviewed')} · {self.category_labels.get(saved_destination(capability) if capability is not None else first.row.category_id, 'No category')}"
-                if saved
-                else "Review owning workflow"
-                if first.owner is not None
-                else "Unreviewed · not posted"
-            )
             provenance = getattr(first.row, "date_provenance", None) or getattr(
                 first.row, "posting_date_provenance", None
             )
@@ -525,7 +536,7 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
                 first.financial_account or "Not assigned",
                 first.kind.title(),
                 self.state_label(first),
-                choice + (" · " + self.state_label(first) if selection is None else ""),
+                self.choice_text(first),
             )
             if role == Qt.ToolTipRole:
                 return (
@@ -557,6 +568,7 @@ class GlobalReview(QWidget):
         self._date_selection = ()
         self._note_selection = ()
         self._queue = "outlays"
+        self._browse_state = "pending"
         self._queue_drafts = {}
         self._restore_queue_draft = None
         self._read_epoch = 0
@@ -601,11 +613,33 @@ class GlobalReview(QWidget):
             self.queue_tabs.addTab(label)
         self.queue_tabs.currentChanged.connect(self._queue_changed)
         filters = QHBoxLayout()
+        filters.addWidget(QLabel("Search in"))
+        self.search_field = QComboBox()
+        self.search_field.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.search_field.setMinimumContentsLength(12)
+        self.search_field.setAccessibleName("Search transaction column")
+        for label, key in (
+            ("Description", "description"),
+            ("All fields", "all"),
+            ("Account", "account"),
+            ("Review choice", "review_choice"),
+            ("Tags", "tags"),
+            ("Date", "date"),
+            ("Source amount", "source_amount"),
+            ("Transaction kind", "kind"),
+            ("Review state", "state"),
+            ("Source date", "source_date"),
+            ("Posting date", "posting_date"),
+        ):
+            self.search_field.addItem(label, key)
+        filters.addWidget(self.search_field)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search transactions or tags")
-        self.search.setAccessibleName("Search transaction facts and tags")
+        self.search.setPlaceholderText("Search description")
+        self.search.setAccessibleName("Search transaction description")
         filters.addWidget(self.search, 2)
         self.account = QComboBox()
+        self.account.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.account.setMinimumContentsLength(13)
         self.account.setAccessibleName("Review account filter")
         self.account.addItem("All accounts", None)
         filters.addWidget(self.account, 1)
@@ -615,16 +649,36 @@ class GlobalReview(QWidget):
         self.state.addItem("All transactions", "all")
         self.state.setAccessibleName("Review status filter")
         filters.addWidget(self.state)
+        layout.addLayout(filters)
+        saved_filters = QHBoxLayout()
+        self.saved_type = QComboBox()
+        self.saved_type.setAccessibleName("Saved transaction type filter")
+        self.saved_type.addItem("All saved types", None)
+        for label, key, _purposes in _SAVED_TYPES:
+            self.saved_type.addItem(label, key)
+        self.saved_type.addItem("No saved type", _NO_SAVED_VALUE)
+        self.saved_category = QComboBox()
+        self.saved_category.setAccessibleName("Saved transaction category filter")
+        self.saved_category.addItem("All saved categories", None)
+        self.saved_category.addItem("No saved category", _NO_SAVED_VALUE)
+        for label, control in (("Saved type", self.saved_type), ("Saved category", self.saved_category)):
+            control.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            control.setMinimumContentsLength(12)
+            buddy = QLabel(label)
+            buddy.setBuddy(control)
+            saved_filters.addWidget(buddy)
+            saved_filters.addWidget(control, 1)
+            control.setToolTip("Filter confirmed classifications only. Staged choices do not change this filter.")
         self.date_toggle = QPushButton("Date / kind…")
         self.date_toggle.setCheckable(True)
-        filters.addWidget(self.date_toggle)
+        saved_filters.addWidget(self.date_toggle)
         self.reload_button = QPushButton("Reload")
         self.reload_button.clicked.connect(self.refresh)
-        filters.addWidget(self.reload_button)
+        saved_filters.addWidget(self.reload_button)
         self.cancel_button = QPushButton("Cancel read")
         self.cancel_button.clicked.connect(self._cancel_read)
-        filters.addWidget(self.cancel_button)
-        layout.addLayout(filters)
+        saved_filters.addWidget(self.cancel_button)
+        layout.addLayout(saved_filters)
         self.extra_filters = QWidget()
         extra_layout = QHBoxLayout(self.extra_filters)
         extra_layout.setContentsMargins(0, 0, 0, 0)
@@ -851,13 +905,16 @@ class GlobalReview(QWidget):
         layout.addWidget(self.status)
         for signal in (
             self.search.textChanged,
+            self.search_field.currentIndexChanged,
             self.account.currentIndexChanged,
-            self.state.currentIndexChanged,
+            self.saved_type.currentIndexChanged,
+            self.saved_category.currentIndexChanged,
             self.start.textChanged,
             self.end.textChanged,
             self.kind.currentIndexChanged,
         ):
             signal.connect(self._filter)
+        self.state.currentIndexChanged.connect(self._browse_changed)
         self._update_group_actions()
         self.refresh()
 
@@ -942,6 +999,18 @@ class GlobalReview(QWidget):
             self.model.category_labels.update(
                 {a.acquisition_id: a.asset_name for a in getattr(result, "acquisitions", ())}
             )
+            category = self.saved_category.currentData()
+            self.saved_category.blockSignals(True)
+            self.saved_category.clear()
+            self.saved_category.addItem("All saved categories", None)
+            self.saved_category.addItem("No saved category", _NO_SAVED_VALUE)
+            labels = category_labels((c.id, c.name, c.kind) for c in result.categories)
+            for identifier, label in sorted(labels.items(), key=lambda value: value[1].casefold()):
+                self.saved_category.addItem(label, identifier)
+            if category is not None and self.saved_category.findData(category) < 0:
+                self.saved_category.addItem("Unavailable saved category", category)
+            self.saved_category.setCurrentIndex(max(0, self.saved_category.findData(category)))
+            self.saved_category.blockSignals(False)
             self._items = {item.row_id: item for item in result.rows}
             previous = self.account.currentData()
             self.account.blockSignals(True)
@@ -1116,7 +1185,7 @@ class GlobalReview(QWidget):
                 )
                 state = "pending" if pending else "posted" if item.row.entry_key is not None else "reviewed"
                 ready = bool(actions) and item.status in {"Ready for purpose review", "Description needs review"}
-                cohort = f"{self._queue}|{state}|{'ready' if ready else 'attention'}|{'date-choice' if date_choice else 'date-ready'}"
+                cohort = f"{self._queue_for(item)}|{state}|{'ready' if ready else 'attention'}|{'date-choice' if date_choice else 'date-ready'}"
                 records.append(DescriptionClusterInput(item.row_id, item.description or "", cohort, frozenset(actions)))
             self._cluster_key, self._cluster_scope_ids = key, frozenset(item.row_id for item in scope)
             self._cluster_result = None
@@ -1331,6 +1400,10 @@ class GlobalReview(QWidget):
             self.account.currentData(),
             self.state.currentData(),
         )
+        combined = state != "pending"
+        self.queue_tabs.setVisible(not combined)
+        self.search.setPlaceholderText(f"Search {self.search_field.currentText().lower()}")
+        self.search.setAccessibleName(f"Search transaction {self.search_field.currentText().lower()}")
         start, end, kind = self.start.text().strip(), self.end.text().strip(), self.kind.currentData()
         try:
             for value in (start, end):
@@ -1369,11 +1442,12 @@ class GlobalReview(QWidget):
             if (account is None or item.financial_account_id == account)
             and (state == "all" or self._needs_review(item) == (state == "pending"))
             and (kind is None or item.kind == kind)
+            and self._accepts_saved_classification(item)
             and (not start or _date(item) != "Unknown" and _date(item) >= start)
             and (not end or _date(item) != "Unknown" and _date(item) <= end)
         )
         classified_scope = tuple((self._queue_for(item), item) for item in scoped)
-        fit_scope = tuple(item for queue, item in classified_scope if queue == self._queue)
+        fit_scope = tuple(item for queue, item in classified_scope if combined or queue == self._queue)
         clusters = self._similar_groups(fit_scope)
         classified = tuple(
             (queue, item) for queue, item in classified_scope if not text or text in self._search_text(item)
@@ -1386,7 +1460,7 @@ class GlobalReview(QWidget):
             self.queue_tabs.setTabText(position, f"{label} ({count})")
             self.queue_tabs.setTabVisible(position, queue not in {"zero", "other"} or count > 0 or self._queue == queue)
         self.queue_tabs.blockSignals(False)
-        rows = tuple(item for queue, item in classified if queue == self._queue)
+        rows = tuple(item for queue, item in classified if combined or queue == self._queue)
         restoring = self._restoring_selection
         self._restoring_selection = True
         try:
@@ -1408,7 +1482,9 @@ class GlobalReview(QWidget):
             self.accounting_date.setText(previous_date)
         self.table.verticalScrollBar().setValue(scroll)
         self.counts.setText(
-            f"{len(rows)} shown · {sum(self._needs_review(item) for item in self.snapshot.rows)} needing review across all accounts"
+            ("No matching transactions" if not rows else f"{len(rows)} shown")
+            + (f" · {self.state.currentText()} · all directions" if combined else "")
+            + f" · {sum(self._needs_review(item) for item in self.snapshot.rows)} needing review across all accounts"
             + (
                 f" · {self.snapshot.excluded_row_count} other activity items require Statement review"
                 if self.snapshot.excluded_row_count
@@ -1427,10 +1503,9 @@ class GlobalReview(QWidget):
         self._selected(preserve_note=restored_note is not None)
         self._update_group_actions()
 
-    def _queue_changed(self, index):
-        if index < 0:
-            return
-        self._queue_drafts[self._queue] = (
+    def _remember_browse_draft(self):
+        key = self._queue if self._browse_state == "pending" else self._browse_state
+        self._queue_drafts[key] = (
             {item.row_id for item in self.selected_items()},
             self.purpose.currentData(),
             self.category.currentData(),
@@ -1438,11 +1513,25 @@ class GlobalReview(QWidget):
             self.table.verticalScrollBar().value(),
             self.reason.text(),
         )
-        self._queue = self._queue_keys[index]
+
+    def _restore_browse_draft(self):
+        key = self._queue if self._browse_state == "pending" else self._browse_state
         self._restore_queue_draft = self._queue_drafts.get(
-            self._queue, (set(), None, None, "", 0, self.reason.text() or INITIAL_REASON)
+            key, (set(), None, None, "", 0, self.reason.text() or INITIAL_REASON)
         )
         self._filter()
+
+    def _browse_changed(self, *_args):
+        self._remember_browse_draft()
+        self._browse_state = self.state.currentData()
+        self._restore_browse_draft()
+
+    def _queue_changed(self, index):
+        if index < 0:
+            return
+        self._remember_browse_draft()
+        self._queue = self._queue_keys[index]
+        self._restore_browse_draft()
 
     def _sort(self, column, order):
         self._sort_column, self._sort_order = column, order
@@ -1528,22 +1617,49 @@ class GlobalReview(QWidget):
         if self.search.text().strip() or self.model.COLUMN_IDS[self._sort_column] == "tags":
             self._filter()
 
+    def _saved_classification(self, item):
+        capability = self._capabilities.get(item.row_id)
+        return (
+            (capability.purpose, capability.category_id)
+            if capability is not None
+            else (item.row.purpose, item.row.category_id)
+        )
+
+    def _accepts_saved_classification(self, item):
+        purpose, category = self._saved_classification(item)
+        family, wanted_category = self.saved_type.currentData(), self.saved_category.currentData()
+        if family == _NO_SAVED_VALUE and purpose is not None:
+            return False
+        if family not in {None, _NO_SAVED_VALUE}:
+            purposes = next(values for _label, key, values in _SAVED_TYPES if key == family)
+            if purpose not in purposes:
+                return False
+        return wanted_category is None or (
+            category is None if wanted_category == _NO_SAVED_VALUE else category == wanted_category
+        )
+
     def _search_text(self, item):
-        return " ".join(
-            str(value or "")
-            for value in (
-                _date(item),
-                _description(item),
-                _money(item.amount_minor),
-                item.financial_account,
-                item.kind,
-                self.model.state_label(item),
-                item.row.purpose,
-                item.source_date,
-                item.posting_date,
-                self.model.tag_projection((item.row_id,)).accessible_text,
-            )
-        ).casefold()
+        field = self.search_field.currentData()
+
+        def value(key):
+            if key == "tags":
+                return self.model.tag_projection((item.row_id,)).accessible_text
+            if key == "review_choice":
+                return self.model.choice_text(item)
+            if key == "date":
+                return _date(item)
+            if key == "description":
+                return _description(item)
+            if key == "source_amount":
+                return _money(item.amount_minor)
+            if key == "account":
+                return item.financial_account
+            if key == "state":
+                return self.model.state_label(item)
+            return getattr(item, key, None)
+
+        fields = self.model.COLUMN_IDS if field == "all" else (field,)
+        return " ".join(str(value(key) or "") for key in fields).casefold()
 
     def _tag_selection(self, *_args):
         self._invalidate_selection()

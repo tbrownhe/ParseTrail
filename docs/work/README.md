@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Review search, saved classifications and working-state feedback](2026-12-02-review-search-classification.md) | Client review usability | Scoped profile/statement column search, saved classification filters and combined reviewed browsing; animated request activity. Native, populated-scale and independent findings/rechecks recorded; owner/platform acceptance separate. |
 | [Complete transfer resolution and later evidence](2026-12-01-transfer-resolution.md) | Client transfers | Implemented: complete pending inventory, one confirmed proposal set and protected connected-group changes; populated preservation/scale and 109 native passes. Independent findings resolved; owner activation pending, interactive fresh discovery limited by tool app policy. |
 | [Relational recordkeeping normalization](2026-12-01-recordkeeping-normalization.md) | Client persistence | Complete: authoritative SQL journals, typed endpoints and compact receipts; preserving schema-38 migration verified and owner confirmed existing workflows work. |
 | [Named profiles and scoped defaults](2026-12-01-named-profile-defaults.md) | Client configuration/startup | Complete: portable named profiles, scoped app/machine settings, explicit recent chooser and preserving configuration adoption. 1,221 regression and 299 combined native passes; integrity findings resolved and fresh screenshot discovery/recheck clear. No reset/reimport. |

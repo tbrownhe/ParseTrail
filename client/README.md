@@ -229,6 +229,18 @@ services and explicit staged confirmation. Corrections and withdrawals keep
 source evidence and saved history. Transfer resolution and loan/asset-specific
 review retain their separate eligibility and confirmation requirements.
 
+Transaction search in both profile and statement review defaults to Description.
+Use **Search in** to choose another column or **All fields** explicitly. Profile
+review also has **Saved type** and **Saved category** filters, separate from the
+New choice editor: these follow confirmed classifications, including saved
+transfer designations, and never staged replacements. Expense/refund and
+income/adjustment families keep related directions discoverable; categories
+retain their identity when renamed. **Reviewed** and **All transactions** show
+one combined list across directions; **Needs review** retains the compatible
+queues and its remembered draft. Filtering preserves hidden staged choices but
+never selects newly visible rows implicitly. Long-running profile requests show
+an indeterminate activity bar, without an estimated completion percentage.
+
 Description grouping is local presentation: exact matches or optional offline
 TF-IDF/DBSCAN similarity suggest wording groups. Grouping does not establish a
 payee, category, duplicate or future-import rule. Search and sorting project
