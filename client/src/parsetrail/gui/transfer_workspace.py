@@ -950,6 +950,25 @@ class TransferWorkspace(QWidget):
         self._update_batch_actions()
         self._ready_selected()
 
+    def _sync_prepared_inclusion(self):
+        """Change inclusion without replacing unchanged cells or their view state."""
+        table = self.ready_table
+        blocked, sorting = table.blockSignals(True), table.isSortingEnabled()
+        scroll = table.verticalScrollBar().value()
+        try:
+            table.setSortingEnabled(False)
+            for row in range(table.rowCount()):
+                cell = table.item(row, 0)
+                state = Qt.Checked if cell.data(Qt.UserRole) in self._included_pairs else Qt.Unchecked
+                if cell.checkState() != state:
+                    cell.setCheckState(state)
+        finally:
+            table.setSortingEnabled(sorting)
+            table.verticalScrollBar().setValue(scroll)
+            table.blockSignals(blocked)
+        self._update_batch_actions()
+        self._ready_selected()
+
     def _pair_checked(self, cell):
         if cell.column() != 0 or cell.row() >= len(self._prepared_rows):
             return
@@ -1030,12 +1049,13 @@ class TransferWorkspace(QWidget):
             return
         self._included_pairs.update(self._complete_ready_keys)
         self._selection_identities.update({key: self._proposal_identity(key) for key in self._complete_ready_keys})
-        self._render_prepared()
+        self._sync_prepared_inclusion()
         self._preview_batch()
 
     def _clear_choices(self):
         if self.jobs.pending:
             return
+        membership_changed = bool(self._manual_pairs)
         for choices in (
             self._included_pairs,
             self._manual_pairs,
@@ -1046,7 +1066,10 @@ class TransferWorkspace(QWidget):
             self._unpin_links,
         ):
             choices.clear()
-        self._render_prepared()
+        if membership_changed:
+            self._render_prepared()
+        else:
+            self._sync_prepared_inclusion()
         self._render_groups()
         self.status.setText("Prepared choices cleared. Saved matches and recorded money are unchanged.")
 

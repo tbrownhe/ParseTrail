@@ -169,6 +169,99 @@ def test_review_all_captures_exact_set_and_cancel_keeps_it(hub, qtbot):
     assert all(not kwargs.get("write") for _key, _command, kwargs in requests)
 
 
+@pytest.mark.parametrize("sort_column", [0, 3], ids=["inclusion", "amount"])
+def test_review_all_and_clear_preserve_populated_table_and_exact_selection(hub, qapp, sort_column, journey_artifacts):
+    view, requests = hub
+    base = view.plan
+    items, pairs, groups = [], [], []
+    for index in range(385):
+        sides = tuple(
+            replace(side, id=f"row:{direction}-{index}", row_ids=(f"{direction}-{index}",), gross_minor=100 + index)
+            for side, direction in zip(base.snapshot.items[:2], ("out", "in"), strict=True)
+        )
+        key = tuple(side.id for side in sides)
+        items.extend(sides)
+        pairs.append(ResolutionCandidate(*key, 0, True))
+        groups.append(
+            replace(
+                base.groups[0], group_id=f"ready-{index}", item_ids=key, candidate_keys=(key,), proposed_keys=(key,)
+            )
+        )
+    plan = replace(
+        base,
+        snapshot=replace(base.snapshot, items=tuple(items), candidates=tuple(pairs)),
+        ready_pairs=tuple(pairs),
+        proposed_pairs=tuple(pairs),
+        groups=tuple(groups),
+        missing_item_ids=(),
+        waiting_item_ids=(),
+    )
+    view._completed("snapshot", (plan, {}))
+    view.resize(900, 672)
+    view.show()
+    qapp.processEvents()
+    table = view.ready_table
+    table.sortItems(sort_column, Qt.DescendingOrder)
+    table.setCurrentCell(130, 1)
+    table.selectRow(130)
+    table.scrollToItem(table.item(130, 1), module.QAbstractItemView.PositionAtCenter)
+    qapp.processEvents()
+    cells = tuple(tuple(table.item(row, column) for column in range(5)) for row in range(table.rowCount()))
+    selected_key = table.item(table.currentRow(), 0).data(Qt.UserRole)
+    scroll = table.verticalScrollBar().value()
+    assert scroll > 0
+    expected = {(pair.outgoing_id, pair.incoming_id) for pair in pairs}
+
+    for include in (True, False):
+        if include:
+            view.review_all_button.click()
+            assert requests[-1][0] == "batch_preview"
+            assert requests[-1][1].args[1] == tuple(sorted(expected))
+            assert view._included_pairs == expected
+            assert set(view._selection_identities) == expected
+        else:
+            view.clear_button.click()
+            assert not view._included_pairs and not view._selection_identities
+            assert not view.batch_button.isEnabled()
+        qapp.processEvents()
+        if include and sort_column == 3:
+            JourneyArtifacts(journey_artifacts, qapp, (900, 672)).capture("385-pairs-included-in-place", view)
+        assert table.isSortingEnabled() and not table.signalsBlocked()
+        assert table.horizontalHeader().sortIndicatorSection() == sort_column
+        assert table.horizontalHeader().sortIndicatorOrder() == Qt.DescendingOrder
+        assert table.item(table.currentRow(), 0).data(Qt.UserRole) == selected_key
+        assert table.selectionModel().selectedRows()
+        assert table.verticalScrollBar().value() == scroll
+        for row, previous in enumerate(cells):
+            assert all(table.item(row, column) is cell for column, cell in enumerate(previous))
+            assert table.item(row, 0).checkState() == (Qt.Checked if include else Qt.Unchecked)
+    assert all(not kwargs.get("write") for _key, _command, kwargs in requests)
+
+
+def test_clear_choices_removes_manual_alternative_from_visible_membership(hub):
+    view, _requests = hub
+    base = view.plan
+    left = replace(base.snapshot.items[0], id="row:manual-out", row_ids=("manual-out",))
+    right = replace(base.snapshot.items[1], id="row:manual-in", row_ids=("manual-in",))
+    key = left.id, right.id
+    manual = ResolutionCandidate(*key, 0, False)
+    plan = replace(
+        base,
+        snapshot=replace(
+            base.snapshot, items=(*base.snapshot.items, left, right), candidates=(*base.snapshot.candidates, manual)
+        ),
+    )
+    view._completed("snapshot", (plan, {}))
+    view._manual_pairs.add(key)
+    view._included_pairs.add(key)
+    view._render_prepared()
+    assert view.ready_table.rowCount() == 2
+    view.clear_button.click()
+    assert view.ready_table.rowCount() == 1
+    assert view.ready_table.item(0, 0).data(Qt.UserRole) == ("row:out", "row:in")
+    assert not view._included_pairs and not view._manual_pairs
+
+
 def test_group_selection_stages_without_mutation_and_exposes_manual_qualification(hub, qtbot):
     view, requests = hub
     pair = replace(view.plan.snapshot.candidates[0], automatic=False)

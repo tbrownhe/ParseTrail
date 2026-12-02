@@ -356,3 +356,36 @@ prototype completed twice. Read-only source tracing independently confirmed the
 call chain and identified other repeated reads/serialization as secondary
 hypotheses, without attributing unmeasured costs to them. Deployment of the
 prototype is outside this profiling result; the source-running app is unchanged.
+
+### Implemented inclusion update
+
+Owner authorized implementation and confirmed the source-running app was closed.
+`TransferWorkspace` now synchronizes existing inclusion cells by stable pair ID,
+temporarily suspending sorting and table signals and restoring their previous
+states. It preserves the selected row, existing cell objects and scroll position.
+Review all and ordinary clearing use this path. Clearing manually staged
+alternatives still rebuilds the table because visible membership changes.
+Preview submission, current-evidence validation, explicit confirmation and all
+financial mutations are unchanged; there is no schema or owner-profile mutation.
+
+The actual implementation, without the process-local prototype, was exercised
+twice through the native actor and confirmation journey on another disposable
+copy of the same 385-pair baseline. Click-to-dialog is **1.507 / 1.411 seconds**;
+the GUI click handler returns in **0.049 / 0.049 seconds**. Preview computation
+remains 1.396 / 1.303 seconds. Both confirmations are cancelled, journal counts
+remain unchanged and normal process exit is 0. Private diagnostic artifacts stay
+ignored under `scratch/review-all-profiling/0e1344caec/`.
+
+Verification: 16 focused offscreen interaction checks pass, followed by **57
+combined native workspace, resolution-dialog and GUI-optimization checks in
+28.59 seconds, raw exit 0**. New regression cases cover all 385 exact IDs,
+Include/Amount descending sorts, stable cell identity, selected row and scroll,
+checkbox clearing, explicit read-only preview submission and removal of manual
+alternatives. The existing cancellation and changed-evidence checks still pass.
+The native 900x672 synthetic screenshot was inspected: selected pale-blue row,
+checked inclusion cells, sort indicator, all-385 count and explicit review action
+remain readable. Artifacts are under `scratch/review-all-native/`. Ruff and commit
+hooks pass. Independent desktop diff review found no concrete issue; additional
+mixed/manual checkbox sorting and preblocked/unsorted-state combinations were not
+independently exercised. This is a local interaction optimization, with no new
+journey or owner-acceptance claim.
