@@ -7,7 +7,7 @@ data-only service outcome. It never exposes a store, cursor or SQL connection.
 from dataclasses import replace
 
 from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QProgressBar, QVBoxLayout
 from shiboken6 import isValid
 
 from parsetrail.core.profile_service import ProfileCommandCancelled
@@ -28,6 +28,12 @@ class _RequestProgress(QDialog):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+        self.progress = QProgressBar(self)
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.setAccessibleName("Request activity")
+        self.progress.setAccessibleDescription("The request is running. The remaining time is unknown.")
+        layout.addWidget(self.progress)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel, self)
         self.buttons.setVisible(not write)
         self.buttons.rejected.connect(self.reject)
