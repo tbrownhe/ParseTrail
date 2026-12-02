@@ -811,7 +811,12 @@ def audit_request_receipts(connection, decode_journal, *, entries=None):
     from parsetrail.core.profile_store import ProfileStore
     from parsetrail.core.resolution_change_receipts import audit_receipts
 
-    changed, changed_entries = audit_receipts(ProfileStore(connection, read_only=True))
+    # This reader borrows the caller's pinned snapshot, never its connection
+    # lifetime. Reuse distilled source/history indexes for this complete audit
+    # pass instead of rebuilding the whole profile for every retained source.
+    receipt_store = ProfileStore(connection, read_only=True)
+    with receipt_store._verified_source_operation(), receipt_store._verified_transfer_operation():
+        changed, changed_entries = audit_receipts(receipt_store)
     if receipts & changed:
         raise _error("posting_receipt_inventory_mismatch")
     receipts.update(changed)
