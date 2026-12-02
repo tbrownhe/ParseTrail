@@ -478,7 +478,13 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
         selection = self.staged.get(item.row_id)
         capability = self.capabilities.get(item.row_id)
         transfer_saved = capability is not None and capability.state == "pending_transfer"
-        saved = item.row.entry_key is not None or item.row.status == "Reviewed zero amount"
+        saved = (
+            item.row.entry_key is not None
+            or item.row.status == "Reviewed zero amount"
+            or item.owner is not None
+            and item.row.purpose is not None
+            and item.row.category_id is not None
+        )
         choice = (
             staged_choice(selection, self.category_labels, PURPOSE_LABELS)
             if selection is not None and hasattr(selection, "action")
@@ -490,6 +496,8 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
             if selection is not None
             else f"{PURPOSE_LABELS.get(item.row.purpose, item.row.purpose or 'Reviewed')} · {self.category_labels.get(saved_destination(capability) if capability is not None else item.row.category_id, 'No category')}"
             if saved
+            else "Review loan activity"
+            if capability is not None and capability.owning_workflow in {"loan_activity", "loan", "origination"}
             else "Review owning workflow"
             if item.owner is not None
             else "Unreviewed · not posted"
@@ -2029,6 +2037,16 @@ class GlobalReview(QWidget):
         self.remove_button.setEnabled(not busy and any(item.row_id in self.staged for item in selected))
         self.original_button.setEnabled(len(selected) == 1 and not busy)
         self.source_button.setEnabled(len({item.source_sha256 for item in selected}) == 1 and not busy)
+        self.source_button.setText(
+            "Review loan activity…"
+            if selected
+            and all(
+                (capability := self._capabilities.get(item.row_id)) is not None
+                and capability.owning_workflow in {"loan_activity", "loan", "origination"}
+                for item in selected
+            )
+            else "Statement review…"
+        )
         self.repeat_button.setEnabled(self.snapshot is not None and current and not busy)
         repeat_action = any(item.status == "Cross-source occurrence needs review" for item in selected) or (
             self._queue == "attention"

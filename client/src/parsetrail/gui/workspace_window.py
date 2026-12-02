@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QVBoxLayout,
@@ -403,7 +404,7 @@ class WorkspaceWindow(QMainWindow):
         self.transfer_review_action.triggered.connect(self._review_transfers)
         self.settlement_review_action = review_menu.addAction("Transfer fees and partial settlements…")
         self.settlement_review_action.triggered.connect(self._review_settlements)
-        self.loan_payment_action = review_menu.addAction("Evidenced loan principal and interest…")
+        self.loan_payment_action = review_menu.addAction("Loan payments: principal and interest…")
         self.loan_payment_action.triggered.connect(self._review_loan_payments)
         self.register_review_action = review_menu.addAction("Review selected liability register…")
         self.register_review_action.triggered.connect(self._review_register_activity)
@@ -740,7 +741,7 @@ class WorkspaceWindow(QMainWindow):
         settlement_button = QPushButton("Fees and partial transfers…")
         settlement_button.clicked.connect(self._review_settlements)
         specialized.addWidget(settlement_button)
-        loan_button = QPushButton("Loan principal and interest…")
+        loan_button = QPushButton("Loan payments: principal and interest…")
         loan_button.clicked.connect(self._review_loan_payments)
         specialized.addWidget(loan_button)
         activity_layout.addWidget(specialized_widget)
@@ -893,6 +894,9 @@ class WorkspaceWindow(QMainWindow):
             self.BUDGET: reports,
             self.REPORTS: reports,
         }
+        self._page_vertical_policies = {
+            widget: widget.sizePolicy().verticalPolicy() for widget in set(self._page_widgets.values())
+        }
         self.navigation.currentRowChanged.connect(self._navigation_changed)
         self.navigation.setCurrentRow(self.DOCUMENTS)
         self.status = QLabel()
@@ -910,7 +914,16 @@ class WorkspaceWindow(QMainWindow):
         )
         if page not in self._page_widgets:
             return
-        self.pages.setCurrentWidget(self._page_widgets[page])
+        current_page = self._page_widgets[page]
+        # Hidden pages must not impose their form's height on a compact review.
+        # Restore the active page's own minimum when it becomes visible.
+        for widget in set(self._page_widgets.values()):
+            policy = widget.sizePolicy()
+            policy.setVerticalPolicy(
+                self._page_vertical_policies[widget] if widget is current_page else QSizePolicy.Ignored
+            )
+            widget.setSizePolicy(policy)
+        self.pages.setCurrentWidget(current_page)
         if self._global_review is not None:
             self._global_review.set_active(page == self.REVIEW and self.review_tabs.currentIndex() == 0)
         if self._transfers_view is not None:

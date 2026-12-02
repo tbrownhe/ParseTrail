@@ -129,6 +129,7 @@ def workflow_label(route):
     return {
         "source_review": "statement review",
         "source_overlap": "possible repeats",
+        "loan_activity": "loan activity",
         "loan": "loan payment review",
         "origination": "initial borrowing review",
         "resolution": "transfer details",

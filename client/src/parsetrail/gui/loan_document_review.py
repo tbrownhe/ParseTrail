@@ -30,6 +30,11 @@ from parsetrail.gui.original_navigation import install_original_navigation
 from parsetrail.gui.profile_jobs import ProfileJobs
 
 
+class _LoanItem(QTableWidgetItem):
+    def __lt__(self, other):
+        return self.data(Qt.UserRole + 1) < other.data(Qt.UserRole + 1)
+
+
 class _LoanNavigation:
     def __init__(self, owner):
         self._owner = ref(owner)
@@ -62,6 +67,7 @@ class LoanDocumentReview(QWidget):
         self.resolution_states = {}
         self.origination_rows = {}
         self.origination_events = {}
+        self.activity_kinds = {}
         self.loan_setups = ()
         self._selected_after_read = None
         self.navigation = _LoanNavigation(self)
@@ -71,9 +77,15 @@ class LoanDocumentReview(QWidget):
         self.jobs.busy_changed.connect(self._busy)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
         title = QLabel("Loan activity")
         title.setStyleSheet("font-weight: 600; font-size: 16px")
         layout.addWidget(title)
+        self.scope = QLabel()
+        self.scope.setTextFormat(Qt.PlainText)
+        self.scope.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.scope.setWordWrap(True)
+        layout.addWidget(self.scope)
         self.explanation = QLabel(
             "Review origination or payment evidence. Payments can post now and be matched to the paying account later in Transfers."
         )
@@ -101,16 +113,16 @@ class LoanDocumentReview(QWidget):
         setup_layout.addWidget(self.setup_action)
         self.setup_card.hide()
         layout.addWidget(self.setup_card)
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(
-            ("Activity date", "Description", "Source total", "Principal", "Interest", "Review state")
-        )
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(("Activity date", "Description", "Source total", "Review state"))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(0, Qt.AscendingOrder)
         install_original_navigation(self.table, self, self._original_request, profile=workspace.profile_path)
         self.table.itemSelectionChanged.connect(self._selected)
         layout.addWidget(self.table, 1)
@@ -131,7 +143,7 @@ class LoanDocumentReview(QWidget):
         self.action_button = QPushButton("Review loan payment…")
         self.action_button.clicked.connect(self._review_payment)
         actions.addWidget(self.action_button)
-        self.source_button = QPushButton("View statement evidence…")
+        self.source_button = QPushButton("View source evidence…")
         self.source_button.clicked.connect(self._open_source)
         actions.addWidget(self.source_button)
         self.transfers_button = QPushButton("Resolve in Transfers…")
@@ -146,8 +158,12 @@ class LoanDocumentReview(QWidget):
         self.refresh()
 
     def _original_request(self, index):
-        row = self.rows[index.row()]
-        return OriginalRowRequest(row.row_id, row.source_sha256, str(row.description or "Source transaction"))
+        row = self._row_at(index.row())
+        return (
+            OriginalRowRequest(row.row_id, row.source_sha256, str(row.description or "Source transaction"))
+            if row
+            else None
+        )
 
     @property
     def review_pending(self):
@@ -178,6 +194,15 @@ class LoanDocumentReview(QWidget):
         if result is None:
             return
         snapshot, origination, setup = result.loan, result.origination, result.setup
+        self.activity_kinds = dict(result.activity_kinds)
+        names = tuple(dict.fromkeys(row.account_name or "Unassigned loan" for row in snapshot.components))
+        source = "MOHELA activity export" if result.source_parser_id.startswith("mohela_") else "Loan statement"
+        span = (
+            f"Activity span {result.activity_start} to {result.activity_end} ({result.activity_range_provenance})"
+            if result.activity_start and result.activity_end
+            else "Activity span unknown"
+        )
+        self.scope.setText(f"{source} · {', '.join(names)}\n{span} · principal-only scope")
         self.resolution_states = dict(result.resolution_states)
         self.loan_setups = setup.rows
         self.setup_card.setVisible(bool(self.loan_setups))
@@ -212,16 +237,22 @@ class LoanDocumentReview(QWidget):
             for proof in event.manifest.components
         }
         self.table.blockSignals(True)
+        self.table.setSortingEnabled(False)
         self.table.setRowCount(len(self.rows))
         for index, row in enumerate(self.rows):
-            parts = {part.role: part.amount for part in row.fact.components}
             values = (
                 row.activity_date or "Unknown",
                 row.description or "Description not printed",
                 _money(row.amount_minor),
-                _money(parts["principal"].minor) if "principal" in parts else "Not printed separately",
-                _money(parts["interest"].minor) if "interest" in parts else "Not printed separately",
-                "Posted origination"
+                self._disbursement_state(row)
+                if self._kind(row) == "disbursement"
+                else "Unreviewed · amount not quantified"
+                if self._kind(row) == "capitalization" and self._zero_capitalization(row)
+                else "Unreviewed · capitalization unsupported"
+                if self._kind(row) == "capitalization"
+                else "Unreviewed · unsupported activity"
+                if self._kind(row) == "unsupported"
+                else "Posted origination"
                 if self._is_origination(row) and row.row_id in self.origination_events
                 else "Origination · ready to review"
                 if self._is_origination(row)
@@ -242,11 +273,14 @@ class LoanDocumentReview(QWidget):
                 else "Needs attention",
             )
             for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
+                item = _LoanItem(value)
+                item.setData(Qt.UserRole, row.row_id)
+                item.setData(Qt.UserRole + 1, row.amount_minor if column == 2 else value)
                 item.setToolTip(value)
-                if column in (2, 3, 4):
+                if column == 2:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(index, column, item)
+        self.table.setSortingEnabled(True)
         self.table.blockSignals(False)
         if not self._select_row(self._selected_after_read) and self.rows:
             self.table.selectRow(0)
@@ -254,8 +288,8 @@ class LoanDocumentReview(QWidget):
         self._selected()
 
     def _select_row(self, row_id):
-        for index, row in enumerate(self.rows):
-            if row.row_id == row_id:
+        for index in range(self.table.rowCount()):
+            if self.table.item(index, 0).data(Qt.UserRole) == row_id:
                 self.table.selectRow(index)
                 self.table.scrollToItem(self.table.item(index, 0))
                 return True
@@ -264,7 +298,34 @@ class LoanDocumentReview(QWidget):
     def _current(self):
         selected = self.table.selectionModel().selectedRows()
         index = selected[0].row() if selected else -1
-        return self.rows[index] if 0 <= index < len(self.rows) else None
+        return self._row_at(index)
+
+    def _row_at(self, index):
+        item = self.table.item(index, 0) if index >= 0 else None
+        return next((row for row in self.rows if row.row_id == item.data(Qt.UserRole)), None) if item else None
+
+    def _kind(self, row):
+        return self.activity_kinds.get(row.row_id, "unsupported")
+
+    @staticmethod
+    def _zero_capitalization(row):
+        parts = {part.role: part.amount.minor for part in row.fact.components}
+        return row.amount_minor == 0 and all(parts.get(role) == 0 for role in ("principal", "interest", "fee"))
+
+    def _disbursement_state(self, row):
+        event = self.origination_events.get(row.row_id)
+        if event is None:
+            admitted = self.origination_rows.get(row.row_id)
+            if admitted is None or admitted.blockers:
+                return "Unreviewed · needs evidence review"
+            return "Unreviewed · choose destination"
+        if event.mode == "expense":
+            return "Posted · school-direct expense"
+        return (
+            "Posted · receipt matched"
+            if self.resolution_states.get(event.event_id) == "matched"
+            else "Posted · receipt unresolved"
+        )
 
     def _event(self, row):
         return self._events.get(row.row_id)
@@ -278,14 +339,23 @@ class LoanDocumentReview(QWidget):
 
     def _selected(self):
         row = self._current()
-        self.action_button.setEnabled(row is not None and row.account_id is not None and not self.jobs.pending)
+        self.action_button.setEnabled(
+            row is not None
+            and row.account_id is not None
+            and not self.jobs.pending
+            and self._kind(row) not in {"capitalization", "unsupported"}
+        )
         self.action_button.setVisible(bool(self.rows) or not self.loan_setups)
         saved = row is not None and (
-            row.row_id in self.origination_events if self._is_origination(row) else self._event(row) is not None
+            row.row_id in self.origination_events
+            if self._kind(row) in {"origination", "disbursement"}
+            else self._event(row) is not None
         )
         set_field_state(self.action_button, "ready" if self.action_button.isEnabled() and not saved else "neutral")
         complete = bool(self.rows) and all(
-            item.row_id in self.origination_events if self._is_origination(item) else self._event(item) is not None
+            item.row_id in self.origination_events
+            if self._kind(item) in {"origination", "disbursement"}
+            else self._event(item) is not None
             for item in self.rows
         )
         self.explanation.setText(
@@ -293,13 +363,13 @@ class LoanDocumentReview(QWidget):
             if self.loan_setups and not self.rows
             else "Review complete. You can inspect the saved evidence or resolve unmatched counterparts in Transfers."
             if complete
-            else "Review origination or payment evidence. Payments can post now and be matched to the paying account later in Transfers."
+            else "Review printed payments and evidenced disbursement destinations. Match bank counterparts later in Transfers."
         )
         self.transfers_button.setVisible(False)
         if row is None:
             self.components.clear()
             self.status.setText(
-                "Select a payment to inspect its components."
+                "Select an activity to inspect its components."
                 if self.rows
                 else "The statement records a loan balance without a dated disbursement. Find its funding evidence above; you can return after importing the bank statement."
                 if self.loan_setups
@@ -307,6 +377,63 @@ class LoanDocumentReview(QWidget):
             )
             return
         proof = row.proof
+        kind = self._kind(row)
+        if kind in {"disbursement", "capitalization", "unsupported"}:
+            parts = {part.role: part.amount for part in row.fact.components}
+            details = " · ".join(
+                f"{role.title()} {_money(parts[role].minor)}"
+                for role in ("principal", "interest", "fee")
+                if role in parts
+            )
+            self.components.setText(
+                f"{row.description or 'Loan activity'} · printed total {_money(row.amount_minor)} · {details}"
+            )
+            if kind == "capitalization":
+                self.action_button.setText("Needs quantified evidence")
+                if self._zero_capitalization(row):
+                    self.status.setText(
+                        "Unreviewed. This capitalization notice establishes no quantified principal or interest change. Inspect supporting evidence; a zero amount cannot complete this review."
+                    )
+                else:
+                    self.action_button.setText("Inspect capitalization evidence")
+                    self.status.setText(
+                        "Unreviewed. Capitalization accounting is outside the supported review shapes. Inspect the printed amounts in source evidence before establishing any principal or interest change."
+                    )
+            elif kind == "unsupported":
+                self.action_button.setText("Inspect source evidence")
+                self.status.setText(
+                    "Unreviewed. This activity is outside the supported payment or disbursement shapes. Inspect the source evidence."
+                )
+            else:
+                event = self.origination_events.get(row.row_id)
+                self.action_button.setText("View disbursement…" if event else "Review disbursement…")
+                if event and event.mode == "expense":
+                    self.status.setText(
+                        "Posted as a school-direct expense. No bank receipt or Transfers counterpart is expected. Inspect the reviewed category, reference and history."
+                    )
+                elif event:
+                    matched = self.resolution_states.get(event.event_id) == "matched"
+                    self.transfers_button.setVisible(True)
+                    self.transfers_button.setEnabled(not self.jobs.pending)
+                    self.transfers_button.setText("View in Transfers…" if matched else "Resolve in Transfers…")
+                    self.status.setText(
+                        "Posted borrowing · bank receipt matched."
+                        if matched
+                        else "Posted borrowing · expected bank receipt unresolved. Match the actual receipt separately in Transfers."
+                    )
+                elif row.account_id is None:
+                    self.status.setText(
+                        "Assign this source to a loan-principal account before reviewing the disbursement."
+                    )
+                elif row.row_id not in self.origination_rows or self.origination_rows[row.row_id].blockers:
+                    self.status.setText(
+                        "Unreviewed. Disbursement prerequisites are incomplete; inspect the source components, account scope and occurrence review before posting."
+                    )
+                else:
+                    self.status.setText(
+                        "Unreviewed. Choose an evidenced school-direct expense or receiving bank account. An unknown destination stays unreviewed."
+                    )
+            return
         if self._is_origination(row):
             self.components.setText(
                 f"Loan origination · amount financed {_money(row.amount_minor)}. This is not a repayment."
@@ -380,9 +507,27 @@ class LoanDocumentReview(QWidget):
 
     def _review_payment(self):
         row = self._current()
-        if row is None or self.jobs.pending:
+        if row is None or self.jobs.pending or not self.action_button.isEnabled():
             return
         event = self._event(row)
+        if self._kind(row) == "disbursement":
+            from parsetrail.gui.loan_disbursement_review import LoanDisbursementReview
+
+            dialog = LoanDisbursementReview(
+                self.workspace, self, source_sha256=self.source_sha256, focus_row_id=row.row_id
+            )
+            try:
+                dialog.exec()
+                posted = dialog.initial_posting_succeeded
+                saved = dialog.jobs.commit_count > 0 or dialog.outcome_may_have_changed
+            finally:
+                dialog.deleteLater()
+            if saved:
+                self.refresh()
+                self.changed.emit()
+            if posted:
+                self.initial_posted.emit(self.source_sha256)
+            return
         if self._is_origination(row):
             from parsetrail.gui.loan_origination_review import LoanOriginationReview
 
