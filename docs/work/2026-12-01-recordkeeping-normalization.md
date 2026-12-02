@@ -3,13 +3,13 @@
 Date: 2026-12-01. Baseline: `3c874a6`, schema 37 / Alembic baseline 34; implemented head 38.
 Authorization: owner approved schema normalization, preserving reviewed work;
 owner confirmed the checkout-running application is closed before source edits.
-Implementation: schema 38 and integration fixes complete; preserving activation pending.
+Implementation: complete and committed; owner-authorized Tobias profile migrated in place to schema 38.
 Automated verification: disposable migration, native and final affected-module integration pass.
 Design verification: storage-only change; existing desktop journeys must regress.
-Independent review: active financial/migration integrity review.
+Independent review: complete; financial, migration, receipt, recovery and provenance findings resolved.
 Owner acceptance: pending migration confirmation before transfer algorithm work.
-Release authorization: no publication/signing; current-profile migration follows
-verified disposable-copy migration and preservation checks, without reset.
+Release authorization: no publication/signing. Owner-authorized current-profile
+migration completed after disposable-copy, preservation and integrated checks; no reset.
 
 ## Scope and boundaries
 
@@ -218,3 +218,31 @@ evidence reconstruction and archive access. Exact money, source claims and
 saved/retry effects remain asserted. The retired payload column must be absent.
 Historical tag migration has the same exact conversion-proof handling; its 22
 focused cases pass. All changed Python files and commit hooks pass.
+
+## Preserving owner-profile activation
+
+The owner-confirmed closed Tobias profile matched its original stopped-file
+signature before backup. A fresh read-only SQLite backup was verified against
+every original table hash, exact schema-37 fingerprint, quick check and foreign
+keys under `Tobias/offline-backups/before-schema38-20261202T033740Z/profile.db`.
+The source was unchanged during backup. The real profile then migrated **in
+place**, with no copied test/reference rows, reset, reimport or compatibility
+runtime.
+
+Owner migration completed with raw exit 0: 44.697 seconds for migration and
+17.217 seconds for independent full audit plus complete old logical-row parity.
+Every original logical row, profile UUID and financial revision is preserved;
+foreign-key checks pass. The 287,059,968-byte file now has 2,887,680 bytes of free
+reusable pages and 284,172,288 bytes of allocated used pages. Managed Originals,
+catalog, trust, preferences and account/tag/presentation metadata were not changed.
+Recovery verification and private aggregate metadata remain outside Git.
+
+Commits: docs-first `e82dbe5`; normalized persistence `3c67299`; preservation and
+failure fixtures `4ca2366`; provenance query integration `7e6a55a`; benchmark and
+final regression evidence `3aa2c86`. Focused commit gates and hooks passed.
+
+The existing terminal command can reopen the same named profile. **Owner
+confirmation of existing review/report/document behavior remains pending.**
+Transfer matching, pending-to-pending eligibility, late-evidence reconsideration
+and group replacement algorithm work has not started and will wait for that
+confirmation. No agent test or data-preserving migration is owner acceptance.

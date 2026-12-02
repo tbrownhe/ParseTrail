@@ -6,9 +6,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-Implement [relational recordkeeping normalization](docs/work/2026-12-01-recordkeeping-normalization.md)
-with a data-preserving migration and independent verification. Transfer algorithm
-work is deferred until migration is confirmed working.
+[Relational recordkeeping normalization](docs/work/2026-12-01-recordkeeping-normalization.md)
+is implemented, independently reviewed and migrated in place to schema 38 with
+verified recovery backup and exact existing-record preservation. Owner workflow
+confirmation remains pending; transfer algorithm work waits for that confirmation.
 
 [Named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md)
 is complete: portable profile folders, app/local configuration, explicit recent-profile
