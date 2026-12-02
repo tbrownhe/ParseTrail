@@ -1,6 +1,7 @@
 """Managed filing runs only after confirmed imports of public synthetic bytes."""
 
 import hashlib
+import json
 import sqlite3
 from dataclasses import replace
 
@@ -14,6 +15,7 @@ from parsetrail.core.profile_service import ProfileService, ProfileServiceError
 from parsetrail.core.profile_store import ProfileStore
 from parsetrail.core.workspace import WorkspaceError
 
+from .receipt_fixture_helpers import checked_receipt
 from .test_workspace import SOURCE, _workspace
 
 pytestmark = pytest.mark.skipif(not managed.supports_intake_removal(), reason="native Windows managed-import protocol")
@@ -309,7 +311,7 @@ def test_import_only_settings_never_enter_financial_preferences_or_database_rece
             preferences=workspace.preferences(),
         )
         store.post_ordinary_changes(preview)
-        receipt = store.connection.execute("SELECT request_payload FROM PostingRequestReceipts").fetchone()[0]
+        receipt = json.dumps(checked_receipt(store.connection)[0], sort_keys=True)
         assert "managed_originals_directory" not in receipt and str(chosen) not in receipt
 
 

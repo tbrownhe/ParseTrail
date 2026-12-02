@@ -14,6 +14,7 @@ from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.table_card_source_output import from_anchored_card
 
 from devtools.parser_engine_pilot.test_card_lines import pages
@@ -73,7 +74,7 @@ def test_card_payment_pair_preserves_dates_and_has_no_expense(tmp_path: Path, ba
             store.reviewed_category_summary(kind="expense", start=date(2026, 1, 1), end=date(2026, 2, 1)).total_minor
             == 0
         )
-        entries = [json.loads(payload) for (payload,) in store.connection.execute("SELECT payload FROM JournalEntries")]
+        entries = [json.loads(payload) for payload in stored_journal_payloads(store.connection).values()]
         assert len(entries) == entry_count
         assert {entry["posting_date"] for entry in entries} == (
             {"2026-01-05"} if entry_count == 1 else {"2026-01-03", "2026-01-05"}

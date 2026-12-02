@@ -42,6 +42,7 @@ REVISIONS = (
     SchemaRevision("v2_0035", 35, "0dae7abc4e5769f57dd2561b9ce756fe751db36fd755d95a67de9d5fd02975b4"),
     SchemaRevision("v2_0036", 36, "5d8e1aef8ababf342a5db376c934dacaf8b291d5627a31da0ccdfbbdc8f2a7b8"),
     SchemaRevision("v2_0037", 37, "49e2ec5229f177c55f9e66a13575306bab76af74bc304c019caaf1fdbf922e83"),
+    SchemaRevision("v2_0038", 38, "2280ce4c0fa1d7e46365ecf710c64527dea53a38fdd6f22b507ad99352e937f3"),
 )
 
 
@@ -127,10 +128,14 @@ def _quote(identifier):
 
 
 def _row_digest(connection, table, columns, keys):
-    digest, count = hashlib.sha256(), 0
     selected = ",".join(map(_quote, columns))
     ordered = ",".join(map(_quote, keys or columns))
-    for row in connection.execute(f"SELECT {selected} FROM {_quote(table)} ORDER BY {ordered}"):
+    return _rows_digest(connection.execute(f"SELECT {selected} FROM {_quote(table)} ORDER BY {ordered}"))
+
+
+def _rows_digest(rows):
+    digest, count = hashlib.sha256(), 0
+    for row in rows:
         count += 1
         for value in row:
             tag = type(value).__name__.encode()
@@ -152,9 +157,49 @@ def _protected_rows(connection):
     return protected
 
 
-def _verify_protected_rows(connection, protected):
+def _converted_rows(connection, table, columns, keys):
+    """Only declared v38 transforms: reproduce every original value and type."""
+    from parsetrail.core.storage_journals import stored_journal_payloads
+
+    if table == "JournalEntryFacts":
+        selected = ",".join("ev.key" if name == "event_id" else "f." + _quote(name) for name in columns)
+        ordered = ",".join("f." + _quote(name) for name in keys)
+        return connection.execute(
+            f"SELECT {selected} FROM JournalEntryFacts f JOIN JournalEvents ev ON ev.event_id=f.event_id ORDER BY {ordered}"
+        )
+    if table == "JournalEntries":
+        payloads = stored_journal_payloads(connection)
+        removed, identity = "payload", "key"
+    elif table in {"PendingTransferReviews", "UnresolvedTransferLegs"}:
+        from parsetrail.core.storage_event_sides import canonical_movement_payloads
+
+        payloads = canonical_movement_payloads(connection, table)
+        removed, identity = "movement_payload", "revision_id" if table == "PendingTransferReviews" else "event_id"
+    else:
+        raise _error("profile_migration_conversion_invalid")
+    retained = tuple(name for name in columns if name != removed)
+    if len(retained) != len(columns) - 1:
+        raise _error("profile_migration_conversion_invalid")
+    selected, ordered = ",".join(map(_quote, retained)), ",".join(map(_quote, keys))
+    rows = connection.execute(f"SELECT {selected} FROM {_quote(table)} ORDER BY {ordered}")
+
+    def restored():
+        for row in rows:
+            values = dict(zip(retained, row, strict=True))
+            values[removed] = payloads[values[identity]]
+            yield tuple(values[name] for name in columns)
+
+    return restored()
+
+
+def _verify_protected_rows(connection, protected, *, conversions=frozenset()):
     for table, (columns, keys, expected) in protected.items():
-        if _row_digest(connection, table, columns, keys) != expected:
+        actual = (
+            _rows_digest(_converted_rows(connection, table, columns, keys))
+            if table in conversions
+            else _row_digest(connection, table, columns, keys)
+        )
+        if actual != expected:
             raise _error("profile_migration_changed_existing_data")
 
 
@@ -262,6 +307,17 @@ def upgrade_profile(path: Path, *, cancelled=None, _created=None):
                     ):
                         raise _error("profile_integrity")
                 protected = _protected_rows(raw)
+                conversions = frozenset()
+                if (
+                    _created is None
+                    and raw.execute("SELECT 1 FROM pragma_table_info('JournalEntries') WHERE name='payload'").fetchone()
+                ):
+                    conversions = frozenset(
+                        {"JournalEntries", "JournalEntryFacts", "PendingTransferReviews", "UnresolvedTransferLegs"}
+                    )
+                    # Deferred FK checks remain enabled and are verified after
+                    # rebuilding only the declared v38 parent/header tables.
+                    raw.execute("PRAGMA defer_foreign_keys=ON")
                 config.attributes["connection"] = owned
                 raw.set_authorizer(_migration_authorizer)
                 try:
@@ -285,7 +341,7 @@ def upgrade_profile(path: Path, *, cancelled=None, _created=None):
                     raise _error("profile_migration_lost_transaction")
                 raw.execute(f"PRAGMA user_version={REVISIONS[-1].schema_version}")
                 require_current(raw)
-                _verify_protected_rows(raw, protected)
+                _verify_protected_rows(raw, protected, conversions=conversions)
                 verified = ProfileStore(raw, read_only=True)
                 if baseline_only:
                     # Same locked schema and every original value are identical.

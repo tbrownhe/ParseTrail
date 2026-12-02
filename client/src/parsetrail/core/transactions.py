@@ -26,6 +26,11 @@ def owns_transaction(connection):
     return bool(connection.in_transaction and owner is not None and owner.connection_id == id(connection))
 
 
+def owns_write_transaction(connection):
+    owner = _OWNER.get()
+    return bool(owns_transaction(connection) and owner.write)
+
+
 def snapshot_generation(connection):
     owner = _OWNER.get()
     if owns_transaction(connection):

@@ -200,7 +200,7 @@ def test_failed_confirm_rolls_back_account_journals_and_metadata(tmp_path, monke
         assert not store.acquisition_snapshot().acquisitions
         assert not store._active_journal_entries()
         assert not any(item.id == "tangible:watch" for item in store.financial_accounts())
-        assert not store.connection.execute("SELECT 1 FROM PostingRequestReceipts").fetchone()
+        assert not store.connection.execute("SELECT 1 FROM CompactPostingReceipts").fetchone()
 
 
 def test_retiring_return_then_purchase_preserves_exact_history_and_restores_source(tmp_path):

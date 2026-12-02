@@ -569,7 +569,7 @@ def confirmed_receipt_table(command):
     return (
         "TagMutationReceipts"
         if type(command) is StoreCommand and command.method in TAG_WRITE_METHODS
-        else "PostingRequestReceipts"
+        else "CompactPostingReceipts"
     )
 
 

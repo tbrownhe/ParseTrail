@@ -15,6 +15,7 @@ from parsetrail.core.profile_store import (
     ProfileFormatError,
     ProfileStore,
 )
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transactions import TransactionOwnershipError, transaction_scope
 
 from .test_card_purchase_review import CHASE_DEFINITION, _chase_profile
@@ -226,9 +227,7 @@ def test_posted_repair_keeps_journal_date_and_historical_proof_after_rebinding(t
             reason="Same occurrence in two exports",
         )
         inverse = json.loads(
-            store.connection.execute(
-                "SELECT payload FROM JournalEntries WHERE key=?", (repair.reversal_key,)
-            ).fetchone()[0]
+            stored_journal_payloads(store.connection, entry_keys=(repair.reversal_key,))[repair.reversal_key]
         )
         assert inverse["posting_date"] == "2026-10-01"
         assert store.account_positions(as_of=date(2026, 9, 30)).accounts[0].recorded_debit_minor == 0

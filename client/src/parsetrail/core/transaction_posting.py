@@ -22,9 +22,20 @@ def read_current_consumption(connection):
     return read(connection)
 
 
-def expected_journal_insert_changes(entry):
+def expected_journal_insert_changes(connection, entry, *, planned_events=None, existing_events=None):
     """Exact total_changes for a new entry through mandatory format triggers."""
-    return 6 + 2 * len(entry.postings) + 2 * sum(len(posting.allocations) for posting in entry.postings)
+    known = planned_events is not None and entry.event_id in planned_events
+    exists = (
+        entry.event_id in existing_events
+        if existing_events is not None
+        else (
+            known or bool(connection.execute("SELECT 1 FROM JournalEvents WHERE key=?", (entry.event_id,)).fetchone())
+        )
+    )
+    event_changes = 0 if known or exists else 2
+    if planned_events is not None:
+        planned_events.add(entry.event_id)
+    return 8 + event_changes + 2 * len(entry.postings) + 2 * sum(len(posting.allocations) for posting in entry.postings)
 
 
 def expected_source_allocation_insert_changes(connection, entry, row_id):
@@ -56,10 +67,7 @@ def audit_transaction_records(connection, decode_journal):
 
     try:
         journals.audit_journal_projections(connection)
-        entries = {
-            key: decode_journal(payload)
-            for key, payload in connection.execute("SELECT key,payload FROM JournalEntries ORDER BY entry_id")
-        }
+        entries = {entry.key: entry for entry in journals.read_journals(connection)}
         sequence = dict(
             connection.execute(
                 "SELECT j.key,f.sequence FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id"
@@ -392,7 +400,7 @@ def _verify_request_digests(kind, payload):
         check("ordinary-change-preview-1", payload, "preview_sha256", compact=True)
 
 
-def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entries=None):
+def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entries=None, receipt_format=1):
     """Independent exact request/result linkage, including nonfinancial reviews."""
     try:
         if kind == "ordinary_change":
@@ -401,7 +409,7 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             validate_receipt_effects(connection, payload, result, _decode_journal, entries=entries)
             return
         if kind == "resolution_review":
-            _resolution_receipt_effects(connection, payload, result, entries=entries)
+            _resolution_receipt_effects(connection, payload, result, entries=entries, receipt_format=receipt_format)
             return
         if kind == "profile_review":
             children = payload["children"]
@@ -530,7 +538,7 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
                 for row in connection.execute(
                     "SELECT p.revision_id,"
                     + financial_bindings.REFERENCE_SQL
-                    + ",lower(hex(s.sha256)),a.key,p.movement_payload,p.prior_revision_id,p.action,p.request_basis,p.reason "
+                    + ",lower(hex(s.sha256)),a.key,p.revision_id,p.prior_revision_id,p.action,p.request_basis,p.reason "
                     "FROM PendingTransferReviews p JOIN Accounts a ON a.id=p.account_id JOIN SourceObservations o ON o.row_id=p.row_id AND o.extraction_id=p.extraction_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id WHERE p.revision_id IN (SELECT value FROM json_each(?))",
                     (_canonical(pending_ids),),
                 )
@@ -538,6 +546,13 @@ def _receipt_effects(connection, kind, payload, result, _decode_journal, *, entr
             if pending_ids
             else {}
         )
+        if pending_rows:
+            from parsetrail.core.storage_event_sides import canonical_movement_payloads
+
+            movements = canonical_movement_payloads(connection, "PendingTransferReviews", owner_ids=tuple(pending_rows))
+            pending_rows = {
+                identity: (*values[:3], movements[identity], *values[4:]) for identity, values in pending_rows.items()
+            }
         zero_rows = (
             {
                 row[0]: row[1:]
@@ -682,42 +697,76 @@ def _ordinary_request_rows(child, source_rows, categories):
     return selected_rows
 
 
-def _resolution_receipt_effects(connection, payload, result, *, entries=None):
+def _resolution_receipt_effects(connection, payload, result, *, entries=None, receipt_format=1):
     from parsetrail.core.loan_payments import digest
     from parsetrail.core.resolution import canonical, leg_entry
     from parsetrail.core.settlements import TransferMovement
+    from parsetrail.core.storage_event_sides import canonical_movement_payloads
 
     if set(result) != {"entry_keys", "resolution_link_ids"} or not payload["pairs"]:
         raise ValueError
     if entries is None:
         from parsetrail.core.journal_reads import read_journal_entries
 
-        entries = {entry.key: entry for entry in read_journal_entries(connection, entry_keys=result["entry_keys"])}
-    reason = f"{payload['reason']}\n[Resolution set {payload['preview_sha256']}]"
+        entries = {entry.key: entry for entry in read_journal_entries(connection)}
+    if receipt_format == 2:
+        from parsetrail.core.compact_receipts import resolution_reason
+
+        reason = resolution_reason(payload)
+    elif receipt_format == 1:
+        reason = f"{payload['reason']}\n[Resolution set {payload['preview_sha256']}]"
+    else:
+        raise ValueError("posting_receipt_integrity")
     basis = payload["plan"]["snapshot"]["basis_sha256"]
     by_id = {item["id"]: item["version"] for item in payload["plan"]["snapshot"]["items"]}
-    added = {}
-    keys = []
+    added, keys, additions = {}, [], []
     for movement_data in payload["added_movements"]:
         movement = TransferMovement(**movement_data)
-        row_identity = "row:" + movement.row_id
-        if row_identity in added:
+        identity = "row:" + movement.row_id
+        if identity in added:
             raise ValueError
         event = "review:unresolved:" + digest([canonical(movement_data), basis, reason])
-        expected = leg_entry(movement, event, reason)
-        if entries.get(expected.key) != expected:
+        entry = leg_entry(movement, event, reason)
+        if entries.get(entry.key) != entry:
             raise ValueError
-        saved = connection.execute(
-            "SELECT "
-            + financial_bindings.REFERENCE_SQL
-            + ",u.movement_payload,j.key,u.reason,u.request_basis,lower(hex(u.record_sha256)) FROM UnresolvedTransferLegs u JOIN JournalEntries j ON j.entry_id=u.entry_id JOIN SourceObservations o ON o.row_id=u.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id WHERE u.key=?",
-            (event,),
-        ).fetchone()
-        if saved is None or saved[:5] != (movement.row_id, canonical(movement_data), expected.key, reason, basis):
+        additions.append((event, movement.row_id, canonical(movement_data), entry.key))
+        added[identity] = event
+        keys.append(entry.key)
+    saved_additions = (
+        {
+            row[0]: row[1:]
+            for row in connection.execute(
+                "SELECT u.key,"
+                + financial_bindings.REFERENCE_SQL
+                + ",u.event_id,j.key,u.reason,u.request_basis,lower(hex(u.record_sha256)) "
+                "FROM UnresolvedTransferLegs u JOIN JournalEntries j ON j.entry_id=u.entry_id "
+                "JOIN SourceObservations o ON o.row_id=u.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id "
+                "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+                "WHERE u.key IN (SELECT value FROM json_each(?))",
+                (_canonical(tuple(added.values())),),
+            )
+        }
+        if added
+        else {}
+    )
+    movements = (
+        canonical_movement_payloads(
+            connection, "UnresolvedTransferLegs", owner_ids=tuple(row[1] for row in saved_additions.values())
+        )
+        if saved_additions
+        else {}
+    )
+    for event, reference, movement_payload, entry_key in additions:
+        saved = saved_additions.get(event)
+        if saved is None or (saved[0], movements.get(saved[1]), *saved[2:5]) != (
+            reference,
+            movement_payload,
+            entry_key,
+            reason,
+            basis,
+        ):
             raise ValueError
-        added[row_identity] = event
         by_id[event] = saved[5]
-        keys.append(expected.key)
     raw_ids = {
         identity
         for pair in payload["pairs"]
@@ -726,35 +775,42 @@ def _resolution_receipt_effects(connection, payload, result, *, entries=None):
     }
     if set(added) != raw_ids or result["entry_keys"] != keys:
         raise ValueError
-    link_ids = []
-    used = set()
+    link_ids, expected_links, used = [], {}, set()
     for pair in payload["pairs"]:
-        out_id = added.get(pair["outgoing_id"], pair["outgoing_id"])
-        in_id = added.get(pair["incoming_id"], pair["incoming_id"])
-        if out_id in used or in_id in used or out_id == in_id:
+        outgoing = added.get(pair["outgoing_id"], pair["outgoing_id"])
+        incoming = added.get(pair["incoming_id"], pair["incoming_id"])
+        if outgoing in used or incoming in used or outgoing == incoming:
             raise ValueError
-        used.update((out_id, in_id))
-        out_version, in_version = by_id[out_id], by_id[in_id]
-        link = "resolution:" + digest([out_id, in_id, out_version, in_version, basis, reason])
-        saved = connection.execute(
-            "SELECT COALESCE(ou.key,ol.key,oo.key),COALESCE(iu.key,il.key,io.key),v.outgoing_version,v.incoming_version,v.reason,v.request_basis "
-            "FROM TransferResolutionLinks v JOIN ResolutionEndpoints oe ON oe.id=v.outgoing_id "
-            "LEFT JOIN UnresolvedTransferLegs ou ON ou.event_id=oe.unresolved_event_id LEFT JOIN LoanEvents ol ON ol.event_id=oe.loan_event_id LEFT JOIN LoanOriginationEvents oo ON oo.event_id=oe.origination_event_id "
-            "JOIN ResolutionEndpoints ie ON ie.id=v.incoming_id LEFT JOIN UnresolvedTransferLegs iu ON iu.event_id=ie.unresolved_event_id LEFT JOIN LoanEvents il ON il.event_id=ie.loan_event_id LEFT JOIN LoanOriginationEvents io ON io.event_id=ie.origination_event_id WHERE v.key=?",
-            (link,),
-        ).fetchone()
-        if saved != (out_id, in_id, out_version, in_version, reason, basis):
-            raise ValueError
+        used.update((outgoing, incoming))
+        out_version, in_version = by_id[outgoing], by_id[incoming]
+        link = "resolution:" + digest([outgoing, incoming, out_version, in_version, basis, reason])
+        expected_links[link] = (outgoing, incoming, out_version, in_version, reason, basis)
         link_ids.append(link)
     if result["resolution_link_ids"] != link_ids:
+        raise ValueError
+    actual_links = {
+        row[0]: row[1:]
+        for row in connection.execute(
+            "SELECT v.key,COALESCE(ou.key,ol.key,oo.key),COALESCE(iu.key,il.key,io.key),v.outgoing_version,v.incoming_version,v.reason,v.request_basis "
+            "FROM TransferResolutionLinks v JOIN ResolutionEndpoints oe ON oe.id=v.outgoing_id "
+            "LEFT JOIN UnresolvedTransferLegs ou ON ou.event_id=oe.unresolved_event_id LEFT JOIN LoanEvents ol ON ol.event_id=oe.loan_event_id LEFT JOIN LoanOriginationEvents oo ON oo.event_id=oe.origination_event_id "
+            "JOIN ResolutionEndpoints ie ON ie.id=v.incoming_id LEFT JOIN UnresolvedTransferLegs iu ON iu.event_id=ie.unresolved_event_id LEFT JOIN LoanEvents il ON il.event_id=ie.loan_event_id LEFT JOIN LoanOriginationEvents io ON io.event_id=ie.origination_event_id "
+            "WHERE v.key IN (SELECT value FROM json_each(?))",
+            (_canonical(tuple(link_ids)),),
+        )
+    }
+    if actual_links != expected_links:
         raise ValueError
 
 
 def audit_request_receipts(connection, decode_journal, *, entries=None):
     revision = connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()[0]
-    receipts = set()
-    covered = set()
+    from parsetrail.core import compact_receipts
+
+    receipts, covered = compact_receipts.audit_request_receipts(connection, decode_journal, entries=entries)
     for row in connection.execute("SELECT " + _RECEIPT_SELECT + " FROM PostingRequestReceipts"):
+        if row[0] in receipts:
+            raise _error("posting_receipt_inventory_mismatch")
         payload, result = _checked_receipt(row)
         if row[5] > revision:
             raise _error("posting_receipt_integrity")
@@ -792,6 +848,13 @@ def audit_request_receipts(connection, decode_journal, *, entries=None):
 
 def read_request_receipt(connection, request_id, payload, *, authorization_generation):
     """Exact full-set retry identity; callers still verify active result heads."""
+    from parsetrail.core import compact_receipts
+
+    compact = compact_receipts.read_request_receipt(
+        connection, request_id, payload, authorization_generation=authorization_generation
+    )
+    if compact is not None:
+        return compact
     row = connection.execute(
         "SELECT " + _RECEIPT_SELECT + " FROM PostingRequestReceipts WHERE request_id=?", (request_id,)
     ).fetchone()
@@ -809,8 +872,21 @@ def record_request_receipt(
     """Record exact canonical request/result inside the owning financial transaction."""
     if not connection.in_transaction:
         raise _error("posting_requires_write_transaction")
+    from parsetrail.core import compact_receipts
     from parsetrail.core.profile_store import _decode_journal
 
+    if request_kind in compact_receipts.SUPPORTED_KINDS:
+        return compact_receipts.record_request_receipt(
+            connection,
+            request_id=request_id,
+            request_kind=request_kind,
+            payload=payload,
+            expected_revision=expected_revision,
+            authorization_generation=authorization_generation,
+            result=result,
+        )
+    if connection.execute("SELECT 1 FROM CompactPostingReceipts WHERE request_id=?", (request_id,)).fetchone():
+        raise _error("posting_receipt_inventory_mismatch")
     _receipt_effects(connection, request_kind, payload, result, _decode_journal)
     revision = connection.execute("SELECT commit_revision FROM ProfileState WHERE singleton=1").fetchone()[0]
     created = connection.execute("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')").fetchone()[0]

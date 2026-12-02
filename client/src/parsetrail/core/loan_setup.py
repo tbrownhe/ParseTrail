@@ -193,9 +193,11 @@ def _proof(store, source, identity, account, *, active=True, _context=None):
 
 def discover(store):
     """One earliest-source pass; no per-document snapshots or journal writes."""
-    from parsetrail.core.origination import history
+    from parsetrail.core.storage_event_sides import read_origination_summaries
 
-    events = history(store)
+    events = store._read_snapshot_cached(
+        "typed_origination_summaries", lambda: read_origination_summaries(store.connection)
+    )
     candidates, earliest = [], {}
     context = _setup_proof_context(store)
     headers, _sections, _dispositions, _occupied, _accounts, bindings = context
@@ -278,12 +280,20 @@ def discover(store):
 
 
 def _receipts(store):
-    from parsetrail.core.origination import history
     from parsetrail.core.resolution import transfer_legs, validate_history
+    from parsetrail.core.storage_event_sides import read_movements, read_origination_summaries
 
     items, links = validate_history(store)
     matched = {i for link in links if link.status == "active" for i in (link.outgoing_id, link.incoming_id)}
-    used = {e.row_id for e in history(store) if e.status == "active" and e.mode == "bank_funding"}
+    events = store._read_snapshot_cached(
+        "typed_origination_summaries", lambda: read_origination_summaries(store.connection)
+    )
+    used = {e.row_id for e in events if e.status == "active" and e.mode == "bank_funding"}
+    movements = read_movements(store.connection, "UnresolvedTransferLegs")
+    movements_by_key = {
+        key: movements[event]
+        for event, key in store.connection.execute("SELECT event_id,key FROM UnresolvedTransferLegs")
+    }
     result = {}
     for movement in store._transfer_movements(Preferences(allow_assumed_posting_dates=True), _resolution=True):
         if movement.account_kind != "asset" or movement.amount_minor <= 0:
@@ -293,10 +303,7 @@ def _receipts(store):
     for item in transfer_legs(store):
         if item.status == "withdrawn" or item.direction != "incoming":
             continue
-        raw = store.connection.execute(
-            "SELECT movement_payload FROM UnresolvedTransferLegs WHERE key=?", (item.id,)
-        ).fetchone()
-        movement = TransferMovement(**json.loads(raw[0]))
+        movement = movements_by_key[item.id]
         if movement.account_kind != "asset":
             continue
         blockers = []
@@ -313,9 +320,9 @@ def _receipts(store):
 
 
 def snapshot(store, source_sha256=None, *, include_receipts=True, _basis_sha256=None):
-    # Discovery, receipt enumeration and overlap checking consult the same loan
-    # history repeatedly. Reuse its fully verified result only in this caller's
-    # unchanged transaction. Do not retain the archive's original bytes/models.
+    # Discovery and receipt enumeration share admitted typed endpoint summaries
+    # only within this caller's unchanged transaction. Original bytes and cold
+    # proof models are not needed to prepare this workspace.
     with store._verified_source_operation(retained_sources=frozenset()):
         return _snapshot(store, source_sha256, include_receipts=include_receipts, _basis_sha256=_basis_sha256)
 
@@ -468,10 +475,13 @@ def validate_saved(store, saved, *, active, receipt_legs, _context=None):
             raise ValueError
     # The actual receipt leg has its own independent source allocation and history.
     receipt_id = data["receipt_event_id"] or "review:unresolved:" + digest([canonical(data["bank"]), basis, reason])
-    leg = store.connection.execute(
-        "SELECT movement_payload FROM UnresolvedTransferLegs WHERE key=?", (receipt_id,)
-    ).fetchone()
-    if leg is None or json.loads(leg[0]) != data["bank"]:
+    from parsetrail.core.storage_event_sides import read_movements
+
+    leg = store.connection.execute("SELECT event_id FROM UnresolvedTransferLegs WHERE key=?", (receipt_id,)).fetchone()
+    if (
+        leg is None
+        or asdict(read_movements(store.connection, "UnresolvedTransferLegs", (leg[0],))[leg[0]]) != data["bank"]
+    ):
         raise ValueError
     receipt = next((item for item in receipt_legs if item.id == receipt_id), None)
     if receipt is None or (active and receipt.status == "withdrawn"):

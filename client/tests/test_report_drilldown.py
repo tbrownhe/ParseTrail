@@ -13,8 +13,10 @@ from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.report_drilldown import read_reviewed_entry_drilldown
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import replace_journal_record
 from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_category_reports import DEFINITION, SOURCE
@@ -490,11 +492,11 @@ def test_malformed_journal_clears_parent_reports_and_can_refresh_after_valid_res
                 "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
             ).fetchone()[0]
             connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-            connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (payload, tea))
+            replace_journal_record(connection, tea, payload)
             connection.execute(trigger)
 
     with ProfileStore.open(profile, read_only=True) as store:
-        original = store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (tea,)).fetchone()[0]
+        original = stored_journal_payloads(store.connection, entry_keys=(tea,))[tea]
     dialog = ReviewedReportsDialog(
         profile, preferences_paths=isolated_preferences(profile.with_name("preferences.json"))
     )

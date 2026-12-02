@@ -22,6 +22,7 @@ from parsetrail.core.transfer_planning import pair_key, plan_transfers, select_t
 from .institution_helpers import add_test_financial_account
 from .test_ordinary_batch import _preview as ordinary_preview
 from .test_ordinary_batch import _profile as ordinary_profile
+from .test_transaction_store import _tamper
 from .test_transfer_batch import _profile as transfer_profile
 from .test_transfers import _profile as card_profile
 
@@ -337,14 +338,18 @@ def test_recomputed_intent_checksum_cannot_change_source_facts_or_admission(tmp_
             original.reason,
         )
         checksum = bytes.fromhex(_digest(["pending-transfer-1", *logical_fields, original.created_at]))
-        trigger = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE name='immutable_PendingTransferReviews_update'"
-        ).fetchone()[0]
-        connection.execute("DROP TRIGGER immutable_PendingTransferReviews_update")
-        connection.execute(
-            "UPDATE PendingTransferReviews SET movement_payload=?,record_sha256=?", (movement_json, checksum)
+        _tamper(
+            connection,
+            "PendingTransferFacts",
+            "UPDATE PendingTransferFacts SET " + ",".join(f"{name}=?" for name in mutation),
+            tuple(int(value) if type(value) is bool else value for value in mutation.values()),
         )
-        connection.execute(trigger)
+        _tamper(
+            connection,
+            "PendingTransferReviews",
+            "UPDATE PendingTransferReviews SET record_sha256=?",
+            (checksum,),
+        )
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):
         ProfileStore.open(path)

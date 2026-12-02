@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from datetime import date
@@ -12,7 +13,12 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
-from parsetrail.core.storage_journals import audit_journal_projections
+from parsetrail.core.storage_journals import (
+    audit_journal_projections,
+    decode_journal,
+    insert_journal,
+    stored_journal_payloads,
+)
 from parsetrail.core.transactions import transaction_scope
 
 from .institution_helpers import add_test_financial_account
@@ -46,59 +52,72 @@ def _profile(path):
 
 
 def _change_entry(path, key, edit, *, allocation=None, coherent_projection=False):
-    """Simulate persisted damage; valid manifests may keep full SQL parity.
+    """Damage typed records; coherent forgeries refresh only their record digest.
 
-    The inverse/source-amount cases must reach semantic financial validation,
-    rather than passing merely because a stale projection was detected first.
+    Source/inverse cases must reach semantic validation, rather than succeeding
+    merely because an old canonical digest detected their changed SQL fields.
     """
     with sqlite3.connect(path) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
-        entry_id, raw = connection.execute("SELECT entry_id,payload FROM JournalEntries WHERE key=?", (key,)).fetchone()
-        payload = json.loads(raw)
+        connection.execute("BEGIN IMMEDIATE")
+        entry_id = connection.execute("SELECT entry_id FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
+        payload = json.loads(stored_journal_payloads(connection, (key,))[key])
         edit(payload)
-
-        def update(table, sql, parameters):
-            name = f"immutable_{table}_update"
-            trigger = connection.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()[0]
+        claims = {
+            (posting, ordinal): (source, derived)
+            for posting, ordinal, source, derived in connection.execute(
+                "SELECT posting_ordinal,allocation_ordinal,source_observation_id,derived_observation_id "
+                "FROM JournalPostingAllocations WHERE entry_id=?",
+                (entry_id,),
+            )
+        }
+        accounts = dict(connection.execute("SELECT key,id FROM Accounts"))
+        names = [
+            "immutable_JournalEntries_update",
+            "immutable_JournalPostings_delete",
+            "immutable_JournalPostingAllocations_delete",
+            "immutable_JournalAllocations_update",
+            "finalized_journal_postings",
+            "finalized_journal_allocations",
+        ]
+        guards = [
+            connection.execute("SELECT sql FROM sqlite_master WHERE name=?", (name,)).fetchone()[0] for name in names
+        ]
+        for name in names:
             connection.execute(f"DROP TRIGGER {name}")
-            changed = connection.execute(sql, parameters).rowcount
-            assert changed == 1
-            connection.execute(trigger)
-
-        update(
-            "JournalEntries",
-            "UPDATE JournalEntries SET payload=? WHERE entry_id=?",
-            (json.dumps(payload, sort_keys=True, separators=(",", ":")), entry_id),
-        )
-        if coherent_projection:
+        connection.execute("PRAGMA ignore_check_constraints=ON")
+        try:
+            connection.execute("DELETE FROM JournalPostingAllocations WHERE entry_id=?", (entry_id,))
+            connection.execute("DELETE FROM JournalPostings WHERE entry_id=?", (entry_id,))
             for ordinal, posting in enumerate(payload["postings"]):
-                update(
-                    "JournalPostings",
-                    "UPDATE JournalPostings SET amount_minor=? WHERE entry_id=? AND posting_ordinal=?",
-                    (posting["amount_minor"], entry_id, ordinal),
+                connection.execute(
+                    "INSERT INTO JournalPostings VALUES (?,?,?,?)",
+                    (entry_id, ordinal, accounts[posting["account_id"]], posting["amount_minor"]),
                 )
-                for allocation_ordinal, claim in enumerate(posting["allocations"]):
-                    update(
-                        "JournalPostingAllocations",
-                        "UPDATE JournalPostingAllocations SET amount_minor=? "
-                        "WHERE entry_id=? AND posting_ordinal=? AND allocation_ordinal=?",
-                        (claim["amount_minor"], entry_id, ordinal, allocation_ordinal),
+                for number, claim in enumerate(posting["allocations"]):
+                    source, derived = claims[ordinal, number]
+                    connection.execute(
+                        "INSERT INTO JournalPostingAllocations VALUES (?,?,?,?,?,?)",
+                        (entry_id, ordinal, number, source, derived, claim["amount_minor"]),
                     )
-        if allocation is not None:
-            # Damage below the normal CHECK guard deliberately exercises
-            # independent admission, retaining the original schema and guards.
-            connection.execute("PRAGMA ignore_check_constraints=ON")
-            try:
-                update(
-                    "JournalAllocations",
-                    "UPDATE JournalAllocations SET amount_minor=? WHERE entry_id=?",
-                    (allocation, entry_id),
+            if coherent_projection:
+                canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+                connection.execute(
+                    "UPDATE JournalEntries SET canonical_sha256=? WHERE entry_id=?",
+                    (hashlib.sha256(canonical.encode()).digest(), entry_id),
                 )
-            finally:
-                connection.execute("PRAGMA ignore_check_constraints=OFF")
+            if allocation is not None:
+                assert (
+                    connection.execute(
+                        "UPDATE JournalAllocations SET amount_minor=? WHERE entry_id=?", (allocation, entry_id)
+                    ).rowcount
+                    == 1
+                )
+        finally:
+            connection.execute("PRAGMA ignore_check_constraints=OFF")
+            for guard in guards:
+                connection.execute(guard)
         if coherent_projection:
-            # This succeeds even though the semantic source/inverse proof is
-            # wrong: rejection below therefore tests more than SQL parity.
             audit_journal_projections(connection)
 
 
@@ -113,7 +132,7 @@ def _change_entry(path, key, edit, *, allocation=None, coherent_projection=False
         "fractional_index",
         "single_posting",
         "zero_posting",
-        "payload_blob",
+        "digest_text",
     ],
 )
 def test_initial_ordinary_corruption_refuses_admission_and_backup(tmp_path: Path, corruption: str):
@@ -143,13 +162,17 @@ def test_initial_ordinary_corruption_refuses_admission_and_backup(tmp_path: Path
     _change_entry(
         profile, tea, edit, allocation=index_amount, coherent_projection=corruption == "balanced_source_mismatch"
     )
-    if corruption == "payload_blob":
+    if corruption == "digest_text":
         with sqlite3.connect(profile) as connection:
             trigger = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
             ).fetchone()[0]
             connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-            connection.execute("UPDATE JournalEntries SET payload=CAST(payload AS BLOB) WHERE key=?", (tea,))
+            connection.execute("PRAGMA ignore_check_constraints=ON")
+            connection.execute(
+                "UPDATE JournalEntries SET canonical_sha256=CAST(canonical_sha256 AS TEXT) WHERE key=?", (tea,)
+            )
+            connection.execute("PRAGMA ignore_check_constraints=OFF")
             connection.execute(trigger)
     corrupted_bytes = profile.read_bytes()
     for read_only in (True, False):
@@ -245,10 +268,8 @@ def test_valid_unreviewed_manual_entries_keep_pending_scope_and_are_excluded(tmp
                 {"account_id": "income:pay", "amount_minor": -123, "allocations": []},
             ],
         }
-        store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-            (payload["key"], json.dumps(payload, sort_keys=True, separators=(",", ":"))),
-        )
+        with transaction_scope(store, write=True):
+            insert_journal(store.connection, decode_journal(json.dumps(payload, sort_keys=True, separators=(",", ":"))))
         report = store.reviewed_journal_export(start=START, end=END)
         assert report.excluded_unreviewed_entries == 1 and len(report.entries) == 3
         assert store.reviewed_category_summary(kind="income", start=START, end=END).total_minor == 1_000

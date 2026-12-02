@@ -16,11 +16,12 @@ from parsetrail.core.ledger import JournalEntry, Posting
 from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
 from parsetrail.core.report_export import write_reviewed_journal_workbook
 from parsetrail.core.storage_ids import entity_ids, observation_ids
-from parsetrail.core.storage_journals import configure_journal_connection, journal_payload
+from parsetrail.core.storage_journals import configure_journal_connection, journal_payload, stored_journal_payloads
 from parsetrail.core.transactions import transaction_scope
 
 from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITION, SOURCE
 
+from .journal_corruption_helpers import insert_fixture_journal, replace_journal_record
 from .test_reviewed_openings import _profile
 from .test_statement_journal_comparison import _profile as journal_profile
 from .test_statement_reconciliation import _review_and_post
@@ -155,9 +156,7 @@ def test_changed_cutoff_reverses_at_original_date_and_preserves_as_of_math(tmp_p
         inverse = store.connection.execute(
             "SELECT j.key FROM JournalRetirements r JOIN JournalEntries j ON j.entry_id=r.reversal_id"
         ).fetchone()[0]
-        payload = json.loads(
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (inverse,)).fetchone()[0]
-        )
+        payload = json.loads(stored_journal_payloads(store.connection, entry_keys=(inverse,))[inverse])
         assert payload["posting_date"] == initial.cutoff_date.isoformat()
         assert payload["postings"][0]["amount_minor"] == -10_000
         assert store.account_positions(as_of=date(2025, 11, 29)).accounts[0].position_debit_minor is None
@@ -245,22 +244,19 @@ def test_conflicting_tied_sources_and_preopening_activity_refuse_correction(tmp_
         with pytest.raises(ProfileFormatError, match="opening_review_blocked"):
             _correct(store)
         _new_source(store, evidence, amount=2_000, label="earlier-reviewed")
-        store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-            (
-                "earlier",
-                journal_payload(
-                    JournalEntry(
-                        "earlier",
-                        "earlier",
-                        date(2025, 12, 30),
-                        "Synthetic active earlier movement",
-                        (Posting("cash", 1), Posting("internal:opening-equity:USD", -1)),
-                        origin="manual",
-                        reviewed=True,
-                        reason="Synthetic conflict check",
-                    )
-                ),
+        insert_fixture_journal(
+            store.connection,
+            journal_payload(
+                JournalEntry(
+                    "earlier",
+                    "earlier",
+                    date(2025, 12, 30),
+                    "Synthetic active earlier movement",
+                    (Posting("cash", 1), Posting("internal:opening-equity:USD", -1)),
+                    origin="manual",
+                    reviewed=True,
+                    reason="Synthetic conflict check",
+                )
             ),
         )
         with pytest.raises(ProfileFormatError, match="opening_earlier_posting_conflict"):
@@ -362,9 +358,7 @@ def test_latest_opening_cannot_point_at_retired_money_without_a_revision(tmp_pat
     with ProfileStore.open(path) as store:
         _review(store, evidence)
         initial = store.post_reviewed_opening("cash")
-        payload = store.connection.execute(
-            "SELECT payload FROM JournalEntries WHERE key=?", (initial.entry_key,)
-        ).fetchone()[0]
+        payload = stored_journal_payloads(store.connection, entry_keys=(initial.entry_key,))[initial.entry_key]
         with transaction_scope(store, write=True):
             store._retire_journal_entry(_decode_journal(payload), reason="Synthetic invalid incomplete lifecycle")
         with pytest.raises(ProfileFormatError, match="opening_decision_history_invalid"):
@@ -398,21 +392,26 @@ def test_linked_initial_opening_requires_full_balanced_shape_without_allocations
             )
         else:
             payload = json.loads(
-                connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (initial.entry_key,)).fetchone()[0]
+                stored_journal_payloads(connection, entry_keys=(initial.entry_key,))[initial.entry_key]
             )
             if corruption == "counterpart":
                 payload["postings"][1]["amount_minor"] = -9_999
             elif corruption == "account":
                 payload["postings"][1]["account_id"] = "cash"
             else:
-                payload["postings"][0]["allocations"] = [{"observation_id": "invented", "amount_minor": 10_000}]
+                payload["postings"][0]["allocations"] = [
+                    {
+                        "observation_id": source_observation_reference(
+                            evidence, evidence.payload.accounts[0].rows[0].row_id
+                        ),
+                        "amount_minor": 10_000,
+                    }
+                ]
             trigger = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
             ).fetchone()[0]
             connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-            connection.execute(
-                "UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), initial.entry_key)
-            )
+            replace_journal_record(connection, initial.entry_key, json.dumps(payload))
             connection.execute(trigger)
     # A malformed canonical entry or a disagreement with normalized postings
     # may be refused before the later opening-history relation is inspected.

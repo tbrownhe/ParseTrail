@@ -12,9 +12,11 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 
 from .institution_helpers import add_test_financial_account
 from .job_wait import wait_for_jobs
+from .journal_corruption_helpers import insert_fixture_journal, replace_journal_record
 from .scoped_preferences_helpers import isolated_preferences
 from .test_card_purchase_review import _chase_profile
 from .test_document_browser import wait_for_inventory
@@ -196,10 +198,7 @@ def test_scope_is_explicit_and_unknown_reviewed_shape_is_not_inferred_from_categ
         ],
     }
     with ProfileStore.open(profile) as store:
-        store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-            (payload["key"], json.dumps(payload, sort_keys=True, separators=(",", ":"))),
-        )
+        insert_fixture_journal(store.connection, json.dumps(payload, sort_keys=True, separators=(",", ":")))
     report = _read(profile, ("cash",), start=START, end=END)
     assert report.total_minor == 423
     assert [(row.classification, row.amount_minor) for row in report.rows if row.entry.key == payload["key"]] == [
@@ -251,10 +250,7 @@ def test_openings_and_unreviewed_entries_stay_excluded_and_empty_period_is_only_
                 {"account_id": "income:interest", "amount_minor": -123, "allocations": []},
             ],
         }
-        store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-            (pending["key"], json.dumps(pending, sort_keys=True, separators=(",", ":"))),
-        )
+        insert_fixture_journal(store.connection, json.dumps(pending, sort_keys=True, separators=(",", ":")))
     before = profile.read_bytes()
     report = _read(profile, ("cash",), start=date(2025, 12, 1))
     assert report.total_minor == -1000 and len(report.rows) == 2
@@ -326,12 +322,10 @@ def test_dialog_requires_scope_previews_saved_sources_inspects_common_entries_an
             trigger = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
             ).fetchone()[0]
-            payload = json.loads(
-                connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-            )
+            payload = json.loads(stored_journal_payloads(connection, entry_keys=(key,))[key])
             payload["postings"][1]["amount_minor"] += 1
             connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-            connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), key))
+            replace_journal_record(connection, key, json.dumps(payload))
             connection.execute(trigger)
         corrupt = profile.read_bytes()
         dialog.refresh()

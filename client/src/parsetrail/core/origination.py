@@ -499,6 +499,9 @@ def _insert_event_record(store, record, created):
             created,
         ),
     ).fetchone()[0]
+    from parsetrail.core.storage_event_sides import materialize_origination_event
+
+    materialize_origination_event(store.connection, physical_event)
     from parsetrail.core.asset_acquisitions import backfill_financed
 
     backfill_financed(store)
@@ -533,7 +536,7 @@ def _history(store):
     keys = tuple(
         key
         for (key,) in store.connection.execute(
-            "SELECT j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id WHERE f.event_id IN (SELECT key FROM LoanOriginationEvents)"
+            "SELECT j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id JOIN JournalEvents ev ON ev.event_id=f.event_id WHERE ev.key IN (SELECT key FROM LoanOriginationEvents)"
         )
     )
     entries_by_key = selected_journal_entries(store, keys)

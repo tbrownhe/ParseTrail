@@ -77,6 +77,43 @@ def _stored_row(connection, evidence, logical_id):
     ).fetchone()[0]
 
 
+def _historical_receipts(path):
+    """Build explicit immutable format-1 fixtures, never a runtime writer path."""
+    from parsetrail.core import compact_receipts as compact
+
+    with sqlite3.connect(path) as connection:
+        connection.execute("BEGIN")
+        receipts = connection.execute(
+            "SELECT " + ",".join(compact._HEADER_FIELDS) + " FROM CompactPostingReceipts"
+        ).fetchall()
+        for row in receipts:
+            header, logical, result = compact._checked(connection, row)
+            request = json.dumps(logical["request"], sort_keys=True, separators=(",", ":"))
+            result_json = json.dumps(result, sort_keys=True, separators=(",", ":"))
+            values = [
+                header["request_id"],
+                header["request_kind"],
+                request_digest(logical["request"]),
+                request,
+                header["expected_revision"],
+                header["committed_revision"],
+                header["authorization_generation"],
+                result_json,
+                request_digest(result),
+                header["created_at"],
+            ]
+            old = (*values[:-1], request_digest(values), values[-1])
+            for table in compact._FIELDS:
+                _tamper(connection, table, f"DELETE FROM {table} WHERE receipt_id=?", (header["id"],))
+            _tamper(
+                connection, "CompactPostingReceipts", "DELETE FROM CompactPostingReceipts WHERE id=?", (header["id"],)
+            )
+            connection.execute(
+                "INSERT INTO PostingRequestReceipts(request_id,request_kind,request_sha256,request_payload,expected_revision,committed_revision,authorization_generation,result_payload,result_sha256,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                tuple(bytes.fromhex(value) if index in {2, 8, 9} else value for index, value in enumerate(old)),
+            )
+
+
 def test_current_review_and_confirmation_use_claims_without_printed_fact_graphs(tmp_path):
     from parsetrail.core.ordinary_batch import OrdinaryCategorySelection
     from parsetrail.core.profile_review import ProfileReviewGroup
@@ -268,13 +305,13 @@ def test_canonical_receipt_entry_encoder_preserves_all_journal_bytes():
         "synthetic:entry",
         "synthetic:event",
         date(2024, 2, 29),
-        'Réstaurant "A" \\ café',
+        'RÃ©staurant "A" \\ cafÃ©',
         (
             Posting("cash", -501, (Allocation("row:first", -300), Allocation("row:second", -201))),
             Posting("expense:food", 501),
         ),
         reviewed=True,
-        reason="Exact reviewed amount\nA second line with ünicode",
+        reason="Exact reviewed amount\nA second line with Ã¼nicode",
     )
     expected = json.dumps(entry.payload(), sort_keys=True, separators=(",", ":"), allow_nan=False)
     assert _canonical_entry(entry) == expected
@@ -312,15 +349,22 @@ def test_selected_journal_reader_keeps_complete_entries_order_and_active_semanti
     "tamper", ["extra_posting", "missing_posting", "extra_allocation", "orphan_allocation", "missing_allocation"]
 )
 def test_selected_receipt_verification_refuses_projection_tampering(tmp_path, tamper):
-    from parsetrail.core.transaction_posting import record_request_receipt
+    from parsetrail.core import compact_receipts
+    from parsetrail.core.profile_store import _decode_journal
+    from parsetrail.core.transaction_posting import _receipt_effects
 
     with ProfileStore.create(tmp_path / "selected-tamper.db") as store:
         evidence = _setup(store)
         row_id = source_observation_reference(evidence, evidence.payload.rows[0].row_id)
         key = store.post_reviewed_cash_category(row_id, "expense:food", reason="Verified selected entry")
-        request_id, payload, generation, result = store.connection.execute(
-            "SELECT request_id,request_payload,authorization_generation,result_payload FROM PostingRequestReceipts"
-        ).fetchone()
+        with transaction_scope(store):
+            _, logical, result = compact_receipts._checked(
+                store.connection,
+                store.connection.execute(
+                    "SELECT " + ",".join(compact_receipts._HEADER_FIELDS) + " FROM CompactPostingReceipts"
+                ).fetchone(),
+            )
+        payload = logical["request"]
         entry_id = store.connection.execute("SELECT entry_id FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
         observation_id = _stored_row(store.connection, evidence, evidence.payload.rows[0].row_id)
         # Admission independently rejects externally damaged projections, including
@@ -367,22 +411,14 @@ def test_selected_receipt_verification_refuses_projection_tampering(tmp_path, ta
                 ),
             )
         store.connection.execute("PRAGMA foreign_keys=ON")
-        before = store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone()
+        before = store.connection.execute("SELECT count(*) FROM CompactPostingReceipts").fetchone()
         with pytest.raises(ProfileFormatError, match="posting_receipt_effects_integrity"):
             with store._atomic_write("selected_projection_refusal"):
-                record_request_receipt(
-                    store.connection,
-                    request_id=request_id,
-                    request_kind="category_post",
-                    payload=json.loads(payload),
-                    expected_revision=store.profile_revision(),
-                    authorization_generation=generation,
-                    result=json.loads(result),
-                )
-        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == before
+                _receipt_effects(store.connection, "category_post", payload, result, _decode_journal)
+        assert store.connection.execute("SELECT count(*) FROM CompactPostingReceipts").fetchone() == before
         with pytest.raises(
             ProfileFormatError,
-            match="profile_integrity" if tamper == "orphan_allocation" else "journal_projection_integrity",
+            match="profile_integrity" if tamper == "orphan_allocation" else "journal_entry_integrity",
         ):
             store.audit_profile()
 
@@ -513,11 +549,11 @@ def test_supported_post_and_correction_materialize_exact_history(tmp_path):
                 reason="Reviewed coffee",
             )
             expected_changes = (
-                expected_journal_insert_changes(entry)
+                expected_journal_insert_changes(store.connection, entry)
                 + expected_source_allocation_insert_changes(
                     store.connection, entry, source_observation_reference(evidence, row.row_id)
                 )
-                + 2
+                + 6
             )  # The command's immutable receipt and its revision.
             original = store.post_reviewed_cash_category(
                 source_observation_reference(evidence, row.row_id), "expense:food", reason="Reviewed coffee"
@@ -588,9 +624,9 @@ def test_revision_rolls_back_and_required_trigger_body_is_checked(tmp_path):
         store.connection.execute("ROLLBACK")
         assert store.profile_revision() == before
     with sqlite3.connect(path) as connection:
-        connection.execute("DROP TRIGGER materialize_journal_entry")
+        connection.execute("DROP TRIGGER finalize_journal_entry")
         connection.execute(
-            "CREATE TRIGGER materialize_journal_entry AFTER INSERT ON JournalEntries BEGIN SELECT 1; END"
+            "CREATE TRIGGER finalize_journal_entry AFTER INSERT ON JournalFinalizations BEGIN SELECT 1; END"
         )
     with pytest.raises(ProfileFormatError, match="profile_schema_mismatch"):
         ProfileStore.open(path)
@@ -655,6 +691,7 @@ def test_receipt_audit_checks_real_effects_even_when_hashes_are_recomputed(tmp_p
             reason="Reviewed coffee",
         )
         store.audit_profile()
+    _historical_receipts(path)
     with sqlite3.connect(path) as connection:
         row = list(
             connection.execute(
@@ -768,45 +805,76 @@ def test_global_receipt_audit_recomputes_domain_identity_and_requires_inventory(
         store.post_profile_review_batch(preview(store, card, cash))
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (2,)
         assert store.connection.execute("SELECT count(*) FROM ZeroAmountReviews").fetchone() == (1,)
+    from parsetrail.core import compact_receipts as compact
+
     with sqlite3.connect(path) as connection:
-        if damage == "delete_full_set_receipt":
-            _tamper(connection, "PostingRequestReceipts", "DELETE FROM PostingRequestReceipts")
-        else:
-            row = list(
+        connection.execute("BEGIN")
+        header = dict(
+            zip(
+                compact._HEADER_FIELDS,
                 connection.execute(
-                    "SELECT request_id,request_kind,request_sha256,request_payload,expected_revision,committed_revision,authorization_generation,result_payload,result_sha256,record_sha256,created_at FROM PostingRequestReceipts WHERE request_kind='profile_review'"
-                ).fetchone()
+                    "SELECT "
+                    + ",".join(compact._HEADER_FIELDS)
+                    + " FROM CompactPostingReceipts WHERE request_kind='profile_review'"
+                ).fetchone(),
+                strict=True,
             )
-            for index in (2, 8, 9):
-                row[index] = row[index].hex()
-            request = json.loads(row[3])
-            result = json.loads(row[7])
-            request["children"] = request["children"][1:]
-            result["entry_keys"] = [
-                entry["key"]
-                for child in request["children"]
-                for name in ("entries", "transfer_entries")
-                for entry in child[name]
-            ]
-            zero_rows = {item["row_id"] for child in request["children"] for item in child["zero_reviews"]}
-            result["zero_review_revision_ids"] = [
-                identity
-                for identity in result["zero_review_revision_ids"]
-                if connection.execute(
-                    "SELECT 'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id)) FROM ZeroAmountReviews r JOIN SourceFactNodes n ON n.node_id=r.row_id JOIN SourceExtractions x ON x.id=r.extraction_id JOIN Sources s ON s.id=x.source_id WHERE r.revision_id=?",
-                    (identity,),
-                ).fetchone()[0]
-                in zero_rows
-            ]
-            row[2], row[3] = request_digest(request), json.dumps(request, sort_keys=True, separators=(",", ":"))
-            row[7], row[8] = json.dumps(result, sort_keys=True, separators=(",", ":")), request_digest(result)
-            row[9] = request_digest(row[:9] + row[10:])
+        )
+        if damage == "delete_full_set_receipt":
+            for table in compact._FIELDS:
+                _tamper(connection, table, f"DELETE FROM {table}")
+            _tamper(connection, "CompactPostingReceipts", "DELETE FROM CompactPostingReceipts")
+        else:
+            # Remove one whole child and forge all compact envelope checksums.
+            # The independently reconstructed profile request must still fail its
+            # original complete-set domain identity and result inventory checks.
+            for table in (
+                "CompactReceiptSelections",
+                "CompactReceiptJournals",
+                "CompactReceiptRevisions",
+                "CompactReceiptPreferences",
+                "CompactReceiptIntroductions",
+            ):
+                _tamper(
+                    connection, table, f"DELETE FROM {table} WHERE receipt_id=? AND group_ordinal>=1", (header["id"],)
+                )
             _tamper(
                 connection,
-                "PostingRequestReceipts",
-                "UPDATE PostingRequestReceipts SET request_sha256=?,request_payload=?,result_payload=?,result_sha256=?,record_sha256=? "
-                "WHERE request_id=?",
-                (bytes.fromhex(row[2]), row[3], row[7], bytes.fromhex(row[8]), bytes.fromhex(row[9]), row[0]),
+                "CompactReceiptGroups",
+                "DELETE FROM CompactReceiptGroups WHERE receipt_id=? AND ordinal>=1",
+                (header["id"],),
+            )
+            # Keep remaining result positions contiguous, independently of the
+            # original selected receipt's domain commitment.
+            members = connection.execute(
+                "SELECT group_ordinal,member_kind,effect_ordinal,ordinal FROM CompactReceiptJournals ORDER BY result_ordinal"
+            ).fetchall()
+            for index, member in enumerate(members):
+                _tamper(
+                    connection,
+                    "CompactReceiptJournals",
+                    "UPDATE CompactReceiptJournals SET result_ordinal=? WHERE group_ordinal=? AND member_kind=? AND effect_ordinal=? AND ordinal=?",
+                    (index, *member),
+                )
+            rows = compact._load_rows(connection, header["id"])
+            logical, result = compact._expand(connection, header["request_kind"], rows, header["result_fields"])
+            header.update(
+                request_sha256=compact._hash(logical),
+                result_sha256=compact._hash(result),
+                members_sha256=compact._members_digest(rows),
+            )
+            header["record_sha256"] = compact._header_digest(header)
+            _tamper(
+                connection,
+                "CompactPostingReceipts",
+                "UPDATE CompactPostingReceipts SET request_sha256=?,result_sha256=?,members_sha256=?,record_sha256=? WHERE id=?",
+                (
+                    header["request_sha256"],
+                    header["result_sha256"],
+                    header["members_sha256"],
+                    header["record_sha256"],
+                    header["id"],
+                ),
             )
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="posting_receipt_(integrity|inventory_mismatch)"):
@@ -839,10 +907,14 @@ def test_zero_only_ordinary_set_requires_its_complete_receipt(tmp_path):
         assert store.post_reviewed_ordinary_batch(preview).already_posted
         store.audit_profile()
     with sqlite3.connect(path) as connection:
+        from parsetrail.core import compact_receipts as compact
+
+        for table in compact._FIELDS:
+            _tamper(connection, table, f"DELETE FROM {table}")
         _tamper(
             connection,
-            "PostingRequestReceipts",
-            "DELETE FROM PostingRequestReceipts WHERE request_kind='ordinary_review'",
+            "CompactPostingReceipts",
+            "DELETE FROM CompactPostingReceipts WHERE request_kind='ordinary_review'",
         )
     with pytest.raises(ProfileFormatError, match="posting_receipt_inventory_mismatch"):
         ProfileStore.open(path, read_only=True)

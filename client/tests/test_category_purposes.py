@@ -10,9 +10,11 @@ import pytest
 from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transactions import transaction_scope
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import replace_journal_record
 from .test_card_purchase_review import _chase_profile
 from .test_source_overlap import review, setup, source
 
@@ -356,11 +358,9 @@ def test_historical_correction_cannot_change_category_class_even_with_balanced_p
             "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
         ).fetchone()[0]
         connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-        payload = json.loads(
-            connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (corrected,)).fetchone()[0]
-        )
+        payload = json.loads(stored_journal_payloads(connection, entry_keys=(corrected,))[corrected])
         payload["postings"][1]["account_id"] = "income:pay"
-        connection.execute("UPDATE JournalEntries SET payload=? WHERE key=?", (json.dumps(payload), corrected))
+        replace_journal_record(connection, corrected, json.dumps(payload))
         connection.execute(trigger_sql)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="ordinary_journal_integrity"):

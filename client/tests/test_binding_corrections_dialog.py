@@ -12,6 +12,7 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import BindingCorrectionTarget, FinancialAccount, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.workspace import Workspace
 
 from .institution_helpers import add_test_financial_account
@@ -175,7 +176,7 @@ def test_active_interpretation_blocks_then_withdrawal_allows_explicit_correction
                 expected_basis_sha256=snapshot.basis_sha256,
                 reason="Withdraw before changing the source account",
             )
-            journals_before = store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key").fetchall()
+            journals_before = sorted(stored_journal_payloads(store.connection).items())
         dialog.refresh()
         wait_for_jobs(dialog)
         assert dialog.destination.currentData() == "b"
@@ -188,10 +189,7 @@ def test_active_interpretation_blocks_then_withdrawal_allows_explicit_correction
         assert "Checking A" in dialog.history_table.item(0, 1).text()
         assert "Checking B" in dialog.history_table.item(0, 2).text()
         with ProfileStore.open(profile, read_only=True) as store:
-            assert (
-                store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key").fetchall()
-                == journals_before
-            )
+            assert sorted(stored_journal_payloads(store.connection).items()) == journals_before
             assert store._active_consumed() == {}
             bindings = {binding.row_id: binding for binding in store.account_bindings(evidence.source_sha256)}
             assert (

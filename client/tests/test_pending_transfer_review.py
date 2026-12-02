@@ -277,7 +277,7 @@ def test_stale_intent_confirmation_refuses_and_keeps_authored_set_for_reload(
         snapshot = store.pending_transfer_snapshot()
         assert len(snapshot.history) == 2 and snapshot.rows[0].revision_id == latest[0].revision_id
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
-        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM CompactPostingReceipts").fetchone() == (0,)
         assert store.load_import(_evidence.source_sha256).evidence == _evidence
 
     # Recovery is explicit: reload current saved facts and review a new exact
@@ -299,7 +299,7 @@ def test_stale_intent_confirmation_refuses_and_keeps_authored_set_for_reload(
         snapshot = store.pending_transfer_snapshot()
         assert len(snapshot.history) == 2 and snapshot.rows[0].revision_id == latest[0].revision_id
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
-        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM CompactPostingReceipts").fetchone() == (0,)
 
 
 def test_card_designation_preserves_source_date_and_separates_financial_date_permission(

@@ -17,12 +17,14 @@ from parsetrail.core.profile_store import (
     _decode_reconciliation_check,
     _reconciliation_payload,
 )
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.table_bank_source_output import from_anchored_bank
 
 from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITION, SOURCE
 from devtools.parser_engine_pilot.test_table_bank_source_output import evidence as bank_channels
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import insert_fixture_journal, replace_journal_record
 from .test_statement_journal_comparison import _profile
 from .test_statement_reconciliation import _review_and_post
 
@@ -48,7 +50,7 @@ def test_saved_check_is_exact_idempotent_and_does_not_invalidate_itself(tmp_path
         assert saved.created_at and saved.reason == "Reviewed exact synthetic endpoints"
         assert saved.journal_versions == tuple(
             (key, hashlib.sha256(payload.encode()).hexdigest())
-            for key, payload in store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key")
+            for key, payload in sorted(stored_journal_payloads(store.connection).items())
         )
         assert store.statement_reconciliation_checks()[0] == check
         assert _save(store, evidence.source_sha256, reason="Repeat save with a new note") == saved
@@ -349,31 +351,28 @@ def test_successful_arithmetic_with_unreviewed_interpretations_cannot_be_saved(t
         # Equal and opposite pre-period entries leave balance arithmetic unchanged
         # while the independent interpretation-review dimension remains unresolved.
         for key, amount in (("unreviewed:one", 1), ("unreviewed:two", -1)):
-            store.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-                (
-                    key,
-                    json.dumps(
-                        {
-                            "key": key,
-                            "event_id": key,
-                            "posting_date": "2025-12-30",
-                            "description": "Synthetic unresolved interpretation",
-                            "origin": "manual",
-                            "reviewed": False,
-                            "reason": "Synthetic test of independent review dimension",
-                            "postings": [
-                                {"account_id": "cash", "amount_minor": amount, "allocations": []},
-                                {
-                                    "account_id": "internal:opening-equity:USD",
-                                    "amount_minor": -amount,
-                                    "allocations": [],
-                                },
-                            ],
-                        },
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ),
+            insert_fixture_journal(
+                store.connection,
+                json.dumps(
+                    {
+                        "key": key,
+                        "event_id": key,
+                        "posting_date": "2025-12-30",
+                        "description": "Synthetic unresolved interpretation",
+                        "origin": "manual",
+                        "reviewed": False,
+                        "reason": "Synthetic test of independent review dimension",
+                        "postings": [
+                            {"account_id": "cash", "amount_minor": amount, "allocations": []},
+                            {
+                                "account_id": "internal:opening-equity:USD",
+                                "amount_minor": -amount,
+                                "allocations": [],
+                            },
+                        ],
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
                 ),
             )
         check = store.statement_reconciliation_checks()[0]
@@ -395,14 +394,11 @@ def test_saved_entry_versions_detect_modified_historical_payload(tmp_path: Path)
         ).fetchone()[0]
         connection.execute("DROP TRIGGER immutable_JournalEntries_update")
         key = saved.journal_versions[0][0]
-        payload = json.loads(connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0])
+        payload = json.loads(stored_journal_payloads(connection, entry_keys=(key,))[key])
         # Keep the financial/source shape valid so this case specifically proves
         # the saved manifest also binds nonfinancial historical review metadata.
         payload["reason"] = "Tampered synthetic historical review reason"
-        connection.execute(
-            "UPDATE JournalEntries SET payload=? WHERE key=?",
-            (json.dumps(payload, sort_keys=True, separators=(",", ":")), key),
-        )
+        replace_journal_record(connection, key, json.dumps(payload, sort_keys=True, separators=(",", ":")))
         connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="saved_reconciliation_integrity|journal_projection_integrity"):

@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 37 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 38 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -44,7 +44,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 37; check `SCHEMA_VERSION`
+The current development profile schema is revision 38; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -74,6 +74,42 @@ Revision 37 adds `ReviewPresentationState`, `ReviewColumnLayouts` and
 revision and compare-and-set basis. Existing domain rows, tag receipts and
 format-34/35/36 fingerprints are preserved. Verified SQLite backups automatically
 carry both view-family layouts, kind colors and the kind-label preference.
+
+Revision 38 makes complete normalized journal rows authoritative. `JournalEvents`
+retains each portable event key once and supplies integer journal references.
+`JournalEntries` retains a strict 32-byte canonical digest, not duplicate journal
+JSON. A deferred finalization foreign key forbids partial commits; independent
+SQL reconstruction validates ordered postings/allocations, strict dates and exact
+Python-integer balance before publishing a current entry. Finalized bodies are
+immutable and reject late children. Financial services still own policy,
+source consumption, decisions and the outer atomic transaction.
+
+Complete typed pending/unresolved movement facts and loan/origination endpoint
+membership supply routine matching and setup reads. Pending/unresolved movement
+JSON is removed after byte-exact canonical reconstruction is proved. Cold loan
+and origination manifests remain for independent explicit audit; ordinary
+preparation never decodes them. Historical captured labels and current account
+names retain their distinct meanings; printed gross source use is distinct from
+derived principal allocation.
+
+New posting receipts for all six command kinds store typed selected intent,
+preferences, ordered membership and exact result references, with integer foreign
+keys and binary digests. They retain no duplicate journal bodies or complete
+unselected proposal graphs. New resolution effects bind the selected-authorization
+digest independently of the opaque full-preview confirmation digest. Historical
+receipt bytes/checksums and portable domain identities remain unchanged, with
+exact retry and independent audit. A historical proof format is retained data,
+not an older application runtime. Cross-format request IDs cannot collide.
+Uncertain commit recovery independently admits the store and verifies the exact
+receipt in its actual format before acknowledging a saved result.
+
+Migration 0038 validates old journal/projection parity before conversion and
+reconstructs every removed value for exact protected-row comparison afterward;
+all untouched tables remain byte-exact at the logical row level. Foreign keys
+stay enabled, profile identity/revision are preserved, and failure rolls back.
+The migration neither posts transfer designations nor changes matching policy.
+Existing file pages are reusable; logical reduction does not imply an immediate
+physical file shrink or require an automatic VACUUM.
 
 Ordinary new-asset selections may include a typed independent initial valuation;
 this uses the existing `TangibleAssetValues` table without a schema change. Its
@@ -155,9 +191,9 @@ supersession/correspondence workflow that preserves historical references and
 prevents duplicate consumption. It is refused today. Assessment runs are
 versioned independently, so changed evaluation policy does not rewrite extraction
 facts. Draft readiness is derived from current facts and decisions rather than
-copied default blocker rows. Posted journals retain their canonical financial
-audit manifests and normalized projections; removing evidence JSON does not
-remove exact financial history.
+copied default blocker rows. Posted journals retain complete typed financial
+records and independently reconstructible canonical proofs; removing duplicate
+JSON does not remove exact financial history.
 
 Full verification belongs to import, default full admission/open and explicit
 audit. Selected evidence inspection reconstructs only the requested extraction.
@@ -262,9 +298,9 @@ stable row, account, version and journal keys, never copied into source facts.
 | Pending work, saved zero decisions and authored interpretation | `DraftTransactions`, `DraftVersions`, `DraftHeads`, effects/claims/blockers/membership; current zero/pending-review records qualify readiness. Candidate existence authorizes no posting. |
 | Financial ownership and compatible choices | Accounts, current source/file/row bindings, binding corrections and consolidation identity; historical journals retain original owners. |
 | Posted totals, registers and category reports | `JournalEntryFacts`, `JournalPostings`, `JournalPostingAllocations`, `CurrentJournalEntries`; current consumption unions ordinary, loan and origination source uses. Drafts never contribute posted money. |
-| Matching, clearing and specialist drill-down | Active leg/link/event records and finite admitted financial manifests, joined to normalized journals and source/component facts; all competitors participate in preflight. |
+| Matching, clearing and specialist drill-down | Typed leg/link/event facts and loan/origination endpoint membership, joined to normalized journals and source/component facts; all competitors participate in preflight. Cold financial manifests are audit-only. |
 | Openings, dated values, reconciliation and completeness | Saved decisions and current histories plus typed source endpoints, periods, pending counts and active posted effects; missing scope/history stays qualified. |
-| Exact confirmed-set acknowledgment | Canonical request/effect receipts and immutable event/decision identities; correction/withdrawal histories retain original audit links. |
+| Exact confirmed-set acknowledgment | Typed selected-request/effect receipts, preserved historical proofs and immutable event/decision identities; correction/withdrawal histories retain original audit links. |
 
 Bulk fact readers have source-count-independent query shapes. A snapshot builds
 source/binding and normalized-journal indexes once; selected-source preflight
@@ -1526,7 +1562,7 @@ cancelled batches keep completed imports and stop remaining files. This creates 
 journal, transfer, opening, income, spending or budget effect and does not use the
 assumed-posting-date opt-in. Loan automation remains a separate choice.
 
-Every journal payload must contain exact integer, nonzero, balanced posting
+Every complete SQL journal must contain exact integer, nonzero, balanced posting
 lines within supported integer bounds. Common reads additionally validate
 ordinary initial/historical source and SQL allocation shapes, active bindings,
 unique consumption and exact correction inverses. Current assumed-date settings

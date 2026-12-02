@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import sqlite3
 
+from parsetrail.core.compact_receipt_schema import COMPACT_RECEIPTS_SQL
+from parsetrail.core.storage_event_sides import SIDE_FACTS_SQL
+
 ARCHIVE_SQL = """
 CREATE TABLE Sources (
     id INTEGER PRIMARY KEY,
@@ -29,7 +32,25 @@ CREATE TABLE Definitions (
 """
 
 
-FINANCIAL_SQL = """
+JOURNAL_TABLES_SQL = """
+CREATE TABLE JournalEvents (
+    event_id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE
+);
+CREATE TABLE JournalEntries (
+    entry_id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
+    canonical_sha256 BLOB NOT NULL CHECK(typeof(canonical_sha256)='blob' AND length(canonical_sha256)=32),
+    finalize_id INTEGER NOT NULL REFERENCES JournalFinalizations(entry_id) DEFERRABLE INITIALLY DEFERRED,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK(finalize_id=entry_id)
+);
+CREATE TABLE JournalFinalizations (
+    entry_id INTEGER PRIMARY KEY REFERENCES JournalEntries(entry_id)
+);
+"""
+
+
+FINANCIAL_SQL = (
+    """
 CREATE TABLE Institutions (
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL
 );
@@ -67,11 +88,9 @@ CREATE TABLE SourceAccountBindings (
     ledger_account_id INTEGER NOT NULL REFERENCES Accounts(id),
     PRIMARY KEY(extraction_id,source_identity,source_identity_form)
 ) WITHOUT ROWID;
-CREATE TABLE JournalEntries (
-    entry_id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, payload TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE TABLE JournalAllocations (
+"""
+    + JOURNAL_TABLES_SQL
+    + """CREATE TABLE JournalAllocations (
     entry_id INTEGER NOT NULL REFERENCES JournalEntries(entry_id),
     row_id INTEGER NOT NULL REFERENCES SourceObservations(row_id),
     amount_minor INTEGER NOT NULL CHECK(typeof(amount_minor)='integer' AND amount_minor<>0),
@@ -238,7 +257,7 @@ CREATE TABLE BindingCorrections (
 CREATE TABLE PendingTransferReviews (
     revision_id INTEGER PRIMARY KEY, row_id INTEGER NOT NULL REFERENCES SourceObservations(row_id),
     extraction_id INTEGER NOT NULL REFERENCES SourceExtractions(id), account_id INTEGER NOT NULL REFERENCES Accounts(id),
-    movement_payload TEXT NOT NULL, context_sha256 BLOB NOT NULL CHECK(typeof(context_sha256)='blob' AND length(context_sha256)=32),
+    context_sha256 BLOB NOT NULL CHECK(typeof(context_sha256)='blob' AND length(context_sha256)=32),
     prior_revision_id INTEGER REFERENCES PendingTransferReviews(revision_id),
     action TEXT NOT NULL CHECK(action IN ('pending','withdrawn')), request_basis TEXT NOT NULL,
     reason TEXT NOT NULL, record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32), created_at TEXT NOT NULL,
@@ -247,6 +266,7 @@ CREATE TABLE PendingTransferReviews (
     FOREIGN KEY(prior_revision_id,row_id) REFERENCES PendingTransferReviews(revision_id,row_id)
 );
 """
+)
 
 
 RESOLUTION_SQL = """
@@ -254,7 +274,7 @@ CREATE TABLE UnresolvedTransferLegs (
     event_id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
     row_id INTEGER NOT NULL REFERENCES SourceObservations(row_id),
     extraction_id INTEGER NOT NULL REFERENCES SourceExtractions(id), account_id INTEGER NOT NULL REFERENCES Accounts(id),
-    movement_payload TEXT NOT NULL, entry_id INTEGER NOT NULL REFERENCES JournalEntries(entry_id), reason TEXT NOT NULL,
+    entry_id INTEGER NOT NULL REFERENCES JournalEntries(entry_id), reason TEXT NOT NULL,
     request_basis TEXT NOT NULL, record_sha256 BLOB NOT NULL CHECK(typeof(record_sha256)='blob' AND length(record_sha256)=32),
     created_at TEXT NOT NULL,
     FOREIGN KEY(row_id,extraction_id) REFERENCES SourceObservations(row_id,extraction_id)
@@ -336,7 +356,18 @@ CREATE TABLE AccountConsolidations (
 """
 
 
-TRANSACTION_SQL = """
+JOURNAL_FACTS_SQL = """
+CREATE TABLE JournalEntryFacts (
+    entry_id INTEGER PRIMARY KEY REFERENCES JournalEntries(entry_id), event_id INTEGER NOT NULL REFERENCES JournalEvents(event_id),
+    posting_date TEXT NOT NULL, description TEXT NOT NULL, origin TEXT NOT NULL,
+    reviewed INTEGER NOT NULL CHECK(reviewed IN (0,1)), reason TEXT NOT NULL,
+    sequence INTEGER NOT NULL UNIQUE CHECK(typeof(sequence)='integer' AND sequence>0)
+);
+"""
+
+
+TRANSACTION_SQL = (
+    """
 CREATE TABLE ProfileState (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile_id TEXT NOT NULL UNIQUE,
     commit_revision INTEGER NOT NULL CHECK(typeof(commit_revision)='integer' AND commit_revision>=0),
@@ -392,13 +423,9 @@ CREATE TABLE SourceCandidateMembership (
     FOREIGN KEY(draft_id,row_id) REFERENCES DraftTransactions(draft_id,row_id),
     CHECK((draft_id IS NULL)<>(noncandidate_reason IS NULL))
 );
-CREATE TABLE JournalEntryFacts (
-    entry_id INTEGER PRIMARY KEY REFERENCES JournalEntries(entry_id), event_id TEXT NOT NULL,
-    posting_date TEXT NOT NULL, description TEXT NOT NULL, origin TEXT NOT NULL,
-    reviewed INTEGER NOT NULL CHECK(reviewed IN (0,1)), reason TEXT NOT NULL,
-    sequence INTEGER NOT NULL UNIQUE CHECK(typeof(sequence)='integer' AND sequence>0)
-);
-CREATE TABLE JournalPostings (
+"""
+    + JOURNAL_FACTS_SQL
+    + """CREATE TABLE JournalPostings (
     entry_id INTEGER NOT NULL REFERENCES JournalEntries(entry_id),
     posting_ordinal INTEGER NOT NULL CHECK(typeof(posting_ordinal)='integer' AND posting_ordinal>=0),
     account_id INTEGER NOT NULL REFERENCES Accounts(id),
@@ -467,6 +494,7 @@ CREATE VIEW CurrentSourceConsumption AS
             ON c.entry_id=a.entry_id AND c.active=1
     ) GROUP BY row_id;
 """
+)
 
 
 def metadata(sql: str) -> tuple[dict, dict, dict]:
@@ -597,7 +625,17 @@ def presentation_revision_trigger_sql(table, action):
     )
 
 
-SQL = ARCHIVE_SQL + FINANCIAL_SQL + RESOLUTION_SQL + TRANSACTION_SQL + ASSET_SETUP_SQL + TAG_SQL + PRESENTATION_SQL
+SQL = (
+    ARCHIVE_SQL
+    + FINANCIAL_SQL
+    + RESOLUTION_SQL
+    + TRANSACTION_SQL
+    + ASSET_SETUP_SQL
+    + TAG_SQL
+    + PRESENTATION_SQL
+    + SIDE_FACTS_SQL
+    + COMPACT_RECEIPTS_SQL
+)
 TABLES, FOREIGN_KEYS, OBJECTS = metadata(SQL)
 MUTABLE_TABLES = frozenset(
     {

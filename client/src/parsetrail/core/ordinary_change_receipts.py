@@ -58,7 +58,9 @@ def read_review_records(connection, kind, *, row_ids=None, revision_ids=None):
         where = " WHERE r.revision_id IN (SELECT value FROM json_each(?))"
     common = "SELECT r.revision_id," + REFERENCE_SQL + ",lower(hex(s.sha256)),a.key,"
     if kind == "pending":
-        columns = "r.movement_payload,r.context_sha256,r.prior_revision_id,r.action,r.request_basis,r.reason,r.record_sha256,r.created_at"
+        columns = (
+            "NULL,r.context_sha256,r.prior_revision_id,r.action,r.request_basis,r.reason,r.record_sha256,r.created_at"
+        )
         table, category = "PendingTransferReviews", ""
     else:
         columns = "c.key,r.purpose,r.prior_revision_id,r.action,r.reason,r.request_basis,r.record_sha256,r.created_at"
@@ -76,12 +78,18 @@ def read_review_records(connection, kind, *, row_ids=None, revision_ids=None):
         + " ORDER BY r.revision_id"
     )
     result = []
-    for physical in connection.execute(query, (json.dumps(ids),)):
+    physical_rows = connection.execute(query, (json.dumps(ids),)).fetchall()
+    if kind == "pending":
+        from parsetrail.core.storage_event_sides import canonical_movement_payloads
+
+        movements = canonical_movement_payloads(connection, "PendingTransferReviews", (row[0] for row in physical_rows))
+    for physical in physical_rows:
         if physical[-2] != physical[-1]:
             raise ValueError("review_extraction_owner_mismatch")
         record = list(physical[:-2])
         record[10] = digest_hex(record[10])
         if kind == "pending":
+            record[4] = movements[record[0]]
             record[5] = digest_hex(record[5])
         result.append(tuple(record))
     return tuple(result)

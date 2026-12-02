@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from parsetrail.core.ledger import JournalEntry, Posting
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
-from parsetrail.core.storage_journals import journal_payload
+from parsetrail.core.storage_journals import journal_payload, stored_journal_payloads
 from parsetrail.core.table_bank_source_output import from_anchored_bank
 from parsetrail.core.table_card_source_output import from_anchored_card
 
@@ -19,6 +19,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import DEFINITIO
 from devtools.parser_engine_pilot.test_table_card_source_output import SOURCE as CARD_SOURCE
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as card_channels
 
+from .journal_corruption_helpers import insert_fixture_journal
 from .scoped_preferences_helpers import isolated_preferences
 from .test_source_openings import _variant
 
@@ -85,7 +86,7 @@ def test_reviewed_printed_opening_posts_equity_and_tracks_stale_review(tmp_path:
             == reviews[0].revision_id
         )
         assert not store.opening_decision("cash").stale
-        payload = json.loads(store.connection.execute("SELECT payload FROM JournalEntries").fetchone()[0])
+        payload = json.loads(next(iter(stored_journal_payloads(store.connection).values())))
         assert payload["origin"] == "opening" and payload["reviewed"]
         assert [(posting["account_id"], posting["amount_minor"]) for posting in payload["postings"]] == [
             ("cash", 10_000),
@@ -146,7 +147,7 @@ def test_card_debt_opening_preserves_liability_sign(tmp_path: Path):
             source_reference="Page 1 card balance",
         )
         decision = store.post_reviewed_opening("card")
-        payload = json.loads(store.connection.execute("SELECT payload FROM JournalEntries").fetchone()[0])
+        payload = json.loads(next(iter(stored_journal_payloads(store.connection).values())))
         assert decision.amount_minor == -10_000
         assert [(posting["account_id"], posting["amount_minor"]) for posting in payload["postings"]] == [
             ("card", -10_000),
@@ -210,10 +211,7 @@ def test_unestablished_balance_and_earlier_posting_block_opening(tmp_path: Path)
             reviewed=True,
             reason="Test earlier entry",
         )
-        store.connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-            (earlier.key, journal_payload(earlier)),
-        )
+        insert_fixture_journal(store.connection, journal_payload(earlier))
         with pytest.raises(ProfileFormatError, match="opening_earlier_posting_conflict"):
             store.post_reviewed_opening("cash")
         assert store.connection.execute("SELECT COUNT(*) FROM OpeningDecisions").fetchone() == (0,)

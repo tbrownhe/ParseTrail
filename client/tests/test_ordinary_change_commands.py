@@ -283,4 +283,4 @@ def test_ordinary_change_lost_commit_ack_uses_independent_receipt_without_repost
         assert service.close(10)
     with ProfileStore.open(path) as store:
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (int(committed),)
-        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == (int(committed),)
+        assert store.connection.execute("SELECT count(*) FROM CompactPostingReceipts").fetchone() == (int(committed),)

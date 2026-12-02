@@ -17,6 +17,7 @@ from parsetrail.core.cash_source_policy import transfer_review_scope
 from parsetrail.core.evidence_reference import decode_source_allocation
 from parsetrail.core.resolution import observation_write_ids, source_reference_sql
 from parsetrail.core.settlements import TransferMovement, validate_movement
+from parsetrail.core.storage_event_sides import insert_movement, read_movements
 from parsetrail.core.storage_ids import digest_bytes, digest_hex, observation_ids
 
 
@@ -97,7 +98,7 @@ def read_history(store, *, row_ids=None):
 
     query = (
         "SELECT p.revision_id," + source_reference_sql() + ",lower(hex(s.sha256)),a.key,"
-        "p.movement_payload,p.context_sha256,p.prior_revision_id,p.action,p.request_basis,p.reason,p.record_sha256,p.created_at "
+        "NULL,p.context_sha256,p.prior_revision_id,p.action,p.request_basis,p.reason,p.record_sha256,p.created_at "
         "FROM PendingTransferReviews p LEFT JOIN SourceFactNodes n ON n.node_id=p.row_id AND n.extraction_id=p.extraction_id "
         "LEFT JOIN SourceExtractions x ON x.id=p.extraction_id LEFT JOIN Sources s ON s.id=x.source_id "
         "LEFT JOIN Accounts a ON a.id=p.account_id"
@@ -120,10 +121,20 @@ def read_history(store, *, row_ids=None):
     history, latest = [], {}
     source_context = None
     try:
-        for physical in store.connection.execute(query, arguments):
-            saved = (*physical[:5], digest_hex(physical[5]), *physical[6:10], digest_hex(physical[10]), physical[11])
+        physical_rows = store.connection.execute(query, arguments).fetchall()
+        movements = read_movements(store.connection, "PendingTransferReviews", tuple(row[0] for row in physical_rows))
+        for physical in physical_rows:
+            movement = movements[physical[0]]
+            payload = json.dumps(asdict(movement), sort_keys=True, separators=(",", ":"))
+            saved = (
+                *physical[:4],
+                payload,
+                digest_hex(physical[5]),
+                *physical[6:10],
+                digest_hex(physical[10]),
+                physical[11],
+            )
             number, row_id, source, account, payload, context, prior, action, basis, reason, version, created = saved
-            movement = TransferMovement(**json.loads(payload))
             validate_movement(movement)
             if (
                 type(number) is not int
@@ -166,7 +177,7 @@ def read_history(store, *, row_ids=None):
     except (ValueError, TypeError, KeyError):
         raise _error("pending_transfer_history_integrity") from None
     except ProfileFormatError as exc:
-        if str(exc) == "transfer_history_integrity":
+        if str(exc) in {"transfer_history_integrity", "transfer_side_facts_integrity"}:
             raise _error("pending_transfer_history_integrity") from None
         raise
     return tuple(history)
@@ -354,13 +365,12 @@ def insert_draft(store, item, *, basis, reason):
     )
     version = _digest(["pending-transfer-1", *values, created])
     store.connection.execute(
-        "INSERT INTO PendingTransferReviews VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO PendingTransferReviews(revision_id,row_id,extraction_id,account_id,context_sha256,prior_revision_id,action,request_basis,reason,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (
             number,
             row_storage,
             extraction_storage,
             accounts[item.movement.account_id],
-            values[4],
             digest_bytes(item.context_sha256),
             item.prior_revision_id,
             item.action,
@@ -370,4 +380,5 @@ def insert_draft(store, item, *, basis, reason):
             created,
         ),
     )
+    insert_movement(store.connection, "PendingTransferReviews", number, item.movement)
     return number

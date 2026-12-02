@@ -1,6 +1,5 @@
 """One single-source confirmation shares preflight and validates the whole append."""
 
-import json
 import sqlite3
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -20,6 +19,7 @@ from parsetrail.core.source_pipeline import build_source_evidence
 from parsetrail.core.transactions import transaction_scope
 
 from .institution_helpers import add_test_financial_account
+from .receipt_fixture_helpers import checked_receipt, delete_receipts
 from .test_ordinary_batch import DEFINITION
 
 
@@ -129,7 +129,7 @@ def test_complete_post_append_validation_failure_rolls_back_every_effect(tmp_pat
             "JournalAllocations",
             "PendingTransferReviews",
             "UnresolvedTransferLegs",
-            "PostingRequestReceipts",
+            "CompactPostingReceipts",
         ):
             assert store.connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
         assert not store.connection.in_transaction
@@ -218,16 +218,11 @@ def test_retry_requires_its_original_receipt_even_when_effects_exist(tmp_path, k
         evidence = setup(store, 2, kind)
         proposed = preview(store, evidence, kind)
         original = store.post_reviewed_ordinary_batch(proposed)
-        trigger = store.connection.execute(
-            "SELECT sql FROM sqlite_master WHERE name='immutable_PostingRequestReceipts_delete'"
-        ).fetchone()[0]
-        store.connection.execute("DROP TRIGGER immutable_PostingRequestReceipts_delete")
-        store.connection.execute("DELETE FROM PostingRequestReceipts")
-        store.connection.execute(trigger)
+        delete_receipts(store.connection)
         with pytest.raises(ProfileFormatError, match="ordinary_review_receipt_missing"):
             store.post_reviewed_ordinary_batch(proposed)
         assert len(original.resolution_event_ids or original.zero_review_revision_ids) == 2
-        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM CompactPostingReceipts").fetchone() == (0,)
 
 
 @pytest.mark.parametrize("kind,table", [("transfer", "PendingTransferReviews"), ("zero", "ZeroAmountReviews")])
@@ -240,10 +235,7 @@ def test_receipt_independently_refuses_tampered_or_missing_selected_saved_rows(t
         evidence = setup(store, 2, kind)
         proposed = preview(store, evidence, kind)
         store.post_reviewed_ordinary_batch(proposed)
-        payload, result = store.connection.execute(
-            "SELECT request_payload,result_payload FROM PostingRequestReceipts"
-        ).fetchone()
-        payload, result = json.loads(payload), json.loads(result)
+        payload, result = checked_receipt(store.connection)
         with pytest.raises(RuntimeError, match="rollback probe"):
             with store._atomic_write("receipt_effect_probe"):
                 action = "update" if change == "alter" else "delete"
@@ -254,6 +246,9 @@ def test_receipt_independently_refuses_tampered_or_missing_selected_saved_rows(t
                 if change == "alter":
                     store.connection.execute(f"UPDATE {table} SET reason='Not the confirmed request'")
                 else:
+                    # Forensic absence inside a rolled-back probe: the new typed
+                    # receipt/member FKs normally prevent deleting these rows.
+                    store.connection.execute("PRAGMA defer_foreign_keys=ON")
                     store.connection.execute(
                         f"DELETE FROM {table} WHERE revision_id=(SELECT max(revision_id) FROM {table})"
                     )
@@ -279,10 +274,7 @@ def test_batched_receipt_lookup_preserves_confirmed_row_order(tmp_path, kind, fi
         evidence = setup(store, 2, kind)
         proposed = preview(store, evidence, kind)
         store.post_reviewed_ordinary_batch(proposed)
-        payload, result = store.connection.execute(
-            "SELECT request_payload,result_payload FROM PostingRequestReceipts"
-        ).fetchone()
-        payload, result = json.loads(payload), json.loads(result)
+        payload, result = checked_receipt(store.connection)
         with transaction_scope(store):
             _receipt_effects(store.connection, "ordinary_review", payload, result, _decode_journal)
             result[field].reverse()

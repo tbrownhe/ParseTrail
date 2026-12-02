@@ -26,6 +26,7 @@ from parsetrail.core.resolution import (
     links,
     matching_legs,
     reason_text,
+    saved_reason_text,
     snapshot,
     validate_history,
 )
@@ -176,7 +177,7 @@ def _movements(store, plan, pairs):
 def preview(store, plan, pairs, *, reason, manual_pairs=(), cancelled=None):
     _validate_plan(plan)
     reason = reason_text(reason)
-    if len(reason) > 410:
+    if len(reason) > 500:
         raise ProfileFormatError("resolution_batch_reason_too_long")
     selected = _selection(plan, pairs, manual_pairs)
     if store.connection.in_transaction and not owns_transaction(store.connection):
@@ -192,10 +193,12 @@ def preview(store, plan, pairs, *, reason, manual_pairs=(), cancelled=None):
             return replace(result, preview_sha256=preview_digest(result))
 
 
-def _saved_reason(preview):
-    # Bind every durable link to the full scope and selection without a new
-    # schema table. This suffix is part of the immutable review history.
-    return reason_text(f"{preview.reason}\n[Resolution set {preview.preview_sha256}]")
+def _saved_reason(preview, *, receipt_format=2):
+    from parsetrail.core.compact_receipts import resolution_reason
+
+    if receipt_format == 1:
+        return reason_text(f"{preview.reason}\n[Resolution set {preview.preview_sha256}]")
+    return saved_reason_text(resolution_reason(command_payload(preview)))
 
 
 def _retry(store, preview, reason, items, history):
@@ -249,7 +252,7 @@ def post(store, preview, *, cancelled=None):
     selected = _selection(preview.plan, tuple(pair_key(pair) for pair in preview.pairs), preview.manual_pairs)
     if selected != preview.pairs:
         raise ProfileFormatError("resolution_batch_preview_invalid")
-    reason = _saved_reason(preview)
+    reason_text(preview.reason)
     if store.connection.in_transaction and not owns_transaction(store.connection):
         raise ProfileFormatError("resolution_requires_committed_snapshot")
     with transaction_scope(store, write=True):
@@ -271,6 +274,14 @@ def post(store, preview, *, cancelled=None):
                     receipt_payload,
                     authorization_generation=authorization,
                 )
+                historical = (
+                    prior_receipt is not None
+                    and store.connection.execute(
+                        "SELECT 1 FROM PostingRequestReceipts WHERE request_id=?", (request_id,)
+                    ).fetchone()
+                    is not None
+                )
+                reason = _saved_reason(preview, receipt_format=1 if historical else 2)
                 items, history = validate_history(store)
                 retried = _retry(store, preview, reason, items, history)
                 if retried is not None:

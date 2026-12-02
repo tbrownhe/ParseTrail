@@ -178,7 +178,7 @@ def test_lost_commit_acknowledgment_uses_audited_receipt_without_reposting(
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (
             (2,) if committed else (0,)
         )
-        assert store.connection.execute("SELECT count(*) FROM PostingRequestReceipts").fetchone() == (
+        assert store.connection.execute("SELECT count(*) FROM CompactPostingReceipts").fetchone() == (
             (1,) if committed else (0,)
         )
 

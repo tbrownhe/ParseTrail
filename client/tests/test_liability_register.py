@@ -12,12 +12,14 @@ from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.settlements import SettlementFee
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.two_date_card_lines import parse_two_date_card
 
 from devtools.parser_engine_pilot import test_two_date_card_lines as yamaha
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import replace_journal_record
 from .test_card_purchase_review import _chase_profile
 
 
@@ -327,19 +329,14 @@ def test_register_common_reads_refuse_corrupted_initial_posting_and_backup(tmp_p
             evidence.source_sha256,
             source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
         )
-        payload = json.loads(
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-        )
+        payload = json.loads(stored_journal_payloads(store.connection, entry_keys=(key,))[key])
         payload["postings"][0]["amount_minor"] = -999
         payload["postings"][1]["amount_minor"] = 999
         trigger = store.connection.execute(
             "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
         ).fetchone()[0]
         store.connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-        store.connection.execute(
-            "UPDATE JournalEntries SET payload=? WHERE key=?",
-            (json.dumps(payload, sort_keys=True, separators=(",", ":")), key),
-        )
+        replace_journal_record(store.connection, key, json.dumps(payload, sort_keys=True, separators=(",", ":")))
         store.connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError):
@@ -538,18 +535,13 @@ def test_register_original_date_tamper_refuses_common_report_and_backup(tmp_path
             evidence.source_sha256,
             source_observation_reference(evidence, evidence.payload.accounts[0].rows[0].row_id),
         )
-        payload = json.loads(
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-        )
+        payload = json.loads(stored_journal_payloads(store.connection, entry_keys=(key,))[key])
         payload["posting_date"] = "2026-02-08"
         trigger = store.connection.execute(
             "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
         ).fetchone()[0]
         store.connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-        store.connection.execute(
-            "UPDATE JournalEntries SET payload=? WHERE key=?",
-            (json.dumps(payload, sort_keys=True, separators=(",", ":")), key),
-        )
+        replace_journal_record(store.connection, key, json.dumps(payload, sort_keys=True, separators=(",", ":")))
         store.connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError):

@@ -492,8 +492,12 @@ cutoffs. These reads do not certify a bank balance or complete net worth.
 
 ## Profile lifecycle
 
-The current schema-37 profile carries forward through the sole-client source
-cutover without reset, reimport or row copying. The 1.x implementation lives in
+The authoritative profile carries forward through the sole-client source
+cutover and schema-38 normalization without reset, reimport or row copying.
+Complete immutable SQL journals and ordered postings/allocations are financial
+authority; canonical proof JSON is reconstructed only when needed. New command
+receipts retain selected intent and exact effects through typed references;
+historical receipts and portable domain identities remain unchanged. The 1.x implementation lives in
 Git history; private old data remains independent and is not a current writable
 format. There is no alternate application mode or legacy ID alias.
 

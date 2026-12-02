@@ -4,7 +4,7 @@ Status: **implemented and agent-verified, with a native-latency qualification**.
 The starting runtime was format 31; this architectural cutover introduced fresh
 format 32. The subsequent [optimization remediation](work/2026-11-27-v2-optimization-audit.md#remediation-plan)
 used format 33 for indexed journal dates. Format 34 is now the forward migration
-baseline, and the current schema is 37. Structural cutover, populated verification
+baseline, and the current schema is 38. Structural cutover, populated verification
 and the earlier empty development handoff are recorded historical steps; the
 sole-client checkout cutover continues the existing profile in place. Native
 five-sample save/refresh/paint p95
@@ -132,6 +132,13 @@ with existing configuration and managed Originals. Run the editable checkout
 directly, without runtime copies or code-bearing workspace manifests. Develop
 with public synthetic profiles; live-profile adoption remains separately scoped.
 
+Schema 38 extends this distillation to immutable journals, complete transfer-side
+facts and new posting receipts. Ordinary matching reads typed loan/origination
+endpoints instead of cold proof manifests. Migration preserves current financial
+meaning, identities and all historical authorization proofs; transfer eligibility
+and matching policy are unchanged. See the [normalization record](work/2026-12-01-recordkeeping-normalization.md)
+and [schema contract](client-unified-store.md#profile-format-and-lifecycle).
+
 ## Data and authority model
 
 These are logical table groups; chunk 1 freezes exact DDL and module ownership.
@@ -147,8 +154,8 @@ Existing names should be extended where appropriate rather than duplicated.
 | Draft/source links | Many observations can support one event; an observation can support admitted portions. Separate monetary claims from supporting/contextual proof. Preserve every source occurrence. |
 | Review actions and current heads | Append-only saved decisions/authorizations/exclusions/supersessions and small indexed current-state rows. Resolve canonical account identity without rewriting source ownership history. |
 | Occurrence groups and membership | Explicit retained/supporting membership with append-only decisions/current heads. Preserve current same-day eligibility and direct-edge correction restrictions. Aggregate financial consumption across supporting aliases and parent/component proof trees. Supporting members add no capacity. |
-| Journal entries, normalized postings and allocations | Authoritative posted money: nonzero signed integer postings, balanced entries, distinct dates, accounts, exact source consumption and immutable provenance. JSON proof manifests may remain, but ordinary reads use relational fields. |
-| Posting requests, corrections and retirements | Durable full-set receipts and original/reversal/replacement relationships. Current active heads update atomically with immutable history and effects. |
+| Journal entries, normalized postings and allocations | Authoritative posted money: nonzero signed integer postings, balanced entries, distinct dates, accounts, exact source consumption and immutable provenance. Complete typed SQL is authoritative and independently reconstructs canonical financial proofs; no duplicate journal JSON is stored. |
+| Posting requests, corrections and retirements | Durable typed selected-intent/result receipts, unchanged historical proofs and original/reversal/replacement relationships. Current active heads update atomically with immutable history and effects. |
 | Transfer relationships | Versioned matching/unmatching between separately dated sides. Linking existing posted sides creates no journals. Posting a missing side requires explicit authorization. |
 | Openings, dated values, lifecycle and reconciliation | Separate claim types with existing scope/coverage qualifications. Printed endpoints and market/period summaries do not become draft spending or balancing transactions. |
 | Profile identity and commit revisions | Stable profile identity plus a distinct file/session instance, rule/recipe versions and transactional revisions. A separate reconciliation input revision excludes saved reconciliation outputs; global financial/matching revision remains conservative. |

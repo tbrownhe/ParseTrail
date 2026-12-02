@@ -15,6 +15,7 @@ from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.report_export import write_reviewed_journal_workbook
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.table_card_source_output import from_anchored_card
 
 from devtools.parser_engine_pilot.test_table_card_source_output import DEFINITION as CARD_DEFINITION
@@ -22,6 +23,7 @@ from devtools.parser_engine_pilot.test_table_card_source_output import SOURCE as
 from devtools.parser_engine_pilot.test_table_card_source_output import evidence as card_channels
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import replace_journal_record
 from .test_card_purchase_review import _chase_profile
 from .test_statement_journal_comparison import _profile as bank_profile
 from .test_transfers import BANK_DEFINITION, _profile
@@ -242,8 +244,8 @@ def test_replacement_failures_leave_original_event_and_allocations_intact(tmp_pa
             else:
                 # Reversal insertions must complete before this deliberately
                 # refuses the replacement's new financial posting.
-                condition = "json_extract(NEW.payload,'$.origin')<>'reversal'"
-            table = "JournalRetirements" if failure == "second_leg" else "JournalEntries"
+                condition = "NEW.origin<>'reversal'"
+            table = "JournalRetirements" if failure == "second_leg" else "JournalEntryFacts"
             store.connection.execute(
                 f"CREATE TRIGGER fail_transfer BEFORE INSERT ON {table} WHEN {condition} BEGIN SELECT RAISE(ABORT,'synthetic failure'); END"
             )
@@ -458,9 +460,8 @@ def test_corrupt_transfer_history_refuses_common_reads_and_backup(tmp_path: Path
             table, action, sql = "TransferEvents", "delete", "DELETE FROM TransferEvents"
         else:
             table, action = "JournalEntries", "update"
-            key, payload = connection.execute(
-                "SELECT key,payload FROM JournalEntries WHERE key LIKE '%:out'"
-            ).fetchone()
+            key = connection.execute("SELECT key FROM JournalEntries WHERE key LIKE '%:out'").fetchone()[0]
+            payload = stored_journal_payloads(connection, entry_keys=(key,))[key]
             data = json.loads(payload)
             data["postings"][1]["amount_minor"] = 1_999
             sql = None
@@ -469,13 +470,7 @@ def test_corrupt_transfer_history_refuses_common_reads_and_backup(tmp_path: Path
         ).fetchone()[0]
         connection.execute(f"DROP TRIGGER immutable_{table}_{action}")
         if sql is None:
-            assert (
-                connection.execute(
-                    "UPDATE JournalEntries SET payload=? WHERE key=?",
-                    (json.dumps(data, sort_keys=True, separators=(",", ":")), key),
-                ).rowcount
-                == 1
-            )
+            replace_journal_record(connection, key, json.dumps(data, sort_keys=True, separators=(",", ":")))
         else:
             changed = connection.execute(sql, parameters).rowcount
             assert changed == (2 if corruption == "pair" else 1)

@@ -11,6 +11,7 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
 from parsetrail.core.storage_ids import observation_ids
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.table_bank_source_output import from_anchored_bank
 from parsetrail.core.transactions import transaction_scope
 
@@ -48,21 +49,16 @@ def test_reviewed_cash_expense_reopens_once_and_other_row_stays_pending(tmp_path
             store.post_reviewed_cash_category(outflow_id, "expense:food", reason="Different review")
         with pytest.raises(ProfileFormatError, match="cash_category_purpose_invalid"):
             store.post_reviewed_cash_category(inflow_id, "expense:food", reason="Not an expense")
-        original_payload = store.connection.execute(
-            "SELECT payload FROM JournalEntries WHERE key=?", (key,)
-        ).fetchone()[0]
+        original_payload = stored_journal_payloads(store.connection, entry_keys=(key,))[key]
         store.rename_category_account("expense:food", "Dining")
-        assert (
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-            == original_payload
-        )
+        assert stored_journal_payloads(store.connection, entry_keys=(key,))[key] == original_payload
     with ProfileStore.open(profile, read_only=True) as store:
         assert store.load_import(evidence.source_sha256).evidence == evidence
         assert [(category.name, category.kind) for category in store.category_accounts()] == [
             ("Dining", "expense"),
             ("Loan interest", "expense"),
         ]
-        rows = store.connection.execute("SELECT key,payload FROM JournalEntries").fetchall()
+        rows = list(stored_journal_payloads(store.connection).items())
         assert len(rows) == 1 and rows[0][0] == key
         posted = json.loads(rows[0][1])
         assert [(item["account_id"], item["amount_minor"]) for item in posted["postings"]] == [
@@ -119,16 +115,11 @@ def test_cash_expense_correction_reverses_and_replaces_without_reusing_evidence(
         store.add_category_account("income:other", "Other income", "income")
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
         original = store.post_reviewed_cash_category(row_id, "expense:food", reason="Reviewed coffee purchase")
-        old_payload = store.connection.execute(
-            "SELECT payload FROM JournalEntries WHERE key=?", (original,)
-        ).fetchone()[0]
+        old_payload = stored_journal_payloads(store.connection, entry_keys=(original,))[original]
         register_test_institutions(store, "new-bank")
         store.update_financial_account(FinancialAccount("cash", "Main checking", "asset", "new-bank", "12345678"))
         assert store.financial_accounts()[0].name == "Main checking"
-        assert (
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (original,)).fetchone()[0]
-            == old_payload
-        )
+        assert stored_journal_payloads(store.connection, entry_keys=(original,))[original] == old_payload
         with pytest.raises(ProfileFormatError, match="financial_account_kind_immutable"):
             store.update_financial_account(FinancialAccount("cash", "Main checking", "liability", "new-bank"))
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
@@ -158,7 +149,7 @@ def test_cash_expense_correction_reverses_and_replaces_without_reusing_evidence(
         assert store._active_consumed() == {row_id: -400}
     with ProfileStore.open(profile, read_only=True) as store:
         totals: dict[str, int] = {}
-        for (payload,) in store.connection.execute("SELECT payload FROM JournalEntries"):
+        for payload in stored_journal_payloads(store.connection).values():
             for posting in json.loads(payload)["postings"]:
                 account_id = posting["account_id"]
                 totals[account_id] = totals.get(account_id, 0) + posting["amount_minor"]
@@ -195,7 +186,7 @@ def test_positive_cash_requires_explicit_income_category_and_corrects_with_histo
         assert store._active_consumed() == {deposit_id: 1_000}
         assert store.connection.execute("SELECT count(*) FROM JournalCorrections").fetchone() == (1,)
     with ProfileStore.open(profile, read_only=True) as store:
-        entries = [json.loads(payload) for (payload,) in store.connection.execute("SELECT payload FROM JournalEntries")]
+        entries = [json.loads(payload) for payload in stored_journal_payloads(store.connection).values()]
         totals: dict[str, int] = {}
         for entry in entries:
             for posting in entry["postings"]:

@@ -11,9 +11,11 @@ import pytest
 from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore, _decode_journal
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transactions import transaction_scope
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import replace_journal_record
 from .test_category_reports import DEFINITION, SOURCE
 from .test_opening_corrections import _correct, _new_source, _review
 from .test_reviewed_openings import _profile
@@ -33,9 +35,7 @@ def test_retired_replacement_releases_allocation_without_resurrecting_original_c
             source_observation_reference(evidence, evidence.payload.rows[0].row_id), "expense:food", reason="Reviewed"
         )
         replacement = store.correct_reviewed_cash_category(original, "expense:travel", reason="Correct category")
-        entry = _decode_journal(
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (replacement,)).fetchone()[0]
-        )
+        entry = _decode_journal(stored_journal_payloads(store.connection, entry_keys=(replacement,))[replacement])
         version_before = store._source_overlap_basis()
         with transaction_scope(store, write=True):
             inverse = store._retire_journal_entry(entry, reason="Synthetic internal foundation check")
@@ -119,9 +119,7 @@ def test_corrupt_retirement_inverse_refuses_common_reads_and_backup(tmp_path: Pa
             "SELECT j.key FROM JournalRetirements r JOIN JournalEntries j ON j.entry_id=r.reversal_id"
         ).fetchone()[0]
     with sqlite3.connect(path) as connection:
-        payload = json.loads(
-            connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (inverse,)).fetchone()[0]
-        )
+        payload = json.loads(stored_journal_payloads(connection, entry_keys=(inverse,))[inverse])
         if field == "amount":
             payload["postings"][0]["amount_minor"] = -9_999
             payload["postings"][1]["amount_minor"] = 9_999
@@ -132,7 +130,12 @@ def test_corrupt_retirement_inverse_refuses_common_reads_and_backup(tmp_path: Pa
         elif field == "account":
             payload["postings"].reverse()
         elif field == "allocations":
-            payload["postings"][0]["allocations"] = [{"observation_id": "invented", "amount_minor": -10_000}]
+            reference = connection.execute(
+                "SELECT 'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id)) "
+                "FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id AND n.extraction_id=o.extraction_id "
+                "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id LIMIT 1"
+            ).fetchone()[0]
+            payload["postings"][0]["allocations"] = [{"observation_id": reference, "amount_minor": -10_000}]
         elif field == "reason":
             payload["reason"] = "Altered inverse reason"
         elif field == "origin":
@@ -143,10 +146,7 @@ def test_corrupt_retirement_inverse_refuses_common_reads_and_backup(tmp_path: Pa
             "SELECT sql FROM sqlite_master WHERE name='immutable_JournalEntries_update'"
         ).fetchone()[0]
         connection.execute("DROP TRIGGER immutable_JournalEntries_update")
-        connection.execute(
-            "UPDATE JournalEntries SET payload=? WHERE key=?",
-            (json.dumps(payload, sort_keys=True, separators=(",", ":")), inverse),
-        )
+        replace_journal_record(connection, inverse, json.dumps(payload, sort_keys=True, separators=(",", ":")))
         connection.execute(trigger)
     before = path.read_bytes()
     with pytest.raises(ProfileFormatError, match="journal_retirement_integrity"):

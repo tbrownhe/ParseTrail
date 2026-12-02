@@ -387,9 +387,9 @@ def _append_transfer_leg_set(store, legs, *, cancelled):
         if store.connection.total_changes != epoch:
             raise ProfileFormatError("ordinary_batch_unexpected_write")
         expected = (
-            expected_journal_insert_changes(entry)
+            expected_journal_insert_changes(store.connection, entry)
             + expected_source_allocation_insert_changes(store.connection, entry, movement.row_id)
-            + 2  # Unresolved leg and its mandatory revision trigger.
+            + 4  # Unresolved header/facts and their mandatory revision triggers.
         )
         _append_prepared_leg(store, movement, entry, reason=reason, basis=basis)
         if store.connection.total_changes != epoch + expected:

@@ -14,6 +14,7 @@ from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.report_drilldown import read_reviewed_entry_drilldown
 from parsetrail.core.source_import import ImportCancelled
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transactions import transaction_scope
 
 from devtools.parser_engine_pilot.test_card_lines import pages
@@ -220,9 +221,7 @@ def test_pending_old_source_stays_postable_but_new_retired_targets_refuse(tmp_pa
             preferences=Preferences(False, True),
         )
         assert (
-            json.loads(
-                store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-            )["postings"][0]["account_id"]
+            json.loads(stored_journal_payloads(store.connection, entry_keys=(key,))[key])["postings"][0]["account_id"]
             == "old"
         )
         assert store.account_positions(as_of=date(2026, 4, 30)).accounts[0].recorded_debit_minor == -1000
@@ -432,7 +431,7 @@ def test_expected_destination_on_absorbed_account_resolves_later_kept_receipt(tm
         store.add_financial_account(FinancialAccount("other", "Different bank account", "asset", "synthetic"))
         event = store.post_loan_origination(funding(store, row, destination_account_id="bank"))
         original_event = store.connection.execute("SELECT * FROM LoanOriginationEvents").fetchall()
-        original_journals = store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key").fetchall()
+        original_journals = sorted(stored_journal_payloads(store.connection).items())
         preview = store.account_consolidation_snapshot("kept", "bank")
         assert not preview.blockers
         store.consolidate_accounts(
@@ -454,10 +453,7 @@ def test_expected_destination_on_absorbed_account_resolves_later_kept_receipt(tm
                 expected_basis_sha256=wrong_state.basis_sha256,
                 reason="Different account is not the expected destination",
             )
-        assert (
-            store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key").fetchall()
-            == original_journals
-        )
+        assert sorted(stored_journal_payloads(store.connection).items()) == original_journals
         receipt = deposit(store, account="kept")
         state = store.resolution_snapshot(preferences=PREFERENCES)
         candidate = next(item for item in state.candidates if item.outgoing_id == event.event_id)
@@ -481,9 +477,7 @@ def test_expected_destination_on_absorbed_account_resolves_later_kept_receipt(tm
         )
         assert store.connection.execute("SELECT * FROM LoanOriginationEvents").fetchall() == original_event
         for key, payload in original_journals:
-            assert store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone() == (
-                payload,
-            )
+            assert (stored_journal_payloads(store.connection, entry_keys=(key,))[key],) == (payload,)
         positions = store.account_positions(as_of=date(2026, 1, 16))
         assert positions.transfer_clearing_debit_minor == 0 and positions.unresolved_transfer_count == 0
         assert next(item for item in positions.accounts if item.account_id == "kept").recorded_debit_minor == 1000000

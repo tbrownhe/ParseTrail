@@ -103,9 +103,15 @@ def test_scoped_chain_checks_selected_corruption_and_admission_checks_unrelated(
             version = bytes.fromhex(pending._digest(["pending-transfer-1", *logical_fields, target.created_at]))
             _tamper(
                 store.connection,
+                "PendingTransferFacts",
+                "UPDATE PendingTransferFacts SET description=? WHERE revision_id=?",
+                (movement["description"], target.revision_id),
+            )
+            _tamper(
+                store.connection,
                 "PendingTransferReviews",
-                "UPDATE PendingTransferReviews SET movement_payload=?,record_sha256=? WHERE revision_id=?",
-                (payload, version, target.revision_id),
+                "UPDATE PendingTransferReviews SET record_sha256=? WHERE revision_id=?",
+                (version, target.revision_id),
             )
         if corrupted_selected:
             with pytest.raises(ProfileFormatError, match="pending_transfer_history_integrity"):

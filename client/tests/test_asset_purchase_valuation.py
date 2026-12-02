@@ -1,6 +1,5 @@
 """Initial independent values share the exact purchase review transaction."""
 
-import json
 import sqlite3
 from dataclasses import replace
 from datetime import date, datetime
@@ -8,6 +7,7 @@ from datetime import date, datetime
 import pytest
 from parsetrail.core import ordinary_changes as changes
 from parsetrail.core.command_serialization import command_payload
+from parsetrail.core.compact_receipts import _FIELDS as RECEIPT_TABLES
 from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.ordinary_batch import OrdinaryBatchCancelled
 from parsetrail.core.ordinary_change_receipts import validate_receipt_effects
@@ -16,6 +16,7 @@ from parsetrail.core.source_pipeline import build_source_evidence
 from parsetrail.core.transactions import transaction_scope
 
 from .institution_helpers import add_test_financial_account
+from .receipt_fixture_helpers import checked_receipt
 from .test_asset_acquisitions import preview, select
 from .test_ordinary_batch import DEFINITION, SOURCE, _profile
 from .test_review_read_performance import _tamper
@@ -31,7 +32,8 @@ TABLES = (
     "JournalCorrections",
     "JournalRetirements",
     "SourceInterpretationActions",
-    "PostingRequestReceipts",
+    "CompactPostingReceipts",
+    *RECEIPT_TABLES,
 )
 
 
@@ -221,7 +223,7 @@ def test_failed_set_rolls_back_accounts_values_purchases_journals_and_receipt(tm
             table = {
                 "value": "TangibleAssetValues",
                 "journal": "JournalAllocations",
-                "receipt": "PostingRequestReceipts",
+                "receipt": "CompactPostingReceipts",
             }[failure]
             store.connection.execute(
                 f"CREATE TEMP TRIGGER injected BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'injected'); END"
@@ -383,8 +385,8 @@ def test_default_none_preserves_previous_request_and_result_shapes(tmp_path):
             "zero_review_revision_ids",
             "source_interpretation_action_ids",
         }
-        saved = store.connection.execute("SELECT request_payload FROM PostingRequestReceipts").fetchone()[0]
-        assert json.loads(saved) == payload
+        saved, _saved_result = checked_receipt(store.connection)
+        assert saved == payload
         store.audit_profile()
 
 

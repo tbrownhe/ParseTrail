@@ -1,15 +1,19 @@
 """Posted histories stay fully validated without repeated event/source scans."""
 
+import json
+import sqlite3
 from dataclasses import asdict
 
 import pytest
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transactions import transaction_scope
 from parsetrail.core.transfer_batch import TransferBatchCancelled, plan_unique_transfers
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import insert_fixture_journal, replace_journal_record
 from .test_review_read_performance import _tamper
 from .test_transfers import BANK_DEFINITION
 
@@ -143,7 +147,7 @@ def test_posted_history_source_and_journal_corruption_still_refuse(tmp_path, cor
     table, statement, error = {
         "journal": (
             "JournalEntries",
-            "UPDATE JournalEntries SET payload=replace(payload,'Synthetic history','Corrupted history')",
+            "typed body corruption is applied below",
             "transfer_history_integrity",
         ),
         "source": ("SourceOriginals", "UPDATE SourceOriginals SET content=x'00'", "saved_snapshot_integrity"),
@@ -153,13 +157,14 @@ def test_posted_history_source_and_journal_corruption_still_refuse(tmp_path, cor
             "source_fact_canonical_mismatch",
         ),
     }[corruption]
-    _tamper(
-        path,
-        None,
-        table,
-        statement,
-        lambda _source: (),
-    )
+    if corruption == "journal":
+        with sqlite3.connect(path) as connection:
+            for key, payload in stored_journal_payloads(connection).items():
+                body = json.loads(payload)
+                body["reason"] = body["reason"].replace("Synthetic history", "Corrupted history")
+                replace_journal_record(connection, key, json.dumps(body, sort_keys=True, separators=(",", ":")))
+    else:
+        _tamper(path, None, table, statement, lambda _source: ())
     before = path.read_bytes()
     for read_only in (True, False):
         with pytest.raises(ProfileFormatError, match=error):
@@ -171,8 +176,6 @@ def test_posted_history_source_and_journal_corruption_still_refuse(tmp_path, cor
 
 
 def test_active_usage_index_keeps_every_competing_allocation(tmp_path):
-    import json
-
     path = tmp_path / "extra-use.db"
     _posted_profile(path, posted_pairs=8, source_count=2, pending_pairs=0)
     with ProfileStore.open(path) as store:
@@ -180,15 +183,12 @@ def test_active_usage_index_keeps_every_competing_allocation(tmp_path):
             with pytest.raises(RuntimeError, match="rollback competing allocation"), store._atomic_write("changed"):
                 with store._verified_transfer_operation():
                     store._read_transfer_history()
-                    entry_id, key, payload = store.connection.execute(
-                        "SELECT entry_id,key,payload FROM JournalEntries LIMIT 1"
+                    entry_id, key = store.connection.execute(
+                        "SELECT entry_id,key FROM JournalEntries LIMIT 1"
                     ).fetchone()
-                    copied = json.loads(payload)
+                    copied = json.loads(stored_journal_payloads(store.connection, entry_keys=(key,))[key])
                     copied["key"] = copied["event_id"] = "synthetic:additional-use"
-                    store.connection.execute(
-                        "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-                        (copied["key"], json.dumps(copied, sort_keys=True, separators=(",", ":"))),
-                    )
+                    insert_fixture_journal(store.connection, json.dumps(copied, sort_keys=True, separators=(",", ":")))
                     store.connection.execute(
                         "INSERT INTO JournalAllocations SELECT (SELECT entry_id FROM JournalEntries WHERE key=?),row_id,amount_minor FROM JournalAllocations WHERE entry_id=?",
                         (copied["key"], entry_id),

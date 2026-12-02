@@ -1,8 +1,14 @@
 """Isolated compact-schema identity and relational-ownership checks."""
 
+import hashlib
 import sqlite3
+from datetime import date
 
 import pytest
+from parsetrail.core.evidence_reference import encode_derived_allocation, encode_source_allocation
+from parsetrail.core.ledger import Allocation, JournalEntry, Posting
+from parsetrail.core.settlements import TransferMovement
+from parsetrail.core.storage_event_sides import SIDE_FACTS_SQL, insert_movement
 from parsetrail.core.storage_ids import (
     ExtractionNodeRef,
     StorageIdentityError,
@@ -12,6 +18,7 @@ from parsetrail.core.storage_ids import (
     entity_ids,
     observation_ids,
 )
+from parsetrail.core.storage_journals import JOURNAL_SQL, configure_journal_connection, insert_journal, journal_payload
 from parsetrail.core.storage_schema import ARCHIVE_SQL, FINANCIAL_SQL, RESOLUTION_SQL, TABLES, TRANSACTION_SQL
 
 
@@ -44,12 +51,59 @@ def db():
         + FINANCIAL_SQL
         + RESOLUTION_SQL
         + TRANSACTION_SQL
+        + SIDE_FACTS_SQL
+        + JOURNAL_SQL
     )
+    configure_journal_connection(connection)
     connection.execute("BEGIN")
     try:
         yield connection
     finally:
         connection.close()
+
+
+def _journal(db, key, *, stage_derived=False):
+    selected = db.execute("SELECT key,id FROM Accounts ORDER BY id LIMIT 1").fetchone()
+    if selected is None:
+        account = db.execute(
+            "INSERT INTO Accounts(key,name,kind,currency,role,purpose) VALUES('fixture-bank','Bank','asset','USD','financial','normal') RETURNING id"
+        ).fetchone()[0]
+        account_key = "fixture-bank"
+    else:
+        account_key, account = selected
+    entry = JournalEntry(
+        key,
+        "event:" + key,
+        date(2026, 1, 5),
+        "Identity boundary fixture",
+        (
+            Posting(
+                account_key, -500, (Allocation(encode_derived_allocation("principal"), -500),) if stage_derived else ()
+            ),
+            Posting(account_key, 500),
+        ),
+        origin="manual",
+        reviewed=False,
+    )
+    if not stage_derived:
+        return insert_journal(db, entry)[0]
+    # Stage a real record to exercise FK/XOR constraints before its mandatory
+    # finalization. The test supplies its one valid allocation and then seals.
+    event = db.execute("INSERT INTO JournalEvents(key) VALUES(?) RETURNING event_id", (entry.event_id,)).fetchone()[0]
+    identifier = db.execute("SELECT COALESCE(MAX(entry_id),0)+1 FROM JournalEntries").fetchone()[0]
+    db.execute(
+        "INSERT INTO JournalEntries(entry_id,key,canonical_sha256,finalize_id) VALUES(?,?,?,?)",
+        (identifier, key, hashlib.sha256(journal_payload(entry).encode()).digest(), identifier),
+    )
+    db.execute(
+        "INSERT INTO JournalEntryFacts VALUES(?,?,?,?,?,?,?,?)",
+        (identifier, event, "2026-01-05", entry.description, "manual", 0, "", identifier),
+    )
+    db.executemany(
+        "INSERT INTO JournalPostings VALUES(?,?,?,?)",
+        ((identifier, i, account, p.amount_minor) for i, p in enumerate(entry.postings)),
+    )
+    return identifier
 
 
 def source(db, source_hash, extraction_hash, row_hash):
@@ -148,8 +202,8 @@ def test_source_ownership_is_enforced_by_foreign_keys(db):
     )
     with pytest.raises(sqlite3.IntegrityError):
         db.execute(
-            "INSERT INTO PendingTransferReviews(row_id,extraction_id,account_id,movement_payload,context_sha256,"
-            "action,request_basis,reason,record_sha256,created_at) VALUES (?,?,1,'{}',?,'pending','basis','reason',?,'now')",
+            "INSERT INTO PendingTransferReviews(row_id,extraction_id,account_id,context_sha256,"
+            "action,request_basis,reason,record_sha256,created_at) VALUES (?,?,1,?,'pending','basis','reason',?,'now')",
             (first[2], second[1], bytes(32), bytes(32)),
         )
 
@@ -172,6 +226,8 @@ def test_financial_schema_relational_keys_are_integer():
         ("SourceAccountBindings", "source_identity_form"),
         ("DraftVersionBlockers", "code"),
         ("ReviewColumnLayouts", "family"),
+        ("CompactReceiptJournals", "member_kind"),
+        ("CompactReceiptRevisions", "result_kind"),
     }
     observed_semantic_keys = set()
     for table, columns in TABLES.items():
@@ -248,7 +304,6 @@ def test_posting_allocation_requires_exactly_one_typed_target_and_real_posting(d
     db.execute(
         "INSERT INTO Accounts(key,name,kind,currency,role,purpose) VALUES ('bank','Bank','asset','USD','financial','normal')"
     )
-    db.execute("INSERT INTO JournalEntries(key,payload) VALUES ('entry','{}')")
     db.execute(
         "INSERT INTO LoanEvents(key,sequence,manifest,entry_versions,reference,reason,request_basis,record_sha256) "
         "VALUES ('event',1,'{}','[]','ref','reason','basis',?)",
@@ -259,13 +314,14 @@ def test_posting_allocation_requires_exactly_one_typed_target_and_real_posting(d
         "VALUES ('principal',1,?,1,-500,'2026-01-05')",
         (row,),
     )
-    db.execute("INSERT INTO JournalPostings VALUES (1,0,1,-500)")
+    _journal(db, "entry", stage_derived=True)
     for source_target, derived_target in ((None, None), (row, 1)):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("INSERT INTO JournalPostingAllocations VALUES (1,0,0,?,?,-500)", (source_target, derived_target))
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO JournalPostingAllocations VALUES (1,9,0,?,NULL,-500)", (row,))
     db.execute("INSERT INTO JournalPostingAllocations VALUES (1,0,0,NULL,1,-500)")
+    db.execute("INSERT INTO JournalFinalizations VALUES(1)")
     assert db.execute(
         "SELECT source_observation_id,derived_observation_id,amount_minor FROM JournalPostingAllocations"
     ).fetchone() == (None, 1, -500)
@@ -281,7 +337,8 @@ def test_draft_journal_link_requires_its_exact_posted_version_entry(db):
     db.execute(
         "INSERT INTO DraftVersions(key,draft_id,version_ordinal,action,reason) VALUES ('initial',1,0,'candidate','')"
     )
-    db.executemany("INSERT INTO JournalEntries(key,payload) VALUES (?,'{}')", (("first",), ("other",)))
+    _journal(db, "first")
+    _journal(db, "other")
     db.execute(
         "INSERT INTO DraftVersions(key,draft_id,version_ordinal,prior_version_id,action,reason,entry_id) "
         "VALUES ('posted',1,1,1,'posted','reason',1)"
@@ -298,14 +355,31 @@ def test_resolution_endpoint_registry_supports_distinct_typed_owners(db):
     db.execute(
         "INSERT INTO Accounts(key,name,kind,currency,role,purpose) VALUES ('bank','Bank','asset','USD','financial','normal')"
     )
-    db.execute("INSERT INTO JournalEntries(key,payload) VALUES ('entry','{}')")
+    _journal(db, "entry")
     db.execute(
         "INSERT INTO LoanEvents(key,sequence,manifest,entry_versions,reference,reason,request_basis,record_sha256) VALUES ('loan',1,'{}','[]','ref','reason','basis',?)",
         (bytes(32),),
     )
     db.execute(
-        "INSERT INTO UnresolvedTransferLegs(key,row_id,extraction_id,account_id,movement_payload,entry_id,reason,request_basis,record_sha256,created_at) VALUES ('transfer',?,?,1,'{}',1,'reason','basis',?,'now')",
+        "INSERT INTO UnresolvedTransferLegs(key,row_id,extraction_id,account_id,entry_id,reason,request_basis,record_sha256,created_at) VALUES ('transfer',?,?,1,1,'reason','basis',?,'now')",
         (row, extraction, bytes(32)),
+    )
+    insert_movement(
+        db,
+        "UnresolvedTransferLegs",
+        1,
+        TransferMovement(
+            encode_source_allocation(ExtractionNodeRef("01" * 32, "11" * 32, "ff" * 32)),
+            "01" * 32,
+            "bank",
+            "Bank",
+            "asset",
+            "2026-01-05",
+            "observed",
+            True,
+            -500,
+            "Boundary",
+        ),
     )
     db.execute(
         "INSERT INTO LoanOriginationEvents(key,row_id,extraction_id,account_id,manifest,entry_versions,reason,request_basis,record_sha256,created_at) VALUES ('origination',?,?,1,'{}','[]','reason','basis',?,'now')",

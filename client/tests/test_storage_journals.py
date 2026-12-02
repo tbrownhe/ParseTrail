@@ -122,9 +122,9 @@ def test_missing_or_malformed_evidence_refuses_before_writing(profile):
 
 def test_failed_trigger_and_outer_rollback_leave_no_partial_journal(profile):
     db, _evidence, entry = profile
-    unbalanced = journal_payload(replace(entry, postings=(Posting("bank", -105), Posting("expense", 104))))
-    with pytest.raises(sqlite3.IntegrityError, match="journal_entry_invalid"):
-        db.execute("INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, unbalanced))
+    unbalanced = replace(entry, postings=(Posting("bank", -105), Posting("expense", 104)))
+    with pytest.raises(JournalStorageError, match="journal_entry_invalid"):
+        insert_journal(db, unbalanced)
     for table in (
         "JournalEntries",
         "JournalEntryFacts",
@@ -197,7 +197,7 @@ def test_retry_and_audit_reject_changed_normalized_projection(profile):
     db.execute("UPDATE JournalEntryFacts SET description='Changed'")
     with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
         audit_journal_projections(db)
-    with pytest.raises(JournalStorageError, match="journal_key_conflict"):
+    with pytest.raises(JournalStorageError, match="journal_projection_integrity"):
         insert_journal(db, entry)
 
 
@@ -225,16 +225,13 @@ def test_exact_retry_and_active_read_reject_changed_current_state(profile):
 
 
 @pytest.mark.parametrize("postings", [None, {}, "wrong", 1, True, []])
-def test_raw_manifest_writer_refuses_missing_null_and_wrong_posting_array(profile, postings):
+def test_historical_manifest_decoder_refuses_missing_null_and_wrong_posting_array(profile, postings):
     db, _evidence, entry = profile
     data = json.loads(journal_payload(entry))
     data["postings"] = postings
     for payload in (data, {key: value for key, value in data.items() if key != "postings"}):
-        with pytest.raises(sqlite3.IntegrityError, match="journal_entry_invalid"):
-            db.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?)",
-                (entry.key, json.dumps(payload, sort_keys=True, separators=(",", ":"))),
-            )
+        with pytest.raises(JournalStorageError, match="journal_entry_invalid"):
+            decode_journal(json.dumps(payload, sort_keys=True, separators=(",", ":")))
     assert db.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
 
 
@@ -256,16 +253,20 @@ def test_exact_balance_guard_accepts_intermediate_sql_sum_overflow(profile):
     assert read_journals(db) == (large,)
     audit_journal_projections(db)
     invalid = replace(large, key="unbalanced", postings=(*large.postings[:-1], Posting("expense", -amount + 1)))
-    with pytest.raises(sqlite3.IntegrityError, match="journal_entry_invalid"):
-        db.execute("INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (invalid.key, journal_payload(invalid)))
+    with pytest.raises(JournalStorageError, match="journal_entry_invalid"):
+        insert_journal(db, invalid)
     assert db.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (1,)
 
 
 def test_missing_guard_registration_fails_closed(profile):
     db, _evidence, entry = profile
-    db.create_function("parsetrail_journal_manifest_valid", 2, None)
+    db.create_function("parsetrail_journal_rows_valid", 1, None)
+    db.execute("SAVEPOINT missing_guard")
     with pytest.raises(sqlite3.OperationalError):
-        db.execute("INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, journal_payload(entry)))
+        insert_journal(db, entry)
+    assert db.execute("SELECT COUNT(*) FROM CurrentJournalEntries").fetchone() == (0,)
+    db.execute("ROLLBACK TO missing_guard")
+    db.execute("RELEASE missing_guard")
     assert db.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
 
 

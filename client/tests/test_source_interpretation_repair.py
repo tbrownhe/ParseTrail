@@ -13,6 +13,7 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
 from parsetrail.core.report_export import write_reviewed_journal_workbook
+from parsetrail.core.storage_journals import stored_journal_payloads
 
 from .test_card_purchase_review import _chase_profile
 from .test_source_overlap import review, setup, source
@@ -112,9 +113,7 @@ def test_card_date_correction_withdrawal_keeps_date_and_new_post_requires_fresh_
             corrected, expected_basis_sha256=selected.basis_sha256, reason="Withdraw dated interpretation"
         )
         inverse = json.loads(
-            store.connection.execute(
-                "SELECT payload FROM JournalEntries WHERE key=?", (action.reversal_key,)
-            ).fetchone()[0]
+            stored_journal_payloads(store.connection, entry_keys=(action.reversal_key,))[action.reversal_key]
         )
         assert inverse["posting_date"] == "2026-04-01" and inverse["postings"][0]["amount_minor"] == 1000
         assert store._active_consumed() == {}

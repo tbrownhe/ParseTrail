@@ -17,6 +17,7 @@ from parsetrail.core.profile_store import (
     ProfileFormatError,
     ProfileStore,
 )
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transactions import TransactionOwnershipError
 
 from .institution_helpers import add_test_financial_account
@@ -141,10 +142,11 @@ def test_source_opening_withdrawal_unavailable_basis_preserves_unknown_zero_and_
             and position.recorded_debit_minor == 0
         )
         if original.entry_key:
-            inverse = store.connection.execute(
-                "SELECT e.payload FROM JournalRetirements r JOIN JournalEntries e ON e.entry_id=r.reversal_id JOIN JournalEntries original ON original.entry_id=r.original_id WHERE original.key=?",
+            inverse_key = store.connection.execute(
+                "SELECT e.key FROM JournalRetirements r JOIN JournalEntries e ON e.entry_id=r.reversal_id JOIN JournalEntries original ON original.entry_id=r.original_id WHERE original.key=?",
                 (original.entry_key,),
             ).fetchone()[0]
+            inverse = stored_journal_payloads(store.connection, entry_keys=(inverse_key,))[inverse_key]
             assert json.loads(inverse)["posting_date"] == "2025-12-31"
         assert (
             store._binding_opening_anchors(
@@ -211,7 +213,7 @@ def test_manual_opening_explicit_kind_scope_sign_zero_and_unknown_source_do_not_
         assert position.tracking_scope == scope and position.opening_origin == "manual"
         assert store.financial_account_scope_locked("cash")
         if amount:
-            entry = json.loads(store.connection.execute("SELECT payload FROM JournalEntries").fetchone()[0])
+            entry = json.loads(next(iter(stored_journal_payloads(store.connection).values())))
             assert entry["postings"] == [
                 {"account_id": "cash", "amount_minor": amount, "allocations": []},
                 {"account_id": "internal:opening-equity:USD", "amount_minor": -amount, "allocations": []},

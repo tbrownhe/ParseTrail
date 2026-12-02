@@ -8,7 +8,7 @@ from parsetrail.core import batch_account_assignment, import_accounts, source_ov
 from parsetrail.core.evidence_reference import ExtractionNodeRef, encode_source_allocation
 from parsetrail.core.transactions import command_transaction
 
-from .test_storage_ids import db, source  # noqa: F401
+from .test_storage_ids import _journal, db, source  # noqa: F401
 
 
 def test_import_account_basis_uses_owned_revision_without_serializing_tables():
@@ -79,7 +79,7 @@ def test_assignment_guards_join_integer_history_back_to_portable_keys_in_two_rea
         "INSERT INTO Accounts(key,name,kind,currency,role,purpose) "
         "VALUES('checking','Checking','asset','USD','financial','normal') RETURNING id"
     ).fetchone()[0]
-    entry = db.execute("INSERT INTO JournalEntries(key,payload) VALUES('entry','{}') RETURNING entry_id").fetchone()[0]
+    entry = _journal(db, "entry")
     db.execute("INSERT INTO JournalAllocations VALUES(?,?,?)", (entry, row, -100))
     db.execute(
         "INSERT INTO StatementSourceReviews(account_id,extraction_id,opening_origin,closing_origin,"

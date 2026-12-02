@@ -36,6 +36,61 @@ def clear_baseline_read_states():
     _BASELINE_READ_STATES.clear()
 
 
+def _verify_preserved(connection, protected):
+    old_columns = protected.get("JournalEntries", ((),))[0]
+    current = {row[1] for row in connection.execute("PRAGMA table_info(JournalEntries)")}
+    conversions = (
+        frozenset({"JournalEntries", "JournalEntryFacts", "PendingTransferReviews", "UnresolvedTransferLegs"})
+        if "payload" in old_columns and "payload" not in current
+        else frozenset()
+    )
+    migrations._verify_protected_rows(connection, protected, conversions=conversions)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_frozen37_normalization_preserves_all_historical_values_and_receipt_bytes(tmp_path, monkeypatch, fail):
+    fixture = FIXTURE.with_name("current_profile_0037.sql.gz")
+    metadata = json.loads(fixture.with_name("current_profile_0037.metadata.json").read_text())
+    content = gzip.decompress(fixture.read_bytes())
+    assert hashlib.sha256(content).hexdigest() == metadata["sql_sha256"]
+    path = tmp_path / "profile.db"
+    with sqlite3.connect(path) as connection:
+        connection.executescript(content.decode())
+        before = migrations._protected_rows(connection)
+        journals = dict(connection.execute("SELECT key,payload FROM JournalEntries"))
+        receipts = connection.execute("SELECT * FROM PostingRequestReceipts ORDER BY id").fetchall()
+    original = path.read_bytes()
+    if fail:
+        monkeypatch.setattr(
+            migrations,
+            "_before_commit",
+            lambda _connection: (_ for _ in ()).throw(RuntimeError("synthetic final refusal")),
+        )
+        with pytest.raises(RuntimeError, match="synthetic final refusal"):
+            migrations.upgrade_profile(path)
+        assert path.read_bytes() == original
+        with sqlite3.connect(path) as connection:
+            assert migrations.inspect_revision(connection) == "v2_0037"
+            migrations._verify_protected_rows(connection, before)
+        return
+    assert migrations.upgrade_profile(path) == "v2_0038"
+    from parsetrail.core.storage_journals import stored_journal_payloads
+
+    with ProfileStore.open(path, read_only=True) as store:
+        _verify_preserved(store.connection, before)
+        assert stored_journal_payloads(store.connection) == journals
+        assert store.connection.execute("SELECT * FROM PostingRequestReceipts ORDER BY id").fetchall() == receipts
+        assert "payload" not in {row[1] for row in store.connection.execute("PRAGMA table_info(JournalEntries)")}
+        assert "movement_payload" not in {
+            row[1] for row in store.connection.execute("PRAGMA table_info(PendingTransferReviews)")
+        }
+        assert "movement_payload" not in {
+            row[1] for row in store.connection.execute("PRAGMA table_info(UnresolvedTransferLegs)")
+        }
+        assert store.connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        store.audit_profile()
+
+
 def populated(path, *, baseline=False):
     if baseline:
         content = gzip.decompress(FIXTURE.read_bytes())
@@ -157,7 +212,7 @@ def state(path):
 
 def assert_preserved(path, before):
     with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as connection:
-        migrations._verify_protected_rows(connection, before[0])
+        _verify_preserved(connection, before[0])
     # HEAD reads independently exercise current financial projections. A rolled
     # back older revision remains read-only and is checked against every exact
     # retained row; its frozen synthetic expectations come from the old runtime.
@@ -204,10 +259,10 @@ def test_real_format34_financed_asset_history_backfills_without_new_money(tmp_pa
         assert path.read_bytes() == original
         with sqlite3.connect(path) as connection:
             assert migrations.inspect_revision(connection) == migrations.BASELINE_REVISION
-            migrations._verify_protected_rows(connection, before)
+            _verify_preserved(connection, before)
         return
     with ProfileStore.open(path, audit=False) as store:
-        migrations._verify_protected_rows(store.connection, before)
+        _verify_preserved(store.connection, before)
         acquisitions = store.acquisition_snapshot()
         assert len(acquisitions.acquisitions) == 2
         assert sum(item.status == "active" for item in acquisitions.acquisitions) == 1
@@ -222,7 +277,7 @@ def test_real_format34_financed_asset_history_backfills_without_new_money(tmp_pa
     assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     restored = ProfileStore.snapshot_to(path, tmp_path / "financed-restored.db")
     with ProfileStore.open(restored, read_only=True) as store:
-        migrations._verify_protected_rows(store.connection, before)
+        _verify_preserved(store.connection, before)
         assert store.acquisition_snapshot() == acquisitions
         assert store.connection.execute("SELECT count(*) FROM AssetAcquisitions").fetchone() == (2,)
 
@@ -283,7 +338,7 @@ def test_unsupported_or_malformed_schema_never_adopts_or_mutates(tmp_path, mutat
 
 def test_adoption_always_fully_audits_even_when_startup_audit_disabled(tmp_path):
     path = tmp_path / "corrupt.db"
-    populated(path)
+    populated(path, baseline=True)
     unstamp(path)
     with sqlite3.connect(path) as connection:
         trigger = connection.execute(
@@ -303,7 +358,7 @@ def test_adoption_always_fully_audits_even_when_startup_audit_disabled(tmp_path)
 @pytest.mark.parametrize("failure", ("stamp", "precommit", "identity"))
 def test_adoption_failure_rolls_back_metadata_and_all_existing_values(tmp_path, monkeypatch, failure):
     path = tmp_path / "saved.db"
-    populated(path)
+    populated(path, baseline=True)
     unstamp(path)
     before = state(path)
 
@@ -400,7 +455,7 @@ def test_future_additive_upgrade_atomicity_and_preserved_data(tmp_path, monkeypa
             ProfileStore.open(path)
         with sqlite3.connect(path) as connection:
             assert migrations.inspect_revision(connection) == migrations.REVISIONS[-2].revision
-            migrations._verify_protected_rows(connection, before[0])
+            _verify_preserved(connection, before[0])
             assert connection.execute("SELECT 1 FROM sqlite_master WHERE name='test_next_index'").fetchone() is None
     else:
         with ProfileStore.open(path) as store:
@@ -414,7 +469,7 @@ def test_future_additive_upgrade_atomicity_and_preserved_data(tmp_path, monkeypa
 @pytest.mark.parametrize("unstamped,fail_audit", ((False, False), (True, False), (False, True), (True, True)))
 def test_future_column_and_table_upgrade_uses_head_auditor_only_after_ddl(tmp_path, monkeypatch, unstamped, fail_audit):
     path = tmp_path / "saved.db"
-    populated(path)
+    populated(path, baseline=unstamped)
     if unstamped:
         unstamp(path)
     before = state(path)
@@ -441,11 +496,11 @@ def test_future_column_and_table_upgrade_uses_head_auditor_only_after_ddl(tmp_pa
             ProfileStore.open(path)
         with sqlite3.connect(path) as connection:
             assert migrations.inspect_revision(connection) == (None if unstamped else migrations.REVISIONS[-2].revision)
-            migrations._verify_protected_rows(connection, before[0])
+            _verify_preserved(connection, before[0])
         assert len(calls) == 1
     else:
         with ProfileStore.open(path) as store:
-            migrations._verify_protected_rows(store.connection, before[0])
+            _verify_preserved(store.connection, before[0])
             assert migrations.require_current(store.connection) == "test_next"
             assert store.profile_identity() == before[1] and store.profile_revision() == before[2]
             assert store._reconciliation_rule_and_version() == before[3]
@@ -455,7 +510,7 @@ def test_future_column_and_table_upgrade_uses_head_auditor_only_after_ddl(tmp_pa
 @pytest.mark.parametrize("moment", ("before", "stamp", "audit", "precommit"))
 def test_cancelled_adoption_rolls_back_metadata_without_losing_saved_work(tmp_path, monkeypatch, moment):
     path = tmp_path / "saved.db"
-    populated(path)
+    populated(path, baseline=True)
     unstamp(path)
     before = state(path)
     cancelled = [moment == "before"]
@@ -614,7 +669,7 @@ def test_backup_releases_source_read_lock_before_target_migration(tmp_path, monk
 
 def test_service_close_cancels_first_adoption_and_cleans_up_owned_resources(tmp_path, monkeypatch):
     path = tmp_path / "saved.db"
-    populated(path)
+    populated(path, baseline=True)
     unstamp(path)
     before = state(path)
     entered, release = Event(), Event()
@@ -672,7 +727,7 @@ def test_prior_revision_backup_restores_to_upgraded_new_target_without_source_mu
         assert ProfileStore.snapshot_to(backup, destination) == destination.resolve()
         with ProfileStore.open(destination, read_only=True) as store:
             assert migrations.require_current(store.connection) == "test_next"
-            migrations._verify_protected_rows(store.connection, before[0])
+            _verify_preserved(store.connection, before[0])
             assert store.profile_identity() == before[1] and store.profile_revision() == before[2]
             assert store._reconciliation_rule_and_version() == before[3]
     assert path.read_bytes() == source_bytes and backup.read_bytes() == backup_bytes
@@ -693,7 +748,8 @@ def test_external_adoption_forces_new_service_generation_and_stale_token_refusal
         first = service.ready.result(10)
         before = service.submit("read").result(10)
         assert first == before.token
-        unstamp(path)
+        with sqlite3.connect(path) as outside:
+            outside.execute(f"UPDATE {migrations.VERSION_TABLE} SET version_num=version_num")
         with pytest.raises(ProfileServiceError, match="stale"):
             service.submit("read", expected=before.token).result(10)
         after = service.submit("read").result(10)
@@ -705,7 +761,7 @@ def test_external_adoption_forces_new_service_generation_and_stale_token_refusal
 
 def test_competing_adopters_reread_stamp_under_the_same_write_lock(tmp_path, monkeypatch):
     path = tmp_path / "saved.db"
-    populated(path)
+    populated(path, baseline=True)
     unstamp(path)
     before = state(path)
     stamps = []
@@ -726,7 +782,7 @@ def test_competing_adopters_reread_stamp_under_the_same_write_lock(tmp_path, mon
 def test_distinct_profile_adopters_serialize_alembic_global_context_without_crossing_data(tmp_path, monkeypatch):
     paths = (tmp_path / "first.db", tmp_path / "second.db")
     for path in paths:
-        populated(path)
+        populated(path, baseline=True)
         unstamp(path)
     before = [state(path) for path in paths]
     active, peaks = [0], []
@@ -766,7 +822,7 @@ def test_distinct_profile_adopters_serialize_alembic_global_context_without_cros
 def test_baseline_audit_materialization_counts(tmp_path, monkeypatch, operation, expected_audits, expected_originals):
     path = tmp_path / "saved.db"
     if operation != "create":
-        populated(path)
+        populated(path, baseline=operation.startswith("adopt"))
         if operation.startswith("adopt"):
             unstamp(path)
     audits, originals = [], []

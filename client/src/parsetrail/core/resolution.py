@@ -12,7 +12,7 @@ from parsetrail.core.cash_source_policy import transfer_review_scope
 from parsetrail.core.ledger import Allocation, JournalEntry, Observation, Posting, validate_entry
 from parsetrail.core.loan_payments import CLEARING, digest
 from parsetrail.core.preferences import Preferences
-from parsetrail.core.settlements import TransferMovement, validate_movement
+from parsetrail.core.settlements import validate_movement
 from parsetrail.core.storage_ids import digest_bytes, digest_hex, entity_ids
 from parsetrail.core.transactions import owns_transaction, transaction_scope
 from parsetrail.core.transfer_date_index import TransferCandidateBudget, TransferDateIndex, TransferDateLimit
@@ -156,6 +156,7 @@ def endpoint_ids(store, keys, *, create=False):
 def insert_link(store, outgoing_id, incoming_id, outgoing_version, incoming_version, *, basis, reason, _endpoints=None):
     if not store.connection.in_transaction:
         raise error("resolution_requires_transaction")
+    reason = saved_reason_text(reason)
     endpoints = endpoint_ids(store, (outgoing_id, incoming_id), create=True) if _endpoints is None else _endpoints
     link_id = "resolution:" + digest([outgoing_id, incoming_id, outgoing_version, incoming_version, basis, reason])
     values = (link_id, outgoing_id, incoming_id, outgoing_version, incoming_version, reason, basis)
@@ -204,6 +205,25 @@ def reason_text(reason):
     return reason.strip()
 
 
+def saved_reason_text(reason):
+    """Bound immutable generated audit notes separately from raw user input."""
+    if type(reason) is not str or not reason.strip():
+        raise error("resolution_reason_required")
+    value = reason.strip()
+    if len(value) > 500:
+        # Generated audit commitments are bounded metadata, not additional user
+        # note capacity. Recognizing their syntax grants no write authority;
+        # the format-specific receipt independently proves both commitments.
+        anchored = re.fullmatch(
+            r"(.{1,500})\n\[Selected authorization [0-9a-f]{64}\]\n\[Resolution set [0-9a-f]{64}\]",
+            value,
+            flags=re.DOTALL,
+        )
+        if anchored is None or anchored[1] != anchored[1].strip():
+            raise error("resolution_reason_required")
+    return value
+
+
 def now(store):
     return store.connection.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
 
@@ -241,6 +261,7 @@ def transfer_legs(store):
 
 
 def _transfer_legs(store):
+    from parsetrail.core.storage_event_sides import read_movements
     from parsetrail.core.storage_journals import read_journals
 
     records, actions = [], {}
@@ -264,12 +285,23 @@ def _transfer_legs(store):
     saved_legs = store.connection.execute(
         "SELECT l.key,"
         + source_reference_sql()
-        + ",lower(hex(s.sha256)),a.key,l.movement_payload,j.key,l.reason,l.request_basis,l.record_sha256,l.created_at "
+        + ",lower(hex(s.sha256)),a.key,NULL,j.key,l.reason,l.request_basis,l.record_sha256,l.created_at,l.event_id "
         "FROM UnresolvedTransferLegs l LEFT JOIN SourceFactNodes n ON n.node_id=l.row_id AND n.extraction_id=l.extraction_id "
         "LEFT JOIN SourceExtractions x ON x.id=l.extraction_id LEFT JOIN Sources s ON s.id=x.source_id "
         "LEFT JOIN Accounts a ON a.id=l.account_id LEFT JOIN JournalEntries j ON j.entry_id=l.entry_id ORDER BY l.created_at,l.event_id"
     ).fetchall()
-    saved_legs = [(*row[:8], stored_digest(row[8], "resolution_history_integrity"), row[9]) for row in saved_legs]
+    movements = read_movements(store.connection, "UnresolvedTransferLegs", tuple(row[10] for row in saved_legs))
+    movement_by_event = {row[0]: movements[row[10]] for row in saved_legs}
+    saved_legs = [
+        (
+            *row[:4],
+            canonical(asdict(movements[row[10]])),
+            *row[5:8],
+            stored_digest(row[8], "resolution_history_integrity"),
+            row[9],
+        )
+        for row in saved_legs
+    ]
     # Validate the complete unresolved history, including off-period effects,
     # without constructing unrelated account/category journal objects.
     keys = tuple(saved[5] for saved in saved_legs)
@@ -297,7 +329,7 @@ def _transfer_legs(store):
     for saved in saved_legs:
         event, row_id, source, account, payload, key, reason, basis, version, created = saved
         try:
-            movement = TransferMovement(**json.loads(payload))
+            movement = movement_by_event[event]
             validate_movement(movement)
             if context is None:
                 context = store._transfer_source_validation_context()
@@ -306,7 +338,7 @@ def _transfer_legs(store):
             active = event not in actions
             if (
                 canonical(asdict(movement)) != payload
-                or reason != reason_text(reason)
+                or reason != saved_reason_text(reason)
                 or re.fullmatch(r"[0-9a-f]{64}", basis) is None
                 or version != digest(list(saved[:-2]) + [created])
                 or event != "review:unresolved:" + digest([payload, basis, reason])
@@ -368,36 +400,9 @@ def _transfer_legs(store):
 
 
 def loan_items(store):
-    result = []
-    for event in store._read_loan_history()[0]:
-        if event.manifest.bank is not None:
-            continue
-        proofs = event.manifest.components
-        first = proofs[0]
-        dated_legs = tuple(sorted({(proof.effective_date, proof.date_provenance) for proof in proofs}))
-        provenance = {qualification for _day, qualification in dated_legs}
-        result.append(
-            ResolutionItem(
-                event.event_id,
-                "loan",
-                tuple(p.row_id for p in proofs),
-                first.source_sha256,
-                first.account_id,
-                first.account_name,
-                min(day for day, _qualification in dated_legs),
-                sum(p.gross_minor for p in proofs),
-                "incoming",
-                "unmatched" if event.status == "active" else "withdrawn",
-                event.reason,
-                event.version,
-                "Loan payment: principal and printed interest",
-                event.entry_keys,
-                True,
-                next(iter(provenance)) if len(provenance) == 1 else "mixed",
-                dated_legs,
-            )
-        )
-    return tuple(result)
+    from parsetrail.core.storage_event_sides import read_loan_items
+
+    return store._read_snapshot_cached("typed_loan_transfer_items", lambda: read_loan_items(store.connection))
 
 
 def links(store, items):
@@ -430,7 +435,7 @@ def links(store, items):
         if (
             outgoing is None
             or incoming is None
-            or reason != reason_text(reason)
+            or reason != saved_reason_text(reason)
             or version != digest(list(saved[:-2]) + [created])
             or link_id != "resolution:" + digest([out_id, in_id, out_version, in_version, basis, reason])
             or (outgoing.version, incoming.version) != (out_version, in_version)
@@ -463,39 +468,11 @@ def links(store, items):
 
 
 def origination_items(store):
-    from parsetrail.core.origination import history
+    from parsetrail.core.storage_event_sides import read_origination_items
 
-    result = []
-    names = store._read_snapshot_cached(
-        "resolution_account_names", lambda: dict(store.connection.execute("SELECT key,name FROM Accounts"))
+    return store._read_snapshot_cached(
+        "typed_origination_transfer_items", lambda: read_origination_items(store.connection)
     )
-    for event in history(store):
-        if event.mode not in {"funding", "bank_funding"} or event.tangible_allocation_date is not None:
-            continue
-        name = names[event.account_id]
-        result.append(
-            ResolutionItem(
-                event.event_id,
-                "origination",
-                (event.row_id,),
-                event.source_sha256,
-                event.account_id,
-                name,
-                event.effective_date.isoformat(),
-                event.principal_minor,
-                "outgoing",
-                "unmatched" if event.status == "active" else "withdrawn",
-                event.reason,
-                event.version,
-                "Loan proceeds: receipt not yet matched",
-                event.entry_keys,
-                True,
-                event.date_provenance,
-                ((event.effective_date.isoformat(), event.date_provenance),),
-                event.destination_account_id,
-            )
-        )
-    return tuple(result)
 
 
 def validate_history(store):
@@ -699,7 +676,7 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
 def insert_leg(store, movement, *, reason, basis):
     if not store.connection.in_transaction:
         raise error("resolution_requires_transaction")
-    reason = reason_text(reason)
+    reason = saved_reason_text(reason)
     payload = canonical(asdict(movement))
     event_id = "review:unresolved:" + digest([payload, basis, reason])
     store._ensure_transfer_clearing()
@@ -728,6 +705,7 @@ def _append_prepared_leg(store, movement, entry, *, reason, basis):
 
 
 def _append_leg_records(store, movement, entry, *, payload, reason, basis):
+    from parsetrail.core.storage_event_sides import insert_movement
     from parsetrail.core.storage_journals import insert_journal
 
     if not store.connection.in_transaction:
@@ -742,21 +720,21 @@ def _append_leg_records(store, movement, entry, *, payload, reason, basis):
     )
     created = now(store)
     values = (event_id, movement.row_id, movement.source_sha256, movement.account_id, payload, entry.key, reason, basis)
-    store.connection.execute(
-        "INSERT INTO UnresolvedTransferLegs(key,row_id,extraction_id,account_id,movement_payload,entry_id,reason,request_basis,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    physical_event = store.connection.execute(
+        "INSERT INTO UnresolvedTransferLegs(key,row_id,extraction_id,account_id,entry_id,reason,request_basis,record_sha256,created_at) VALUES (?,?,?,?,?,?,?,?,?) RETURNING event_id",
         (
             event_id,
             row_storage,
             extraction_storage,
             accounts[movement.account_id],
-            payload,
             entry_storage,
             reason,
             basis,
             digest_bytes(digest([*values, created])),
             created,
         ),
-    )
+    ).fetchone()[0]
+    insert_movement(store.connection, "UnresolvedTransferLegs", physical_event, movement)
     return event_id
 
 
@@ -892,11 +870,11 @@ def withdraw_leg(store, event_id, *, expected_version, reason):
             item = require_unmatched(store, event_id)
             if item is None or item.kind != "transfer" or item.version != expected_version:
                 raise error("resolution_leg_changed")
-            from parsetrail.core.origination import history as origination_history
+            from parsetrail.core.storage_event_sides import read_origination_summaries
 
             if any(
                 event.status == "active" and event.mode == "bank_funding" and event.row_id in item.row_ids
-                for event in origination_history(store)
+                for event in read_origination_summaries(store.connection)
             ):
                 raise error("loan_setup_withdraw_borrowing_before_receipt")
             prior = store.connection.execute(

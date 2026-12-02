@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -1689,6 +1689,7 @@ class ProfileStore:
         persisted, and cancellation/failure never publishes partial authority.
         """
         from parsetrail.core.pending_transfers import read_history
+        from parsetrail.core.storage_event_sides import audit_side_facts
         from parsetrail.core.transaction_posting import audit_transaction_records
 
         owns_snapshot = not self.connection.in_transaction
@@ -1735,6 +1736,7 @@ class ProfileStore:
                         self._source_overlap_index,
                         lambda: self._reconciliation_history(None),
                         lambda: audit_transaction_records(self.connection, _decode_journal),
+                        lambda: audit_side_facts(self.connection),
                         lambda: transaction_tags.audit(self),
                         lambda: review_presentation.snapshot(self),
                     ):
@@ -1743,6 +1745,10 @@ class ProfileStore:
                         check()
                 if owns_snapshot:
                     self.connection.execute("COMMIT")
+            except (storage_journals.JournalStorageError, sqlite3.DatabaseError) as exc:
+                if owns_snapshot and self.connection.in_transaction:
+                    self.connection.execute("ROLLBACK")
+                raise ProfileFormatError("journal_entry_integrity") from exc
             except BaseException:
                 if owns_snapshot and self.connection.in_transaction:
                     self.connection.execute("ROLLBACK")
@@ -2924,8 +2930,8 @@ class ProfileStore:
             try:
                 if self._audit_in_progress:
                     saved = dict(
-                        self.connection.execute(
-                            "SELECT key,payload FROM JournalEntries WHERE key IN (?,?)", (original_key, inverse_key)
+                        storage_journals.stored_journal_payloads(
+                            self.connection, entry_keys=(original_key, inverse_key)
                         )
                     )
                     original = _decode_journal(saved[original_key])
@@ -3019,7 +3025,7 @@ class ProfileStore:
     def _journal_event_keys(self):
         return group_rows(
             self.connection.execute(
-                "SELECT f.event_id,j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id WHERE f.origin<>'reversal' ORDER BY f.sequence"
+                "SELECT ev.key,j.key FROM JournalEntryFacts f JOIN JournalEntries j ON j.entry_id=f.entry_id JOIN JournalEvents ev ON ev.event_id=f.event_id WHERE f.origin<>'reversal' ORDER BY f.sequence"
             )
         )
 
@@ -3997,7 +4003,7 @@ class ProfileStore:
         from parsetrail.core.asset_acquisitions import validate_records
 
         validate_records(self)
-        payloads = dict(self.connection.execute("SELECT key,payload FROM JournalEntries"))
+        payloads = dict(storage_journals.stored_journal_payloads(self.connection))
         if not self._loan_mutating and not self._origination_mutating:
             from parsetrail.core.resolution import validate_history
 
@@ -4969,9 +4975,7 @@ class ProfileStore:
                 for row_id, used in usage.items():
                     consumed[row_id] = consumed.get(row_id, 0) + used
             for entry in entries:
-                self.connection.execute(
-                    "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (entry.key, _journal_payload(entry))
-                )
+                storage_journals.insert_journal(self.connection, entry)
                 for posting in entry.postings:
                     for allocation in posting.allocations:
                         self.connection.execute(
@@ -5485,7 +5489,7 @@ class ProfileStore:
         actions = {row[0]: row for row in action_rows}
         events, event_sequences = [], {}
         event_metadata = {}
-        journal_rows = self.connection.execute("SELECT key,payload FROM JournalEntries").fetchall()
+        journal_rows = storage_journals.stored_journal_payloads(self.connection).items()
         decoded_journals = {key: (_decode_journal(payload), payload) for key, payload in journal_rows}
         if any(type(entry.event_id) is not str for entry, _payload in decoded_journals.values()):
             raise ProfileFormatError("journal_entry_invalid")
@@ -6740,10 +6744,10 @@ class ProfileStore:
                         )
                 for index, entry in enumerate(entries):
                     if (
-                        self.connection.execute(
-                            "SELECT payload FROM JournalEntries WHERE key=?", (entry.key,)
-                        ).fetchone()
-                        != (_journal_payload(entry),)
+                        dict(storage_journals.stored_journal_payloads(self.connection, entry_keys=(entry.key,))).get(
+                            entry.key
+                        )
+                        != _journal_payload(entry)
                         or (entry.key in inactive) == active
                     ):
                         raise ValueError
@@ -7194,6 +7198,11 @@ class ProfileStore:
                 self.connection.execute(
                     "INSERT INTO JournalDerivedAllocations VALUES (?,?,?)", (entry_id, derived, proof.principal_minor)
                 )
+        from parsetrail.core.storage_event_sides import materialize_loan_event
+
+        materialize_loan_event(
+            self.connection, event, manifest=manifest, entry_keys=tuple(entry.key for entry in entries)
+        )
         return event_id
 
     @_store_transaction(write=True)

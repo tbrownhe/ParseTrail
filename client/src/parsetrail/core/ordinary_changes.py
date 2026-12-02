@@ -915,10 +915,20 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
             if selection.new_asset_valuation is not None:
                 new_values[selection.asset_account_id] = selection.new_asset_valuation
     expected_changes = 2 * (len(missing_categories) + len(new_assets) + len(new_values))
+    existing_events = {
+        key
+        for (key,) in store.connection.execute(
+            "SELECT key FROM JournalEvents WHERE key IN (SELECT value FROM json_each(?))",
+            (json.dumps(tuple({entry.event_id for item in prepared for entry in item.effect.entries})),),
+        )
+    }
+    planned_events = set()
     for item in prepared:
         row_id = item.effect.selection.row_id
         for entry in item.effect.entries:
-            expected_changes += expected_journal_insert_changes(entry)
+            expected_changes += expected_journal_insert_changes(
+                store.connection, entry, planned_events=planned_events, existing_events=existing_events
+            )
             if entry.origin != "reversal":
                 expected_changes += 10 + 2 * len(entry.postings) if storage_rows[row_id] in draft_rows else 2
         if item.original:
@@ -926,7 +936,7 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
             if not item.correction:
                 expected_changes += 2
         if item.pending:
-            expected_changes += 2
+            expected_changes += 4
         if item.zero:
             expected_changes += 8 if storage_rows[row_id] in draft_rows else 2
         if item.effect.after_purpose in {"asset_purchase", "asset_purchase_return"}:
@@ -943,6 +953,11 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
         store._category_for_posting(category_id)
     pending_ids, zero_ids, action_ids = [], [], []
     journal_ids = dict(original_ids)
+    from parsetrail.core.storage_journals import prepare_journal_inserts
+
+    journal_plan = prepare_journal_inserts(
+        store.connection, tuple(entry for item in prepared for entry in item.effect.entries)
+    )
     for item in prepared:
         check_cancelled(cancelled)
         effect, original = item.effect, item.original
@@ -950,10 +965,9 @@ def _append_prepared(store, prepared, *, basis, reason, cancelled):
         # insert the replacement first, as required by the existing history shape.
         inverse = effect.entries[0] if original else None
         for entry in effect.entries:
-            journal_ids[entry.key] = store.connection.execute(
-                "INSERT INTO JournalEntries(key,payload) VALUES (?,?) RETURNING entry_id",
-                (entry.key, _journal_payload(entry)),
-            ).fetchone()[0]
+            from parsetrail.core.storage_journals import insert_journal
+
+            journal_ids[entry.key] = insert_journal(store.connection, entry, prepared=journal_plan)[0]
             if entry.origin != "reversal":
                 store.connection.execute(
                     "INSERT INTO JournalAllocations VALUES (?,?,?)",
@@ -1074,6 +1088,11 @@ def post(store, preview, *, cancelled=None):
                 _require_current_result(store, preview, effects)
                 check_cancelled(cancelled)
                 receipt_epoch = store.connection.total_changes
+                from parsetrail.core.compact_receipts import expected_insert_changes
+
+                expected_receipt_changes = expected_insert_changes(
+                    store.connection, "ordinary_change", payload, effects
+                )
                 record_request_receipt(
                     store.connection,
                     request_id=request_id,
@@ -1083,7 +1102,7 @@ def post(store, preview, *, cancelled=None):
                     authorization_generation=authorization,
                     result=effects,
                 )
-                if store.connection.total_changes - receipt_epoch != 2:
+                if store.connection.total_changes - receipt_epoch != expected_receipt_changes:
                     raise ProfileFormatError("ordinary_change_unexpected_write")
                 check_cancelled(cancelled)
                 return result

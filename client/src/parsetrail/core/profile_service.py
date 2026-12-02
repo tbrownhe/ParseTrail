@@ -321,6 +321,26 @@ def _file_instance(path):
     return stat.st_dev, stat.st_ino
 
 
+def _confirmed_receipt_proof(connection, table, request_id):
+    """Resolve one durable domain receipt across explicit historical formats."""
+    if table in {"CompactPostingReceipts", "PostingRequestReceipts"}:
+        tables = ("CompactPostingReceipts", "PostingRequestReceipts")
+    elif table == "TagMutationReceipts":
+        tables = (table,)
+    else:
+        raise ProfileServiceError("profile_receipt_table_invalid")
+    rows = connection.execute(
+        " UNION ALL ".join(
+            f"SELECT '{name}',request_sha256,result_sha256,authorization_generation,record_sha256 FROM {name} WHERE request_id=?"
+            for name in tables
+        ),
+        (request_id,) * len(tables),
+    ).fetchall()
+    if len(rows) > 1:
+        raise ProfileServiceError("profile_receipt_identity_conflict")
+    return (rows[0][0], rows[0][1:]) if rows else None
+
+
 def _presentation_file_hint(profile):
     """Physical presentation-refresh hint, never admission/write authority."""
     result = []
@@ -858,13 +878,10 @@ class ProfileService:
 
                 receipt_table = confirmed_receipt_table(request.arguments)
                 if receipt_id is not None:
-                    receipt_row = connection.execute(
-                        "SELECT request_sha256,result_sha256,authorization_generation,record_sha256 "
-                        f"FROM {receipt_table} WHERE request_id=?",
-                        (receipt_id,),
-                    ).fetchone()
-                    if receipt_row is not None:
-                        receipt_proof = (self._store.profile_identity(), receipt_id, receipt_row)
+                    proof = _confirmed_receipt_proof(connection, receipt_table, receipt_id)
+                    if proof is not None:
+                        receipt_table, receipt_row = proof
+                        receipt_proof = (self._store.profile_identity(), receipt_id, receipt_table, receipt_row)
                 try:
                     if control is not None:
                         control.checkpoint()
@@ -945,19 +962,18 @@ class ProfileService:
             try:
                 if receipt_proof is None:
                     raise ProfileCommitUncertain("profile_commit_uncertain")
-                profile_id, receipt_id, original_receipt = receipt_proof
+                profile_id, receipt_id, receipt_table, original_receipt = receipt_proof
                 self._admit()
                 connection = self._store.connection
                 connection.execute("BEGIN")
                 try:
                     token = self._token()
-                    receipt = connection.execute(
-                        "SELECT request_sha256,result_sha256,authorization_generation,record_sha256 "
-                        f"FROM {receipt_table} WHERE request_id=?",
-                        (receipt_id,),
-                    ).fetchone()
+                    proof = _confirmed_receipt_proof(connection, receipt_table, receipt_id)
+                    receipt = proof[1] if proof is not None else None
                     if (
-                        receipt != original_receipt
+                        proof is None
+                        or proof[0] != receipt_table
+                        or receipt != original_receipt
                         or receipt[2] != authorization
                         or self._store.profile_identity() != profile_id
                         or self._instance != _file_instance(self.profile)

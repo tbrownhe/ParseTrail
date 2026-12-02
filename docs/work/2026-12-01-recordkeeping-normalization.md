@@ -3,8 +3,8 @@
 Date: 2026-12-01. Baseline: `3c874a6`, current schema 37 / Alembic baseline 34.
 Authorization: owner approved schema normalization, preserving reviewed work;
 owner confirmed the checkout-running application is closed before source edits.
-Implementation: planned.
-Automated verification: pending.
+Implementation: integrated schema 38; regression and preserving activation gates in progress.
+Automated verification: focused and disposable-profile checks passing; integrated run in progress.
 Design verification: storage-only change; existing desktop journeys must regress.
 Independent review: active financial/migration integrity review.
 Owner acceptance: pending migration confirmation before transfer algorithm work.
@@ -52,8 +52,9 @@ not permission to fall back to decoding it for routine relational queries.
 2. Ledger owns `storage_schema.py`, `schema_migrations.py`, revision 0038,
    `storage_journals.py`, `profile_store.py`, `transaction_posting.py` integrations
    and focused migration/journal tests. One shared schema/store writer.
-3. Primary owns new typed side facts/schema fragment, `pending_transfers.py`,
-   `resolution.py` read providers only, documentation and integrated verification.
+3. Evidence specialist owns new typed side facts/schema fragment, `pending_transfers.py`,
+   `resolution.py` read providers and typed origination/loan setup consumers. The
+   primary owns documentation, fixture modernization and integrated verification.
 4. Receipt specialist owns compact receipt module/schema fragment,
    `ordinary_change_receipts.py`, `ordinary_changes.py`, `resolution_batch.py`
    receipt plumbing only and focused receipt tests. Shared posting hooks go
@@ -93,3 +94,67 @@ normal GC and raw process completion; do not waive combined native failures.
 Record schema/space/query/decoder measurements proportionately. Native Windows
 verification is separate from untested platforms and actual owner confirmation.
 No transfer algorithm implementation begins until the requested migration gate.
+
+## Implementation and independent findings
+
+All six new posting-receipt kinds use normalized selected controls/results;
+historical format-one receipt bytes remain unchanged. Journal bodies and complete
+pending/unresolved movements no longer have duplicate stored JSON. Portable
+external keys are deliberately preserved: rekeying them would rewrite existing
+financial integrity bindings. `JournalEvents` and new relationships use local
+integer IDs and strict binary digests. Small cold loan/origination authored proofs
+remain explicit audit material, not routine matching inputs.
+
+Independent integrity review found that self-consistently rewriting selected
+resolution authorization could leave the opaque full-preview marker unchanged.
+New saved effects now bind a separate canonical selected-authorization digest;
+rehashed preferences, profile proof, manual/automatic flags and pair-order attacks
+are refused. Old proof dispatch and old resolution identities are unchanged.
+No transfer matching algorithm changes are included.
+
+A populated stopped schema-37 profile was captured through SQLite's read-only
+backup API into ignored scratch. The source file signature stayed unchanged.
+The disposable schema-38 migration took 45.646 seconds; independent full audit
+then took 14.996 seconds. Every prior logical row is preserved, with removed
+columns reconstructed byte-exactly: 4,130 journals, 1,494 transfer-review history
+rows and 90 historical receipts. Profile UUID/revision and foreign-key integrity
+are unchanged. Routine transfer preparation took 1.005 seconds / 74 SELECTs,
+with cold-proof decoders forced to fail and archive-content reads denied.
+The physical file remains 287,059,968 bytes; SQLite reuses freed pages rather
+than shrinking the file during migration. These are disposable-copy checks,
+not yet owner-profile activation or owner acceptance.
+
+The independent reviewer ran 127 journal, SQL-authority, migration, typed-side,
+common-integrity and compact-receipt checks with raw exit 0, reviewed narrow
+conversion proofs and found no remaining financial issue after the fix.
+Integrated uncertain-COMMIT testing additionally found the service's receipt
+routing still selected the historical table. Recovery now resolves the exact
+compact/historical receipt format, rejects cross-format collisions and requires
+the same proof after independent re-admission; eight independent lost-ack,
+competing-receipt and tag checks pass. No write is replayed.
+
+Windows native integration passes at 1050x700 and 1280x800: import, review,
+category correction, evidence inspection, backup/restore and reopen; refused and
+cancelled imports; and 32 focused tag, transfer, repeated-dialog and embedded-PDF
+checks. Actual screenshots are readable Segoe UI with normal focus and scope.
+A stale fresh-start fixture expected the old file chooser and timed out at 180
+seconds (parent exit 1). The test now drives the real named-profile dialog; its
+fresh-start/catalog/reopen recheck exits 0, with normal GC and all owned windows
+destroyed on the GUI thread. Initial failure artifacts remain in ignored scratch.
+This is scripted behavior and agent screen inspection, not owner acceptance or
+uncoached human discovery. Other operating systems and release are untested.
+
+Final focused financial/history regression: 347 passed, raw exit 0 in 129.45
+seconds, covering openings, account consolidation, loan payments, coherent
+forgeries, retirement/correction graphs, exact source use, transfer history,
+reconciliation, reports and receipt preflight. An additional 90 receipt,
+profile-review and uncertain-ack integration checks pass. Synthetic 400-row
+ordinary snapshot/preview measured 0.0891 seconds / 106 SELECTs; correction
+snapshot/preview/save measured 0.8065 seconds / 262 SELECTs, retaining the bounded
+query budget and exact committed effects.
+
+On the disposable populated profile, journal-header allocated pages fell from
+5,701,632 to 1,306,624 bytes. Net allocated-page reduction is 2,887,680 bytes after
+adding complete typed side facts and event indexes; historical receipt pages
+remain 10,600,448 bytes unchanged. SQLite retains these freed pages for reuse;
+no automatic file compaction or historical-authorization rewrite is included.

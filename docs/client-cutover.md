@@ -104,12 +104,18 @@ original settings; application runtime contains no flat-format compatibility pat
 
 ## Profile format and lifecycle
 
-The current schema is revision 37. Format 34 is the owner-adopted Alembic baseline;
+The current schema is revision 38. Format 34 is the owner-adopted Alembic baseline;
 small forward changes migrate existing work through the registered 34 -> 35 -> 36 ->
-37 chain. Exact unstamped format 34 receives verified migration metadata only
+37 -> 38 chain. Exact unstamped format 34 receives verified migration metadata only
 through writable adoption. Read-only access never stamps or upgrades an older
 revision. Pre-baseline, 1.x, unknown, damaged and newer formats are refused before
 writable initialization; this cutover adds no migration or alias for them.
+
+Revision 38 replaces redundant journal and transfer-movement JSON with complete
+typed immutable records and compact selected-command receipts. It preserves
+existing identity, revision, financial decisions and historical proofs through an
+atomic migration with exact logical-row reconstruction. See the
+[single-store contract](client-unified-store.md#profile-format-and-lifecycle).
 
 Revision 35 adds portable matching identities, typed acquisitions, budget targets
 and value acknowledgments. Revision 36 adds contextual tags and independent tag

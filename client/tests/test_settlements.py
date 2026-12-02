@@ -25,6 +25,7 @@ from parsetrail.core.storage_ids import observation_ids
 from parsetrail.core.storage_journals import configure_journal_connection, journal_payload
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import insert_fixture_journal
 from .test_transfers import BANK_DEFINITION, _profile
 
 PREFS = Preferences()
@@ -332,9 +333,8 @@ def test_active_transfer_refuses_an_extra_pending_allocation_of_any_member(tmp_p
             origin="manual",
             reviewed=False,
         )
-        identifier = connection.execute(
-            "INSERT INTO JournalEntries(key,payload) VALUES (?,?)", (extra.key, journal_payload(extra))
-        ).lastrowid
+        connection.execute("BEGIN")
+        identifier = insert_fixture_journal(connection, journal_payload(extra))
         reference = decode_source_allocation(outgoing)
         row_id = observation_ids(connection, (reference,))[reference]
         connection.execute("INSERT INTO JournalAllocations VALUES (?,?,?)", (identifier, row_id, amount))

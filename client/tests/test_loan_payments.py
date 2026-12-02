@@ -38,6 +38,7 @@ from parsetrail.core.profile_store import (
 from parsetrail.core.settlements import ExpectedOwnedDestination, TransferMovement
 from parsetrail.core.source_facts import SourceObservationFacts
 from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transactions import TransactionOwnershipError, transaction_scope
 from parsetrail.core.wells_loan_lines import parse_wells_loan
 
@@ -46,6 +47,7 @@ from devtools.parser_engine_pilot import test_wells_loan_lines as wells
 from devtools.parser_engine_pilot.synthetic_family_sources import family_sources
 
 from .institution_helpers import add_test_financial_account
+from .journal_corruption_helpers import replace_journal_record
 from .test_hsa_cash import hsa_profile, post_missing, source_review
 from .test_hsa_cash import hsa_source as hsa_source
 
@@ -478,7 +480,7 @@ def test_obsolete_reconciliation_rule_is_refused_without_repair(tmp_path, hsa_so
         versions = json.dumps(
             tuple(
                 (key, hashlib.sha256(content.encode()).hexdigest())
-                for key, content in store.connection.execute("SELECT key,payload FROM JournalEntries ORDER BY key")
+                for key, content in sorted(stored_journal_payloads(store.connection).items())
             ),
             separators=(",", ":"),
         )
@@ -790,17 +792,10 @@ def test_action_and_journal_corruption_refuse_audit_admission_and_backups(tmp_pa
                         "SELECT r.key FROM JournalRetirements t JOIN JournalEntries r ON r.entry_id=t.reversal_id JOIN JournalEntries o ON o.entry_id=t.original_id WHERE o.key=?",
                         (key,),
                     ).fetchone()[0]
-                payload = json.loads(
-                    store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-                )
+                payload = json.loads(stored_journal_payloads(store.connection, entry_keys=(key,))[key])
                 payload["postings"][0]["amount_minor"] += 1
                 payload["postings"][-1]["amount_minor"] -= 1
-                _tamper(
-                    store,
-                    "JournalEntries",
-                    "UPDATE JournalEntries SET payload=? WHERE key=?",
-                    (json.dumps(payload), key),
-                )
+                replace_journal_record(store.connection, key, json.dumps(payload))
             with pytest.raises(ProfileFormatError):
                 store.audit_profile()
         with pytest.raises(ProfileFormatError):

@@ -13,6 +13,7 @@ from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
+from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.table_card_source_output import from_anchored_card
 from parsetrail.core.workspace import Workspace
 
@@ -93,9 +94,7 @@ def test_assumed_card_date_requires_global_choice_or_explicit_different_date(tmp
             "2026-03-17"
         )
     with ProfileStore.open(path, read_only=True) as store:
-        entry = json.loads(
-            store.connection.execute("SELECT payload FROM JournalEntries WHERE key=?", (key,)).fetchone()[0]
-        )
+        entry = json.loads(stored_journal_payloads(store.connection, entry_keys=(key,))[key])
         assert entry["posting_date"] == "2026-03-17"
         assert [(item["account_id"], item["amount_minor"]) for item in entry["postings"]] == [
             ("card", -1000),
@@ -159,10 +158,7 @@ def test_card_date_and_category_correction_preserves_source_and_allocation(tmp_p
         assert store.connection.execute("SELECT COUNT(*) FROM JournalCorrections").fetchone() == (2,)
         assert store.connection.execute("SELECT COUNT(*) FROM JournalAllocations").fetchone() == (3,)
     with ProfileStore.open(path, read_only=True) as store:
-        entries = {
-            key: json.loads(payload)
-            for key, payload in store.connection.execute("SELECT key,payload FROM JournalEntries")
-        }
+        entries = {key: json.loads(payload) for key, payload in stored_journal_payloads(store.connection).items()}
         assert entries[original]["posting_date"] == "2026-03-16"
         assert entries[corrected]["posting_date"] == "2026-04-01"
         assert entries[recategorized]["posting_date"] == "2026-04-01"

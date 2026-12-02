@@ -23,7 +23,7 @@ from parsetrail.core.workspace import Workspace
 from parsetrail.gui.categories import CategoryDialog
 from parsetrail.gui.evidence_preview import EvidencePreview
 from parsetrail.gui.import_account_review import ImportAccountReview
-from parsetrail.gui.profile_startup import ProfileStartupDialog
+from parsetrail.gui.profile_startup import NewProfileDialog, ProfileStartupDialog
 from parsetrail.gui.report_drilldown import ReviewedEntryDrilldown
 from parsetrail.gui.workspace_help import GettingStarted
 from parsetrail.gui.workspace_window import WorkspaceWindow
@@ -212,14 +212,25 @@ def test_fresh_start_installs_signed_formats_and_reopens_empty_profile(
     release.mkdir()
     (release / "catalog.json").write_bytes(catalog)
     (release / "catalog.sig").write_bytes(signature)
-    profile, cache, preferences = tmp_path / "new-empty.db", tmp_path / "installed-formats", tmp_path / "choices.json"
+    profile, cache, preferences = (
+        tmp_path / "New profile" / "profile.db",
+        tmp_path / "installed-formats",
+        tmp_path / "choices.json",
+    )
     startup = ProfileStartupDialog(
         cache, trusted_keys=trusted_keys, preferences_paths=isolated_preferences(preferences)
     )
     owned.append(startup)
     startup.show()
     modals = ModalSteps(qtbot)
-    modals.arm((QFileDialog, lambda dialog: select_file(qtbot, dialog, profile)))
+
+    def choose_named_profile(dialog):
+        enter_text(qtbot, dialog.name, profile.parent.name)
+        enter_text(qtbot, dialog.directory, str(profile.parent.parent))
+        assert dialog.destination == profile and dialog.create_button.isEnabled()
+        qtbot.mouseClick(dialog.create_button, Qt.LeftButton)
+
+    modals.arm((NewProfileDialog, choose_named_profile))
     qtbot.mouseClick(startup.create_button, Qt.LeftButton)
     modals.finish()
     assert startup.result() == QDialog.Accepted and startup.workspace.profile_path == profile
