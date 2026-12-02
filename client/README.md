@@ -229,6 +229,17 @@ services and explicit staged confirmation. Corrections and withdrawals keep
 source evidence and saved history. Transfer resolution and loan/asset-specific
 review retain their separate eligibility and confirmation requirements.
 
+MOHELA history/detailed exports use **Loan activity** from the selected transaction's
+**Review loan activity…** action or statement review. Payments preserve printed
+principal and interest and can match the paying bank later. Disbursements require
+an evidenced destination: explicitly classified school-direct expense with a
+supporting reference, or a selected receiving bank account whose actual receipt
+is matched separately. Unknown destinations and unsupported capitalization remain
+unreviewed. Activity dates are not reported posting dates; their assumed use keeps
+the explicit date permission and qualifiers. Saved history, source inspection and
+whole-event withdrawal remain available. Existing profiles use the preserving
+schema-40 migration; there is no reimport or database reset.
+
 Transaction search in both profile and statement review defaults to Description.
 Use **Search in** to choose another column or **All fields** explicitly. Profile
 review also has **Saved type** and **Saved category** filters, separate from the

@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 39 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 40 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -1280,9 +1280,48 @@ Schema 21 retains bounded reviewed loan payments in `LoanEvents`,
 Wells component rows from one source/loan account may post its lender side without
 a bank leg: principal reduces debt, printed interest is expense and gross offsets
 transfer clearing. If a bank outflow is selected it must match the complete gross.
-Nonzero fees, incomplete/mixed components, disbursements and capitalization stay
-pending. These are principal-component liability interpretations; Yamaha's
+Nonzero fees and incomplete/mixed repayment components stay pending.
+Disbursements and capitalization are not repayments; the finite MOHELA
+disbursement policy below is separate. These are principal-component liability interpretations; Yamaha's
 account-total register is a separate shape.
+
+### Explicit MOHELA disbursement destinations
+
+Schema 40 admits exact MOHELA history/detailed disbursements with observed
+positive total equal to principal and observed zero interest/fees. They require
+an explicitly assigned principal-component loan account. The export supplies no
+bank/school destination evidence; user-authored destination review remains
+separate from imported facts. An unknown destination stays unreviewed. Nonzero
+fees, incomplete components and unsupported capitalization cannot pass through
+this branch or ordinary zero review. Zero capitalization notices remain unreviewed
+and do not establish a quantified change.
+
+An explicitly reviewed school-direct use requires a selected USD expense category,
+supporting reference and review reason. Origination mode `expense` posts one exact
+entry: category debit and loan-principal credit, using the qualified activity date
+only with the existing explicit default-off assumed-date permission. It creates
+no bank/clearing entry, tangible acquisition or transfer endpoint. Reports count
+the selected expense once with zero cash movement. Profile saved-category browsing
+projects that category through typed origination ownership; ordinary classification
+and return-to-review cannot override the specialist event.
+
+Bank-received funding requires an explicitly selected financial asset account
+tracking account-total/cash component, excluding tangible assets and investments.
+Only the evidenced lender movement posts initially. Its expected destination is
+not a bank receipt; a separately evidenced receipt retains its own date and source
+use when matched in Transfers. Existing Capital funding behavior is preserved.
+
+`OriginationTransferFacts.mode` now admits `expense`. The preserving 39-to-40
+migration rebuilds only that immutable projection table, copies every prior value
+before reinstalling revision triggers and retains all identities, financial
+revisions, source uses and journal records. Historical schema-38 side-fact DDL is
+frozen independently of the current head. No reset or pre-baseline migration is
+introduced. The inspected reference remains part of the exact reviewed manifest;
+explicit history/export includes it and the separately retained withdrawal reason.
+Borrowing correction is explicit withdrawal followed by fresh review, not an
+atomic replacement. Exact retries, source-use/overlap and stale/preference guards
+remain enforced. Uncertain save acknowledgments require saved-history reconciliation
+before retry and cannot be presented as definitely unsaved.
 
 Raw loan source use consumes the complete signed raw row exactly once. A separate
 canonical derived financial observation allocates only the normalized nonzero
