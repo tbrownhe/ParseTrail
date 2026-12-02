@@ -90,7 +90,7 @@ class _Visited:
 def test_transfer_tab_and_side_indexes_visit_each_edge_once():
     edges = _Visited(SimpleNamespace(outgoing_id=f"o{i}", incoming_id=f"i{i}") for i in range(1000))
     conflicts = _Visited(SimpleNamespace(outgoing_id=f"c{i}", incoming_id=f"d{i}") for i in range(1000))
-    active = SimpleNamespace(outgoing_id="o0", incoming_id="i0", status="active")
+    active = SimpleNamespace(link_id="active", outgoing_id="o0", incoming_id="i0", status="active")
     context = SimpleNamespace(
         snapshot=SimpleNamespace(items=(), candidates=edges, links=(active,)),
         plan=SimpleNamespace(conflicts=conflicts),

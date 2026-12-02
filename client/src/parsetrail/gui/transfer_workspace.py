@@ -35,6 +35,12 @@ from parsetrail.gui.gui_lifetime import exec_disposable
 from parsetrail.gui.original_navigation import install_original_navigation
 from parsetrail.gui.profile_jobs import ProfileJobs
 from parsetrail.gui.review_notes import user_review_note
+from parsetrail.gui.transfer_resolution_dialogs import (
+    EFFECT_LABELS,
+    TransferChangeManifest,
+    TransferGroupReview,
+    pair_key,
+)
 
 
 def _qualified_date(value, provenance):
@@ -47,6 +53,26 @@ def _dates(item, *, compact=False):
         provenance = dates[0][1] if len({part[1] for part in dates}) == 1 else "mixed date provenance"
         return _qualified_date(f"{dates[0][0]} – {dates[-1][0]}", provenance)
     return "; ".join(_qualified_date(value, provenance) for value, provenance in dates)
+
+
+class _TransferTable(QTableWidget):
+    def keyPressEvent(self, event):
+        cell = self.item(self.currentRow(), 0)
+        if event.key() == Qt.Key_Space and cell is not None and cell.flags() & Qt.ItemIsUserCheckable:
+            cell.setCheckState(Qt.Unchecked if cell.checkState() == Qt.Checked else Qt.Checked)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class _MoneyCell(QTableWidgetItem):
+    def __init__(self, amount):
+        super().__init__(_money(amount))
+        self.setData(Qt.UserRole + 1, amount)
+        self.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+    def __lt__(self, other):
+        return self.data(Qt.UserRole + 1) < other.data(Qt.UserRole + 1)
 
 
 class TransferWorkspace(QWidget):
@@ -63,10 +89,21 @@ class TransferWorkspace(QWidget):
         self._included_pairs = set()
         self._manual_pairs = set()
         self._complete_ready_keys = set()
+        self._selection_identities = {}
+        self._withdraw_links = set()
+        self._keep_groups = set()
+        self._pin_links = set()
+        self._unpin_links = set()
         self._items = {}
         self._conflict_side_ids = frozenset()
         self._candidates_by_side = {}
         self._links_by_side = {}
+        self._links_by_id = {}
+        self._decisions = {}
+        self._groups_by_side = {}
+        self._visible_groups = ()
+        self._waiting_ids = frozenset()
+        self._pair_effects = {}
         self._focus_row = ""
         self._rendering = False
         self._draft_identity = None
@@ -87,7 +124,7 @@ class TransferWorkspace(QWidget):
         heading = QLabel("Resolve transfers")
         heading.setStyleSheet("font-size: 16px; font-weight: 600")
         outer.addWidget(heading)
-        context = QLabel("All profile accounts · Resolve counterparts without reviewing the same money twice.")
+        context = self.scope_label = QLabel("All profile accounts · All statement dates · Preparing date-window scope…")
         context.setWordWrap(True)
         outer.addWidget(context)
         preparation = QHBoxLayout()
@@ -104,19 +141,19 @@ class TransferWorkspace(QWidget):
         self.tabs = QTabBar()
         self.tabs.setAccessibleName("Transfer review views")
         install_review_tabs(self.tabs)
-        for label in ("Ready matches", "Conflicts", "Missing or blocked", "History"):
+        for label in ("Proposed pairs", "Needs attention", "Waiting sides", "Confirmed matches"):
             self.tabs.addTab(label)
         self.tabs.currentChanged.connect(self._tab_changed)
         outer.addWidget(self.tabs)
         self.ready_panel = QWidget()
         ready_layout = QVBoxLayout(self.ready_panel)
         ready_layout.setContentsMargins(0, 0, 0, 0)
-        ready_layout.addWidget(
-            QLabel(
-                "Compatible ready pairs are included. Inspect or exclude any pair before confirming the complete set."
-            )
+        proposal_help = QLabel(
+            "Proposals are not saved matches. Include pairs explicitly, then review their exact effects once."
         )
-        self.ready_table = QTableWidget(0, 5)
+        proposal_help.setWordWrap(True)
+        ready_layout.addWidget(proposal_help)
+        self.ready_table = _TransferTable(0, 5)
         install_original_navigation(
             self.ready_table, self, self._prepared_original_requests, profile=workspace.profile_path
         )
@@ -129,6 +166,7 @@ class TransferWorkspace(QWidget):
         self.ready_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.ready_table.itemChanged.connect(self._pair_checked)
         self.ready_table.itemSelectionChanged.connect(self._ready_selected)
+        self.ready_table.setSortingEnabled(True)
         ready_layout.addWidget(self.ready_table, 1)
         evidence_actions = QHBoxLayout()
         self.ready_source_button = QPushButton("From evidence")
@@ -138,8 +176,35 @@ class TransferWorkspace(QWidget):
         self.ready_counterpart_button.clicked.connect(lambda: self._ready_source(True))
         evidence_actions.addWidget(self.ready_counterpart_button)
         evidence_actions.addStretch()
+        self.review_all_button = QPushButton("Review all ready pairs…")
+        self.review_all_button.clicked.connect(self._review_all)
+        evidence_actions.addWidget(self.review_all_button)
         ready_layout.addLayout(evidence_actions)
         outer.addWidget(self.ready_panel, 1)
+        self.group_panel = QWidget(self)
+        group_layout = QVBoxLayout(self.group_panel)
+        group_layout.setContentsMargins(0, 0, 0, 0)
+        group_help = QLabel(
+            "Inspect the complete connected group. Current matches remain saved while you prepare changes."
+        )
+        group_help.setWordWrap(True)
+        group_layout.addWidget(group_help)
+        self.group_table = QTableWidget(0, 4, self.group_panel)
+        self.group_table.setHorizontalHeaderLabels(("Accounts", "Current matches", "Alternatives", "Why review"))
+        self.group_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.group_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.group_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.group_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        for column in (0, 3):
+            self.group_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
+        install_table_selection(self.group_table)
+        self.group_table.itemSelectionChanged.connect(self._group_selected)
+        self.group_table.doubleClicked.connect(self._review_group)
+        group_layout.addWidget(self.group_table, 1)
+        self.group_button = QPushButton("Review selected group…")
+        self.group_button.clicked.connect(self._review_group)
+        group_layout.addWidget(self.group_button)
+        outer.addWidget(self.group_panel, 1)
         self.detail_panel = QWidget()
         layout = QVBoxLayout(self.detail_panel)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -173,6 +238,7 @@ class TransferWorkspace(QWidget):
         for column in (0, 4):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
         self.table.itemSelectionChanged.connect(self._selected)
+        self.table.setSortingEnabled(True)
         layout.addWidget(self.table, 1)
         self.saved_context = QLabel()
         self.saved_context.setTextFormat(Qt.PlainText)
@@ -212,6 +278,9 @@ class TransferWorkspace(QWidget):
         self.counterpart_source = QPushButton("Counterpart evidence")
         self.counterpart_source.clicked.connect(self._open_counterpart_source)
         actions.addWidget(self.counterpart_source)
+        self.inspect_group_button = QPushButton("Review connected group…")
+        self.inspect_group_button.clicked.connect(self._review_item_group)
+        actions.addWidget(self.inspect_group_button)
         actions.addStretch()
         self.withdraw_button = QPushButton("Withdraw match…")
         self.withdraw_button.clicked.connect(self._withdraw_match)
@@ -224,11 +293,26 @@ class TransferWorkspace(QWidget):
         self.corrections.toggled.connect(self._update_actions)
         actions.addWidget(self.corrections)
         layout.addLayout(actions)
+        protection = QHBoxLayout()
+        self.pin_button = QPushButton("Prepare pin current match")
+        self.pin_button.clicked.connect(self._stage_pin)
+        protection.addWidget(self.pin_button)
+        self.unpin_button = QPushButton("Prepare unpin current match")
+        self.unpin_button.clicked.connect(self._stage_unpin)
+        protection.addWidget(self.unpin_button)
+        self.history_button = QPushButton("Match history…")
+        self.history_button.clicked.connect(self._show_match_history)
+        protection.addWidget(self.history_button)
+        protection.addStretch()
+        layout.addLayout(protection)
         self.batch_summary = QLabel("No matches prepared")
         self.batch_summary.setWordWrap(True)
         batch_actions = QHBoxLayout()
         batch_actions.addWidget(self.batch_summary, 1)
-        self.batch_button = QPushButton("Review prepared matches…")
+        self.clear_button = QPushButton("Clear prepared choices")
+        self.clear_button.clicked.connect(self._clear_choices)
+        batch_actions.addWidget(self.clear_button)
+        self.batch_button = QPushButton("Review prepared changes…")
         self.batch_button.clicked.connect(self._preview_batch)
         batch_actions.addWidget(self.batch_button)
         outer.addLayout(batch_actions)
@@ -242,7 +326,10 @@ class TransferWorkspace(QWidget):
         self.batch_reason.setAccessibleName("Prepared transfer match note")
         self.batch_reason.textChanged.connect(self._update_batch_actions)
         note_row.addWidget(self.batch_reason, 1)
+        note_row.addWidget(manual)
         outer.addLayout(note_row)
+        self.status.setParent(self)
+        outer.addWidget(self.status)
         self._tab_changed()
         self.filter.hide()
         self.refresh()
@@ -289,10 +376,22 @@ class TransferWorkspace(QWidget):
             if target is not None:
                 if target.status == "matched":
                     self.tabs.setCurrentIndex(3)
-                elif self.plan is not None and target.id in self.plan.missing_item_ids:
+                elif target.id in self._waiting_ids:
                     self.tabs.setCurrentIndex(2)
+                elif any(target.id in pair_key(pair) for pair in self.plan.ready_proposed_pairs):
+                    self.tabs.setCurrentIndex(0)
+                    for row in range(self.ready_table.rowCount()):
+                        if target.id in self.ready_table.item(row, 0).data(Qt.UserRole):
+                            self.ready_table.selectRow(row)
+                            break
                 else:
                     self.tabs.setCurrentIndex(1)
+                    group = self._groups_by_side.get(target.id)
+                    if group is not None:
+                        for row, shown in enumerate(self._visible_groups):
+                            if shown.group_id == group.group_id:
+                                self.group_table.selectRow(row)
+                                break
             if target is not None and current_filter not in {"all", target.status}:
                 self.filter.setCurrentIndex(max(0, self.filter.findData(target.status)))
             self._render()
@@ -306,7 +405,7 @@ class TransferWorkspace(QWidget):
 
     def capture_return_context(self):
         position = self.ready_table.currentRow()
-        pair = self._prepared_rows[position] if 0 <= position < len(getattr(self, "_prepared_rows", ())) else None
+        pair = self._prepared_pair(position)
         item = self._current()
         return (
             self.tabs.currentIndex(),
@@ -327,21 +426,21 @@ class TransferWorkspace(QWidget):
         if self._return_context is None or self.jobs.pending:
             return
         tab, selected_filter, pair_key, item_id, ready_y, ready_x, detail_y, detail_x = self._return_context
-        if self._limit_reason() and tab in (0, 2):
-            tab = 1
+        if self._limit_reason() and tab in (0, 1):
+            tab = 2
         self._return_context = None
         self._focus_row = ""
         self.tabs.setCurrentIndex(tab)
         self.filter.setCurrentIndex(max(0, self.filter.findData(selected_filter)))
         self._render()
         if pair_key is not None:
-            for row, pair in enumerate(getattr(self, "_prepared_rows", ())):
-                if (pair.outgoing_id, pair.incoming_id) == pair_key:
+            for row in range(self.ready_table.rowCount()):
+                if self.ready_table.item(row, 0).data(Qt.UserRole) == pair_key:
                     self.ready_table.selectRow(row)
                     break
         if item_id is not None:
-            for row, item in enumerate(getattr(self, "_visible", ())):
-                if item.id == item_id:
+            for row in range(self.table.rowCount()):
+                if self.table.item(row, 0).data(Qt.UserRole) == item_id:
                     self.table.selectRow(row)
                     break
         for bar, value in (
@@ -355,42 +454,93 @@ class TransferWorkspace(QWidget):
 
     def _completed(self, key, result):
         if key == "snapshot":
-            excluded = self._complete_ready_keys - self._included_pairs
             included, manual = set(self._included_pairs), set(self._manual_pairs)
+            old_identities = dict(self._selection_identities)
+            old_plan = self.plan
             self.plan, self._account_names = result
             self.snapshot = self.plan.snapshot
             self._index_snapshot()
             available = {(pair.outgoing_id, pair.incoming_id) for pair in self.snapshot.candidates}
             if not self._limit_reason():
-                self._complete_ready_keys = {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
+                self._complete_ready_keys = {
+                    (pair.outgoing_id, pair.incoming_id)
+                    for pair in getattr(self.plan, "ready_proposed_pairs", self.plan.ready_pairs)
+                }
                 self._manual_pairs = manual & available
-                self._included_pairs = (self._complete_ready_keys - excluded) | (included & self._manual_pairs)
+                self._included_pairs = {
+                    selected
+                    for selected in included & available
+                    if old_identities.get(selected) == self._proposal_identity(selected)
+                }
+                self._selection_identities = {
+                    selected: self._proposal_identity(selected) for selected in self._included_pairs
+                }
+                # A changed group invalidates its staged decision, never silently
+                # reinterprets it against new evidence.
+                if old_plan is not None:
+                    old_groups = {group.group_id: group.evidence_sha256 for group in old_plan.groups}
+                    stable = {
+                        group.group_id
+                        for group in self.plan.groups
+                        if old_groups.get(group.group_id) == group.evidence_sha256
+                    }
+                    self._keep_groups.intersection_update(stable)
+                    stable_links = {
+                        link
+                        for group in self.plan.groups
+                        if group.group_id in stable
+                        for link in group.current_link_ids
+                    }
+                    for selected in (self._withdraw_links, self._pin_links, self._unpin_links):
+                        selected.intersection_update(stable_links)
             self._dirty = False
             self._refresh_error = ""
             self._render_prepared()
+            self._render_groups()
+            self.scope_label.setText(
+                f"All profile accounts · All statement dates · Counterpart date window: {self.snapshot.max_day_gap} days"
+            )
             if self._focus_row:
                 self.focus_row(self._focus_row)
             else:
                 self._render()
-            if not self._limit_reason() and included - available:
+            if not self._limit_reason() and included - self._included_pairs:
                 self.status.setText(
-                    f"{len(included - available)} previously selected matches are no longer available. Review the current prepared set."
+                    f"{len(included - self._included_pairs)} previously included proposals changed or are unavailable. Review the current set."
                 )
             self._apply_return_context()
         elif key == "batch_preview":
             self._confirm_batch(result)
+        elif key == "decision_history":
+            self._open_match_history(result)
         else:
-            self._saved_summary = (
-                f"Saved {len(result.links)} match{'es' if len(result.links) != 1 else ''}."
-                if key == "batch_save"
-                else "Match withdrawn."
-                if key == "withdraw_match"
-                else "Posting withdrawn."
-                if key == "withdraw_posting"
-                else "Saved 1 match."
-            )
+            if key == "batch_save":
+                effects = []
+                for count, singular, plural in (
+                    (len(result.links), "match", "matches"),
+                    (len(result.withdrawn_link_ids), "withdrawal", "withdrawals"),
+                    (len(result.decision_revision_ids), "relationship decision", "relationship decisions"),
+                ):
+                    if count:
+                        effects.append(f"{count} {singular if count == 1 else plural}")
+                self._saved_summary = "Saved " + ", ".join(effects) + "."
+            else:
+                self._saved_summary = (
+                    "Match withdrawn."
+                    if key == "withdraw_match"
+                    else "Posting withdrawn."
+                    if key == "withdraw_posting"
+                    else "Saved 1 match."
+                )
             self._saved_notice = "Saved. Existing source amounts and dates are retained."
             self._dirty = True
+            self._included_pairs.clear()
+            self._manual_pairs.clear()
+            self._selection_identities.clear()
+            self._withdraw_links.clear()
+            self._keep_groups.clear()
+            self._pin_links.clear()
+            self._unpin_links.clear()
             self.correction_reason.clear()
             self.reason.setText("Initial Review")
             self.status.setText("Saved. Existing source amounts and dates are retained.")
@@ -410,10 +560,203 @@ class TransferWorkspace(QWidget):
                 adjacent.setdefault(identifier, []).append(candidate)
         self._candidates_by_side = {identifier: tuple(values) for identifier, values in adjacent.items()}
         self._links_by_side = {}
+        self._links_by_id = {link.link_id: link for link in self.snapshot.links}
         for link in self.snapshot.links:
             if getattr(link, "status", "active") == "active":
                 for identifier in (link.outgoing_id, link.incoming_id):
                     self._links_by_side.setdefault(identifier, link)
+        self._groups_by_side = {
+            identifier: group for group in getattr(self.plan, "groups", ()) for identifier in group.item_ids
+        }
+        self._decisions = {decision.link_id: decision for decision in getattr(self.plan, "decisions", ())}
+        self._waiting_ids = frozenset(getattr(self.plan, "waiting_item_ids", ())) | frozenset(
+            getattr(self.plan, "blocked_item_ids", ())
+        )
+        self._pair_effects = dict(getattr(self.plan, "pair_effects", ()))
+
+    def _proposal_identity(self, key):
+        group = self._groups_by_side.get(key[0])
+        return tuple(self._items[identifier].version for identifier in key), (
+            group.evidence_sha256 if group is not None else self.plan.plan_sha256
+        )
+
+    def _render_groups(self):
+        previous = self.group_table.currentRow()
+        old = getattr(self, "_visible_groups", ())
+        selected = old[previous].group_id if 0 <= previous < len(old) else None
+        self._visible_groups = self._attention_groups()
+        self.group_table.setRowCount(len(self._visible_groups))
+        for row, group in enumerate(self._visible_groups):
+            accounts = tuple(dict.fromkeys(self._items[key].account_name for key in group.item_ids))
+            explanation = group.explanation
+            if group.group_id in self._keep_groups:
+                explanation += " · Keep current staged"
+            if set(group.current_link_ids) & self._withdraw_links:
+                explanation += " · Replacement staged"
+            for column, text in enumerate(
+                (
+                    "\n".join(accounts),
+                    str(len(group.current_link_ids)),
+                    str(
+                        len(
+                            set(group.candidate_keys)
+                            - {pair_key(self._links_by_id[key]) for key in group.current_link_ids}
+                        )
+                    ),
+                    explanation,
+                )
+            ):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                self.group_table.setItem(row, column, item)
+        self.group_table.resizeRowsToContents()
+        target = next((row for row, group in enumerate(self._visible_groups) if group.group_id == selected), 0)
+        if self._visible_groups:
+            self.group_table.selectRow(target)
+        self._group_selected()
+
+    def _group_selected(self):
+        self.group_button.setEnabled(self.group_table.currentRow() >= 0 and not self.jobs.pending and not self._dirty)
+
+    def _review_group(self, *_args):
+        row = self.group_table.currentRow()
+        if not self.group_button.isEnabled() or not 0 <= row < len(self._visible_groups):
+            return
+        self._edit_group(self._visible_groups[row])
+
+    def _attention_groups(self):
+        saved = {link.link_id: pair_key(link) for link in self.snapshot.links}
+        return tuple(
+            group
+            for group in self.plan.groups
+            if group.status in {"conflict", "attention"}
+            or group.needs_review
+            or (
+                group.status == "protected"
+                and set(group.candidate_keys) - {saved[key] for key in group.current_link_ids}
+            )
+        )
+
+    def _review_item_group(self):
+        item = self._current()
+        group = self._groups_by_side.get(item.id) if item else None
+        if group is not None and self.inspect_group_button.isEnabled():
+            self._edit_group(group)
+
+    def _edit_group(self, group):
+        plan = self.plan
+        dialog = TransferGroupReview(
+            plan,
+            group,
+            included=self._included_pairs,
+            withdrawn=self._withdraw_links,
+            profile=self.workspace.profile_path,
+            parent=self,
+        )
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+            action, pairs, withdrawals = dialog.action, dialog.pairs, dialog.withdraw_link_ids
+        finally:
+            dialog.deleteLater()
+        if self._dirty or self.plan is not plan or plan.preferences != self.workspace.preferences():
+            self.status.setText("This group changed. Refresh before preparing its decision.")
+            return
+        group_keys = set(group.candidate_keys)
+        self._included_pairs.difference_update(group_keys)
+        self._manual_pairs.difference_update(group_keys)
+        self._withdraw_links.difference_update(group.current_link_ids)
+        self._keep_groups.discard(group.group_id)
+        self._pin_links.difference_update(group.current_link_ids)
+        self._unpin_links.difference_update(group.current_link_ids)
+        if action == "keep":
+            self._keep_groups.add(group.group_id)
+        elif action == "pin":
+            self._pin_links.update(key for key in group.current_link_ids if not self._decisions[key].protected)
+            self._unpin_links.difference_update(group.current_link_ids)
+        elif action == "unpin":
+            self._unpin_links.update(key for key in group.current_link_ids if self._decisions[key].protected)
+            self._pin_links.difference_update(group.current_link_ids)
+        else:
+            self._included_pairs.update(pairs)
+            self._selection_identities.update({key: self._proposal_identity(key) for key in pairs})
+            self._withdraw_links.update(withdrawals)
+            candidates = {pair_key(pair): pair for pair in self.snapshot.candidates}
+            self._manual_pairs.update(key for key in pairs if not candidates[key].automatic)
+        self.status.setText(
+            "Unpin staged. Confirm this unpin first, then refresh the group to prepare a replacement."
+            if action == "unpin"
+            else "Group choice staged. Review prepared changes to inspect and confirm the complete effects."
+        )
+        self._render_prepared()
+        self._render_groups()
+
+    def _stage_pin(self):
+        link = self._link(self._current())
+        if link is not None and self.pin_button.isEnabled():
+            self._pin_links.add(link.link_id)
+            self._unpin_links.discard(link.link_id)
+            self._update_batch_actions()
+            self.status.setText("Pin staged. Review prepared changes to confirm protection of this saved match.")
+
+    def _stage_unpin(self):
+        link = self._link(self._current())
+        if link is not None and self.unpin_button.isEnabled():
+            self._unpin_links.add(link.link_id)
+            self._pin_links.discard(link.link_id)
+            self._update_batch_actions()
+            self.status.setText("Unpin staged. The current match stays saved; future evidence may propose a change.")
+
+    def _show_match_history(self):
+        link = self._link(self._current())
+        if link is None:
+            return
+        self._history_link_id = link.link_id
+        self.jobs.submit("decision_history", StoreCommand("transfer_resolution_decision_history", (link.link_id,)))
+
+    def _open_match_history(self, decisions):
+        link = next((saved for saved in self.snapshot.links if saved.link_id == self._history_link_id), None)
+        if link is None:
+            self.status.setText("The selected relationship changed. Refresh to inspect its saved history.")
+            return
+        lines = []
+        for saved in self.snapshot.links:
+            if not set(pair_key(saved)) & set(pair_key(link)):
+                continue
+            decision = self._decisions.get(saved.link_id)
+            lines.append(f"{saved.created_at} · {saved.status} · {user_review_note(saved.reason)}")
+            lines.append(
+                f"Origin: {decision.origin if decision else 'historical'} · "
+                f"{'Protected' if decision and decision.protected else 'Unpinned'}"
+            )
+            if decision:
+                lines.append(
+                    f"Decision revision: {decision.revision_id}\nAcknowledged evidence: "
+                    f"{decision.acknowledged_evidence_sha256 or 'Not acknowledged'}"
+                )
+            lines.append(f"Relationship: {saved.link_id}")
+            lines.append("Raw saved note and proof commitments:\n" + saved.reason)
+        lines.append("Decision history for the selected relationship")
+        for decision in decisions:
+            lines.append(
+                f"Revision {decision.revision_id} · {decision.action.title()} · Origin: {decision.origin.title()} · "
+                f"{'Protected' if decision.protected else 'Unpinned'}\n"
+                f"Acknowledged evidence: {decision.acknowledged_evidence_sha256 or 'Not acknowledged'}"
+            )
+        if not decisions:
+            lines.append("Historical relationship · no independently proven automatic decision history")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Saved transfer relationship history")
+        dialog.resize(700, 420)
+        layout = QVBoxLayout(dialog)
+        text = QPlainTextEdit(dialog)
+        text.setReadOnly(True)
+        text.setPlainText("\n\n".join(lines))
+        layout.addWidget(text)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        exec_disposable(dialog)
 
     def _limit_reason(self):
         return getattr(self.snapshot, "candidate_limit_reason", None)
@@ -428,44 +771,46 @@ class TransferWorkspace(QWidget):
         previous_identity = self._draft_identity
         self._rendering = True
         self.table.blockSignals(True)
-        selected_status = self.filter.currentData()
-        self._visible = tuple(
-            item
-            for item in self.snapshot.items
-            if (
-                (not item.id.startswith("row:") and (selected_status == "all" or item.status == selected_status))
-                or (self._limit_reason() and item.id in self._pending_raw_ids and self.tabs.currentIndex() == 1)
-            )
-            and self._in_tab(item)
-        )
+        self.table.setSortingEnabled(False)
+        self._visible = tuple(item for item in self.snapshot.items if self._in_tab(item))
         self.table.setRowCount(len(self._visible))
         for index, item in enumerate(self._visible):
             state = {
-                "unmatched": "Posted · counterpart unresolved",
-                "matched": "Posted · matched",
+                "unmatched": "Recorded · awaiting counterpart",
+                "matched": "Recorded · confirmed match",
                 "withdrawn": "Withdrawn",
-                "unposted": "Transfer saved · not posted",
+                "unposted": "Transfer saved · not recorded",
             }.get(item.status, item.status)
+            if item.id in self._pending_raw_ids:
+                state = "Transfer saved · not recorded"
+            group = self._groups_by_side.get(item.id)
+            if group is not None and self.tabs.currentIndex() == 2:
+                state += " · " + group.explanation
             for column, text in enumerate(
                 (item.account_name, _dates(item, compact=True), _money(item.gross_minor), item.direction.title(), state)
             ):
-                cell = QTableWidgetItem(str(text))
+                cell = _MoneyCell(item.gross_minor) if column == 2 else QTableWidgetItem(str(text))
                 cell.setToolTip(str(text))
+                if column == 0:
+                    cell.setData(Qt.UserRole, item.id)
                 if column == 1:
                     cell.setToolTip(_dates(item))
                 if column == 2:
                     cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.table.setItem(index, column, cell)
+        self.table.setSortingEnabled(True)
+        self.table.resizeRowsToContents()
         self.table.blockSignals(False)
         unmatched = sum(item.status == "unmatched" and not item.id.startswith("row:") for item in self.snapshot.items)
         self.counts.setText(
-            f"{len(self._visible)} sides shown · {unmatched} posted sides awaiting resolution across the profile"
+            f"{len(self._visible)} sides shown · {unmatched} recorded sides awaiting resolution across the profile"
         )
         target = next(
             (
                 i
-                for i, item in enumerate(self._visible)
-                if self._focus_row in item.row_ids or (not self._focus_row and item.id == previous_id)
+                for i in range(self.table.rowCount())
+                if self._focus_row in self._items[self.table.item(i, 0).data(Qt.UserRole)].row_ids
+                or (not self._focus_row and self.table.item(i, 0).data(Qt.UserRole) == previous_id)
             ),
             0,
         )
@@ -489,10 +834,10 @@ class TransferWorkspace(QWidget):
         return tuple(OriginalRowRequest(row_id, context=side.account_name) for row_id in side.row_ids)
 
     def _original_requests(self, index):
-        return self._side_original_requests(self._visible[index.row()])
+        return self._side_original_requests(self._items[self.table.item(index.row(), 0).data(Qt.UserRole)])
 
     def _prepared_original_requests(self, index):
-        pair = self._prepared_rows[index.row()]
+        pair = self._prepared_pair(index.row()) if hasattr(self, "_prepared_pair") else self._prepared_rows[index.row()]
         return tuple(
             request
             for item_id in (pair.outgoing_id, pair.incoming_id)
@@ -501,15 +846,27 @@ class TransferWorkspace(QWidget):
 
     def _current(self):
         index = self.table.currentRow()
-        visible = getattr(self, "_visible", ())
-        return visible[index] if 0 <= index < len(visible) else None
+        cell = self.table.item(index, 0)
+        return self._items.get(cell.data(Qt.UserRole)) if cell is not None else None
+
+    def _prepared_pair(self, row):
+        cell = self.ready_table.item(row, 0)
+        key = cell.data(Qt.UserRole) if cell is not None else None
+        return next((pair for pair in getattr(self, "_prepared_rows", ()) if pair_key(pair) == key), None)
 
     def _in_tab(self, item):
-        if self.plan is None or self.tabs.currentIndex() == 0:
+        if self.plan is None:
             return True
         mode = self.tabs.currentIndex()
+        if mode == 0:
+            return False
         if mode == 3:
             return item.status == "matched"
+        groups = getattr(self, "_groups_by_side", {})
+        if groups:
+            if self._limit_reason():
+                return mode == 2 and item.status != "matched"
+            return mode == 2 and item.id in self._waiting_ids
         if self._limit_reason():
             return mode == 1 and (item.status == "unmatched" or item.id in self._pending_raw_ids)
         if item.status != "unmatched":
@@ -523,44 +880,50 @@ class TransferWorkspace(QWidget):
             return
         ready = self.tabs.currentIndex() == 0
         self.ready_panel.setVisible(ready)
-        self.detail_panel.setVisible(not ready)
+        self.group_panel.setVisible(self.tabs.currentIndex() == 1)
+        self.detail_panel.setVisible(self.tabs.currentIndex() in (2, 3))
         if hasattr(self, "filter"):
             self.filter.setCurrentIndex(1 if self.tabs.currentIndex() == 3 else 0)
         if self.snapshot is not None:
             self._render()
+            self._render_groups()
 
     def _render_prepared(self):
         if self.plan is None:
             return
         position = self.ready_table.currentRow()
-        previous = getattr(self, "_prepared_rows", ())
-        selected_key = (
-            (previous[position].outgoing_id, previous[position].incoming_id) if 0 <= position < len(previous) else None
-        )
+        old_cell = self.ready_table.item(position, 0)
+        selected_key = old_cell.data(Qt.UserRole) if old_cell else None
         scroll = self.ready_table.verticalScrollBar().value()
         limited = self._limit_reason()
-        self.tabs.setTabText(0, "Ready · unavailable" if limited else "Ready matches")
-        self.tabs.setTabText(1, "Unresolved sides" if limited else "Conflicts")
-        self.tabs.setTabText(2, "Missing · unavailable" if limited else "Missing or blocked")
+        self.tabs.setTabText(0, "Proposed · unavailable" if limited else "Proposed pairs")
+        self.tabs.setTabText(1, "Needs attention")
+        self.tabs.setTabText(2, "Unclassified sides" if limited else "Waiting sides")
         self.tabs.setTabEnabled(0, not limited)
-        self.tabs.setTabEnabled(2, not limited)
+        self.tabs.setTabEnabled(2, True)
         self._update_prepared_counts()
-        if limited and self.tabs.currentIndex() in (0, 2):
-            self.tabs.setCurrentIndex(1)
-        ready_keys = {(pair.outgoing_id, pair.incoming_id) for pair in self.plan.ready_pairs}
+        if limited and self.tabs.currentIndex() in (0, 1):
+            self.tabs.setCurrentIndex(2)
+        ready_keys = {
+            (pair.outgoing_id, pair.incoming_id)
+            for pair in getattr(self.plan, "ready_proposed_pairs", self.plan.ready_pairs)
+        }
         shown_keys = ready_keys | self._manual_pairs
         self._prepared_rows = tuple(
             pair for pair in self.snapshot.candidates if (pair.outgoing_id, pair.incoming_id) in shown_keys
         )
         self.ready_table.blockSignals(True)
+        self.ready_table.setSortingEnabled(False)
         self.ready_table.clearSelection()
         self.ready_table.setCurrentCell(-1, -1)
         self.ready_table.setRowCount(len(self._prepared_rows))
+        effects = dict(getattr(self.plan, "pair_effects", ()))
         for row, pair in enumerate(self._prepared_rows):
             outgoing, incoming = self._items[pair.outgoing_id], self._items[pair.incoming_id]
             key = pair.outgoing_id, pair.incoming_id
             check = QTableWidgetItem()
             check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
+            check.setData(Qt.UserRole, key)
             check.setCheckState(Qt.Checked if key in self._included_pairs else Qt.Unchecked)
             self.ready_table.setItem(row, 0, check)
             for column, text in enumerate(
@@ -568,20 +931,19 @@ class TransferWorkspace(QWidget):
                     f"{outgoing.account_name}\n{_dates(outgoing, compact=True)}",
                     f"{incoming.account_name}\n{_dates(incoming, compact=True)}",
                     _money(outgoing.gross_minor),
-                    "Link existing sides"
-                    if not any(side.id.startswith("row:") for side in (outgoing, incoming))
-                    else "Post missing side + link",
+                    EFFECT_LABELS.get(effects.get(key), "Match existing records only"),
                 ),
                 1,
             ):
-                cell = QTableWidgetItem(text)
+                cell = _MoneyCell(outgoing.gross_minor) if column == 3 else QTableWidgetItem(text)
                 cell.setToolTip(text)
                 self.ready_table.setItem(row, column, cell)
         self.ready_table.resizeRowsToContents()
+        self.ready_table.setSortingEnabled(True)
         self.ready_table.blockSignals(False)
         if selected_key is not None:
-            for row, pair in enumerate(self._prepared_rows):
-                if (pair.outgoing_id, pair.incoming_id) == selected_key:
+            for row in range(self.ready_table.rowCount()):
+                if self.ready_table.item(row, 0).data(Qt.UserRole) == selected_key:
                     self.ready_table.selectRow(row)
                     break
         self.ready_table.verticalScrollBar().setValue(scroll)
@@ -591,8 +953,7 @@ class TransferWorkspace(QWidget):
     def _pair_checked(self, cell):
         if cell.column() != 0 or cell.row() >= len(self._prepared_rows):
             return
-        pair = self._prepared_rows[cell.row()]
-        key = pair.outgoing_id, pair.incoming_id
+        key = self.ready_table.item(cell.row(), 0).data(Qt.UserRole)
         if cell.checkState() == Qt.Checked:
             conflicting = any(set(key) & set(other) for other in self._included_pairs if other != key)
             if conflicting:
@@ -602,8 +963,10 @@ class TransferWorkspace(QWidget):
                 cell.setCheckState(Qt.Unchecked)
                 return
             self._included_pairs.add(key)
+            self._selection_identities[key] = self._proposal_identity(key)
         else:
             self._included_pairs.discard(key)
+            self._selection_identities.pop(key, None)
         self._update_batch_actions()
 
     def _ready_selected(self):
@@ -614,7 +977,7 @@ class TransferWorkspace(QWidget):
     def _ready_source(self, incoming):
         position = self.ready_table.currentRow()
         if 0 <= position < len(self._prepared_rows):
-            pair = self._prepared_rows[position]
+            pair = self._prepared_pair(position)
             item = self._items[pair.incoming_id if incoming else pair.outgoing_id]
             self.source_requested.emit(item.source_sha256, item.row_ids[0])
 
@@ -623,10 +986,13 @@ class TransferWorkspace(QWidget):
             return
         self._update_prepared_counts()
         count = len(self._included_pairs)
+        decisions = len(self._withdraw_links) + len(self._keep_groups) + len(self._pin_links) + len(self._unpin_links)
+        shown_keys = {pair_key(pair) for pair in getattr(self, "_prepared_rows", ())}
+        hidden = len(self._included_pairs - shown_keys)
         self.batch_summary.setText(
             f"Preparation incomplete · {count} included pairs retained; matching unavailable"
             if self._limit_reason()
-            else f"{count} pairs prepared · no matches saved until confirmation"
+            else f"{count} pairs included ({hidden} in other views) · {decisions} relationship decisions · nothing saved until confirmation"
             if count <= 2000
             else f"{count} pairs included · At most 2,000 pairs can be confirmed together. Exclude pairs explicitly before reviewing this set."
         )
@@ -636,7 +1002,8 @@ class TransferWorkspace(QWidget):
                 self.plan is not None
                 and not self._limit_reason()
                 and not self._dirty
-                and 0 < count <= 2000
+                and (count or decisions)
+                and count <= 2000
                 and note
                 and not self.jobs.pending
             )
@@ -644,12 +1011,52 @@ class TransferWorkspace(QWidget):
         set_field_state(self.batch_button, "ready" if self.batch_button.isEnabled() else "neutral")
         self.prepare_button.setEnabled(not self.jobs.pending)
         self.cancel_button.setEnabled(self.jobs.pending and not self.jobs.writing)
+        self.clear_button.setEnabled(bool(count or decisions) and not self.jobs.pending)
+        self.review_all_button.setText(f"Review all {len(self._complete_ready_keys)} ready pairs…")
+        self.review_all_button.setEnabled(bool(self._complete_ready_keys) and not self.jobs.pending and not self._dirty)
+
+    def _review_all(self):
+        if not self.review_all_button.isEnabled():
+            return
+        owners = {identifier: key for key in self._included_pairs for identifier in key}
+        if any(
+            identifier in owners and owners[identifier] != key
+            for key in self._complete_ready_keys
+            for identifier in key
+        ):
+            self.status.setText(
+                "A staged alternative competes with a ready pair. Review that group or clear prepared choices before including all ready pairs."
+            )
+            return
+        self._included_pairs.update(self._complete_ready_keys)
+        self._selection_identities.update({key: self._proposal_identity(key) for key in self._complete_ready_keys})
+        self._render_prepared()
+        self._preview_batch()
+
+    def _clear_choices(self):
+        if self.jobs.pending:
+            return
+        for choices in (
+            self._included_pairs,
+            self._manual_pairs,
+            self._selection_identities,
+            self._withdraw_links,
+            self._keep_groups,
+            self._pin_links,
+            self._unpin_links,
+        ):
+            choices.clear()
+        self._render_prepared()
+        self._render_groups()
+        self.status.setText("Prepared choices cleared. Saved matches and recorded money are unchanged.")
 
     def _cancel_preparation(self):
         if self.jobs.cancel_reads():
-            self.plan = None
-            self._included_pairs.clear()
-            self.status.setText("Preparation cancelled · no matches saved. Refresh matches to try again.")
+            self._dirty = True
+            self._refresh_error = (
+                "Preparation cancelled · nothing saved. Staged choices retained; refresh to verify them."
+            )
+            self.status.setText(self._refresh_error)
             self._update_batch_actions()
 
     def _preview_batch(self):
@@ -663,7 +1070,18 @@ class TransferWorkspace(QWidget):
         reason = self.batch_reason.text().strip()
         self.jobs.submit(
             "batch_preview",
-            StoreCommand("preview_transfer_resolutions", (plan, pairs), {"reason": reason, "manual_pairs": manual}),
+            StoreCommand(
+                "preview_transfer_resolution_changes",
+                (plan, pairs),
+                {
+                    "reason": reason,
+                    "manual_pairs": manual,
+                    "withdraw_link_ids": tuple(sorted(self._withdraw_links)),
+                    "keep_group_ids": tuple(sorted(self._keep_groups)),
+                    "pin_link_ids": tuple(sorted(self._pin_links)),
+                    "unpin_link_ids": tuple(sorted(self._unpin_links)),
+                },
+            ),
         )
 
     def _confirm_batch(self, preview):
@@ -673,57 +1091,17 @@ class TransferWorkspace(QWidget):
         ):
             self.status.setText("Profile or preferences changed. Refresh and prepare these matches again.")
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Confirm prepared transfer matches")
-        dialog.resize(800, 540)
-        layout = QVBoxLayout(dialog)
-        heading = QLabel(
-            f"{len(preview.pairs)} matches · {preview.link_only_count} link existing sides · {preview.new_entry_count} new source-side entries"
-        )
-        heading.setWordWrap(True)
-        layout.addWidget(heading)
-        text = QPlainTextEdit()
-        text.setReadOnly(True)
-        items = {item.id: item for item in preview.plan.snapshot.items}
-        lines = [f"Match note: {preview.reason}", ""]
-        for pair in preview.pairs:
-            outgoing, incoming = items[pair.outgoing_id], items[pair.incoming_id]
-            lines.append(f"{_money(outgoing.gross_minor)} · {outgoing.account_name} → {incoming.account_name}")
-            for item in (outgoing, incoming):
-                state = (
-                    "Post this missing source side against clearing"
-                    if item.id.startswith("row:")
-                    else "Already posted · keep existing financial entries"
-                )
-                lines.append(f"  {item.account_name} · {_dates(item)} · {item.direction}\n  {state}")
-        lines.extend(
-            (
-                "",
-                "Preserve existing principal, interest, dates and source evidence. Transfers/card repayments create no second expense.",
-                "Canceling this confirmation saves nothing. The entire compatible set is saved together.",
-            )
-        )
-        text.setPlainText("\n".join(lines))
-        layout.addWidget(text, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
-        confirm = buttons.addButton("Confirm matches", QDialogButtonBox.AcceptRole)
-        confirm.clicked.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if exec_disposable(dialog) != QDialog.Accepted:
-            self.status.setText("Confirmation cancelled · no matches saved. Prepared selections are retained.")
+        if exec_disposable(TransferChangeManifest(preview, self)) != QDialog.Accepted:
+            self.status.setText("Confirmation cancelled · nothing saved. Prepared selections are retained.")
             return
         if (
-            preview.plan.preferences != self.workspace.preferences()
+            self._dirty
+            or preview.plan.preferences != self.workspace.preferences()
             or self.workspace.profile_path.resolve() != self.jobs.profile
         ):
             self.status.setText("Profile or preferences changed. Refresh and prepare these matches again.")
             return
-        self.jobs.submit(
-            "batch_save",
-            StoreCommand("post_transfer_resolutions", (preview,)),
-            write=True,
-        )
+        self.jobs.submit("batch_save", StoreCommand("post_transfer_resolution_changes", (preview,)), write=True)
 
     def _link(self, item):
         if item is None or self.snapshot is None:
@@ -756,11 +1134,14 @@ class TransferWorkspace(QWidget):
                 self._candidates[other_id] = candidate
                 self.counterpart.addItem(text, other_id)
             self.saved_context.setText(
-                f"{item.account_name} · Transfer designation saved; source side is not posted."
+                f"{item.account_name} · Transfer saved · not recorded."
                 if item.id in self._pending_raw_ids
                 else f"{item.account_name} · saved note: {user_review_note(item.reason)}"
             )
             self.saved_context.setToolTip(item.reason)
+            group = self._groups_by_side.get(item.id)
+            if self.tabs.currentIndex() == 2 and group is not None:
+                self.saved_context.setText(self.saved_context.text() + " " + group.explanation)
             if item.kind == "origination":
                 destination = self._account_names.get(item.expected_destination_account_id, "Not established")
                 self.saved_context.setText(
@@ -777,6 +1158,15 @@ class TransferWorkspace(QWidget):
                         f"· {_money(item.gross_minor)}. Saved match note: {user_review_note(link.reason)}"
                     )
                     self.saved_context.setToolTip(link.reason)
+                    decision = self._decisions.get(link.link_id)
+                    self.saved_context.setText(
+                        self.saved_context.text()
+                        + (
+                            f" · Origin: {decision.origin.title()} · {'Protected' if decision.protected else 'Unpinned'}"
+                            if decision
+                            else " · Origin: Historical · Protected"
+                        )
+                    )
         else:
             self.saved_context.clear()
         self.counterpart.blockSignals(False)
@@ -803,6 +1193,16 @@ class TransferWorkspace(QWidget):
         matching = usable and not self._limit_reason()
         self.source_button.setEnabled(usable)
         self.counterpart_source.setEnabled(bool(usable and self._other_item() is not None))
+        group = self._groups_by_side.get(item.id) if item else None
+        self.inspect_group_button.setVisible(self.tabs.currentIndex() == 2)
+        self.inspect_group_button.setEnabled(
+            bool(usable and group and group.candidate_keys and not self._limit_reason())
+        )
+        # Connected choices are reviewed as one complete group. Individual-side
+        # controls remain implementation adapters for older handoff callers.
+        for control in (self.counterpart, self.manual_candidates_button, self.match_button):
+            control.hide()
+        self.form.labelForField(self.counterpart).hide()
         self.match_button.setEnabled(
             bool(
                 matching
@@ -815,6 +1215,19 @@ class TransferWorkspace(QWidget):
         self.counterpart.setEnabled(bool(matching and item.status == "unmatched"))
         self.manual_candidates_button.setEnabled(bool(matching and item.status == "unmatched"))
         self.withdraw_button.setEnabled(bool(usable and self._link(item) and self.correction_reason.text().strip()))
+        decision = self._decisions.get(self._link(item).link_id) if self._link(item) else None
+        if decision and decision.protected:
+            self.withdraw_button.setEnabled(False)
+            self.withdraw_button.setToolTip(
+                "Unpin to change this match. Confirm the unpin before preparing withdrawal."
+            )
+        else:
+            self.withdraw_button.setToolTip("")
+        self.pin_button.setEnabled(bool(usable and decision and not decision.protected))
+        self.unpin_button.setEnabled(bool(usable and decision and decision.protected))
+        self.history_button.setEnabled(bool(usable and self._link(item)))
+        for button in (self.pin_button, self.unpin_button, self.history_button):
+            button.setVisible(self.tabs.currentIndex() == 3)
         self.withdraw_posting_button.setEnabled(
             bool(
                 usable
@@ -839,7 +1252,30 @@ class TransferWorkspace(QWidget):
                 "relationships are retained."
             )
         elif item is None:
-            self.status.setText("No transfers in this view. Review statement payments and mark transfers there first.")
+            self.status.setText(
+                "Proposals require explicit inclusion. Review all ready pairs or inspect either source."
+                if self.tabs.currentIndex() == 0
+                and self.plan
+                and getattr(self.plan, "ready_proposed_pairs", self.plan.ready_pairs)
+                else "Inspect a group to compare current matches and alternatives."
+                if self.tabs.currentIndex() == 1 and getattr(self, "_visible_groups", ())
+                else "No transfers in this view. Review statement payments and mark transfers there first."
+            )
+        elif self.tabs.currentIndex() == 2 and group is not None:
+            state = (
+                "Transfer saved · not recorded. "
+                if item.id in self._pending_raw_ids
+                else "Recorded · awaiting counterpart. "
+            )
+            self.status.setText(
+                state
+                + group.explanation
+                + (
+                    " Review connected group to compare the available alternatives."
+                    if group.candidate_keys
+                    else " Import and review the other statement when available."
+                )
+            )
         elif item.status == "unmatched" and self.counterpart.count() == 1:
             self.status.setText(
                 "Posted · counterpart unresolved. Import the other statement when available and review its transfer. Amounts remain visible until an explicit match is confirmed."
@@ -854,7 +1290,13 @@ class TransferWorkspace(QWidget):
             self.status.setText("Enter a match note before reviewing the confirmation.")
         elif item.status == "matched":
             self.status.setText(
-                "Matched. Withdrawing a match removes its relationship; the posted sides remain until explicitly withdrawn."
+                "Protected saved match. Unpin to change this match. Confirm the unpin before preparing a replacement."
+                if decision and decision.protected
+                else "Confirmed match. Inspect origin and history, or prepare a pin. Recorded amounts remain unchanged."
+            )
+        elif item.id in self._pending_raw_ids:
+            self.status.setText(
+                "Transfer saved · not recorded. Import and review its counterpart when available. Nothing is posted by preparation."
             )
         else:
             self.status.setText("Review the two sides before confirming their relationship.")
@@ -863,79 +1305,12 @@ class TransferWorkspace(QWidget):
         elif self._saved_notice:
             self.status.setText(self._saved_notice + " " + self.status.text())
 
-    def _match(self):
-        if not self.match_button.isEnabled():
-            return
-        item = self._current()
-        candidate = self._candidates[self.counterpart.currentData()]
-        basis, preferences, reason = (
-            self.snapshot.basis_sha256,
-            self.workspace.preferences(),
-            self.reason.text().strip(),
-        )
-        sides = (self._items[candidate.outgoing_id], self._items[candidate.incoming_id])
-        lines = [f"Match {_money(item.gross_minor)} between these two source sides?", ""]
-        for side in sides:
-            state = "Unreviewed source · not posted" if side.id.startswith("row:") else "Already posted"
-            lines.append(
-                f"{side.account_name} · {_dates(side)} · {_money(side.gross_minor)} · {side.direction} · {state}"
-            )
-        unposted = tuple(side for side in sides if side.id.startswith("row:"))
-        lines.append("")
-        if not unposted:
-            lines.append(
-                "No new financial entries. Link the two existing posted sides; retain their original dates and amounts."
-            )
-        else:
-            for side in unposted:
-                lines.append(
-                    f"Post {_money(side.gross_minor)} {side.direction} in {side.account_name} on {_dates(side)}, with the opposite clearing movement."
-                )
-            lines.append(
-                "Keep existing lender principal, interest and other posted account effects unchanged, then link the two sides."
-            )
-        lines.extend(("", f"Match note: {reason}"))
-        text = "\n".join(lines)
-        if not candidate.automatic:
-            text += "\n\nManual selection: confirm this unreviewed source is the other side of your owned transfer. Amount equality alone does not establish that relationship."
-        if QMessageBox.question(self, "Confirm transfer match", text) != QMessageBox.Yes:
-            return
-        if preferences != self.workspace.preferences():
-            self.status.setText("Preferences changed during confirmation. Reload before matching.")
-            self.refresh()
-            return
-        outgoing, incoming = candidate.outgoing_id, candidate.incoming_id
-        self.jobs.submit(
-            "match",
-            StoreCommand(
-                "resolve_transfer",
-                (outgoing, incoming),
-                {
-                    "preferences": preferences,
-                    "expected_basis_sha256": basis,
-                    "reason": reason,
-                },
-            ),
-            write=True,
-        )
-
     def _include_pair(self):
         if not self.match_button.isEnabled():
             return
         candidate = self._candidates[self.counterpart.currentData()]
         key = candidate.outgoing_id, candidate.incoming_id
         plan, preferences, profile = self.plan, self.workspace.preferences(), self.workspace.profile_path.resolve()
-        if (
-            not candidate.automatic
-            and QMessageBox.question(
-                self,
-                "Include a manually selected counterpart?",
-                "Confirm that the selected unreviewed source belongs to the other side of your owned transfer. "
-                "Equal amounts alone do not establish this relationship. This adds it to the prepared set; nothing is saved yet.",
-            )
-            != QMessageBox.Yes
-        ):
-            return
         if (
             self.plan is not plan
             or preferences != self.workspace.preferences()
@@ -948,6 +1323,7 @@ class TransferWorkspace(QWidget):
             return
         self._included_pairs = {pair for pair in self._included_pairs if not set(pair) & set(key)}
         self._included_pairs.add(key)
+        self._selection_identities[key] = self._proposal_identity(key)
         self._manual_pairs.add(key)
         self._render_prepared()
         self.tabs.setCurrentIndex(0)
@@ -978,20 +1354,11 @@ class TransferWorkspace(QWidget):
         if link is None or not self.withdraw_button.isEnabled():
             return
         reason = self.correction_reason.text().strip()
-        if (
-            QMessageBox.question(
-                self,
-                "Withdraw transfer match",
-                "Remove this saved relationship? Both posted source sides remain.\n\nReason: " + reason,
-            )
-            != QMessageBox.Yes
-        ):
-            return
-        link_id, version = link.link_id, link.version
-        self.jobs.submit(
-            "withdraw_match",
-            StoreCommand("withdraw_transfer_resolution", (link_id,), {"expected_version": version, "reason": reason}),
-            write=True,
+        self._withdraw_links.add(link.link_id)
+        self.batch_reason.setText(reason)
+        self._update_batch_actions()
+        self.status.setText(
+            "Withdrawal staged. Recorded source sides remain. Review prepared changes to confirm the complete set."
         )
 
     def _withdraw_posting(self):
@@ -1036,8 +1403,10 @@ class TransferWorkspace(QWidget):
             text = "Preparation incomplete · Ready, competing and missing counts are unknown. " + limited
         else:
             counts = (
-                f"{len(self.plan.ready_pairs)} ready pairs · {len(self.plan.conflicts)} competing alternatives · "
-                f"{len(self.plan.missing_item_ids)} sides missing a permitted counterpart"
+                f"{len(getattr(self.plan, 'ready_proposed_pairs', self.plan.ready_pairs))} proposed pairs · "
+                f"{len(self._attention_groups())} groups need attention · "
+                f"{len(set(self.plan.waiting_item_ids) | set(self.plan.blocked_item_ids))} waiting sides · "
+                f"{sum(link.status == 'active' for link in self.snapshot.links)} confirmed matches"
             )
             text = f"{self._saved_summary} {counts}".strip()
         self.prepared_counts.setText(text)
@@ -1046,6 +1415,7 @@ class TransferWorkspace(QWidget):
         self._update_actions()
         self._update_batch_actions()
         self._ready_selected()
+        self._group_selected()
 
     def _failed(self, _key, error):
         self.match_button.setEnabled(False)
@@ -1057,6 +1427,14 @@ class TransferWorkspace(QWidget):
             self._saved_summary = ""
             self._refresh_error = (
                 "The saved outcome is unconfirmed. Reload saved history before confirming this transfer set again."
+            )
+            self.status.setText(self._refresh_error)
+            self._update_prepared_counts()
+            return
+        if str(error) == "loan_setup_withdraw_borrowing_before_match":
+            self._refresh_error = (
+                "Change this borrowing match in Loan setup. Unpinning does not release this borrowing relationship. "
+                "Prepared choices are retained; no changes were saved."
             )
             self.status.setText(self._refresh_error)
             self._update_prepared_counts()

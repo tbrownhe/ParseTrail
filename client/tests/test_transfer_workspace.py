@@ -10,6 +10,7 @@ from parsetrail.core.profile_store import ProfileStore
 from parsetrail.core.workspace import Workspace
 from parsetrail.gui.loan_payment_review import LoanPaymentReview
 from parsetrail.gui.report_drilldown import ReviewedEntryDrilldown
+from parsetrail.gui.transfer_resolution_dialogs import TransferChangeManifest, TransferGroupReview
 from parsetrail.gui.transfer_workspace import TransferWorkspace
 from parsetrail.gui.workspace_window import WorkspaceWindow
 from PySide6.QtCore import Qt
@@ -43,18 +44,46 @@ def prepared(tmp_path, *, posted_bank):
     return workspace, loan, bank
 
 
+def include_ready(view):
+    assert not view._included_pairs
+    for row in range(view.ready_table.rowCount()):
+        view.ready_table.item(row, 0).setCheckState(Qt.Checked)
+
+
+def stage_manual_group(qtbot, view, *, mutate=None):
+    view.tabs.setCurrentIndex(1)
+    assert view.group_table.rowCount() == 1
+    modals = ModalSteps(qtbot)
+
+    def stage(dialog):
+        assert "unreviewed source, manual choice" in dialog.alternative_table.item(0, 3).text()
+        dialog.alternative_table.item(0, 0).setCheckState(Qt.Checked)
+        if mutate is not None:
+            mutate()
+        dialog.stage_button.click()
+
+    modals.arm((TransferGroupReview, stage))
+    view.group_button.click()
+    modals.finish()
+
+
+def accept_changes(dialog):
+    dialog.confirm_button.click()
+
+
 @pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050", "1280"])
 def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
     qtbot, qapp, tmp_path, monkeypatch, journey_artifacts, size
 ):
-    workspace, loan, _bank = prepared(tmp_path, posted_bank=True)
+    workspace, _loan, _bank = prepared(tmp_path, posted_bank=True)
     view = TransferWorkspace(workspace)
     qtbot.addWidget(view)
     view.resize(*size)
     view.show()
     wait_for_jobs(view)
-    assert view.table.rowCount() == 2
-    assert view.ready_table.rowCount() == 1 and view.batch_button.isEnabled()
+    assert view.ready_table.rowCount() == 1 and not view.batch_button.isEnabled()
+    include_ready(view)
+    assert view.batch_button.isEnabled()
     view.ready_table.selectRow(0)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     artifacts.capture("01-two-posted-sides", view)
@@ -63,7 +92,7 @@ def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
     modals = ModalSteps(qtbot)
     modals.arm(
         (
-            QDialog,
+            TransferChangeManifest,
             lambda dialog: qtbot.mouseClick(
                 dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel), Qt.LeftButton
             ),
@@ -72,26 +101,23 @@ def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
     qtbot.mouseClick(view.batch_button, Qt.LeftButton)
     modals.finish()
     wait_for_jobs(view)
-    assert view.table.rowCount() == 2
+    assert len(view._included_pairs) == 1
 
     def accept(dialog):
-        button = next(
-            button for button in dialog.findChild(QDialogButtonBox).buttons() if button.text() == "Confirm matches"
-        )
-        qtbot.mouseClick(button, Qt.LeftButton)
+        qtbot.mouseClick(dialog.confirm_button, Qt.LeftButton)
 
     from threading import Event
 
     started, release = Event(), Event()
-    original_post = ProfileStore.post_transfer_resolutions
+    original_post = ProfileStore.post_transfer_resolution_changes
 
     def held_post(store, *args, **kwargs):
         started.set()
         assert release.wait(5)
         return original_post(store, *args, **kwargs)
 
-    monkeypatch.setattr(ProfileStore, "post_transfer_resolutions", held_post)
-    modals.arm((QDialog, accept))
+    monkeypatch.setattr(ProfileStore, "post_transfer_resolution_changes", held_post)
+    modals.arm((TransferChangeManifest, accept))
     qtbot.mouseClick(view.batch_button, Qt.LeftButton)
     modals.finish()
     try:
@@ -103,7 +129,7 @@ def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
     wait_for_jobs(view)
     assert view.table.rowCount() == 0, view.status.text()
-    assert view.prepared_counts.text().startswith("Saved 1 match.")
+    assert view.prepared_counts.text().startswith("Saved 1 match")
     view.tabs.setCurrentIndex(3)
     assert view.table.rowCount() == 2
     assert "Matched:" in view.saved_context.text() and "Initial Review" in view.saved_context.text()
@@ -116,6 +142,11 @@ def test_two_posted_sides_match_link_only_and_withdraw_without_new_money(
     view.correction_reason.setText("The two sources are different payments")
     assert view.withdraw_button.isEnabled()
     qtbot.mouseClick(view.withdraw_button, Qt.LeftButton)
+    assert view._withdraw_links and view.batch_button.isEnabled()
+    monkeypatch.setattr(ProfileStore, "post_transfer_resolution_changes", original_post)
+    modals.arm((TransferChangeManifest, accept_changes))
+    view.batch_button.click()
+    modals.finish()
     wait_for_jobs(view)
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0] == count
@@ -143,37 +174,115 @@ def test_unconfirmed_outcome_is_visible_in_ready_matches(qtbot, tmp_path):
     assert view.shutdown()
 
 
-def test_unreviewed_source_requires_separate_manual_choice(qtbot, tmp_path, monkeypatch):
+def test_two_pending_sides_record_exact_dates_then_pin_unpin_and_reopen(qtbot, qapp, tmp_path, journey_artifacts):
+    from parsetrail.gui import profile_jobs
+
+    from .test_pending_transfers import designate
+    from .test_transfers import _profile as card_profile
+
+    path = tmp_path / "pending-pair.db"
+    cash, card = card_profile(path, bank_date="01/03/2026")
+    with ProfileStore.open(path) as store:
+        designate(store, cash)
+        designate(store, card)
+    preferences = isolated_preferences(tmp_path / "preferences.json")
+    save_preferences(preferences, PREFERENCES)
+    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_paths=preferences)
+    view = TransferWorkspace(workspace)
+    qtbot.addWidget(view)
+    view.resize(900, 672)
+    view.show()
+    wait_for_jobs(view)
+    assert view.ready_table.rowCount() == 1 and view.ready_table.item(0, 4).text() == "Record both sides + match"
+    assert not view._included_pairs
+    include_ready(view)
+    modals = ModalSteps(qtbot)
+
+    def record(dialog):
+        text = dialog.details.toPlainText()
+        assert "Record both sides + match" in text and "2026-01-03" in text and "2026-01-05" in text
+        JourneyArtifacts(journey_artifacts, qapp, (820, 590)).capture("real-pending-pair-confirmation", dialog)
+        dialog.confirm_button.click()
+
+    modals.arm((TransferChangeManifest, record))
+    view.batch_button.click()
+    modals.finish()
+    wait_for_jobs(view)
+    with ProfileStore.open(path, read_only=True) as store:
+        assert len(store._active_journal_entries()) == 2
+        assert store._active_consumed() == {cash: -2000, card: 2000}
+        assert store.account_positions(as_of=date(2026, 1, 4)).transfer_clearing_debit_minor == 2000
+        assert store.account_positions(as_of=date(2026, 1, 6)).transfer_clearing_debit_minor == 0
+        assert (
+            store.reviewed_category_summary(kind="expense", start=date(2026, 1, 1), end=date(2027, 1, 1)).total_minor
+            == 0
+        )
+    view.tabs.setCurrentIndex(3)
+    assert view.table.rowCount() == 2 and "Origin: Automatic" in view.saved_context.text()
+    assert "Selected authorization" not in view.saved_context.text()
+    assert view.pin_button.isEnabled()
+    view.pin_button.click()
+    modals.arm((TransferChangeManifest, accept_changes))
+    view.batch_button.click()
+    modals.finish()
+    wait_for_jobs(view)
+    assert "Protected" in view.saved_context.text() and view.unpin_button.isEnabled()
+    view.unpin_button.click()
+    modals.arm((TransferChangeManifest, accept_changes))
+    view.batch_button.click()
+    modals.finish()
+    wait_for_jobs(view)
+    assert "Unpinned" in view.saved_context.text()
+
+    def inspect_history(dialog):
+        history_text = dialog.findChild(QPlainTextEdit).toPlainText()
+        assert "Revision 1 · Created" in history_text and "Revision 2 · Pin" in history_text
+        assert "Revision 3 · Unpin" in history_text and "Raw saved note and proof commitments" in history_text
+        assert "Selected authorization" in history_text
+        artifacts = JourneyArtifacts(journey_artifacts, qapp, (700, 420))
+        artifacts.capture("full-saved-match-history-proof", dialog)
+        details = dialog.findChild(QPlainTextEdit)
+        details.verticalScrollBar().setValue(details.verticalScrollBar().maximum())
+        artifacts.capture("full-saved-match-history-decisions", dialog)
+        dialog.reject()
+
+    modals.arm((QDialog, inspect_history))
+    view.history_button.click()
+    modals.finish()
+    wait_for_jobs(view)
+    with ProfileStore.open(path, read_only=True) as store:
+        links = [link for link in store.resolution_snapshot(preferences=PREFERENCES).links if link.status == "active"]
+        assert len(links) == 1
+        history = store.transfer_resolution_decision_history(links[0].link_id)
+        assert [decision.action for decision in history] == ["created", "pin", "unpin"]
+        assert len(store._active_journal_entries()) == 2
+    view.close()
+    assert view.shutdown()
+    qtbot.waitUntil(lambda: path.resolve() not in profile_jobs._SERVICES)
+    reopened = TransferWorkspace(workspace)
+    qtbot.addWidget(reopened)
+    reopened.show()
+    wait_for_jobs(reopened)
+    reopened.tabs.setCurrentIndex(3)
+    assert reopened.table.rowCount() == 2 and "Unpinned" in reopened.saved_context.text()
+    assert not reopened._included_pairs
+    assert reopened.shutdown()
+
+
+def test_unreviewed_source_requires_separate_manual_choice(qtbot, tmp_path):
     workspace, _loan, _bank = prepared(tmp_path, posted_bank=False)
     view = TransferWorkspace(workspace)
     qtbot.addWidget(view)
     view.show()
     wait_for_jobs(view)
-    view.tabs.setCurrentIndex(1)
-    assert view.table.rowCount() == 1 and view.counterpart.count() == 1
-    qtbot.mouseClick(view.manual_candidates_button, Qt.LeftButton)
-    assert view.counterpart.count() == 2 and "manual" in view.counterpart.itemText(1)
-    view.counterpart.setCurrentIndex(1)
-    confirmations = []
-
-    def confirm(_parent, _title, text):
-        confirmations.append(text)
-        return QMessageBox.Yes
-
-    monkeypatch.setattr(QMessageBox, "question", confirm)
-    qtbot.mouseClick(view.match_button, Qt.LeftButton)
-    wait_for_jobs(view)
-    assert "unreviewed source" in confirmations[0]
-    assert "no matches saved" in view.batch_summary.text()
+    stage_manual_group(qtbot, view)
+    assert "nothing saved" in view.batch_summary.text()
     modals = ModalSteps(qtbot)
 
     def accept(dialog):
-        button = next(
-            button for button in dialog.findChild(QDialogButtonBox).buttons() if button.text() == "Confirm matches"
-        )
-        qtbot.mouseClick(button, Qt.LeftButton)
+        qtbot.mouseClick(dialog.confirm_button, Qt.LeftButton)
 
-    modals.arm((QDialog, accept))
+    modals.arm((TransferChangeManifest, accept))
     qtbot.mouseClick(view.batch_button, Qt.LeftButton)
     modals.finish()
     wait_for_jobs(view)
@@ -232,8 +341,8 @@ def test_incomplete_preparation_retains_pending_sides_and_explicit_choices(
     view.show()
     wait_for_jobs(view)
     assert len(view.plan.ready_pairs) == 1
-    if not include:
-        view.ready_table.item(0, 0).setCheckState(Qt.Unchecked)
+    if include:
+        include_ready(view)
     choices = set(view._included_pairs)
     before = workspace.profile_path.read_bytes()
     original_limit = transfer_date_index.MAX_TRANSFER_PAIR_VISITS
@@ -242,23 +351,24 @@ def test_incomplete_preparation_retains_pending_sides_and_explicit_choices(
     wait_for_jobs(view)
     assert view.snapshot.candidate_limit_reason
     assert not view.snapshot.candidates
-    assert view.tabs.currentIndex() == 1 and view.tabs.tabText(1) == "Unresolved sides"
-    assert not view.tabs.isTabEnabled(0) and not view.tabs.isTabEnabled(2)
+    assert view.tabs.currentIndex() == 2 and view.tabs.tabText(2) == "Unclassified sides"
+    assert not view.tabs.isTabEnabled(0) and view.tabs.isTabEnabled(2)
     assert "counts are unknown" in view.prepared_counts.text()
     assert {item.id for item in view._visible} == {item.id for item in view.snapshot.items}
     assert "row:" + bank in {item.id for item in view._visible}
     assert view._included_pairs == choices
     assert "retained" in view.batch_summary.text() and not view.batch_button.isEnabled()
-    for row, item in enumerate(view._visible):
+    for row in range(view.table.rowCount()):
         view.table.selectRow(row)
+        item = view._current()
         assert not view.match_button.isEnabled()
         assert not view.counterpart.isEnabled() and not view.manual_candidates_button.isEnabled()
         assert view.source_button.isEnabled()
         assert "have not been classified" in view.status.text()
         assert "narrower date window" in view.status.text()
         if item.id == "row:" + bank:
-            assert "not posted" in view.table.item(row, 4).text()
-            assert "not posted" in view.saved_context.text()
+            assert "not recorded" in view.table.item(row, 4).text()
+            assert "not recorded" in view.saved_context.text()
             with qtbot.waitSignal(view.source_requested) as emitted:
                 qtbot.mouseClick(view.source_button, Qt.LeftButton)
             assert emitted.args == [item.source_sha256, bank]
@@ -269,12 +379,12 @@ def test_incomplete_preparation_retains_pending_sides_and_explicit_choices(
     context = list(view.capture_return_context())
     context[0] = 0
     view.restore_return_context(tuple(context))
-    assert view.tabs.currentIndex() == 1
+    assert view.tabs.currentIndex() == 2
     monkeypatch.setattr(transfer_date_index, "MAX_TRANSFER_PAIR_VISITS", original_limit)
     qtbot.mouseClick(view.prepare_button, Qt.LeftButton)
     wait_for_jobs(view)
     assert view.snapshot.candidate_limit_reason is None
-    assert view.tabs.tabText(1) == "Conflicts" and view.tabs.isTabEnabled(0)
+    assert view.tabs.tabText(1) == "Needs attention" and view.tabs.isTabEnabled(0)
     assert view._included_pairs == choices
     assert view.batch_button.isEnabled() == include
     assert workspace.profile_path.read_bytes() == before
@@ -301,22 +411,17 @@ def test_incomplete_preparation_preserves_history_inspection(qtbot, tmp_path):
     assert view.shutdown()
 
 
-def test_manual_pair_confirmation_cannot_cross_preference_change(qtbot, tmp_path, monkeypatch):
+def test_manual_pair_confirmation_cannot_cross_preference_change(qtbot, tmp_path):
     workspace, _, _ = prepared(tmp_path, posted_bank=False)
     view = TransferWorkspace(workspace)
     qtbot.addWidget(view)
     view.show()
     wait_for_jobs(view)
-    view.tabs.setCurrentIndex(1)
-    view._show_manual_candidates()
-    view.counterpart.setCurrentIndex(1)
 
-    def changed(*_args):
+    def changed():
         workspace.set_allow_assumed_posting_dates(False)
-        return QMessageBox.Yes
 
-    monkeypatch.setattr(QMessageBox, "question", changed)
-    view._include_pair()
+    stage_manual_group(qtbot, view, mutate=changed)
     assert not view._included_pairs and "changed" in view.status.text()
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert len(store._active_journal_entries()) == 1
@@ -339,9 +444,7 @@ def test_workspace_menu_reflects_date_preference_changed_by_child_review(qtbot, 
 
 
 @pytest.mark.parametrize("posted_bank", [True, False], ids=["link-only", "missing-bank-leg"])
-def test_confirmation_explains_exact_posting_effects(
-    qtbot, qapp, tmp_path, journey_artifacts, posted_bank, monkeypatch
-):
+def test_confirmation_explains_exact_posting_effects(qtbot, qapp, tmp_path, journey_artifacts, posted_bank):
     workspace, _loan, _bank = prepared(tmp_path, posted_bank=posted_bank)
     view = TransferWorkspace(workspace)
     qtbot.addWidget(view)
@@ -349,25 +452,21 @@ def test_confirmation_explains_exact_posting_effects(
     view.show()
     wait_for_jobs(view)
     if not posted_bank:
-        view.tabs.setCurrentIndex(1)
-        qtbot.mouseClick(view.manual_candidates_button, Qt.LeftButton)
-        view.counterpart.setCurrentIndex(1)
-        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.Yes)
-        qtbot.mouseClick(view.match_button, Qt.LeftButton)
+        stage_manual_group(qtbot, view)
+    else:
+        include_ready(view)
     artifacts = JourneyArtifacts(journey_artifacts, qapp, (1050, 700))
     modals = ModalSteps(qtbot)
 
     def inspect(dialog):
         text = dialog.findChild(QPlainTextEdit).toPlainText()
         assert "2026-01-14" in text and "2026-01-15" in text
-        assert "Already posted" in text
-        assert (
-            ("Post this missing source side" not in text) if posted_bank else ("Post this missing source side" in text)
-        )
+        assert ("Match existing records only" if posted_bank else "Record one side + match") in text
+        assert "New source-side records against clearing" in text
         artifacts.capture("exact-match-confirmation", dialog)
         qtbot.mouseClick(dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel), Qt.LeftButton)
 
-    modals.arm((QDialog, inspect))
+    modals.arm((TransferChangeManifest, inspect))
     qtbot.mouseClick(view.batch_button, Qt.LeftButton)
     modals.finish()
     assert view.shutdown()
@@ -436,6 +535,7 @@ def test_ready_source_inspection_returns_to_same_prepared_pair_without_reload(
     view = window._transfers_view
     wait_for_jobs(view)
     assert view.tabs.currentIndex() == 0 and view.ready_table.rowCount() == 1
+    include_ready(view)
     view.ready_table.selectRow(0)
     context = view.capture_return_context()
     included, manual = set(view._included_pairs), set(view._manual_pairs)
