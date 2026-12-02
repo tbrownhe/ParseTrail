@@ -142,3 +142,14 @@ exits were 0 and cleanup assertions passed. No exception/GC suppression was used
 Other platforms/scaling, screen readers, hands-on fresh discovery and owner
 acceptance remain unverified. There is no schema migration, new Defer option,
 loan-policy change, owner-data mutation, signing, publication or deployment.
+
+## Follow-up: reset browse filters
+
+Owner requested a Reset filters control after trying the new filtering. Add it
+beside the profile search/status controls. Clear the query, restore Description
+search, and clear account, saved type/category, date, kind and tag restrictions
+as one local projection. Preserve the current review mode, pending queue,
+grouping, explicitly visible selection and staged work. The tooltip describes
+that scope. Verify empty/invalid filters, tag reset, no implicit new selection,
+one final projection without new reads, and native fit at the existing sizes.
+Implementation and focused verification pending.
