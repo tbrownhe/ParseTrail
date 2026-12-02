@@ -22,6 +22,11 @@ class LoanDocumentSnapshot:
     origination: OriginationSnapshot
     setup: LoanSetupSnapshot
     source_sha256: str
+    activity_kinds: tuple[tuple[str, str], ...] = ()
+    source_parser_id: str = ""
+    activity_start: str | None = None
+    activity_end: str | None = None
+    activity_range_provenance: str = "unknown"
 
 
 def snapshot(store, preferences, *, source_sha256, cancelled=None):
@@ -75,4 +80,17 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
             check()
             setup = setup_snapshot(store, source_sha256, include_receipts=False, _basis_sha256=basis)
             check()
-            return LoanDocumentSnapshot(loan, states, origination, setup, source_sha256)
+            from parsetrail.core.loan_activity import activity_kind
+
+            return LoanDocumentSnapshot(
+                loan,
+                states,
+                origination,
+                setup,
+                source_sha256,
+                tuple((row.row_id, activity_kind(source.parser_id, row.description)) for row in components),
+                source.parser_id,
+                source.start.iso,
+                source.end.iso,
+                source.start.provenance if source.start.provenance == source.end.provenance else "mixed",
+            )

@@ -26,7 +26,8 @@ def upgrade():
 
     from parsetrail.core import storage_schema, transaction_schema
     from parsetrail.core.compact_receipt_schema import COMPACT_RECEIPTS_SQL
-    from parsetrail.core.storage_event_sides import SIDE_FACTS_SQL, backfill_side_facts
+    from parsetrail.core.migrations.frozen_0038_side_facts import SQL as SIDE_FACTS_SQL
+    from parsetrail.core.storage_event_sides import backfill_side_facts
     from parsetrail.core.storage_journals import JOURNAL_SQL, JournalStorageError, capture_legacy_journal_rows
 
     connection = op.get_bind().connection.driver_connection

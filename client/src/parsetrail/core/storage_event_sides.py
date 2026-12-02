@@ -67,7 +67,7 @@ CREATE TABLE LoanTransferEntries (
 ) WITHOUT ROWID;
 CREATE TABLE OriginationTransferFacts (
     event_id INTEGER PRIMARY KEY REFERENCES LoanOriginationEvents(event_id),
-    mode TEXT NOT NULL CHECK(mode IN ('acquisition','funding','bank_funding')),
+    mode TEXT NOT NULL CHECK(mode IN ('acquisition','funding','bank_funding','expense')),
     effective_date TEXT NOT NULL CHECK(length(effective_date)=10),
     date_provenance TEXT NOT NULL CHECK(date_provenance IN ('observed','derived','assumed')),
     principal_minor INTEGER NOT NULL CHECK(typeof(principal_minor)='integer' AND principal_minor>0),

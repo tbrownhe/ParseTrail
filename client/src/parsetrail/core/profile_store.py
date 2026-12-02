@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -2348,10 +2348,10 @@ class ProfileStore:
         )
 
     @_store_transaction(write=False)
-    def origination_snapshot(self, source_sha256=None):
+    def origination_snapshot(self, source_sha256=None, *, include_bank=True):
         from parsetrail.core.origination import snapshot
 
-        return snapshot(self, source_sha256)
+        return snapshot(self, source_sha256, include_bank=include_bank)
 
     @_store_transaction(write=False)
     def loan_setup_snapshot(self, source_sha256=None):
@@ -2458,6 +2458,22 @@ class ProfileStore:
         from parsetrail.core.origination import withdraw
 
         return withdraw(self, event_id, expected_version=expected_version, reason=reason)
+
+    @_store_transaction(write=False)
+    def preview_loan_disbursement_expense(
+        self, row_id, category_id, destination_reference, *, preferences, expected_basis_sha256, reason
+    ):
+        from parsetrail.core.origination import build_expense_preview
+
+        return build_expense_preview(
+            self,
+            row_id,
+            category_id,
+            destination_reference,
+            preferences=preferences,
+            expected_basis_sha256=expected_basis_sha256,
+            reason=reason,
+        )
 
     @_store_transaction(write=True)
     def set_tangible_asset_value(

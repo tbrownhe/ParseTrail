@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
+from typing import ClassVar
 
 from parsetrail.core import financial_bindings as financial_bindings
 from parsetrail.core.evidence_reference import decode_source_allocation
@@ -18,6 +19,9 @@ from parsetrail.core.source_facts import read_source_facts, read_source_headers,
 from parsetrail.core.storage_ids import digest_bytes, entity_ids, observation_ids
 from parsetrail.core.storage_journals import read_source_uses
 from parsetrail.core.transactions import require_transaction_start, transaction_scope
+
+MOHELA_PARSERS = frozenset({"mohela_account_history_export", "mohela_detailed_export"})
+ORIGINATION_PARSERS = frozenset({"pdf_capitaloneauto_202402", *MOHELA_PARSERS})
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ class OriginationSnapshot:
 
 @dataclass(frozen=True)
 class OriginationPreview:
+    __command_optional_defaults__: ClassVar = (("destination_reference", None),)
     row_id: str
     source_sha256: str
     account_id: str
@@ -74,10 +79,12 @@ class OriginationPreview:
     preview_sha256: str
     profile_sha256: str
     mode: str = "acquisition"
+    destination_reference: str | None = None
 
 
 @dataclass(frozen=True)
 class OriginationEvent:
+    __command_optional_defaults__: ClassVar = (("destination_reference", None), ("withdrawal_reason", None))
     event_id: str
     row_id: str
     source_sha256: str
@@ -94,6 +101,8 @@ class OriginationEvent:
     mode: str = "acquisition"
     effective_date: date | None = None
     date_provenance: str = "assumed"
+    destination_reference: str | None = None
+    withdrawal_reason: str | None = None
 
     @property
     def tangible_allocation_date(self):
@@ -137,20 +146,62 @@ def _destination(store, account_id, source_account_id):
     return account
 
 
+def _expense_category(store, account_id):
+    if type(account_id) is not str or store.connection.execute(
+        "SELECT kind,role,currency FROM Accounts WHERE key=?", (account_id,)
+    ).fetchone() != ("expense", "category", "USD"):
+        raise error("origination_expense_category_required")
+
+
+def _destination_reference(value):
+    if type(value) is not str or not 0 < len(value.strip()) <= 500:
+        raise error("origination_destination_reference_required")
+    return value.strip()
+
+
+def _bank_destination(store, account_id, source_account_id):
+    destination = _destination(store, account_id, source_account_id)
+    if (
+        destination is None
+        or destination[0] != "asset"
+        or destination[2] not in {"account_total", "cash_component"}
+        or destination[3] in {"tangible_asset", "investment"}
+    ):
+        raise error("origination_bank_destination_required")
+    return destination
+
+
 def _validate_manifest(store, data, principal):
-    if type(data) is not dict or set(data) != {
+    expected = {
         "proof",
         "destination_account_id",
         "acquisition_value_minor",
         "acquisition_date",
         "bank",
         "mode",
-    }:
+    }
+    if type(data) is dict and data.get("mode") == "expense":
+        expected.add("destination_reference")
+    if type(data) is not dict or set(data) != expected:
         raise ValueError("origination_manifest_shape")
     if type(data["proof"]) is not dict or type(data["proof"].get("account_id")) is not str:
         raise ValueError("origination_manifest_proof")
+    mohela = data["proof"].get("parser_id") in MOHELA_PARSERS
+    if data["mode"] == "expense":
+        if (
+            not mohela
+            or any(data[name] is not None for name in ("acquisition_value_minor", "acquisition_date", "bank"))
+            or _destination_reference(data["destination_reference"]) != data["destination_reference"]
+        ):
+            raise ValueError("origination_expense_invalid")
+        _expense_category(store, data["destination_account_id"])
+        return
+    if mohela and data["mode"] != "funding":
+        raise ValueError("origination_mode_invalid")
     destination = _destination(store, data["destination_account_id"], data["proof"]["account_id"])
     if data["mode"] == "funding":
+        if mohela:
+            _bank_destination(store, data["destination_account_id"], data["proof"]["account_id"])
         if data["acquisition_value_minor"] is not None or data["bank"] is not None:
             raise ValueError("origination_funding_has_acquisition")
         if destination is not None and destination[3] == "tangible_asset":
@@ -311,7 +362,8 @@ def _source_proof_context(store, source_sha256=None):
                 "SELECT lower(hex(s.sha256)) FROM Sources s "
                 "JOIN CurrentExtractions h ON h.source_id=s.id "
                 "JOIN SourceExtractions x ON x.id=h.extraction_id "
-                "WHERE x.parser_id='pdf_capitaloneauto_202402' ORDER BY s.sha256"
+                "WHERE x.parser_id IN ('pdf_capitaloneauto_202402','mohela_account_history_export',"
+                "'mohela_detailed_export') ORDER BY s.sha256"
             )
         )
     headers = (
@@ -345,19 +397,23 @@ def _source_proof(store, row_id, *, account_id=None, active=True, _context=None)
     binding = bindings.get(row_id)
     account = binding if account_id is None else account_id
     parts = {} if row is None else {part.role: part.amount for part in row.components}
+    capital = facts.parser_id == "pdf_capitaloneauto_202402"
+    mohela = facts.parser_id in MOHELA_PARSERS
     if (
-        facts.parser_id != "pdf_capitaloneauto_202402"
+        not (capital or mohela)
         or row is None
-        or (row.description.text or "").casefold() != "amount financed"
+        or (row.description.text or "").casefold() != ("amount financed" if capital else "disbursement")
         or row.row_role != "activity"
         or row.date_role != "activity_date"
         or row.date.provenance != "observed"
         or row.amount.provenance != "observed"
         or type(row.amount.minor) is not int
         or row.amount.minor <= 0
-        or set(parts) != {"principal"}
-        or parts["principal"].provenance != "observed"
+        or len(parts) != len(row.components)
+        or set(parts) != ({"principal"} if capital else {"principal", "interest", "fee"})
+        or any(part.provenance != "observed" for part in parts.values())
         or parts["principal"].minor != row.amount.minor
+        or (mohela and any(parts[name].minor != 0 for name in ("interest", "fee")))
         or accounts.get(account) != ("liability", "financial", "principal_component")
         or (active and binding != account)
     ):
@@ -380,6 +436,23 @@ def _entries(data, event_id, reason):
         from parsetrail.core.loan_setup import entries
 
         return entries(data, event_id, reason)
+    if data.get("mode") == "expense":
+        principal = data["proof"]["principal_minor"]
+        return (
+            JournalEntry(
+                event_id + ":financing",
+                event_id,
+                date.fromisoformat(data["proof"]["activity_date"]),
+                "Reviewed loan disbursement paid directly for an expense",
+                (
+                    Posting(data["proof"]["account_id"], -principal),
+                    Posting(data["destination_account_id"], principal),
+                ),
+                origin="manual",
+                reviewed=True,
+                reason=reason,
+            ),
+        )
     principal, value = data["proof"]["principal_minor"], data["acquisition_value_minor"]
     result = [
         JournalEntry(
@@ -706,6 +779,7 @@ def _history(store):
                     data["mode"],
                     date.fromisoformat(row.date.iso),
                     "assumed",
+                    data.get("destination_reference"),
                 )
             )
         except (ValueError, TypeError, KeyError):
@@ -729,7 +803,10 @@ def _history(store):
     ):
         if key not in expected_keys and origin != "reversal":
             raise error("origination_history_integrity")
-    return tuple(result)
+    return tuple(
+        replace(event, withdrawal_reason=actions[event.event_id][3]) if event.event_id in actions else event
+        for event in result
+    )
 
 
 def snapshot(store, source_sha256=None, *, include_bank=True, _basis_sha256=None):
@@ -741,9 +818,12 @@ def snapshot(store, source_sha256=None, *, include_bank=True, _basis_sha256=None
     names = dict(store.connection.execute("SELECT key,name FROM Accounts"))
     for row in facts.values():
         source = row.source_sha256
-        if headers[source].parser_id != "pdf_capitaloneauto_202402":
+        parser = headers[source].parser_id
+        if parser not in ORIGINATION_PARSERS:
             continue
-        if (row.description.text or "").casefold() != "amount financed":
+        if (row.description.text or "").casefold() != (
+            "disbursement" if parser in MOHELA_PARSERS else "amount financed"
+        ):
             continue
         account_id = bindings.get(row.row_id)
         blockers = []
@@ -811,6 +891,8 @@ def build_preview(
     store._require_source_interpretation_basis(expected_basis_sha256, required=True)
     _tangible(store, destination_account_id)
     proof, row = _source_proof(store, row_id)
+    if proof["parser_id"] in MOHELA_PARSERS:
+        raise error("origination_mode_invalid")
     if store._active_consumed().get(row_id, 0):
         raise error("origination_source_already_used")
     delta = acquisition_value_minor - row.amount.minor
@@ -898,6 +980,8 @@ def build_funding_preview(
     store._require_source_interpretation_basis(expected_basis_sha256, required=True)
     proof, row = _source_proof(store, row_id)
     destination = _destination(store, destination_account_id, proof["account_id"])
+    if proof["parser_id"] in MOHELA_PARSERS:
+        destination = _bank_destination(store, destination_account_id, proof["account_id"])
     is_tangible = destination is not None and destination[3] == "tangible_asset"
     if is_tangible:
         if not confirm_tangible_allocation or type(tangible_allocation_date) is not date:
@@ -944,6 +1028,69 @@ def build_funding_preview(
     )
 
 
+def build_expense_preview(
+    store,
+    row_id,
+    category_id,
+    destination_reference,
+    *,
+    preferences,
+    expected_basis_sha256,
+    reason,
+):
+    """Explicitly reviewed direct expense use; no destination receipt is invented."""
+    from parsetrail.core.transfer_batch import profile_identity
+
+    reason = reason_text(reason)
+    reference = _destination_reference(destination_reference)
+    if type(preferences) is not Preferences or not preferences.allow_assumed_posting_dates:
+        raise error("origination_assumed_date_permission_required")
+    store._require_source_interpretation_basis(expected_basis_sha256, required=True)
+    proof, row = _source_proof(store, row_id)
+    if proof["parser_id"] not in MOHELA_PARSERS:
+        raise error("origination_source_or_account_unsupported")
+    _expense_category(store, category_id)
+    if store._active_consumed().get(row_id, 0):
+        raise error("origination_source_already_used")
+    store._require_source_overlap_postable((row_id,))
+    data = {
+        "mode": "expense",
+        "proof": proof,
+        "destination_account_id": category_id,
+        "acquisition_value_minor": None,
+        "acquisition_date": None,
+        "bank": None,
+        "destination_reference": reference,
+    }
+    _validate_manifest(store, data, row.amount.minor)
+    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    identity = "review:origination:" + digest([encoded, expected_basis_sha256, reason])
+    entries = _entries(data, identity, reason)
+    for entry in entries:
+        validate_entry(entry, store._ledger_accounts(), {}, store._active_consumed())
+    profile = profile_identity(store)
+    checksum = digest([encoded, expected_basis_sha256, reason, profile, asdict(preferences)])
+    return OriginationPreview(
+        row_id,
+        proof["source_sha256"],
+        proof["account_id"],
+        category_id,
+        None,
+        None,
+        None,
+        row.amount.minor,
+        entries,
+        reason,
+        expected_basis_sha256,
+        preferences,
+        encoded,
+        checksum,
+        profile,
+        "expense",
+        reference,
+    )
+
+
 def post(store, preview):
     from parsetrail.core.profile_store import _journal_payload
 
@@ -981,6 +1128,7 @@ def post(store, preview):
             )
             != (data["destination_account_id"], data["acquisition_value_minor"], data["acquisition_date"])
             or preview.mode != data["mode"]
+            or preview.destination_reference != data.get("destination_reference")
             or preview.bank_downpayment_row_id != (data["bank"]["row_id"] if data["bank"] else None)
             or preview.entries != _entries(data, identity, preview.reason)
         ):
@@ -998,23 +1146,30 @@ def post(store, preview):
                 if event.status != "active":
                     raise error("origination_event_retired")
                 return event
-        preview_builder = build_funding_preview if preview.mode == "funding" else build_preview
-        selection = (
-            {
+        if preview.mode == "expense":
+            preview_builder = build_expense_preview
+            selection = {
+                "category_id": preview.destination_account_id,
+                "destination_reference": preview.destination_reference,
+            }
+        elif preview.mode == "funding":
+            preview_builder = build_funding_preview
+            selection = {
+                "destination_account_id": preview.destination_account_id,
                 "tangible_allocation_date": preview.acquisition_date,
                 "confirm_tangible_allocation": preview.acquisition_date is not None,
             }
-            if preview.mode == "funding"
-            else {
+        else:
+            preview_builder = build_preview
+            selection = {
+                "destination_account_id": preview.destination_account_id,
                 "acquisition_value_minor": preview.acquisition_value_minor,
                 "acquisition_date": preview.acquisition_date,
                 "bank_downpayment_row_id": preview.bank_downpayment_row_id,
             }
-        )
         fresh = preview_builder(
             store,
             preview.row_id,
-            destination_account_id=preview.destination_account_id,
             **selection,
             preferences=preview.preferences,
             expected_basis_sha256=preview.basis_sha256,
@@ -1022,7 +1177,8 @@ def post(store, preview):
         )
         if fresh != preview:
             raise error("origination_preview_changed")
-        store._ensure_transfer_clearing()
+        if preview.mode != "expense":
+            store._ensure_transfer_clearing()
         created = now(store)
         for entry in preview.entries:
             store._insert_source_journal(entry)

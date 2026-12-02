@@ -102,7 +102,7 @@ READ_METHODS = frozenset(
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
     loan_payment_preview loan_history loan_actions loan_source_links
     origination_snapshot loan_setup_snapshot loan_setup_funding_snapshot
-    preview_loan_setup_funding preview_loan_origination preview_loan_funding
+    preview_loan_setup_funding preview_loan_origination preview_loan_funding preview_loan_disbursement_expense
     source_interpretation_snapshot cash_activity_review_rows card_purchase_review_rows
     register_activity_review_rows preview_reviewed_ordinary_batch
     resolution_snapshot pending_transfer_snapshot pending_transfer_match_snapshot
@@ -380,6 +380,25 @@ def read_compound(store, command, cancelled):
     if command.name == "consolidation_accounts":
         selected = command.args[0]
         return store.active_financial_accounts(), store.canonical_account_id(selected) if selected is not None else None
+    if command.name == "loan_disbursement_workspace":
+        from parsetrail.core.storage_event_sides import read_origination_items
+
+        source, _preferences = command.args
+        items = read_origination_items(store.connection)
+        linked = {
+            row[0]
+            for row in store.connection.execute(
+                "SELECT e.key FROM TransferResolutionLinks v JOIN ResolutionEndpoints p ON p.id=v.outgoing_id "
+                "JOIN LoanOriginationEvents e ON e.event_id=p.origination_event_id "
+                "WHERE NOT EXISTS(SELECT 1 FROM TransferResolutionActions a WHERE a.link_id=v.link_id)"
+            )
+        }
+        return (
+            store.origination_snapshot(source_sha256=source, include_bank=False),
+            store.active_financial_accounts(),
+            store.category_accounts(),
+            {item.id: "matched" if item.id in linked else item.status for item in items},
+        )
     if command.name == "origination_workspace":
         source, preferences = command.args
         accounts = tuple(

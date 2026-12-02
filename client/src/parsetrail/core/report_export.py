@@ -489,7 +489,7 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
                 "Source row",
                 "Source SHA-256",
                 "Loan account",
-                "Destination account (expectation unless allocated)",
+                "Reviewed destination account/category (see mode and entries)",
                 "Authored asset allocation / acquisition date",
                 "Known total acquisition cost minor units",
                 "Printed financed principal minor units",
@@ -501,6 +501,8 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
                 "Mode",
                 "Borrowing accounting date",
                 "Borrowing date provenance",
+                "Inspected destination reference",
+                "Withdrawal reason",
             ),
             [
                 (
@@ -520,6 +522,8 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
                     event.mode,
                     event.effective_date.isoformat(),
                     event.date_provenance,
+                    getattr(event, "destination_reference", None),
+                    getattr(event, "withdrawal_reason", None),
                 )
                 for event in report.origination_events
             ],

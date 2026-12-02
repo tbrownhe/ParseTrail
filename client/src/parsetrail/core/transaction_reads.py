@@ -14,6 +14,7 @@ from parsetrail.core.financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
 from parsetrail.core.journal_reads import journal_index, selected_journal_entries
 from parsetrail.core.ledger import Allocation
 from parsetrail.core.liability_register import REGISTER_PARSER, RegisterActivityReviewRow
+from parsetrail.core.loan_activity import MOHELA_PARSERS, unreviewed_status
 from parsetrail.core.storage_ids import digest_bytes, observation_ids
 
 
@@ -142,6 +143,14 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             "(SELECT 1 FROM LoanOriginationActions a WHERE a.event_id=e.event_id)"
         )
     }
+    origination_expenses = dict(
+        connection.execute(
+            "SELECT e.key,c.key FROM LoanOriginationEvents e "
+            "JOIN OriginationTransferFacts f ON f.event_id=e.event_id AND f.mode='expense' "
+            "JOIN Accounts c ON c.id=e.destination_account_id "
+            "WHERE NOT EXISTS(SELECT 1 FROM LoanOriginationActions a WHERE a.event_id=e.event_id)"
+        )
+    )
     loan_events = dict(
         connection.execute(
             "SELECT e.key,json_type(e.manifest,'$.bank')='null' FROM LoanEvents e WHERE NOT EXISTS "
@@ -309,12 +318,17 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             else:
                 status = "Ready for purpose review"
             allowed = ("expense", "expense_refund", "income", "income_adjustment")
+        if parser in MOHELA_PARSERS and not entries:
+            status, allowed = unreviewed_status(parser, description), ()
         owner = None
         if entry_key is None and entries:
             entry = entries[0]
             owner_kind, owner_event, label = "other", entry.event_id, "Reviewed in another activity workflow"
             if owner_event in origination_events:
                 owner_kind, label = "origination", "Reviewed loan origination"
+                if owner_event in origination_expenses:
+                    category_id, purpose = origination_expenses[owner_event], "expense"
+                    label = "Reviewed loan-funded expense"
             elif owner_event in leg_events or loan_events.get(owner_event) is True or loan_events.get(owner_event) == 1:
                 owner_kind = "resolution"
                 label = "Posted transfer ? matched" if owner_event in matched else "Posted transfer ? awaiting match"

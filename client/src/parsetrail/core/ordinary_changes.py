@@ -342,7 +342,11 @@ def _capability(store, item, context, cache):
             return_acquisition_id=acquisition.return_acquisition_id if acquisition else None,
         ), original
     except ProfileFormatError as exc:
-        return OrdinaryChangeCapability(*values, str(exc), "source_review"), None
+        from parsetrail.core.loan_activity import MOHELA_PARSERS
+
+        header = cache["fact_contexts"][item.source_sha256][0]
+        workflow = "loan_activity" if header.parser_id in MOHELA_PARSERS else "source_review"
+        return OrdinaryChangeCapability(*values, str(exc), workflow), None
 
 
 def _read_state(store, *, preferences, source_sha256=None, selected_ids=None, cancelled=None, context):
