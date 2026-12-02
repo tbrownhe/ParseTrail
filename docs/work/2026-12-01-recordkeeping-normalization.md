@@ -150,8 +150,10 @@ forgeries, retirement/correction graphs, exact source use, transfer history,
 reconciliation, reports and receipt preflight. An additional 90 receipt,
 profile-review and uncertain-ack integration checks pass. Synthetic 400-row
 ordinary snapshot/preview measured 0.0891 seconds / 106 SELECTs; correction
-snapshot/preview/save measured 0.8065 seconds / 262 SELECTs, retaining the bounded
-query budget and exact committed effects.
+snapshot/preview/save measured 0.8065 seconds / 262 traced top-level SELECTs,
+retaining the existing bounded query budget and exact committed effects. Each
+new journal also has one mandatory independent SQL seal read inside its trigger;
+the top-level query metric excludes those callback-internal reads.
 
 On the disposable populated profile, journal-header allocated pages fell from
 5,701,632 to 1,306,624 bytes. Net allocated-page reduction is 2,887,680 bytes after
@@ -179,3 +181,14 @@ Two pre-existing managed-originals teardown errors were caused by mocked global
 `os.scandir` remaining active during temporary-directory removal. The two tests
 now scope the mock to discovery; all 38 cases pass with one platform-capability
 skip. Production managed-import code and all refusal assertions are unchanged.
+
+The broader run found a missed provenance consumer: two original-navigation
+fallback joins compared the now-integer journal event ID to a portable text key.
+Fallback now follows actual `OriginationTransferEntries` integer membership;
+explicit allocations retain precedence, and authored/derived qualifications and
+historical extraction identity remain unchanged. All 16 unchanged navigation
+assertions pass, independently repeated; navigation/command/adapter integration
+passes 63 cases. An AST scan found no other unconverted runtime event-key reads.
+The older format-36 preservation fixture also now invokes the exact declared
+conversion proof when comparing its old logical columns; all 49 presentation
+checks pass without modifying the frozen data or rollback assertions.

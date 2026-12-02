@@ -239,7 +239,13 @@ def test_frozen_actual36_migration_preserves_all_financial_and_tag_rows(tmp_path
             migrations._verify_protected_rows(connection, protected)
         return
     with ProfileStore.open(path) as store:
-        migrations._verify_protected_rows(store.connection, protected)
+        migrations._verify_protected_rows(
+            store.connection,
+            protected,
+            conversions=frozenset(
+                {"JournalEntries", "JournalEntryFacts", "PendingTransferReviews", "UnresolvedTransferLegs"}
+            ),
+        )
         assert migrations.inspect_revision(store.connection) == "v2_0038"
         assert store.review_presentation_snapshot().revision == 0
         assert len(store.tag_snapshot().tags) == 1
