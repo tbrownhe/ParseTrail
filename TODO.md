@@ -6,7 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-No active implementation packet. [Named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md)
+Implement [relational recordkeeping normalization](docs/work/2026-12-01-recordkeeping-normalization.md)
+with a data-preserving migration and independent verification. Transfer algorithm
+work is deferred until migration is confirmed working.
+
+[Named profiles and scoped defaults](docs/work/2026-12-01-named-profile-defaults.md)
 is complete: portable profile folders, app/local configuration, explicit recent-profile
 startup and preserving configuration adoption, without database reset/reimport.
 
