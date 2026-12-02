@@ -35,8 +35,9 @@ or a shipped release.
   amounts. Parser output and account binding alone do not authorize postings.
   The separately enabled standing loan-payment policy below is an explicit
   authorization for its bounded future-import case.
-- The existing format-37 profile continues in place through the checkout source
-  cutover, preserving its bytes, IDs and authored work. The retired 1.x application
+- The checkout source cutover preserved the then-current format-37 profile
+  in place, including its bytes, IDs and authored work. Subsequent registered
+  migrations preserve its logical records. The retired 1.x application
   is available in Git history at `b23c841^`, with no importable fallback or startup
   selector. Earlier private databases/archives are outside this source cleanup.
   The [cutover contract](client-cutover.md) defines that same-profile boundary;
@@ -85,10 +86,10 @@ immutable and reject late children. Financial services still own policy,
 source consumption, decisions and the outer atomic transaction.
 
 Complete typed pending/unresolved movement facts and loan/origination endpoint
-membership supply routine matching and setup reads. Pending/unresolved movement
+membership supply routine matching and setup-candidate reads. Pending/unresolved movement
 JSON is removed after byte-exact canonical reconstruction is proved. Cold loan
-and origination manifests remain for independent explicit audit; ordinary
-preparation never decodes them. Historical captured labels and current account
+and origination manifests remain for independent explicit audit and complete saved-event
+detail inspection; routine transfer preparation never decodes them. Historical captured labels and current account
 names retain their distinct meanings; printed gross source use is distinct from
 derived principal allocation.
 
@@ -298,7 +299,7 @@ stable row, account, version and journal keys, never copied into source facts.
 | Pending work, saved zero decisions and authored interpretation | `DraftTransactions`, `DraftVersions`, `DraftHeads`, effects/claims/blockers/membership; current zero/pending-review records qualify readiness. Candidate existence authorizes no posting. |
 | Financial ownership and compatible choices | Accounts, current source/file/row bindings, binding corrections and consolidation identity; historical journals retain original owners. |
 | Posted totals, registers and category reports | `JournalEntryFacts`, `JournalPostings`, `JournalPostingAllocations`, `CurrentJournalEntries`; current consumption unions ordinary, loan and origination source uses. Drafts never contribute posted money. |
-| Matching, clearing and specialist drill-down | Typed leg/link/event facts and loan/origination endpoint membership, joined to normalized journals and source/component facts; all competitors participate in preflight. Cold financial manifests are audit-only. |
+| Matching, clearing and specialist drill-down | Typed leg/link/event facts and loan/origination endpoint membership, joined to normalized journals and source/component facts; all competitors participate in preflight. Cold financial manifests serve explicit audit and complete saved-event detail inspection. |
 | Openings, dated values, reconciliation and completeness | Saved decisions and current histories plus typed source endpoints, periods, pending counts and active posted effects; missing scope/history stays qualified. |
 | Exact confirmed-set acknowledgment | Typed selected-request/effect receipts, preserved historical proofs and immutable event/decision identities; correction/withdrawal histories retain original audit links. |
 

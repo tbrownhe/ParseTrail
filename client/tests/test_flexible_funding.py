@@ -424,17 +424,31 @@ def test_export_distinguishes_unknown_acquisition_cost_and_signed_annual_value_c
         workbook.close()
 
 
-def test_corrupt_funding_manifest_refuses_common_reads_and_verified_backup(tmp_path):
+def test_typed_positions_ignore_cold_manifest_but_audit_reopen_and_backup_refuse_damage(tmp_path, monkeypatch):
     from .test_loan_payments import _tamper
 
     path = tmp_path / "corrupt.db"
     _bank, row = origination_profile(path)
     with ProfileStore.open(path) as store:
         store.post_loan_origination(funding(store, row))
+        positions = store.account_positions(as_of=date(2026, 1, 16))
         _tamper(store, "LoanOriginationEvents", "UPDATE LoanOriginationEvents SET manifest=?", ('{"mode":"funding"}',))
+        from parsetrail.core import origination
+
+        def forbidden(*_args, **_kwargs):
+            raise AssertionError("Routine positions decoded cold origination proof")
+
+        with monkeypatch.context() as guarded:
+            guarded.setattr(origination, "history", forbidden)
+            guarded.setattr(origination, "_history", forbidden)
+            assert store.account_positions(as_of=date(2026, 1, 16)) == positions
         with pytest.raises(ProfileFormatError, match="origination_history_integrity"):
-            store.account_positions(as_of=date(2026, 1, 16))
+            store.audit_profile()
+    before = path.read_bytes()
+    with pytest.raises(ProfileFormatError, match="origination_history_integrity"):
+        ProfileStore.open(path, read_only=True)
     backup = tmp_path / "refused.db"
     with pytest.raises(ProfileFormatError, match="origination_history_integrity"):
         ProfileStore.snapshot_to(path, backup)
     assert not backup.exists()
+    assert path.read_bytes() == before

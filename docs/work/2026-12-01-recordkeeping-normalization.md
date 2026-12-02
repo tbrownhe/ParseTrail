@@ -1,6 +1,6 @@
 # Relational recordkeeping before transfer resolution
 
-Date: 2026-12-01. Baseline: `3c874a6`, current schema 37 / Alembic baseline 34.
+Date: 2026-12-01. Baseline: `3c874a6`, schema 37 / Alembic baseline 34; implemented head 38.
 Authorization: owner approved schema normalization, preserving reviewed work;
 owner confirmed the checkout-running application is closed before source edits.
 Implementation: integrated schema 38; regression and preserving activation gates in progress.
@@ -158,3 +158,24 @@ On the disposable populated profile, journal-header allocated pages fell from
 adding complete typed side facts and event indexes; historical receipt pages
 remain 10,600,448 bytes unchanged. SQLite retains these freed pages for reuse;
 no automatic file compaction or historical-authorization rewrite is included.
+
+The broad run exposed older test assumptions about unowned internal write calls,
+physical mutation counts, schema-37 read-only opens and loan-history caching.
+Fixtures now use owned write transactions and explicit preserving migration.
+The frozen schema-37 database and golden metadata remain untouched: every
+historical table's logical columns still match its original row hash after
+independent canonical reconstruction, and migrated physical rows stay unchanged
+through reads, backups and retries. The focused follow-up gate passes 25 cases.
+
+A separate boundary regression now proves that tampering only with a cold
+origination manifest does not change typed routine account-position results;
+explicit audit, full reopen and verified backup all refuse it, with unchanged
+source bytes and no backup destination. Independent review reproduced these
+assertions. Complete saved-origination event detail inspection still validates
+its retained proof; routine matching and setup-candidate discovery use typed
+endpoint facts. The combined funding/typed-side recheck passes 23 cases.
+
+Two pre-existing managed-originals teardown errors were caused by mocked global
+`os.scandir` remaining active during temporary-directory removal. The two tests
+now scope the mock to discovery; all 38 cases pass with one platform-capability
+skip. Production managed-import code and all refusal assertions are unchanged.

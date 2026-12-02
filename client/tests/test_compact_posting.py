@@ -25,7 +25,8 @@ def test_post_correction_and_audited_reopen_preserve_exact_source_once(tmp_path)
         store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
         before = store.connection.total_changes
         key = store.post_reviewed_cash_category(row, "expense:food", reason="Reviewed")
-        assert store.connection.total_changes - before == 28
+        # Exact schema-38 DML includes event identity, finalization and typed receipt members.
+        assert store.connection.total_changes - before == 36
         with transaction_scope(store):
             assert store._active_consumed() == {row: -400}
             assert [(p.account_id, p.amount_minor) for p in read_journals(store.connection)[0].postings] == [
@@ -37,7 +38,7 @@ def test_post_correction_and_audited_reopen_preserve_exact_source_once(tmp_path)
         assert store.connection.total_changes == before
         before = store.connection.total_changes
         replacement = store.correct_reviewed_cash_category(key, "expense:other", reason="Correct category")
-        assert store.connection.total_changes - before == 48
+        assert store.connection.total_changes - before == 58
         with transaction_scope(store):
             assert store._active_consumed() == {row: -400}
             assert len(read_journals(store.connection)) == 3

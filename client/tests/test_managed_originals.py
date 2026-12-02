@@ -371,8 +371,9 @@ def test_scandir_failure_is_reported_without_claiming_complete_scope(work, monke
     def denied(_path):
         raise PermissionError("synthetic unreadable directory")
 
-    monkeypatch.setattr(managed.os, "scandir", denied)
-    snapshot = managed.discover_imports(root)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(managed.os, "scandir", denied)
+        snapshot = managed.discover_imports(root)
     assert snapshot.paths == ()
     assert len(snapshot.issues) == 1 and "synthetic unreadable" in snapshot.issues[0].reason
 
@@ -428,8 +429,9 @@ def test_scandir_directory_swap_to_junction_is_blocked_and_reported(work, monkey
             _winapi.CreateJunction(str(outside), str(nested))
         return original(path)
 
-    monkeypatch.setattr(managed.os, "scandir", swap)
-    snapshot = managed.discover_imports(root)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(managed.os, "scandir", swap)
+        snapshot = managed.discover_imports(root)
     assert attempts and snapshot.paths == ()
     assert snapshot.issues and "WinError 32" in snapshot.issues[0].reason
     assert (nested / "inside.csv").exists() and (outside / "outside.csv").exists()

@@ -114,11 +114,18 @@ def receipt(prepared, result, *, reason="Reviewed", basis="a" * 64):
     return payload, effects
 
 
+def append_prepared(store, prepared, **kwargs):
+    """Exercise the kernel with the same owned write scope as its real caller."""
+    with command_transaction(store.connection, write=True):
+        return changes._append_prepared(store, prepared, **kwargs)
+
+
 def test_new_classification_exact_count_has_no_persisted_import_blockers(profile):
     prepared = classification(profile)
     epoch = profile.connection.total_changes
-    result = changes._append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
-    assert profile.connection.total_changes - epoch == 26
+    result = append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
+    # Sixteen journal/event/seal changes and fourteen selected draft changes.
+    assert profile.connection.total_changes - epoch == 30
     payload, effects = receipt((prepared,), result)
     validate_receipt_effects(profile.connection, payload, effects, decode_journal)
     candidate = next(
@@ -132,12 +139,12 @@ def test_new_classification_exact_count_has_no_persisted_import_blockers(profile
 
 def test_correction_preserves_past_receipt_but_rejects_superseded_current_ack(profile):
     first = classification(profile)
-    first_result = changes._append_prepared(profile, (first,), basis="a" * 64, reason="Reviewed", cancelled=None)
+    first_result = append_prepared(profile, (first,), basis="a" * 64, reason="Reviewed", cancelled=None)
     first_payload, first_effects = receipt((first,), first_result)
     corrected = classification(profile, original=first.effect.entries[0], category="expense:other", reason="Corrected")
     epoch = profile.connection.total_changes
-    result = changes._append_prepared(profile, (corrected,), basis="b" * 64, reason="Corrected", cancelled=None)
-    assert profile.connection.total_changes - epoch == 46
+    result = append_prepared(profile, (corrected,), basis="b" * 64, reason="Corrected", cancelled=None)
+    assert profile.connection.total_changes - epoch == 50
     payload, effects = receipt((corrected,), result, reason="Corrected", basis="b" * 64)
     validate_receipt_effects(profile.connection, payload, effects, decode_journal)
     validate_receipt_effects(profile.connection, first_payload, first_effects, decode_journal)
@@ -154,7 +161,7 @@ def test_correction_preserves_past_receipt_but_rejects_superseded_current_ack(pr
 
 def test_return_to_review_preserves_source_action_hashes_and_releases_consumption(profile):
     first = classification(profile)
-    changes._append_prepared(profile, (first,), basis="a" * 64, reason="Reviewed", cancelled=None)
+    append_prepared(profile, (first,), basis="a" * 64, reason="Reviewed", cancelled=None)
     original = first.effect.entries[0]
     inverse = changes._inverse(original, correction=False, reason="Return to review")
     selection = changes.OrdinaryChangeSelection(profile.rows[0].row_id, "needs_review", expected_entry_key=original.key)
@@ -169,7 +176,7 @@ def test_return_to_review_preserves_source_action_hashes_and_releases_consumptio
         entries=(inverse,),
     )
     prepared = changes._PreparedEffect(effect, original, False, 1, None, None)
-    result = changes._append_prepared(profile, (prepared,), basis="b" * 64, reason="Return to review", cancelled=None)
+    result = append_prepared(profile, (prepared,), basis="b" * 64, reason="Return to review", cancelled=None)
     payload, effects = receipt((prepared,), result, reason="Return to review", basis="b" * 64)
     validate_receipt_effects(profile.connection, payload, effects, decode_journal)
     assert profile.connection.execute("SELECT sum(amount_minor) FROM CurrentSourceConsumption").fetchone()[0] is None
@@ -199,13 +206,13 @@ def test_cancelled_or_unexpected_trigger_write_rolls_back_complete_set(profile):
     prepared = classification(profile)
     profile.connection.execute("SAVEPOINT exact_set")
     with pytest.raises(OrdinaryBatchCancelled):
-        changes._append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=lambda: True)
+        append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=lambda: True)
     profile.connection.execute("ROLLBACK TO exact_set")
     profile.connection.execute(
         "CREATE TEMP TRIGGER extra_change AFTER INSERT ON JournalAllocations BEGIN UPDATE ProfileState SET commit_revision=commit_revision+1; END"
     )
     with pytest.raises(ProfileFormatError, match="ordinary_change_unexpected_write"):
-        changes._append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
+        append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
     profile.connection.execute("ROLLBACK TO exact_set")
     profile.connection.execute("RELEASE exact_set")
     assert profile.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
@@ -223,7 +230,7 @@ def test_zero_review_and_withdrawal_have_equal_counts_and_historical_receipts():
         draft = ZeroReviewDraft(row.row_id, row.source_sha256, "bank", "expense", "expense")
         prepared = changes._PreparedEffect(effect, None, False, None, None, draft)
         epoch = store.connection.total_changes
-        first = changes._append_prepared(store, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
+        first = append_prepared(store, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
         assert store.connection.total_changes - epoch == 8
         payload, result = receipt((prepared,), first)
         validate_receipt_effects(store.connection, payload, result, decode_journal)
@@ -238,9 +245,7 @@ def test_zero_review_and_withdrawal_have_equal_counts_and_historical_receipts():
         )
         prepared_withdrawal = changes._PreparedEffect(withdrawn_effect, None, False, None, None, withdrawal)
         epoch = store.connection.total_changes
-        last = changes._append_prepared(
-            store, (prepared_withdrawal,), basis="b" * 64, reason="Withdrawn", cancelled=None
-        )
+        last = append_prepared(store, (prepared_withdrawal,), basis="b" * 64, reason="Withdrawn", cancelled=None)
         assert store.connection.total_changes - epoch == 8
         withdrawn_payload, withdrawn_result = receipt((prepared_withdrawal,), last, reason="Withdrawn", basis="b" * 64)
         validate_receipt_effects(store.connection, withdrawn_payload, withdrawn_result, decode_journal)
@@ -273,7 +278,7 @@ def test_pending_designation_receipt_and_selected_history_do_not_post_money(prof
     )
     draft = PendingTransferDraft(row.row_id, source_movement, "a" * 64, None)
     prepared = changes._PreparedEffect(effect, None, False, None, draft, None)
-    result = changes._append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
+    result = append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
     payload, saved = receipt((prepared,), result)
     validate_receipt_effects(profile.connection, payload, saved, decode_journal)
     with command_transaction(profile.connection, write=False):
@@ -304,7 +309,7 @@ def test_receipt_refuses_incomplete_result_corrupt_checksum_or_wrong_extraction(
     prepared = changes._PreparedEffect(
         effect, None, False, None, PendingTransferDraft(row.row_id, source_movement, "a" * 64, None), None
     )
-    result = changes._append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
+    result = append_prepared(profile, (prepared,), basis="a" * 64, reason="Reviewed", cancelled=None)
     payload, saved = receipt((prepared,), result)
     if damage == "result_set":
         saved["pending_transfer_revision_ids"] = []
