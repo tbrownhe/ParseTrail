@@ -135,6 +135,7 @@ class ReviewProxy(QSortFilterProxyModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.words, self.status = (), "needs"
+        self.search_field = "description"
         self.tag_accepts = None
         self.setDynamicSortFilter(True)
 
@@ -148,8 +149,14 @@ class ReviewProxy(QSortFilterProxyModel):
             return False
         if self.status not in {"needs", "all"} and state != self.status:
             return False
-        text = " ".join(str(model.data(model.index(source_row, col)) or "") for col in range(model.columnCount()))
-        return all(word in text.casefold() for word in self.words)
+        if not self.words:
+            return True
+        identifiers = getattr(model, "COLUMN_IDS", ())
+        columns = (
+            (identifiers.index(self.search_field),) if self.search_field in identifiers else range(model.columnCount())
+        )
+        text = " ".join(str(model.data(model.index(source_row, col)) or "") for col in columns).casefold()
+        return all(word in text for word in self.words)
 
     def lessThan(self, left, right):
         model = self.sourceModel()
@@ -186,9 +193,20 @@ class ReviewNavigation(QWidget):
         table.sortByColumn(-1, Qt.AscendingOrder)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.search_field = QComboBox()
+        self.search_field.setAccessibleName("Source transaction search field")
+        self.search_field.setToolTip("Choose which transaction field to search, or search All fields.")
+        for column, identifier in enumerate(getattr(model, "COLUMN_IDS", ())):
+            self.search_field.addItem(str(model.headerData(column, Qt.Horizontal)), identifier)
+        self.search_field.addItem("All fields", None)
+        description = self.search_field.findData("description")
+        self.search_field.setCurrentIndex(description if description >= 0 else self.search_field.count() - 1)
+        search_label = QLabel("Search in")
+        search_label.setBuddy(self.search_field)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search transactions, accounts or amounts")
         self.search.setAccessibleName("Search source transactions")
+        self._update_search_help()
+        self.proxy.search_field = self.search_field.currentData()
         self.status_filter = QComboBox()
         self.status_filter.setAccessibleName("Review status filter")
         for label, key in (
@@ -208,11 +226,14 @@ class ReviewNavigation(QWidget):
         self.next_button.setShortcut(QKeySequence("Alt+N"))
         self.next_button.setToolTip("Move to the next visible unstaged row needing review (Alt+N)")
         self.next_button.clicked.connect(self.next_pending)
+        layout.addWidget(search_label)
+        layout.addWidget(self.search_field)
         layout.addWidget(self.search, 1)
         layout.addWidget(self.status_filter)
         layout.addWidget(self.count)
         layout.addWidget(self.next_button)
         self.search.textChanged.connect(self._filter)
+        self.search_field.currentIndexChanged.connect(self._filter)
         self.status_filter.currentIndexChanged.connect(self._filter)
         self.proxy.modelReset.connect(self.update_count)
         self.proxy.rowsInserted.connect(self.update_count)
@@ -242,6 +263,8 @@ class ReviewNavigation(QWidget):
         # become an authorizing selection merely because the projection changes.
         current = self.proxy.mapToSource(selection.currentIndex())
         self.proxy.words = tuple(self.search.text().casefold().split())
+        self.proxy.search_field = self.search_field.currentData()
+        self._update_search_help()
         self.proxy.status = self.status_filter.currentData()
         self.proxy.invalidate()
         restored = QItemSelection()
@@ -255,6 +278,11 @@ class ReviewNavigation(QWidget):
         self.update_count()
 
         self.scope_changed.emit()
+
+    def _update_search_help(self):
+        field = self.search_field.currentText().lower()
+        self.search.setPlaceholderText(f"Search {field}")
+        self.search.setToolTip(f"Match every search word in {field}, ignoring letter case. Ctrl+F focuses search.")
 
     def update_count(self, *_args):
         selected = len(self.table.selectionModel().selectedRows())
