@@ -57,7 +57,12 @@ def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits(mon
     }
     assert len(report["admissions"]) == 1
     assert report["admissions"][0]["extraction_reconstructions"] >= 4
-    assert report["admissions"][0]["journal_payload_read_authorizations"] > 0
+    assert report["admissions"][0]["journal_payload_read_authorizations"] == 0
+    assert report["admissions"][0]["journal_digest_read_authorizations"] > 0
+    assert report["admissions"][0]["typed_journal_read_authorizations"] > 0
+    assert report["admissions"][0]["completed_journal_audits"] > 0
+    assert report["guards"]["normalized_journal_probe_allowed"]
+    assert report["guards"]["retired_journal_payload_absent"]
     assert all(report["guards"].values())
     assert report["summary"]["normal.review"]["samples"] == 2
     assert report["summary"]["normal.transfer_preview"]["samples"] == 2
@@ -74,3 +79,4 @@ def test_synthetic_benchmark_posts_new_rows_retries_and_independently_audits(mon
         assert sample["extraction_reconstructions"] == 0
         assert sample["archive_read_authorizations"] == 0
         assert sample["journal_payload_read_authorizations"] == 0
+        assert sample["completed_journal_audits"] == 0

@@ -3,8 +3,8 @@
 Date: 2026-12-01. Baseline: `3c874a6`, schema 37 / Alembic baseline 34; implemented head 38.
 Authorization: owner approved schema normalization, preserving reviewed work;
 owner confirmed the checkout-running application is closed before source edits.
-Implementation: integrated schema 38; regression and preserving activation gates in progress.
-Automated verification: focused and disposable-profile checks passing; integrated run in progress.
+Implementation: schema 38 and integration fixes complete; preserving activation pending.
+Automated verification: disposable migration, native and final affected-module integration pass.
 Design verification: storage-only change; existing desktop journeys must regress.
 Independent review: active financial/migration integrity review.
 Owner acceptance: pending migration confirmation before transfer algorithm work.
@@ -192,3 +192,29 @@ passes 63 cases. An AST scan found no other unconverted runtime event-key reads.
 The older format-36 preservation fixture also now invokes the exact declared
 conversion proof when comparing its old logical columns; all 49 presentation
 checks pass without modifying the frozen data or rollback assertions.
+
+## Final integrated regression gate
+
+The complete client run completed in 1,376.24 seconds with 4,338 passed, 9 skipped,
+20 failed and 2 teardown errors (raw exit 1). Its collected modules predated the
+focused fixes made while it ran. Every reported failure/error is accounted for:
+owned internal-kernel fixtures and exact physical counts; explicit migration of
+frozen 35/36/37 fixtures with declared logical conversion proofs; the cold-proof
+routine/audit boundary; the missed origination source-navigation join; benchmark
+instrumentation expecting the removed journal payload; and the two global
+filesystem-mock teardown leaks. No native process crash was observed.
+
+All eleven affected modules then ran together against the final code: **208
+passed, 1 capability skip, raw exit 0 in 46.38 seconds**. No assertion or native
+failure was suppressed, no tests were retried as a success policy, and frozen
+fixtures/golden claims remain unchanged. The whole client run was not repeated
+after these narrow fixes; the final combined affected-module result and prior
+4,338 unaffected passes are distinct evidence.
+
+The benchmark now requires successful independent typed-journal audit and
+canonical-digest/body reads during admission/recovery, alongside retained source
+reconstruction and archive verification. Ordinary commands forbid full audit,
+evidence reconstruction and archive access. Exact money, source claims and
+saved/retry effects remain asserted. The retired payload column must be absent.
+Historical tag migration has the same exact conversion-proof handling; its 22
+focused cases pass. All changed Python files and commit hooks pass.

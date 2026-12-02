@@ -255,7 +255,13 @@ def test_actual_format35_upgrade_preserves_all_existing_rows_and_rollback(tmp_pa
             assert migrations.inspect_revision(connection) == "v2_0035"
         return
     with ProfileStore.open(path) as store:
-        migrations._verify_protected_rows(store.connection, protected)
+        migrations._verify_protected_rows(
+            store.connection,
+            protected,
+            conversions=frozenset(
+                {"JournalEntries", "JournalEntryFacts", "PendingTransferReviews", "UnresolvedTransferLegs"}
+            ),
+        )
         assert [k.name for k in store.tag_snapshot().kinds] == list(tags_module.SEED_KINDS)
         assert store.connection.execute("SELECT revision FROM TagState").fetchone() == (0,)
         assert migrations.inspect_revision(store.connection) == migrations.REVISIONS[-1].revision

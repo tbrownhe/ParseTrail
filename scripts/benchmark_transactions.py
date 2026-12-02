@@ -33,7 +33,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "client/src"))
 
-from parsetrail.core import extraction_storage  # noqa: E402
+from parsetrail.core import extraction_storage, storage_journals  # noqa: E402
 from parsetrail.core.evidence_reference import ExtractionNodeRef, encode_source_allocation  # noqa: E402
 from parsetrail.core.extraction_canonical import extraction_fingerprint  # noqa: E402
 from parsetrail.core.institutions import Institution  # noqa: E402
@@ -87,6 +87,9 @@ class Meter:
         self.extraction_reconstructions = 0
         self.archive_reads = 0
         self.journal_payload_reads = 0
+        self.journal_digest_reads = 0
+        self.typed_journal_reads = 0
+        self.journal_audits = 0
         self.handler_seconds = 0.0
         self.handler_cpu_seconds = 0.0
         self.first_write = None
@@ -126,6 +129,9 @@ class Meter:
             "extraction_reconstructions": self.extraction_reconstructions,
             "archive_read_authorizations": self.archive_reads,
             "journal_payload_read_authorizations": self.journal_payload_reads,
+            "journal_digest_read_authorizations": self.journal_digest_reads,
+            "typed_journal_read_authorizations": self.typed_journal_reads,
+            "completed_journal_audits": self.journal_audits,
             "top_sql": [
                 {"sql": sql, "calls": value[0], "seconds": value[1]}
                 for sql, value in sorted(self.sql.items(), key=lambda item: item[1][1], reverse=True)[:8]
@@ -264,10 +270,20 @@ class TimedConnection(sqlite3.Connection):
                     METER.archive_reads += 1
                     if METER.stage.startswith("normal."):
                         raise AssertionError("normal_archive_read")
-                if table == "JournalEntries" and column == "payload" and trigger != "materialize_journal_entry":
+                if table == "JournalEntries" and column == "payload":
                     METER.journal_payload_reads += 1
                     if METER.stage.startswith("normal."):
                         raise AssertionError("normal_journal_payload_read")
+                if table == "JournalEntries" and column == "canonical_sha256":
+                    METER.journal_digest_reads += 1
+                if table in {
+                    "JournalEntryFacts",
+                    "JournalPostings",
+                    "JournalPostingAllocations",
+                    "JournalEvents",
+                    "JournalFinalizations",
+                }:
+                    METER.typed_journal_reads += 1
             return callback(action, table, column, database, trigger) if callback is not None else sqlite3.SQLITE_OK
 
         return super().set_authorizer(authorize)
@@ -279,6 +295,7 @@ def instrumentation():
     validate = SourceEvidence.model_validate.__func__
     validate_json = SourceEvidence.model_validate_json.__func__
     assemble = extraction_storage._assemble_evidence
+    audit_journals = storage_journals.audit_journal_projections
 
     def timed_connect(*args, **kwargs):
         kwargs.setdefault("factory", TimedConnection)
@@ -301,8 +318,16 @@ def instrumentation():
             raise AssertionError("normal_extraction_reconstruction")
         return assemble(*args, **kwargs)
 
+    def journal_audit(*args, **kwargs):
+        if METER.stage.startswith("normal."):
+            raise AssertionError("normal_full_journal_audit")
+        result = audit_journals(*args, **kwargs)
+        METER.journal_audits += 1
+        return result
+
     with (
         patch.object(extraction_storage, "_assemble_evidence", reconstruction),
+        patch.object(storage_journals, "audit_journal_projections", journal_audit),
         patch.object(sqlite3, "connect", timed_connect),
         # A recording Mock would retain every complete audit input for the
         # entire run and measure the spy's growth instead of the application.
@@ -472,7 +497,11 @@ def _archive_probe(store, _arguments, _cancelled):
 
 
 def _journal_probe(store, _arguments, _cancelled):
-    return store.connection.execute("SELECT payload FROM JournalEntries LIMIT 1").fetchone()
+    columns = {row[1] for row in store.connection.execute("PRAGMA table_info(JournalEntries)")}
+    assert "payload" not in columns
+    checksum = store.connection.execute("SELECT canonical_sha256 FROM JournalEntries LIMIT 1").fetchone()
+    assert checksum is not None and type(checksum[0]) is bytes and len(checksum[0]) == 32
+    return True
 
 
 def _envelope_probe(_store, _arguments, _cancelled):
@@ -480,13 +509,16 @@ def _envelope_probe(_store, _arguments, _cancelled):
 
 
 def guard_probes(service):
-    for name in ("archive", "journal", "envelope"):
+    for name in ("archive", "envelope"):
         METER.reset("normal.guard")
         try:
             service.submit("guard." + name).result(30)
         except (sqlite3.DatabaseError, AssertionError):
             continue
         raise AssertionError("benchmark_guard_did_not_refuse_" + name)
+    METER.reset("normal.guard.journal")
+    assert service.submit("guard.journal").result(30).value is True
+    assert METER.journal_digest_reads > 0 and METER.journal_payload_reads == 0
 
 
 def call(service, stage, method, args=(), kwargs=None, *, write=False, expected=None):
@@ -507,6 +539,7 @@ def call(service, stage, method, args=(), kwargs=None, *, write=False, expected=
             "extraction_reconstructions",
             "archive_read_authorizations",
             "journal_payload_read_authorizations",
+            "completed_journal_audits",
         )
     )
     print(
@@ -572,6 +605,9 @@ def run(shape, *, repeats=5, read_repeats=5):
                         "extraction_reconstructions": METER.extraction_reconstructions,
                         "archive_read_authorizations": METER.archive_reads,
                         "journal_payload_read_authorizations": METER.journal_payload_reads,
+                        "journal_digest_read_authorizations": METER.journal_digest_reads,
+                        "typed_journal_read_authorizations": METER.typed_journal_reads,
+                        "completed_journal_audits": METER.journal_audits,
                         "memory_before": admission_memory,
                         "memory_after": process_memory(),
                     }
@@ -579,7 +615,10 @@ def run(shape, *, repeats=5, read_repeats=5):
                 assert (
                     METER.extraction_reconstructions >= shape.sources
                     and METER.archive_reads > 0
-                    and METER.journal_payload_reads > 0
+                    and METER.journal_payload_reads == 0
+                    and METER.journal_digest_reads > 0
+                    and METER.typed_journal_reads > 0
+                    and METER.journal_audits > 0
                 )
                 guard_probes(service)
                 for _ in range(read_repeats):
@@ -711,6 +750,14 @@ def run(shape, *, repeats=5, read_repeats=5):
             memory_boundaries.append({"stage": f"repeat_{repeat}_after_service_close", "memory": process_memory()})
             METER.reset("recovery_audit")
             with ProfileStore.open(path, read_only=True) as verified:
+                assert (
+                    METER.extraction_reconstructions >= shape.sources
+                    and METER.archive_reads > 0
+                    and METER.journal_payload_reads == 0
+                    and METER.journal_digest_reads > 0
+                    and METER.typed_journal_reads > 0
+                    and METER.journal_audits > 0
+                )
                 assert verified.connection.execute("SELECT count(*) FROM JournalEntries").fetchone()[0] == (
                     shape.baseline_entries + shape.new_entries
                 )
@@ -768,7 +815,8 @@ def run(shape, *, repeats=5, read_repeats=5):
             "profiled_stages": sorted(PROFILE_STAGES),
             "guards": {
                 "archive_probe_refused": True,
-                "journal_payload_probe_refused": True,
+                "normalized_journal_probe_allowed": True,
+                "retired_journal_payload_absent": True,
                 "envelope_probe_refused": True,
                 "postwrite_full_recovery_audit": True,
             },
@@ -784,6 +832,7 @@ def run(shape, *, repeats=5, read_repeats=5):
                 "SQL elapsed includes execute/fetch and row materialization; instrumentation adds overhead.",
                 "SQL counts are driver execute/executemany calls; trigger work is timed inside each write call.",
                 "Extraction reconstructions count full evidence assembly from SQL; evidence_decodes counts explicit model validation calls.",
+                "Completed journal audits count successful independent normalized-record validation; digest/typed read authorizations count SQL column access, not returned rows.",
                 "Memory uses current-process Windows OS counters at boundaries outside timed intervals; peaks cover process lifetime.",
                 f"Cash CSV sources, two synthetic financial accounts, {shape.transfer_pairs} distinct-amount transfer pairs.",
                 "All observations have explicit account bindings; unselected observations remain unposted.",
