@@ -1071,11 +1071,13 @@ class WorkspaceWindow(QMainWindow):
             view._queue_selected_read(0)
         return view
 
-    def _ensure_transfers_view(self):
+    def _ensure_transfers_view(self, *, focus_row_id="", focus_context="", focus_source=""):
         if self._transfers_view is None:
             from parsetrail.gui.transfer_workspace import TransferWorkspace
 
-            view = self._transfers_view = TransferWorkspace(self.workspace, self)
+            view = self._transfers_view = TransferWorkspace(
+                self.workspace, self, focus_row_id=focus_row_id, focus_context=focus_context, focus_source=focus_source
+            )
             self.transfers_host.addWidget(view)
             view.changed.connect(lambda: self.refresh(select_source=self._selected_source()))
             view.source_requested.connect(self._review_report_source)
@@ -1084,10 +1086,36 @@ class WorkspaceWindow(QMainWindow):
         return self._transfers_view
 
     def _open_transfers(self, row_id=""):
-        self.navigation.setCurrentRow(self.TRANSFERS)
-        view = self._ensure_transfers_view()
+        from parsetrail.core.evidence_reference import decode_source_allocation
+        from parsetrail.gui.loan_document_review import LoanDocumentReview
+
+        context, source = "", ""
         if row_id:
-            view.focus_row(row_id)
+            try:
+                source = decode_source_allocation(row_id).source_sha256
+            except ValueError:
+                pass
+        loan_view = self._review_widget
+        # Reuse the admitted presentation already on screen. This handoff adds
+        # no profile query and supplies context before the first preparation.
+        for row in getattr(loan_view, "rows", ()):
+            if row.row_id == row_id:
+                from parsetrail.gui.evidence_preview import _money
+
+                context = f"{getattr(row, 'account_name', None) or 'Source account'} · {getattr(row, 'activity_date', None) or 'Unknown activity date'} · source total {_money(row.amount_minor)}"
+                source = row.source_sha256
+                break
+        view = self._ensure_transfers_view(focus_row_id=row_id, focus_context=context, focus_source=source)
+        if row_id:
+            view.focus_row(
+                row_id,
+                context=context,
+                source_sha256=source,
+                return_label="Back to loan activity"
+                if isinstance(loan_view, LoanDocumentReview)
+                else "Back to source review",
+            )
+        self.navigation.setCurrentRow(self.TRANSFERS)
 
     def _review_tangible_assets(self):
         self._open_tangible_assets()

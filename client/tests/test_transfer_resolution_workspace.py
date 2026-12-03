@@ -91,6 +91,77 @@ def hub(qtbot, tmp_path, monkeypatch, journey_artifacts):
     assert view.shutdown()
 
 
+@pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
+def test_selected_activity_handoff_remains_visible_through_busy_cancel_and_no_match(
+    hub, qtbot, qapp, monkeypatch, journey_artifacts, size
+):
+    view, requests = hub
+    view.resize(*size)
+    view.show()
+    view.focus_row("alone", context="Synthetic lender · 2026-01-15 · 9.99", source_sha256="a" * 64)
+    assert view.back_to_activity.text() == "Back to source review"
+    assert view.tabs.currentIndex() == 2 and view._current().row_ids == ("alone",)
+    assert "No eligible counterpart" in view.handoff_label.text()
+    assert "not recorded" in view.handoff_label.text()
+    assert not view._included_pairs
+    returned = []
+    view.source_requested.connect(lambda source, row: returned.append((source, row)))
+    with monkeypatch.context() as busy:
+        busy.setattr(ProfileJobs, "pending", property(lambda self: True))
+        view._busy(True)
+        assert view.preparation_bar.isVisible() and view.preparation_bar.maximum() == 0
+        assert "Checking counterparts" in view.handoff_label.text()
+        assert "across the profile" in view.handoff_label.text()
+        assert view.back_to_activity.isEnabled()
+        JourneyArtifacts(journey_artifacts, qapp, size).capture("selected-activity-transfer-preparation", view)
+    monkeypatch.setattr(view.jobs, "cancel_reads", lambda: True)
+    view._cancel_preparation()
+    view._busy(False)
+    assert "cancelled" in view.handoff_label.text() and "retained" in view.handoff_label.text()
+    assert view._handoff_row == "alone" and not view.preparation_bar.isVisible()
+    view._completed("snapshot", (synthetic_plan(), {}))
+    assert view._current().row_ids == ("alone",) and "No eligible counterpart" in view.handoff_label.text()
+    view.back_to_activity.setFocus()
+    qtbot.keyClick(view.back_to_activity, Qt.Key_Space)
+    assert returned == [("a" * 64, "alone")]
+    assert all(not kwargs.get("write") for _key, _command, kwargs in requests)
+    JourneyArtifacts(journey_artifacts, qapp, size).capture("selected-activity-no-counterpart", view)
+
+
+def test_missing_handoff_target_never_selects_an_unrelated_waiting_side(hub):
+    view, _requests = hub
+    view.focus_row("missing-row", context="Selected loan payment", source_sha256="b" * 64)
+    assert view.tabs.currentIndex() == 2 and view._current() is None
+    assert "not in the prepared results" in view.handoff_label.text()
+    view._focus_row = "missing-row"
+    view._completed("snapshot", (synthetic_plan(), {}))
+    assert view._current() is None and view._handoff_row == "missing-row"
+
+
+def test_handoff_context_is_present_before_the_initial_preparation(qtbot, tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr(module, "ProfileJobs", lambda parent, profile: ProfileJobs(parent, profile, _file_only=True))
+
+    def initial_read(jobs, key, _command, **kwargs):
+        view = jobs.parent()
+        assert view._handoff_row == "selected-payment"
+        assert "Synthetic lender" in view.handoff_label.text()
+        assert "2026-01-15" in view.handoff_label.text()
+        assert view._handoff_source == "a" * 64 and not kwargs.get("write")
+        checked.append(key)
+
+    monkeypatch.setattr(ProfileJobs, "submit", initial_read)
+    view = module.TransferWorkspace(
+        SimpleNamespace(profile_path=tmp_path / "handoff.db", preferences=Preferences),
+        focus_row_id="selected-payment",
+        focus_context="Synthetic lender · 2026-01-15 · 100.00",
+        focus_source="a" * 64,
+    )
+    qtbot.addWidget(view)
+    assert checked == ["snapshot"]
+    assert view.shutdown()
+
+
 @pytest.mark.parametrize("size", [(900, 672), (1280, 800)], ids=["900", "1280"])
 def test_pending_pair_is_explicit_and_isolated_designation_is_discoverable(hub, qtbot, qapp, journey_artifacts, size):
     view, requests = hub

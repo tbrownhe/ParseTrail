@@ -472,7 +472,7 @@ def test_confirmation_explains_exact_posting_effects(qtbot, qapp, tmp_path, jour
     assert view.shutdown()
 
 
-@pytest.mark.parametrize("size", [(1050, 700), (1280, 800)], ids=["1050", "1280"])
+@pytest.mark.parametrize("size", [(900, 672), (1050, 700), (1280, 800)], ids=["900", "1050", "1280"])
 def test_loan_dialog_handoff_closes_modal_and_opens_focused_transfer_workspace(
     qtbot, qapp, tmp_path, journey_artifacts, size
 ):
@@ -483,6 +483,7 @@ def test_loan_dialog_handoff_closes_modal_and_opens_focused_transfer_workspace(
     window.resize(*size)
     window.show()
     wait_for_inventory(window)
+    assert (window.width(), window.height()) == size
     assert [window.navigation.item(i).text() for i in range(window.navigation.count())] == [
         "Documents",
         "Accounts",
@@ -506,9 +507,13 @@ def test_loan_dialog_handoff_closes_modal_and_opens_focused_transfer_workspace(
     qtbot.waitUntil(lambda: window.navigation.currentRow() == window.TRANSFERS)
     wait_for_jobs(window._transfers_view)
     assert row in window._transfers_view._current().row_ids
+    assert window._transfers_view.handoff_panel.isVisible()
+    assert window._transfers_view.back_to_activity.text() == "Back to loan activity"
+    assert loan.manifest.components[0].account_name in window._transfers_view.handoff_label.text()
+    assert "Posted · counterpart unresolved" in window._transfers_view.handoff_label.text()
     assert qapp.activeModalWidget() is None
     transfer_filter = window._transfers_view.filter.currentData()
-    qtbot.mouseClick(window._transfers_view.source_button, Qt.LeftButton)
+    qtbot.mouseClick(window._transfers_view.back_to_activity, Qt.LeftButton)
     qtbot.waitUntil(lambda: window.navigation.currentRow() == window.REVIEW)
     wait_for_jobs(window._review_widget)
     assert "transfer's source row" in window.status.text()
@@ -517,7 +522,33 @@ def test_loan_dialog_handoff_closes_modal_and_opens_focused_transfer_workspace(
     wait_for_jobs(window._transfers_view)
     assert row in window._transfers_view._current().row_ids
     assert window._transfers_view.filter.currentData() == transfer_filter
+    assert (window.width(), window.height()) == size
     JourneyArtifacts(journey_artifacts, qapp, size).capture("integrated-transfer-handoff", window)
+    window.close()
+
+
+def test_ordinary_source_handoff_has_accurate_return_label_and_keeps_source(qtbot, tmp_path):
+    from parsetrail.core.evidence_reference import decode_source_allocation
+
+    workspace, _loan, bank = prepared(tmp_path, posted_bank=True)
+    source = decode_source_allocation(bank).source_sha256
+    before = workspace.profile_path.read_bytes()
+    window = WorkspaceWindow(workspace)
+    qtbot.addWidget(window)
+    window.show()
+    wait_for_inventory(window)
+    window._review_report_source(source, bank)
+    wait_for_jobs(window._review_widget)
+    window._open_transfers(bank)
+    view = window._transfers_view
+    wait_for_jobs(view)
+    assert view.back_to_activity.text() == "Back to source review" and view.back_to_activity.isVisible()
+    assert view._handoff_row == bank and view._handoff_source == source
+    view.back_to_activity.click()
+    qtbot.waitUntil(lambda: window.navigation.currentRow() == window.REVIEW)
+    wait_for_jobs(window._review_widget)
+    assert window._review_source_id == source
+    assert workspace.profile_path.read_bytes() == before
     window.close()
 
 

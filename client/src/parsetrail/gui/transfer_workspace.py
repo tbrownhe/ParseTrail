@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTabBar,
     QTableWidget,
@@ -80,7 +81,7 @@ class TransferWorkspace(QWidget):
     source_requested = Signal(str, str)
     manual_requested = Signal()
 
-    def __init__(self, workspace, parent=None):
+    def __init__(self, workspace, parent=None, *, focus_row_id="", focus_context="", focus_source=""):
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
@@ -104,7 +105,10 @@ class TransferWorkspace(QWidget):
         self._visible_groups = ()
         self._waiting_ids = frozenset()
         self._pair_effects = {}
-        self._focus_row = ""
+        self._focus_row = focus_row_id
+        self._handoff_row = focus_row_id
+        self._handoff_context = focus_context
+        self._handoff_source = focus_source
         self._rendering = False
         self._draft_identity = None
         self._manual_candidates = False
@@ -124,6 +128,18 @@ class TransferWorkspace(QWidget):
         heading = QLabel("Resolve transfers")
         heading.setStyleSheet("font-size: 16px; font-weight: 600")
         outer.addWidget(heading)
+        self.handoff_panel = QWidget(self)
+        handoff = QHBoxLayout(self.handoff_panel)
+        handoff.setContentsMargins(0, 0, 0, 0)
+        self.handoff_label = QLabel()
+        self.handoff_label.setTextFormat(Qt.PlainText)
+        self.handoff_label.setWordWrap(True)
+        self.handoff_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        handoff.addWidget(self.handoff_label, 1)
+        self.back_to_activity = QPushButton("Back to source review")
+        self.back_to_activity.clicked.connect(self._return_to_activity)
+        handoff.addWidget(self.back_to_activity)
+        outer.addWidget(self.handoff_panel)
         context = self.scope_label = QLabel("All profile accounts · All statement dates · Preparing date-window scope…")
         context.setWordWrap(True)
         outer.addWidget(context)
@@ -138,6 +154,12 @@ class TransferWorkspace(QWidget):
         self.cancel_button.clicked.connect(self._cancel_preparation)
         preparation.addWidget(self.cancel_button)
         outer.addLayout(preparation)
+        self.preparation_bar = QProgressBar(self)
+        self.preparation_bar.setRange(0, 0)
+        self.preparation_bar.setTextVisible(False)
+        self.preparation_bar.setAccessibleName("Preparing transfer counterparts")
+        self.preparation_bar.hide()
+        outer.addWidget(self.preparation_bar)
         self.tabs = QTabBar()
         self.tabs.setAccessibleName("Transfer review views")
         install_review_tabs(self.tabs)
@@ -332,6 +354,7 @@ class TransferWorkspace(QWidget):
         outer.addWidget(self.status)
         self._tab_changed()
         self.filter.hide()
+        self._update_handoff()
         self.refresh()
 
     def refresh(self, *, force=True):
@@ -342,6 +365,8 @@ class TransferWorkspace(QWidget):
             return
         if self.jobs.writing:
             return
+        if self._handoff_row:
+            self._focus_row = self._handoff_row
         current = self._current()
         if current is not None and not self._focus_row and self.tabs.currentIndex() != 0:
             self._focus_row = current.row_ids[0]
@@ -361,8 +386,16 @@ class TransferWorkspace(QWidget):
         if read and self._active:
             self.refresh(force=False)
 
-    def focus_row(self, row_id):
+    def focus_row(self, row_id, *, context=None, source_sha256=None, return_label=None):
         self._focus_row = row_id
+        self._handoff_row = row_id
+        if context is not None:
+            self._handoff_context = context
+        if source_sha256 is not None:
+            self._handoff_source = source_sha256
+        if return_label is not None:
+            self.back_to_activity.setText(return_label)
+        self._update_handoff()
         if self.snapshot is not None:
             target = next(
                 (
@@ -373,6 +406,9 @@ class TransferWorkspace(QWidget):
                 None,
             )
             current_filter = self.filter.currentData()
+            if target is None:
+                self.tabs.setCurrentIndex(2)
+                self._focus_row = row_id
             if target is not None:
                 if target.status == "matched":
                     self.tabs.setCurrentIndex(3)
@@ -399,6 +435,66 @@ class TransferWorkspace(QWidget):
             # the retained state must not consume that read's return target.
             if self.jobs.pending:
                 self._focus_row = row_id
+
+    def _handoff_item(self):
+        if self.snapshot is None:
+            return None
+        return next(
+            (
+                item
+                for item in self.snapshot.items
+                if self._handoff_row in item.row_ids
+                and (not item.id.startswith("row:") or item.id in self._pending_raw_ids)
+            ),
+            None,
+        )
+
+    def _update_handoff(self):
+        if not hasattr(self, "handoff_panel"):
+            return
+        self.handoff_panel.setVisible(bool(self._handoff_row))
+        self.back_to_activity.setVisible(bool(self._handoff_source))
+        self.back_to_activity.setEnabled(not self.jobs.writing)
+        if not self._handoff_row:
+            return
+        item = self._handoff_item()
+        context = (
+            f"{item.account_name} · {_dates(item, compact=True)} · {_money(item.gross_minor)}"
+            if item is not None
+            else self._handoff_context or "Selected source activity"
+        )
+        if self.jobs.pending:
+            result = "Saving confirmed changes…" if self.jobs.writing else "Checking counterparts for this activity…"
+        elif self._refresh_error:
+            result = self._refresh_error
+        elif self.snapshot is None:
+            result = "Preparing counterparts for the selected activity…"
+        elif item is None:
+            result = "The selected activity is not in the prepared results. Return to its source or refresh; no different activity is selected for you."
+        elif item.status == "matched":
+            result = "Confirmed match. Inspect the saved relationship below."
+        elif self._limit_reason():
+            result = "Preparation incomplete. Counterpart availability is unknown; refresh to retry."
+        elif item.id in self._waiting_ids and not self._candidates_by_side.get(item.id):
+            result = (
+                "Transfer saved · not recorded. "
+                if item.id in self._pending_raw_ids
+                else "Posted · counterpart unresolved. "
+            ) + "No eligible counterpart found in the prepared scope. Import or review bank evidence, then refresh."
+        else:
+            state = (
+                "Transfer saved · not recorded. "
+                if item.id in self._pending_raw_ids
+                else "Posted · counterpart unresolved. "
+            )
+            result = state + "Proposals require review and explicit confirmation. No match is saved by preparation."
+        self.handoff_label.setText(
+            f"Selected activity: {context}\n{result} Matching checks activity across the profile."
+        )
+
+    def _return_to_activity(self):
+        if self._handoff_source and self._handoff_row and not self.jobs.writing:
+            self.source_requested.emit(self._handoff_source, self._handoff_row)
 
     def shutdown(self):
         return self.jobs.close()
@@ -509,6 +605,7 @@ class TransferWorkspace(QWidget):
                     f"{len(included - self._included_pairs)} previously included proposals changed or are unavailable. Review the current set."
                 )
             self._apply_return_context()
+            self._update_handoff()
         elif key == "batch_preview":
             self._confirm_batch(result)
         elif key == "decision_history":
@@ -812,10 +909,13 @@ class TransferWorkspace(QWidget):
                 if self._focus_row in self._items[self.table.item(i, 0).data(Qt.UserRole)].row_ids
                 or (not self._focus_row and self.table.item(i, 0).data(Qt.UserRole) == previous_id)
             ),
-            0,
+            -1 if self._focus_row else 0,
         )
-        if self._visible:
+        if self._visible and target >= 0:
             self.table.selectRow(target)
+        elif self._focus_row:
+            self.table.clearSelection()
+            self.table.setCurrentCell(-1, -1)
         self._focus_row = ""
         self._rendering = False
         self._selected()
@@ -1076,11 +1176,10 @@ class TransferWorkspace(QWidget):
     def _cancel_preparation(self):
         if self.jobs.cancel_reads():
             self._dirty = True
-            self._refresh_error = (
-                "Preparation cancelled · nothing saved. Staged choices retained; refresh to verify them."
-            )
+            self._refresh_error = "Preparation cancelled · no match saved by preparation. Recorded activity and staged choices are retained; refresh to verify them."
             self.status.setText(self._refresh_error)
             self._update_batch_actions()
+            self._update_handoff()
 
     def _preview_batch(self):
         if not self.batch_button.isEnabled():
@@ -1416,6 +1515,8 @@ class TransferWorkspace(QWidget):
                 if self.jobs.writing
                 else f"{self._saved_summary} Refreshing matches…".strip()
                 if self._saved_summary
+                else "Checking counterparts for the selected activity…"
+                if self._handoff_row
                 else "Preparing matches across all unresolved activity…"
             )
         elif self._refresh_error:
@@ -1435,6 +1536,8 @@ class TransferWorkspace(QWidget):
         self.prepared_counts.setText(text)
 
     def _busy(self, _busy):
+        self.preparation_bar.setVisible(self.jobs.pending)
+        self._update_handoff()
         self._update_actions()
         self._update_batch_actions()
         self._ready_selected()
