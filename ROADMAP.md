@@ -60,15 +60,17 @@ Preserve source coverage, partial-account scope, transfers versus spending and
 dated/unknown asset values in those read models. Reporting parity is follow-up
 scope and does not block this source cutover.
 
-[Guided loan resolution](docs/work/2026-12-03-guided-loan-resolution.md) is planned
+[Guided loan resolution](docs/work/2026-12-03-guided-loan-resolution.md) is implemented
 for MOHELA evidence that requires contextual interpretation. The coverage-first
 journey searches saved/unreviewed bank activity, retains unexplained amounts,
 supports explicit partial allocations and atomic classification corrections, and
 flags later evidence without overwriting confirmed work. The plan includes a
-preserving forward migration, shared capacity/reporting changes and independent
-native/disposable-profile verification. Existing exact workflows retain their
-rules; reported-balance checkpoints are separate scope. Implementation has not
-started, and daily-profile activation remains separately authorized.
+preserving forward migration and shared capacity/reporting changes. Disposable
+copies preserve all prior records; independent financial/UI review and 85 combined
+native checks pass. Fresh discovery awaits resolution of a desktop/tool window
+visibility issue; the daily preserving migration has not run. Existing exact
+workflows retain their rules; reported-balance checkpoints are separate scope.
+Actual owner acceptance and release remain separate.
 
 [Review columns and tag colors](docs/work/2026-11-29-review-columns-tag-colors.md)
 are implemented: shared configurable review columns, independent remembered

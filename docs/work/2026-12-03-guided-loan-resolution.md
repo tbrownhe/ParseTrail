@@ -485,3 +485,21 @@ candidate diff. A final nonblocking red-disabled-reason styling issue was fixed
 and covered by the approved native run in
 `scratch/guided-loan-ui-approved-native/`. These are implementation-informed agent
 checks, not fresh discovery, independent keyboard/scaling testing or owner acceptance.
+
+Fresh discovery is pending a desktop/tool visibility issue. A new acceptance agent
+received only the goal/data boundary, read the Computer Use instructions and did
+not inspect implementation, tests, screenshots or a control walkthrough. The normal
+existing `pythonw.exe -B -m parsetrail` entry launched a pristine migrated unresolved
+copy with isolated settings/catalog/Originals. Startup completed and isolated recent
+state was written, but repeated normal Computer Use inventories exposed only
+VS Code, with no ParseTrail window. No app inputs or financial judgments occurred.
+The first owned test process was forcibly stopped (raw exit 4294967295, not normal
+shutdown evidence). A second explicitly visible normal launch has the same window
+discovery issue; no application or app policy was changed. The owner was asked
+whether the window is visible/desktop unlocked. This is a pending fresh-discovery
+gate, not a successful walkthrough or a confirmed locked-desktop diagnosis.
+
+The daily-profile preserving backup/migration script is prepared and syntax checked
+in ignored scratch, but has not run. Both original owner-file signatures still
+match the initial baselines. Current financial/native/UI gates pass; fresh discovery,
+daily migration/reopen and actual owner acceptance remain separately recorded work.
