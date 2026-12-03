@@ -6,6 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Loan resolution usability](docs/work/2026-12-03-loan-resolution-usability.md)
+implements the approved coverage, ranking, unified link editor/live amounts and
+automatic review refinements. Schema 41 and saved accounting remain unchanged;
+native/independent/fresh verification is part of this task.
+
 [Complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md)
 is implemented and agent-verified: all pending transfers, one confirmed proposal
 set, protected saved choices and explicit connected-group reconsideration. Native

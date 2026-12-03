@@ -1,0 +1,113 @@
+# Clear coverage, bank links and automatic loan review
+
+Date: 2026-12-03. Component: desktop client. Baseline: `1dd92f0`, schema 41.
+Authorization: owner approved the six discussed usability refinements, adding live
+unexplained differences in the link editor and a concise older-MOHELA caution.
+Implementation: active; plan committed before runtime edits.
+Automated verification: pending implementation.
+Design verification: source-informed UI/UX review complete; integrated native and
+fresh discovery remain required.
+Independent review: pending final interpretation/presentation boundary review.
+Owner acceptance: original feature positively received; these refinements not yet
+implemented or accepted.
+Release authorization: development and disposable testing only. No daily database
+mutation, reset or schema change is planned.
+
+## Scope and controlling decisions
+
+Keep the existing three-step source journey and exact append-only accounting model.
+Improve comprehension, candidate discovery, live amount explanation and immediate
+review. The normal source-running application was found and the owner confirmed it
+closed before runtime editing. Authorized real-data inputs remain read-only;
+development writes use synthetic profiles or newly isolated disposable copies.
+
+1. Coverage becomes one account row with selectable search scope, separate
+   activity-date and whole-window status, icons plus text, concise count summary
+   and expandable intervals/provenance. Statement-period coverage does not imply
+   complete capture or reconciliation. Activity-export min/max dates never prove
+   statement coverage. Show all eligible accounts so unchecked rows can be restored.
+2. Suggested, closest-date and closest-amount orders apply to the entire candidate
+   set before paging. Suggested order balances relative magnitude gap and date
+   distance, preferring allocatable compatible directions without hiding context
+   or penalizing a candidate merely for its existing category. Expose day/amount
+   differences; heuristic relevance is not confidence or automatic selection.
+3. Replace the 32px candidate textbox with a responsive readable inspector.
+   Account, description, source/accounting dates, current classification, full,
+   allocated and available amounts and blockers stay understandable at 900x672
+   and 1280x800 without hiding the main linking controls.
+4. One bank-link editor offers mutually exclusive exact allocation and related-only
+   modes, with one presentation per loan/bank pair. Preserve existing notes and
+   both persisted dimensions where present. Switching a saved financial relation
+   still requires the complete correction preview/confirmation. Separate
+   **Record school expense** and secondary **Include another loan activity**.
+5. Prefill a clearly labeled suggested amount from the smaller available loan/bank
+   capacities. Include every staged relationship, exclude the pair being edited
+   and release the replaced review's own amounts in the presentation calculation.
+   Show both resulting unexplained remainders live, separately from the difference
+   between gross source amounts. Never clamp typed values or infer fees. Invalid,
+   excessive and provisional correction-dependent amounts remain explicit;
+   authoritative service preflight still owns admissibility.
+6. Review immediately displays draft tables and automatically prepares validated
+   effects when required reason/consents are complete. Debounce edits, reject stale
+   results, preserve drafts and keep confirmation unavailable until current.
+   Changing tabs never supplies correction consent or posts money. Put exact
+   journals, coverage and supporting provenance in expandable details.
+
+Approved link-editor caution: **Amounts in older MOHELA records may not match your
+bank records exactly. Review the supporting evidence; any difference stays
+unexplained.** This warns about possible disagreement without asserting a servicer
+error or interpreting any difference as a fee, tax or school expense.
+
+No change to the saved review schema, financial algorithms, source consumption,
+atomic correction, date permission, original evidence or explicit confirmation.
+Current [single-store](../client-unified-store.md#guided-loan-explanations-and-amount-allocations)
+and [ledger](../client-ledger-contract.md) boundaries remain controlling.
+
+## Ownership and implementation chunks
+
+- Primary: conversation, integration, new coverage/review display widgets,
+  current contracts/this record, populated performance and final verification.
+- Ledger specialist: scoped read DTOs, complete-set ranking, typed coverage
+  summaries, the snapshot wrapper and focused read/presentation tests.
+- Desktop specialist: unified bank-link editor, live cumulative amounts,
+  responsive inspector, automatic preview and main widget/test integration.
+- UI/UX: interaction criteria and integrated native rechecks, read-only.
+- Independent integrity/fresh acceptance: financial/presentation boundaries and
+  uncoached discovery, respectively, after integration.
+
+One writer owns each module; specialists do not commit or recurse. Shared DTO/API
+contracts are agreed before dependent UI edits. Commit the plan, then gate cohesive
+read/display and integrated interaction commits with meaningful focused checks.
+
+## Verification and observable criteria
+
+Use synthetic cases for 17 accounts, overlapping statement periods/gaps, unknown
+periods, long labels, global multi-page ranking, opposite-direction/context rows,
+and category corrections that remain visible. Verify exact signed dates/money and
+no originals/parser decoding or transfer-candidate graph during browsing.
+
+Exercise multiple staged links, larger bank versus lender, editing an existing
+pair, unavailable/excessive/invalid amounts, prior full-school/category correction,
+related-only versus allocated mode, old combined notes, cancellation and retries.
+Review must show drafts before a reason is entered and prepare automatically once
+valid; stale preview results cannot authorize confirmation or clear newer drafts.
+
+Inspect actual native windows at both target sizes, full dialogs, status colors
+with textual alternatives, focus, saved/unsaved results and ordinary combined
+journeys. Record normal GC/lifetime cleanup and raw process exits. Interactive
+Windows launches use the existing pythonw interpreter with authorized interactive
+execution, explicit isolated settings/catalog/Originals and a disposable profile.
+Sandbox-native captures alone do not establish user-visible Computer Use readiness.
+
+Measure populated scope/sort/paging, automatic preflight and save-to-result latency
+with bounded data-only work off the GUI thread. Reuse the prior cold/warm baseline
+proportionately; fix regressions and verify revision/external-write invalidation.
+Fresh acceptance receives only a task goal and permitted data, without code or a
+walkthrough. Significant UX findings must be resolved and rechecked.
+
+## Result and remaining work
+
+Implementation, focused/integrated tests, native design inspection, independent
+review and fresh acceptance are pending. No daily profile writes are authorized
+by the testing step. Update this record and current contracts through closeout;
+actual owner acceptance and release remain separate.
