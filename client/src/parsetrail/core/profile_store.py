@@ -4328,9 +4328,9 @@ class ProfileStore:
             if link.status == "active"
             for identity in (link.outgoing_id, link.incoming_id)
         }
-        from parsetrail.core.clearing_allocations import capacity_map
+        from parsetrail.core.clearing_allocations import capacity_map, has_amount_relationships
 
-        capacities = capacity_map(self)
+        capacities = capacity_map(self) if has_amount_relationships(self) else {}
         matched_ids.update(
             item.endpoint_id for item in capacities.values() if item.allocated_minor and item.remaining_minor == 0
         )
@@ -8086,10 +8086,15 @@ class ProfileStore:
         from parsetrail.core.review_decisions import zero_history
 
         resolution_items, resolution_links = resolution_history(self)
-        from parsetrail.core.clearing_allocations import allocation_details, capacity_map, direct_school_uses
+        from parsetrail.core.clearing_allocations import (
+            allocation_details,
+            capacity_map,
+            direct_school_uses,
+            has_amount_relationships,
+        )
         from parsetrail.core.loan_resolution import history as loan_resolution_history
 
-        capacities = capacity_map(self)
+        capacities = capacity_map(self) if has_amount_relationships(self) else {}
         matched_ids = {
             identity
             for link in resolution_links

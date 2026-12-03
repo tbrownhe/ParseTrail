@@ -82,6 +82,33 @@ def test_partial_payment_cash_never_prorates_principal_and_interest(tmp_path):
         assert "attribution is unavailable" in cash.rows[0].event_note
 
 
+def test_legacy_whole_match_is_not_reopened_by_optional_guided_projection(tmp_path):
+    path = tmp_path / "legacy-match.db"
+    (loan,), (bank,) = guided_profile(path, banks=(("01/14/2026", -50000),))
+    with ProfileStore.open(path) as store:
+        lender = store.post_reviewed_loan_payment(
+            None,
+            (loan,),
+            expected_basis_sha256=store._source_overlap_basis(),
+            preferences=PREFERENCES,
+            reference="Printed lender split",
+            reason="Reviewed lender",
+        )
+        state = store.resolution_snapshot(preferences=PREFERENCES)
+        store.resolve_transfer(
+            "row:" + bank,
+            lender.event_id,
+            preferences=PREFERENCES,
+            expected_basis_sha256=state.basis_sha256,
+            reason="Confirmed exact counterpart",
+        )
+        source = loan.split(":")[2]
+        hub = store.loan_document_snapshot(PREFERENCES, source_sha256=source)
+        assert dict(hub.resolution_states)[lender.event_id] == "matched"
+        assert loan not in hub.resolution_unresolved_row_ids
+        assert not store.connection.execute("SELECT 1 FROM LoanResolutionReviews").fetchall()
+
+
 def test_school_category_and_original_provenance_are_queryable_and_exported(tmp_path):
     path = tmp_path / "school.db"
     (loan,), (bank,) = guided_profile(path, kind="disbursement")
@@ -116,3 +143,39 @@ def test_school_category_and_original_provenance_are_queryable_and_exported(tmp_
             assert rows[1][4] == "25000" and rows[1][2] == loan
         finally:
             workbook.close()
+
+
+def test_profile_review_saved_category_finds_partial_school_use(qtbot, tmp_path):
+    from parsetrail.core.workspace import Workspace
+    from parsetrail.gui.global_review import GlobalReview
+
+    from .job_wait import wait_for_jobs
+    from .scoped_preferences_helpers import isolated_preferences, seed_preferences
+    from .test_ordinary_changes_gui import release_view
+
+    path = tmp_path / "school-filter.db"
+    (loan,), (bank,) = guided_profile(path, kind="disbursement")
+    with ProfileStore.open(path) as store:
+        save(
+            store,
+            loan,
+            bank,
+            school=(
+                LoanDirectSchoolSelection(
+                    loan, "expense:education", 25000, "School evidence", "Authored use", date(2026, 1, 15)
+                ),
+            ),
+        )
+    paths = isolated_preferences(tmp_path / "settings.json")
+    seed_preferences(paths, PREFERENCES)
+    workspace = Workspace.open(path, tmp_path / "catalog", trusted_keys={}, preferences_paths=paths)
+    view = GlobalReview(workspace)
+    qtbot.addWidget(view, before_close_func=release_view)
+    wait_for_jobs(view)
+    view.descriptions.setCurrentIndex(view.descriptions.findData("ungrouped"))
+    view.state.setCurrentIndex(view.state.findData("reviewed"))
+    view.saved_category.setCurrentIndex(view.saved_category.findData("expense:education"))
+    assert {node.row_id for node in view.model.nodes} == {loan}
+    assert "Education $250.00" in view.model.choice_text(
+        next(item for item in view.snapshot.rows if item.row_id == loan)
+    )

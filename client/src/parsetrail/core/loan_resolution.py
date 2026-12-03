@@ -838,10 +838,15 @@ def _row_references(connection):
 
     return dict(
         connection.execute(
+            "WITH needed(row_id) AS (SELECT row_id FROM LoanResolutionMembers "
+            "UNION SELECT loan_row_id FROM LoanSourceAssociations UNION SELECT related_row_id FROM LoanSourceAssociations "
+            "UNION SELECT loan_row_id FROM ClearingAllocations UNION SELECT bank_row_id FROM ClearingAllocations "
+            "UNION SELECT loan_row_id FROM LoanDirectSchoolUses UNION SELECT row_id FROM LoanResolutionResiduals) "
             "SELECT o.row_id,"
             + REFERENCE_SQL
             + " FROM SourceObservations o JOIN SourceFactNodes n ON n.node_id=o.row_id "
-            "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
+            "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+            "WHERE o.row_id IN (SELECT row_id FROM needed)"
         )
     )
 

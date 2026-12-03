@@ -99,6 +99,27 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
+def _presentation_cached(store, name, build):
+    """Bounded read-only DTO reuse; mutation services always compute their own authority."""
+    from parsetrail.core.transactions import owns_write_transaction
+
+    if store._audit_in_progress or owns_write_transaction(store.connection):
+        return build()
+    generation = (
+        store.profile_revision(),
+        store.connection.execute("PRAGMA data_version").fetchone()[0],
+        store.connection.total_changes,
+    )
+    cached = getattr(store, "_guided_loan_presentation", None)
+    if cached is None or cached[0] != generation:
+        cached = store._guided_loan_presentation = generation, {}
+    if name not in cached[1]:
+        if len(cached[1]) >= 4:
+            cached[1].clear()
+        cached[1][name] = build()
+    return cached[1][name]
+
+
 def _accounts(store):
     # Includes historical accounts; consolidation identity is snapshot-cached.
     return tuple(
@@ -428,7 +449,11 @@ def snapshot(store, preferences, *, focus_row_id, scope=None, search="", page=0,
     if focus_row_id not in {row[0] for row in loan_records}:
         loan_records = (*focus_rows, *loan_records)
     owner_rows = _owners(store, tuple(row[1] for row in (*records, *focus_rows)))
-    by_row = {key: item for item in capacities(store) for key in item.row_ids}
+    by_row = {
+        key: item
+        for item in _presentation_cached(store, "capacities", lambda: capacities(store))
+        for key in item.row_ids
+    }
     parts = _parts(store, loan_records)
     loan_rows = tuple(_loan_row(store, row, owner_rows, parts, by_row) for row in loan_records)
     focus = next(row for row in loan_rows if row.row_id == focus_row_id)

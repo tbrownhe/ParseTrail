@@ -182,14 +182,15 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         )
         for identity in pair
     }
-    from parsetrail.core.clearing_allocations import capacities, direct_school_uses
+    from parsetrail.core.clearing_allocations import capacities, direct_school_uses, has_amount_relationships
 
-    guided_capacities = {item.endpoint_id: item for item in capacities(store)}
+    has_guided = has_amount_relationships(store)
+    guided_capacities = {item.endpoint_id: item for item in capacities(store)} if has_guided else {}
     matched.update(
         item.endpoint_id for item in guided_capacities.values() if item.allocated_minor and item.remaining_minor == 0
     )
     school_by_row = {}
-    for use in direct_school_uses(store):
+    for use in direct_school_uses(store) if has_guided else ():
         school_by_row.setdefault(use.loan_row_id, []).append(use)
     category_names = {key: item[0] for key, item in accounts.items()}
     result = []

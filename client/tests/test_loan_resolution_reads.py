@@ -2,14 +2,83 @@
 
 from dataclasses import replace
 from datetime import date
+from hashlib import sha256
 
 import pytest
+from parsetrail.core.clearing_allocations import capacities
+from parsetrail.core.extraction_canonical import source_observation_reference
 from parsetrail.core.loan_resolution_reads import normalize_scope, resolution_basis
 from parsetrail.core.loan_resolution_types import LoanClearingSelection, LoanResolutionScope, LoanResolutionSelection
-from parsetrail.core.profile_store import ProfileFormatError, ProfileStore
+from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
+from parsetrail.core.source_pipeline import build_source_evidence
+from parsetrail.core.table_bank_source_output import from_anchored_bank
 
+from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITION as STATEMENT_DEFINITION
+from devtools.parser_engine_pilot.test_table_bank_source_output import evidence as bank_channels
+
+from .institution_helpers import add_test_financial_account
 from .test_guided_loan_resolution import SCOPE, guided_profile
 from .test_loan_payments import PREFERENCES
+from .test_ordinary_batch import DEFINITION as CASH_DEFINITION
+
+
+def _import_cash_rows(store, account_id, rows):
+    """Admit synthetic activity-only evidence without manufacturing periods."""
+    raw = (
+        "Date,Account,Description,Amount,ReportedBalance\n"
+        + "".join(f"{day},Checking A,{description},{amount},Unavailable\n" for day, description, amount in rows)
+    ).encode()
+    evidence = build_source_evidence(raw, CASH_DEFINITION, suffix=".csv")
+    store.import_source(raw, CASH_DEFINITION, evidence, suffix=".csv")
+    store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", account_id)
+    return evidence
+
+
+def _import_statement_period(store, account_id, *, start, end):
+    """Use the existing admitted table-bank fixture/model-copy period pattern."""
+    original = from_anchored_bank(STATEMENT_DEFINITION, *bank_channels())
+    raw = f"%PDF-synthetic-bank-period:{account_id}:{start}:{end}".encode()
+    account = original.payload.accounts[0]
+    rows = tuple(
+        row.model_copy(
+            update={
+                "date": row.date.model_copy(
+                    update={
+                        "raw": row.date.raw.replace("01/", f"{start.month:02d}/", 1) if row.date.raw else None,
+                        "iso": row.date.iso.replace("2026-01-", f"{start.year:04d}-{start.month:02d}-", 1),
+                    }
+                )
+            }
+        )
+        for row in account.rows
+    )
+    account = account.model_copy(update={"rows": rows})
+    payload = original.payload.model_copy(
+        update={
+            "start": original.payload.start.model_copy(
+                update={"raw": start.strftime("%m/%d/%Y"), "iso": start.isoformat()}
+            ),
+            "end": original.payload.end.model_copy(update={"raw": end.strftime("%m/%d/%Y"), "iso": end.isoformat()}),
+            "accounts": (account,),
+        }
+    )
+    evidence = original.model_copy(update={"source_sha256": sha256(raw).hexdigest(), "payload": payload})
+    store.import_source(raw, STATEMENT_DEFINITION, evidence, suffix=".pdf")
+    store.bind_source_account(evidence.source_sha256, account.source_identity, account.source_identity_form, account_id)
+    return evidence
+
+
+def _save_partial_review(store, loan, bank):
+    snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+    return store.post_loan_resolution(
+        store.preview_loan_resolution(
+            LoanResolutionSelection((loan,), allocations=(LoanClearingSelection(loan, bank, 50000),)),
+            scope=SCOPE,
+            preferences=PREFERENCES,
+            expected_basis_sha256=snapshot.basis_sha256,
+            reason="Explicit synthetic partial explanation",
+        )
+    )
 
 
 def test_discovery_keeps_unequal_reviewed_income_and_separates_period_coverage(tmp_path):
@@ -100,3 +169,131 @@ def test_scope_missing_account_invalid_page_and_cancellation_are_explicit(tmp_pa
         empty = LoanResolutionScope((), SCOPE.start, SCOPE.end, False)
         snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=empty)
         assert snapshot.total_count == 0 and snapshot.coverage == () and not snapshot.history
+
+
+def test_statement_periods_leave_february_march_gap_despite_transaction_date_endpoints(tmp_path):
+    path = tmp_path / "period-gaps.db"
+    (loan,), _banks = guided_profile(path)
+    scope = replace(SCOPE, end=date(2026, 4, 30))
+    with ProfileStore.open(path) as store:
+        january = _import_statement_period(store, "bank", start=date(2026, 1, 1), end=date(2026, 1, 31))
+        april = _import_statement_period(store, "bank", start=date(2026, 4, 1), end=date(2026, 4, 30))
+        spanning_activity = _import_cash_rows(
+            store,
+            "bank",
+            (
+                ("01/31/2026", "First observed export activity", "$1.00"),
+                ("04/01/2026", "Last observed export activity", "-$1.00"),
+            ),
+        )
+        snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=scope)
+        periods = [item for item in snapshot.coverage if item.state == "statement_period"]
+        assert [(item.start, item.end) for item in periods] == [
+            (date(2026, 1, 1), date(2026, 1, 31)),
+            (date(2026, 4, 1), date(2026, 4, 30)),
+        ]
+        assert {item.source_sha256 for item in periods} == {january.source_sha256, april.source_sha256}
+        assert all(item.section_id and item.extraction_sha256 and item.account_id == "bank" for item in periods)
+        assert all(item.start_provenance == item.end_provenance == "observed" for item in periods)
+        assert [(item.start, item.end) for item in snapshot.coverage if item.state == "gap"] == [
+            (date(2026, 2, 1), date(2026, 3, 31)),
+        ]
+        export_coverage = next(
+            item for item in snapshot.coverage if item.source_sha256 == spanning_activity.source_sha256
+        )
+        assert export_coverage.state == "period_unknown"
+        assert (export_coverage.start, export_coverage.end) == (date(2026, 1, 31), date(2026, 4, 1))
+        assert all("Capture not verified" in item.note and "not reconciliation" in item.note for item in periods)
+        assert not snapshot.history and store._active_consumed() == {}
+
+
+def test_later_scoped_evidence_reconsideration_keep_acknowledges_without_self_notice(tmp_path):
+    path = tmp_path / "later-evidence.db"
+    (loan,), (bank,) = guided_profile(path)
+    with ProfileStore.open(path) as store:
+        saved = _save_partial_review(store, loan, bank)
+        before = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        original_entries = store._active_journal_entries()
+        original_allocations = store.connection.execute("SELECT * FROM ClearingAllocations").fetchall()
+        assert before.current_review.review_id == saved.review_id and not before.needs_reconsideration
+        later = _import_cash_rows(store, "bank", (("01/16/2026", "New nearby observed bank activity", "-$150.00"),))
+        later_row = source_observation_reference(later, later.payload.rows[0].row_id)
+        noticed = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        assert noticed.needs_reconsideration and noticed.current_review.review_id == saved.review_id
+        assert later_row in {candidate.row_id for candidate in noticed.candidates}
+        assert noticed.current_review.acknowledged_evidence_sha256 == before.current_review.acknowledged_evidence_sha256
+        assert store._active_journal_entries() == original_entries
+        assert store.connection.execute("SELECT * FROM ClearingAllocations").fetchall() == original_allocations
+        keep_preview = store.preview_keep_loan_resolution(
+            saved.review_id,
+            expected_version=saved.version,
+            expected_basis_sha256=noticed.basis_sha256,
+            preferences=PREFERENCES,
+            reason="Checked new nearby evidence and kept this explanation",
+        )
+        assert keep_preview.entries == ()
+        kept = store.post_loan_resolution(keep_preview)
+        for _ in range(2):
+            refreshed = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+            assert refreshed.current_review.review_id == kept.review_id
+            assert not refreshed.needs_reconsideration
+        assert len(refreshed.history) == 2
+        assert refreshed.current_review.acknowledged_evidence_sha256 == refreshed.evidence_sha256
+        assert (
+            refreshed.current_review.acknowledged_evidence_sha256 != before.current_review.acknowledged_evidence_sha256
+        )
+        assert store._active_journal_entries() == original_entries
+        assert store.connection.execute("SELECT * FROM ClearingAllocations").fetchall() == original_allocations
+
+
+def test_unrelated_accounts_and_outside_saved_window_do_not_trigger_reconsideration(tmp_path):
+    path = tmp_path / "unrelated-evidence.db"
+    (loan,), (bank,) = guided_profile(path)
+    with ProfileStore.open(path) as store:
+        saved = _save_partial_review(store, loan, bank)
+        before = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        add_test_financial_account(store, FinancialAccount("other-bank", "Other cash account", "asset", "synthetic"))
+        _import_cash_rows(store, "other-bank", (("01/16/2026", "Other account evidence", "-$150.00"),))
+        _import_cash_rows(store, "bank", (("02/16/2026", "Outside January review", "-$150.00"),))
+        after = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        assert after.basis_sha256 != before.basis_sha256  # conservative write guard still advances
+        assert after.evidence_sha256 == before.evidence_sha256
+        assert not after.needs_reconsideration and after.current_review.review_id == saved.review_id
+        assert after.current_review.scope.account_ids == ("bank",) and after.current_review.scope == SCOPE
+
+
+def test_saved_candidates_and_exact_allocations_survive_paging_search_and_browsed_date_scope(tmp_path):
+    path = tmp_path / "saved-browse.db"
+    (loan,), bank_rows = guided_profile(path, banks=tuple(("01/14/2026", -(60000 + i)) for i in range(61)))
+    chosen_bank = bank_rows[-1]
+    with ProfileStore.open(path) as store:
+        saved = _save_partial_review(store, loan, chosen_bank)
+        before = store.connection.total_changes
+        expected = {row: capacity for capacity in capacities(store) for row in capacity.row_ids}
+        for scope, page, search in (
+            (SCOPE, 0, ""),
+            (SCOPE, 1, ""),
+            (SCOPE, 0, "no matching rows"),
+            (replace(SCOPE, start=date(2026, 2, 1), end=date(2026, 2, 28)), 0, ""),
+        ):
+            snapshot = store.loan_resolution_snapshot(
+                PREFERENCES, focus_row_id=loan, scope=scope, page=page, search=search
+            )
+            assert snapshot.current_review.review_id == saved.review_id
+            assert snapshot.current_review.scope == SCOPE
+            assert tuple(row.row_id for row in snapshot.selected_candidates) == (chosen_bank,)
+            assert snapshot.current_review.selection.allocations == (LoanClearingSelection(loan, chosen_bank, 50000),)
+            assert not snapshot.needs_reconsideration
+            assert snapshot.focus.allocated_minor == expected[loan].allocated_minor == 50000
+            assert snapshot.focus.remaining_minor == expected[loan].remaining_minor == 0
+            chosen = snapshot.selected_candidates[0]
+            assert chosen.allocated_minor == expected[chosen_bank].allocated_minor == 50000
+            assert chosen.remaining_minor == expected[chosen_bank].remaining_minor == 10060
+            for row in snapshot.current_residuals:
+                assert (row.allocated_minor, row.remaining_minor) == (
+                    expected[row.row_id].allocated_minor,
+                    expected[row.row_id].remaining_minor,
+                )
+            if scope != SCOPE or search:
+                assert snapshot.candidates == () and snapshot.total_count == 0
+        assert store.connection.total_changes == before

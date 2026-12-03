@@ -341,6 +341,19 @@ def capacity_map(store, *, excluding_review_ids=()):
     return {item.endpoint_id: item for item in capacities(store, excluding_review_ids=excluding_review_ids)}
 
 
+def has_amount_relationships(store):
+    """Revision-scoped admission for optional projections on legacy consumers."""
+    return store._read_snapshot_cached(
+        "guided_loan_has_amount_relationships",
+        lambda: (
+            store.connection.execute(
+                "SELECT 1 FROM ClearingAllocationSets UNION ALL SELECT 1 FROM LoanDirectSchoolUses LIMIT 1"
+            ).fetchone()
+            is not None
+        ),
+    )
+
+
 def require_unallocated(store, event_id):
     # Full legacy links retain their existing guard and error semantics.
     # This checks the additional partial/direct-school dependency explicitly.

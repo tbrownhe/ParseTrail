@@ -499,9 +499,9 @@ def unmatched_items(store, *, start=None, end=None, as_of=None):
             for day, _provenance in dates
         )
 
-    from parsetrail.core.clearing_allocations import capacity_map
+    from parsetrail.core.clearing_allocations import capacity_map, has_amount_relationships
 
-    capacities = capacity_map(store)
+    capacities = capacity_map(store) if has_amount_relationships(store) else {}
     return tuple(
         replace(item, gross_minor=capacities[item.id].remaining_minor)
         if item.id in capacities and capacities[item.id].allocated_minor

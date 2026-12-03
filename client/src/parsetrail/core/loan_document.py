@@ -79,9 +79,9 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
                 if link.status == "active"
                 for identity in (link.outgoing_id, link.incoming_id)
             }
-            from parsetrail.core.clearing_allocations import capacity_map
+            from parsetrail.core.clearing_allocations import capacity_map, has_amount_relationships
 
-            capacities = capacity_map(store)
+            capacities = capacity_map(store) if has_amount_relationships(store) else {}
             states = tuple(
                 (
                     item.id,
@@ -117,6 +117,7 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
                 if event.status == "active" and event.manifest.bank is not None
                 for proof in event.manifest.components
             } | {event.row_id for event in origination.events if event.status == "active" and event.mode == "expense"}
+            complete.update(row_id for item in items if item.id in matched for row_id in item.row_ids)
             unresolved = {
                 row_id
                 for row_id in resolution_rows

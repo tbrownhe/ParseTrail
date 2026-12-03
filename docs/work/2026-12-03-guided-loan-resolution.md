@@ -415,3 +415,38 @@ admission pass; source-file signatures remain unchanged. Initial scoped workspac
 reads were 0.35–0.37 s with 296 candidates, 50-row pages and 35 coverage records.
 No fallback to the earlier owner copy is needed. These are preliminary headless
 measurements; final native journey and write/refresh profiling remain pending.
+
+Integration/performance gate: 130 broader financial/service/report regressions,
+28 ordinary-edit checks, 48 focused guided/migration/consumer checks, and four
+presentation-cache authority/invalidation regressions pass. An added native
+review-filter check finds partial school expense by its saved category. Scoped
+read tests now prove actual statement gaps despite spanning activity-export dates,
+later-evidence acknowledgment, unrelated-evidence stability and saved off-page
+selection retention. The independent reviewer confirmed cross-month cash,
+income/full-school correction, original navigation/export literal-text safety and
+withdrawal; no remaining financial/persistence findings. Its legacy whole-match
+hub-completion finding was fixed and covered by a targeted regression.
+
+Measured populated read cost was dominated by repeated validation of the same
+transfer-side capacity. Bounded presentation-only reuse now invalidates for profile
+revision, external SQLite data version and local writes, and is bypassed by audits
+and financial write transactions. Independent local/external/rollback/actor probes
+pass. Existing review consumers skip optional amount projections when no records
+exist; their established query-count scale gate passes unchanged. Receipt reference
+projection reads only participating rows instead of all profile observations.
+
+Warm populated paging is 0.20–0.22 s (cold saved workspace 0.49–0.54 s). Exact
+trial financial preview takes 0.55–0.56 s, commit 1.66–1.82 s, and separate current
+workspace reconciliation 0.37–0.39 s. Trace counts for those financial operations
+are 102 statements for preview and 1,279/1,336 for the atomic write (including
+revision/consistency triggers). No original/parser BLOB reads were attempted;
+no transfer candidate graph was built. Both populated trial writes passed full
+audit and reopen. These trials are test judgments only, not owner-approved
+financial interpretations. Immediate verified-result rendering is being integrated
+so reconciliation does not delay the first meaningful saved result.
+
+Native functional verification reached 85 passing combined checks with raw exit 0.
+UI review then identified hidden authoring actions at 900px, money buried below
+coverage in preview, and inadequate saved bank-remainder/draft-state messaging.
+Those are open implementation findings; this functional pass does not close
+visual quality, later-evidence comparison or fresh discovery.
