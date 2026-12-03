@@ -3,11 +3,12 @@
 Date: 2026-12-02. Baseline: `77e3f4e`, schema 39 / Alembic baseline 34.
 Owner authorization: implement the discussed MOHELA workflow; unsupported rows
 remain unreviewed, with no Defer state. Disposable profile copies are authorized.
-The source-running app was checked and is stopped. Owner data stays read-only.
+The source-running app was checked and is stopped. Owner data stayed read-only
+during development; subsequent owner-authorized activation is recorded below.
 Implementation: complete. Core, populated-copy and final combined native checks
 pass. Independent financial and UI findings are resolved.
-Owner acceptance, profile activation and release authorization remain separate
-from agent checks.
+Owner acceptance and release authorization remain separate from agent checks.
+The subsequent owner-authorized preserving profile activation is complete.
 
 ## Evidence and accounting decisions
 
@@ -165,7 +166,8 @@ guarantees. Cold migration/admission include explicit deeper checks and are not
 per-click costs. Private diagnostics remain ignored under
 `scratch/mohela-validation/b8d67224/`. An earlier diagnostic script used an invalid
 snapshot argument and was corrected; its partial run is not counted as complete.
-No original statement files or live profile were modified.
+During these development checks, no original statement files or live profile
+were modified. Subsequent authorized activation is recorded below.
 
 ## Integrated UI, discovery and findings
 
@@ -226,15 +228,35 @@ installed/release verification remain unperformed.
 
 Public synthetic artifacts remain ignored under `scratch/mohela-native-final-pass/`,
 `scratch/mohela-ux-integrated/` and the final combined native root. Daily-profile
-migration/activation and real accounting decisions remain separate owner actions.
+migration/activation and real accounting decisions require their separate owner
+scope; the subsequent activation authorization and result are recorded below.
 
 The concrete backup/activation helper was also exercised against a public
 synthetic populated schema-39 profile: verified recovery copy, migration, exact
 all-row parity and full audit pass without any new financial review. It has not
-been run against the daily profile. The named owner profile remains unchanged;
-preserving activation is pending explicit authorization.
+been run against the daily profile at that development boundary. The subsequent
+owner-authorized activation is recorded below.
 
 Logical commits: `4767123` (scope before edits), `dd83894` (accounting/schema/API
 and preservation checks), and `047a9df` (integrated desktop and native recovery
 checks). Hooks pass; one frozen-DDL file received line-ending-only normalization
 before the successful core commit, verified with an ignore-end-of-line diff.
+
+## Owner-authorized preserving activation
+
+The owner explicitly authorized migration after implementation and verification
+were committed. The source-running app was checked and no normal ParseTrail
+process was running. The tested helper first created an offline schema-39 recovery
+backup, independently verified every saved logical row plus quick/FK checks, and
+confirmed the selected profile did not change during backup. It then applied
+schema 40 in place in 21.974 seconds and reopened read-only for the full audit,
+exact every-existing-row parity and foreign-key verification. All checks pass;
+raw process exit is 0. Identity, financial revisions, journals, saved reviews and
+source evidence are preserved. No financial reviews, matches or postings were
+created, and settings/Originals were not changed. The app was not launched.
+
+Recovery and verification records are under the named profile's `offline-backups`
+folder; the private exact path/result is also retained in ignored
+`scratch/mohela-validation/owner-activation.json`. This establishes authorized
+schema activation and preservation, not owner acceptance of the new review journey
+or general release/platform readiness.
