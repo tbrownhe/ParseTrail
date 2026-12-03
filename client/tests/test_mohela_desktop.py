@@ -111,7 +111,7 @@ def test_activity_landing_types_numeric_sort_and_unknown_notice(qtbot, qapp, tmp
     assert view._current().row_id == rows[0]
     assert [view._row_at(i).amount_minor for i in range(4)] == [-10000, 0, 10000, 250000]
     view.navigation.reveal_row(rows[2])
-    assert not view.action_button.isEnabled()
+    assert view.action_button.isEnabled() and "Inspect source evidence" in view.action_button.text()
     assert "no quantified" in view.status.text() and "Unreviewed" in view.status.text()
     view.refresh()
     wait_for_jobs(view)
@@ -384,7 +384,7 @@ def test_integrated_source_entry_payment_handoff_and_disbursement_unknown(
             for i in range(window.pages.count())
         ],
     )
-    assert not view.action_button.isEnabled()
+    assert view.action_button.isEnabled() and "Inspect source evidence" in view.action_button.text()
     JourneyArtifacts(journey_artifacts, qapp, size).capture("integrated-capitalization-source", window)
     inspected = []
 
@@ -503,7 +503,7 @@ def test_quantified_capitalization_is_unsupported_without_claiming_zero(qtbot, t
     qtbot.addWidget(view)
     wait_for_jobs(view)
     view.navigation.reveal_row(rows[2])
-    assert not view.action_button.isEnabled()
+    assert view.action_button.isEnabled() and "Inspect source evidence" in view.action_button.text()
     assert "no quantified" not in view.status.text()
     assert "outside the supported" in view.status.text()
     assert "$10.00" in view.components.text()

@@ -6,6 +6,7 @@ from weakref import ref
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -68,6 +69,7 @@ class LoanDocumentReview(QWidget):
         self.origination_rows = {}
         self.origination_events = {}
         self.activity_kinds = {}
+        self.source_parser_id = ""
         self.loan_setups = ()
         self._selected_after_read = None
         self.navigation = _LoanNavigation(self)
@@ -91,6 +93,27 @@ class LoanDocumentReview(QWidget):
         )
         self.explanation.setWordWrap(True)
         layout.addWidget(self.explanation)
+        browse = QHBoxLayout()
+        self.kind_filter = QComboBox()
+        self.kind_filter.setAccessibleName("Loan activity kind filter")
+        for label, kind in (
+            ("All activity", None),
+            ("Payments", "payment"),
+            ("Disbursements", "disbursement"),
+            ("Capitalization", "capitalization"),
+            ("Other", "other"),
+        ):
+            self.kind_filter.addItem(label, kind)
+        self.kind_filter.currentIndexChanged.connect(self._filter_changed)
+        browse.addWidget(self.kind_filter)
+        self.next_unreviewed = QPushButton("Next unreviewed")
+        self.next_unreviewed.setToolTip(
+            "Select the next unreviewed source row in visible table order, wrapping to the first; nothing is posted."
+        )
+        self.next_unreviewed.clicked.connect(self._next_unreviewed)
+        browse.addWidget(self.next_unreviewed)
+        browse.addStretch()
+        layout.addLayout(browse)
         self.status = QLabel("Loading loan evidence…")
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
@@ -123,6 +146,7 @@ class LoanDocumentReview(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(0, Qt.AscendingOrder)
+        self.table.model().layoutChanged.connect(self._filter_changed)
         install_original_navigation(self.table, self, self._original_request, profile=workspace.profile_path)
         self.table.itemSelectionChanged.connect(self._selected)
         layout.addWidget(self.table, 1)
@@ -195,6 +219,7 @@ class LoanDocumentReview(QWidget):
             return
         snapshot, origination, setup = result.loan, result.origination, result.setup
         self.activity_kinds = dict(result.activity_kinds)
+        self.source_parser_id = result.source_parser_id
         names = tuple(dict.fromkeys(row.account_name or "Unassigned loan" for row in snapshot.components))
         source = "MOHELA activity export" if result.source_parser_id.startswith("mohela_") else "Loan statement"
         span = (
@@ -282,23 +307,80 @@ class LoanDocumentReview(QWidget):
                 self.table.setItem(index, column, item)
         self.table.setSortingEnabled(True)
         self.table.blockSignals(False)
+        self._update_progress()
+        self._apply_kind_filter()
         if not self._select_row(self._selected_after_read) and self.rows:
-            self.table.selectRow(0)
+            self._select_first_visible()
         self._selected_after_read = None
         self._selected()
 
     def _select_row(self, row_id):
         for index in range(self.table.rowCount()):
             if self.table.item(index, 0).data(Qt.UserRole) == row_id:
+                if self.table.isRowHidden(index):
+                    self.kind_filter.setCurrentIndex(0)
                 self.table.selectRow(index)
                 self.table.scrollToItem(self.table.item(index, 0))
                 return True
         return False
 
+    def _saved(self, row):
+        return row.row_id in self.origination_events or self._event(row) is not None
+
+    def _matches_kind(self, row, kind):
+        return (
+            kind is None
+            or self._kind(row) == kind
+            or kind == "other"
+            and self._kind(row) not in {"payment", "disbursement", "capitalization"}
+        )
+
+    def _update_progress(self):
+        posted = sum(self._saved(row) for row in self.rows)
+        self.explanation.setText(
+            f"{len(self.rows)} source rows · {len(self.rows) - posted} unreviewed · {posted} posted"
+        )
+        self.kind_filter.blockSignals(True)
+        for index, label in enumerate(("All activity", "Payments", "Disbursements", "Capitalization", "Other")):
+            count = sum(self._matches_kind(row, self.kind_filter.itemData(index)) for row in self.rows)
+            self.kind_filter.setItemText(index, f"{label} ({count})")
+        self.kind_filter.blockSignals(False)
+
+    def _apply_kind_filter(self):
+        kind = self.kind_filter.currentData()
+        for index in range(self.table.rowCount()):
+            row = self._row_at(index)
+            self.table.setRowHidden(index, row is None or not self._matches_kind(row, kind))
+
+    def _select_first_visible(self):
+        self.table.clearSelection()
+        for index in range(self.table.rowCount()):
+            if not self.table.isRowHidden(index):
+                self.table.selectRow(index)
+                return
+
+    def _filter_changed(self, *_args):
+        self._apply_kind_filter()
+        if self._current() is None:
+            self._select_first_visible()
+        self._selected()
+
+    def _next_unreviewed(self):
+        if self.jobs.pending:
+            return
+        current = self.table.currentRow()
+        size = self.table.rowCount()
+        for offset in range(1, size + 1):
+            index = (current + offset) % size
+            if not self.table.isRowHidden(index) and not self._saved(self._row_at(index)):
+                self.table.selectRow(index)
+                self.table.scrollToItem(self.table.item(index, 0))
+                return
+
     def _current(self):
         selected = self.table.selectionModel().selectedRows()
         index = selected[0].row() if selected else -1
-        return self._row_at(index)
+        return self._row_at(index) if index >= 0 and not self.table.isRowHidden(index) else None
 
     def _row_at(self, index):
         item = self.table.item(index, 0) if index >= 0 else None
@@ -341,9 +423,16 @@ class LoanDocumentReview(QWidget):
         row = self._current()
         self.action_button.setEnabled(
             row is not None
-            and row.account_id is not None
             and not self.jobs.pending
-            and self._kind(row) not in {"capitalization", "unsupported"}
+            and (row.account_id is not None or self._kind(row) in {"capitalization", "unsupported"})
+        )
+        self.kind_filter.setEnabled(not self.jobs.pending)
+        self.next_unreviewed.setEnabled(
+            not self.jobs.pending
+            and any(
+                not self.table.isRowHidden(index) and not self._saved(self._row_at(index))
+                for index in range(self.table.rowCount())
+            )
         )
         self.action_button.setVisible(bool(self.rows) or not self.loan_setups)
         saved = row is not None and (
@@ -352,24 +441,11 @@ class LoanDocumentReview(QWidget):
             else self._event(row) is not None
         )
         set_field_state(self.action_button, "ready" if self.action_button.isEnabled() and not saved else "neutral")
-        complete = bool(self.rows) and all(
-            item.row_id in self.origination_events
-            if self._kind(item) in {"origination", "disbursement"}
-            else self._event(item) is not None
-            for item in self.rows
-        )
-        self.explanation.setText(
-            "This statement records a loan balance. Establish its borrowing from dated funding evidence when available."
-            if self.loan_setups and not self.rows
-            else "Review complete. You can inspect the saved evidence or resolve unmatched counterparts in Transfers."
-            if complete
-            else "Review printed payments and evidenced disbursement destinations. Match bank counterparts later in Transfers."
-        )
         self.transfers_button.setVisible(False)
         if row is None:
             self.components.clear()
             self.status.setText(
-                "Select an activity to inspect its components."
+                "No source rows match this activity filter. Choose another kind."
                 if self.rows
                 else "The statement records a loan balance without a dated disbursement. Find its funding evidence above; you can return after importing the bank statement."
                 if self.loan_setups
@@ -389,18 +465,17 @@ class LoanDocumentReview(QWidget):
                 f"{row.description or 'Loan activity'} · printed total {_money(row.amount_minor)} · {details}"
             )
             if kind == "capitalization":
-                self.action_button.setText("Needs quantified evidence")
+                self.action_button.setText("Inspect source evidence…")
                 if self._zero_capitalization(row):
                     self.status.setText(
                         "Unreviewed. This capitalization notice establishes no quantified principal or interest change. Inspect supporting evidence; a zero amount cannot complete this review."
                     )
                 else:
-                    self.action_button.setText("Inspect capitalization evidence")
                     self.status.setText(
                         "Unreviewed. Capitalization accounting is outside the supported review shapes. Inspect the printed amounts in source evidence before establishing any principal or interest change."
                     )
             elif kind == "unsupported":
-                self.action_button.setText("Inspect source evidence")
+                self.action_button.setText("Inspect source evidence…")
                 self.status.setText(
                     "Unreviewed. This activity is outside the supported payment or disbursement shapes. Inspect the source evidence."
                 )
@@ -481,7 +556,7 @@ class LoanDocumentReview(QWidget):
                 "Printed component facts are retained; resolve the account or component prerequisites below."
             )
         event = self._event(row)
-        self.action_button.setText("View payment" if event else "Review loan payment…")
+        self.action_button.setText("View saved payment…" if event else "Review this payment…")
         if event:
             unresolved = self._event_unresolved(event)
             self.transfers_button.setVisible(event.manifest.bank is None)
@@ -510,6 +585,9 @@ class LoanDocumentReview(QWidget):
         if row is None or self.jobs.pending or not self.action_button.isEnabled():
             return
         event = self._event(row)
+        if self._kind(row) in {"capitalization", "unsupported"}:
+            self._open_source()
+            return
         if self._kind(row) == "disbursement":
             from parsetrail.gui.loan_disbursement_review import LoanDisbursementReview
 
@@ -552,12 +630,14 @@ class LoanDocumentReview(QWidget):
             event_id=event.event_id if event else None,
             source_sha256=self.source_sha256,
             focus_row_id=row.row_id,
+            focused_payment=self.source_parser_id
+            in {"mohela_account_history_export", "mohela_detailed_export", "pdf_capitaloneauto_202402"},
         )
         dialog.transfers_requested.connect(self.transfers_requested)
         try:
             dialog.exec()
             posted = dialog.initial_posting_succeeded
-            saved = dialog.jobs.commit_count > 0
+            saved = dialog.jobs.commit_count > 0 or dialog.outcome_may_have_changed
         finally:
             dialog.deleteLater()
         if saved:
@@ -608,5 +688,8 @@ class LoanDocumentReview(QWidget):
         self.table.setRowCount(0)
         self.components.clear()
         self.action_button.setEnabled(False)
+        self.kind_filter.setEnabled(False)
+        self.next_unreviewed.setEnabled(False)
         set_field_state(self.action_button, "neutral")
         self.status.setText("Loan evidence is unavailable. Reload to retry; saved work is unchanged.")
+        self.explanation.setText("Source-row counts unavailable · reload to retry")

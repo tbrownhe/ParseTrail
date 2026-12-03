@@ -103,6 +103,7 @@ def test_printed_components_and_exact_source_handoff_without_date_permission(
         wait_for_jobs(dialog)
         assert len(dialog.rows) == 1 and dialog.rows[0].row_id == rows[0]
         assert dialog.components.currentRow() == 0
+        assert dialog._focused_payment
         assert dialog.components.item(0, 0).checkState() == Qt.Unchecked
         assert dialog.bank.currentData() is None and not dialog.confirm.isEnabled()
         assert dialog.reason.text() == "Initial Review"

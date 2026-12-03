@@ -34,6 +34,7 @@ from parsetrail.core.loan_automation import AUTOMATIC_REASON
 from parsetrail.core.loan_payments import CLEARING, INTEREST, component_entry
 from parsetrail.core.original_navigation import OriginalRowRequest
 from parsetrail.core.profile_commands import CompoundCommand, StoreCommand
+from parsetrail.core.profile_service import ProfileCommitUncertain
 from parsetrail.core.profile_store import ProfileFormatError
 from parsetrail.core.source_evidence import SourceLocation
 from parsetrail.gui.cash_activity_review import _money
@@ -177,7 +178,9 @@ def manifest_details(manifest, *, inverse=False):
 class LoanPaymentReview(QDialog):
     """The store owns source admission, exact proofs, stale checks and transactions."""
 
-    def __init__(self, workspace, parent=None, *, event_id=None, source_sha256=None, focus_row_id=None):
+    def __init__(
+        self, workspace, parent=None, *, event_id=None, source_sha256=None, focus_row_id=None, focused_payment=False
+    ):
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
@@ -192,6 +195,12 @@ class LoanPaymentReview(QDialog):
         self._requested_event_id = event_id
         self._source_sha256 = source_sha256
         self._focus_row_id = focus_row_id
+        self._focused_payment = focused_payment
+        self._focused_initial_selection_pending = focused_payment and event_id is None
+        self._focused_selected = False
+        self.outcome_may_have_changed = False
+        self._unconfirmed = None
+        self._submitted_write = None
         self._open_saved_history = event_id is not None
         self.labels, self.banks, self.rows = {}, {}, ()
         self.resolution_states = {}
@@ -212,6 +221,10 @@ class LoanPaymentReview(QDialog):
         self.reload.clicked.connect(self.refresh)
         header.addWidget(self.reload)
         layout.addLayout(header)
+        self.focused_context = _label()
+        self.focused_context.setStyleSheet("font-weight: 600")
+        self.focused_context.setVisible(focused_payment)
+        layout.addWidget(self.focused_context)
         self.mode = QComboBox()
         self.mode.setMinimumContentsLength(35)
         self.mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -388,11 +401,10 @@ class LoanPaymentReview(QDialog):
         self.open_bank.clicked.connect(self._preview_bank)
         bank_row.addWidget(self.open_bank)
         layout.addLayout(bank_row)
-        layout.addWidget(
-            _label(
-                "Select the payment components to post. Match a paying-account transaction now, or resolve it later in Transfers."
-            )
+        self.source_guidance = _label(
+            "Select the payment components to post. Match a paying-account transaction now, or resolve it later in Transfers."
         )
+        layout.addWidget(self.source_guidance)
         self.components = _table(
             (
                 "Use",
@@ -417,7 +429,7 @@ class LoanPaymentReview(QDialog):
         )
         self.components.setMinimumHeight(70)
         self.components.setColumnHidden(8, True)
-        self.components.itemChanged.connect(self._draft_changed)
+        self.components.itemChanged.connect(self._component_changed)
         self.components.itemSelectionChanged.connect(self._component_selected)
         self.source_splitter = QSplitter(Qt.Vertical)
         self.source_splitter.addWidget(self.components)
@@ -453,6 +465,8 @@ class LoanPaymentReview(QDialog):
     def refresh(self, *_args):
         if self.jobs.writing:
             return
+        if self._unconfirmed is not None:
+            self._unconfirmed.pop("followup_requested", None)
         selected_id = self.mode.currentData() or self._requested_event_id
         self._requested_event_id = None
         self.snapshot = self.preview = self.selected_event = None
@@ -474,6 +488,39 @@ class LoanPaymentReview(QDialog):
         self.labels = cash_account_labels(snapshot.accounts)
         self.banks = {bank.row_id: bank for bank in snapshot.bank_movements}
         self.rows = snapshot.components
+        focused_draft = self._focused_payment and event is None
+        self.assumed_dates.setText(
+            "Allow this activity date as an assumed accounting date"
+            if focused_draft
+            else "Allow best guess posting dates when a statement does not print one"
+        )
+        if focused_draft:
+            self.rows = tuple(row for row in self.rows if row.row_id == self._focus_row_id)
+        elif self._focused_payment and event is not None:
+            siblings = {proof.row_id for proof in event.manifest.components}
+            self.rows = tuple(row for row in self.rows if row.row_id in siblings)
+        self.setWindowTitle("Review selected loan payment" if focused_draft else "Evidenced loan payments")
+        self.mode.setVisible(not focused_draft)
+        self.source_guidance.setText(
+            "Review this selected payment. Match a paying-account transaction now, or leave the bank side for Transfers later."
+            if focused_draft
+            else "Review the whole saved payment and all its components. A correction replaces every saved leg."
+            if self._focused_payment and event is not None
+            else "Select the payment components to post. Match a paying-account transaction now, or resolve it later in Transfers."
+        )
+        if focused_draft:
+            row = self.rows[0] if self.rows else None
+            proof = row.proof if row else None
+            self.focused_context.setText(
+                f"Selected payment · {row.account_name or 'Unassigned loan'} · activity {row.activity_date or 'date unknown'}\n"
+                f"Printed total {_money(row.amount_minor)} · principal reduction {_money(proof.principal_minor)} · interest expense {_money(proof.interest_minor)}"
+                if proof
+                else "Selected payment needs evidence review. Inspect its printed components and account/date prerequisites."
+            )
+        elif self._focused_payment and event is not None:
+            self.focused_context.setText(
+                f"Whole saved payment · {len(event.manifest.components)} source rows · principal {_money(event.manifest.principal_minor)} · interest {_money(event.manifest.interest_minor)}"
+            )
         self.mode.blockSignals(True)
         self.mode.clear()
         self.mode.addItem("New evidenced loan payment — draft", None)
@@ -512,7 +559,14 @@ class LoanPaymentReview(QDialog):
             self.bank.setCurrentIndex(self.bank.findData(event.manifest.bank.row_id))
         self.bank.blockSignals(False)
         selected_rows = {proof.row_id for proof in event.manifest.components} if event else set()
-        if event is None and self._select_only_payment and len(self.rows) == 1 and self.rows[0].eligible:
+        if focused_draft:
+            if len(self.rows) == 1 and self.rows[0].eligible:
+                if self._focused_initial_selection_pending:
+                    self._focused_initial_selection_pending = False
+                    self._focused_selected = True
+                if self._focused_selected:
+                    selected_rows = {self.rows[0].row_id}
+        elif event is None and self._select_only_payment and len(self.rows) == 1 and self.rows[0].eligible:
             selected_rows = {self.rows[0].row_id}
             self._select_only_payment = False
         account_kinds = {account.id: account.kind for account in snapshot.accounts}
@@ -679,8 +733,17 @@ class LoanPaymentReview(QDialog):
         height = 175 if expanded else 28
         self.source_splitter.setSizes([max(120, self.source_splitter.height() - height), height])
 
+    def _component_changed(self, item):
+        if self._focused_payment and self.selected_event is None and item.column() == 0:
+            self._focused_initial_selection_pending = False
+            self._focused_selected = item.checkState() == Qt.Checked
+        self._draft_changed()
+
     def _draft_changed(self, *_args):
         if self.jobs.writing:
+            return
+        if self._unconfirmed is not None:
+            self._lock_unconfirmed()
             return
         self.jobs.cancel_reads()
         self.preview = None
@@ -797,6 +860,9 @@ class LoanPaymentReview(QDialog):
 
     def _update_actions(self, *_args):
         if not hasattr(self, "confirm"):
+            return
+        if self._unconfirmed is not None:
+            self._lock_unconfirmed()
             return
         event = self.selected_event
         active = event is not None and event.status == "active"
@@ -918,7 +984,7 @@ class LoanPaymentReview(QDialog):
 
     def _resolve_transfer(self):
         event = self.selected_event
-        if event is not None and event.status == "active" and event.manifest.bank is None:
+        if self._unconfirmed is None and event is not None and event.status == "active" and event.manifest.bank is None:
             row_id = event.manifest.components[0].row_id
             if self.jobs.close():
                 self.accept()
@@ -953,7 +1019,12 @@ class LoanPaymentReview(QDialog):
         return "\n".join(lines)
 
     def _post(self):
-        if not self.confirm.isEnabled() or self.preview is None or self.snapshot is None:
+        if (
+            self._unconfirmed is not None
+            or not self.confirm.isEnabled()
+            or self.preview is None
+            or self.snapshot is None
+        ):
             return
         preview, snapshot, event = self.preview, self.snapshot, self.selected_event
         reference, reason = self.reference.text().strip(), self.reason.text().strip()
@@ -1001,12 +1072,19 @@ class LoanPaymentReview(QDialog):
         else:
             write = StoreCommand("post_reviewed_loan_payment", args, kwargs)
 
+        self._submitted_write = {
+            "operation": "post",
+            "manifest": preview.manifest,
+            "reference": reference,
+            "reason": reason,
+            "event_id": event.event_id if event else None,
+        }
         self.jobs.submit(("post", event is None), write, write=True)
         self.status.setText("Recording the confirmed whole payment. Wait for the saved result...")
 
     def _withdraw(self):
         event = self.selected_event
-        if not self.withdraw.isEnabled() or event is None:
+        if self._unconfirmed is not None or not self.withdraw.isEnabled() or event is None:
             return
         reason = self.reason.text().strip()
         message = (
@@ -1021,18 +1099,94 @@ class LoanPaymentReview(QDialog):
             "withdraw_reviewed_loan", (event.event_id,), {"expected_event_version": event.version, "reason": reason}
         )
 
+        self._submitted_write = {"operation": "withdraw", "event_id": event.event_id}
         self.jobs.submit(("withdraw",), write, write=True)
         self.status.setText("Recording the confirmed whole-payment withdrawal...")
 
+    def _lock_unconfirmed(self):
+        self.confirm.setEnabled(False)
+        self.withdraw.setEnabled(False)
+        self.resolve_button.setEnabled(False)
+        for widget in (
+            self.components,
+            self.bank,
+            self.mode,
+            self.assumed_dates,
+            self.auto_post,
+            self.reference,
+            self.reason,
+        ):
+            widget.setEnabled(False)
+        self.reload.setEnabled(not self.jobs.pending)
+        self.status.setText(
+            "Save outcome unconfirmed. Reload saved history before another financial action; the confirmed change may have been saved."
+        )
+
+    def _reconcile_unconfirmed(self, result):
+        snapshot, event, resolution, context = result
+        pending = self._unconfirmed
+        target = None
+        if pending["operation"] == "withdraw":
+            target = next((item for item in snapshot.history if item.event_id == pending["event_id"]), None)
+        else:
+            matches = [
+                item
+                for item in snapshot.history
+                if item.manifest == pending.get("manifest")
+                and item.reference == pending.get("reference")
+                and item.reason == pending.get("reason")
+            ]
+            replacing = next((item for item in snapshot.history if item.event_id == pending["event_id"]), None)
+            if replacing is not None:
+                matches = [item for item in matches if item.event_id == replacing.replacement_event_id]
+            target = next((item for item in matches if item.status == "active"), matches[-1] if matches else None)
+        # A first read discovers a possibly saved event; one additional scoped
+        # read admits that event's current correction snapshot. Never replay a write.
+        if (
+            target is not None
+            and (event is None or event.event_id != target.event_id)
+            and not pending.get("followup_requested")
+        ):
+            pending["followup_requested"] = True
+            self.jobs.submit(
+                ("snapshot", target.event_id),
+                CompoundCommand("loan_workspace", (target.event_id, self._source_sha256, self.review_preferences)),
+            )
+            self._lock_unconfirmed()
+            return
+        if target is not None:
+            event = target
+        self._unconfirmed = self._submitted_write = None
+        self._focused_initial_selection_pending = self._focused_selected = self._select_only_payment = False
+        self._open_saved_history = event is not None
+        self._notice = (
+            f"Saved history reloaded after an unconfirmed action. The selected payment is {event.status}; inspect its saved event and actions before continuing."
+            if event is not None
+            else "Saved history reloaded after an unconfirmed action. No matching payment event appears in current saved history. Review the source rows before a new confirmation."
+        )
+        if (
+            pending["operation"] == "post"
+            and pending["event_id"] is None
+            and self._initially_pending
+            and target is not None
+            and target.status == "active"
+        ):
+            self.initial_posting_succeeded = True
+        self._apply_snapshot(snapshot, event, resolution, context)
+
     def _job_completed(self, key, result):
         if key[0] == "snapshot":
-            self._apply_snapshot(*result)
+            if self._unconfirmed is not None:
+                self._reconcile_unconfirmed(result)
+            else:
+                self._apply_snapshot(*result)
         elif key[0] == "preview":
             if self.workspace.preferences() != self.review_preferences:
                 self.refresh()
             else:
                 self._apply_preview(result)
         else:
+            self._submitted_write = None
             self._notice = (
                 "Recorded. Refreshed history shows current state; original evidence and actions remain inspectable."
             )
@@ -1051,13 +1205,26 @@ class LoanPaymentReview(QDialog):
             self.refresh()
 
     def _job_failed(self, key, exc):
-        if key[0] == "preview":
+        if isinstance(exc, ProfileCommitUncertain) and key[0] in {"post", "withdraw"}:
+            self.outcome_may_have_changed = True
+            self.preview = None
+            self._unconfirmed = dict(self._submitted_write or {"operation": key[0], "event_id": None})
+            _fill(self.entry_table, ())
+            self.preview_details.clear()
+            self.summary.setText("The save outcome is unconfirmed. Reload and inspect saved history before continuing.")
+            self._lock_unconfirmed()
+        elif key[0] == "preview":
             self._preview_failed(exc)
         elif key[0] == "snapshot":
             self.snapshot = self.preview = self.selected_event = None
             self.banks, self.rows, self.labels = {}, (), {}
             self._clear_draft()
-            self.status.setText("Loan sources and event history could not be verified. Reload before another action.")
+            if self._unconfirmed is not None:
+                self._lock_unconfirmed()
+            else:
+                self.status.setText(
+                    "Loan sources and event history could not be verified. Reload before another action."
+                )
         else:
             self._notice = "The confirmed action was not recorded. Inspect refreshed sources and whole-event history."
             self.refresh()
@@ -1081,6 +1248,10 @@ class LoanPaymentReview(QDialog):
         if writing:
             self.confirm.setEnabled(False)
             self.withdraw.setEnabled(False)
+        self.components.setEnabled(not writing and self._unconfirmed is None)
+        self.bank.setEnabled(not writing and self._unconfirmed is None)
+        if self._unconfirmed is not None:
+            self._lock_unconfirmed()
 
     def reject(self):
         if self.jobs.close():
