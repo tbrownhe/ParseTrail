@@ -62,6 +62,16 @@ new features and UI changes do not require per-feature owner approval. Preserve
 specific native, installed/offline and release gates; record actual tested
 platforms and actual owner feedback separately from agent checks.
 
+For Windows Computer Use against the source client, use the existing locked
+`client/.venv/Scripts/pythonw.exe` GUI interpreter with an explicitly isolated
+profile and settings. Evaluate its returned window through normal app policy;
+do not rename binaries or change policy to evade a denial. The console
+`python.exe` and GUI `pythonw.exe` received different app decisions in the
+[MOHELA populated discovery attempt](docs/work/2026-12-02-mohela-loan-activity.md).
+That result does not require a copied runtime or change the normal terminal
+startup command. Record the actual executable, interactive outcome and shutdown
+evidence separately from scripted Qt checks and static screenshot reviews.
+
 Use one [work record](docs/work/README.md#packet-template) for substantial scope,
 decisions and verification. Update affected contracts and roadmap/TODO entries
 when applicable; keep validation details in the record and historical archives

@@ -302,6 +302,65 @@ Subsequent checks prove the owner database byte-identical and every baseline row
 in the disposable copy unchanged. Private preparation/outcome logs remain ignored
 under `scratch/mohela-usability/569198158b/`; the copy is retained for a permitted
 future attempt. No runtime changes, financial interpretation or daily-profile
-changes were made. The requested interactive usability evaluation remains
-incomplete until an allowed app-control surface or a human-led attempt is
-available. Existing screenshot-only reviews do not satisfy this new request.
+changes were made. At that stage the requested interactive evaluation remained
+incomplete; the subsequent permitted windowed-launch attempt is recorded below.
+Existing screenshot-only reviews did not satisfy this new request.
+
+### Windowed-launch diagnostic and resumed attempt
+
+The owner asked to try the normal `pythonw.exe` GUI launcher. The same unmodified
+workspace helper, disposable profile and isolated settings were launched with
+the existing windowed interpreter. Computer Use's normal app evaluation accepted
+the returned `pythonw.exe` window, and actual activation/capture succeeded. No
+executable was renamed and no app/security/approval policy was edited. The source
+remained in the repository; copying runtime code elsewhere was unnecessary.
+The original fresh reviewer still had no UI, implementation or prior-review
+knowledge and resumed the requested uncoached interactive attempt. The bounded
+attempt is complete, with these observed results:
+
+- Default Description search for the servicer returned no matches, including
+  after changing review status. Without hints the reviewer recovered by choosing
+  All fields and found the 29 MOHELA source rows.
+- They followed a payment through transaction review, the source loan landing
+  and payment dialog, inspected saved source evidence and exact journal effects,
+  and explicitly posted one supported lender-side payment. They understood the
+  principal/interest split, qualified assumed accounting date, unresolved bank
+  side and unknown opening. The unposted count changed from 29 to 28.
+- Resolve in Transfers eventually selected that payment and reported no
+  admissible counterpart. Preparation initially showed profile-wide scope and
+  remained visually busy across several observations. The reviewer clicked Cancel
+  preparation before results appeared; that may have raced normal completion and
+  is not evidence of a confirmed hang. No bank match was saved. Review source
+  returned to the correct loan row and its saved/unresolved state.
+- They inspected a disbursement, chose the unknown-destination branch and closed
+  with an explicit nothing-saved outcome. They also inspected capitalization,
+  understood the quantified-evidence limitation and did not attempt generic zero
+  completion. Missing destination/quantified evidence is a financial limitation,
+  not an observed functional failure.
+
+The three highest-priority guidance findings are named-account discovery,
+multi-surface owning-workflow routing, and retaining the selected payment's
+context/progress/next action during Transfers preparation. The reviewer expected
+account-aware search recovery, a more direct selected-activity task, and a clearer
+handoff instead of apparently profile-wide work. These support a guided Loan
+activity task hub with explicit account/source scope, remaining work and next-step
+actions, preserving deliberate Description search and existing posting authority.
+No runtime remediation has yet been implemented as part of this evaluation.
+
+The reviewer used only normal native Computer Use, read no implementation/tests/
+work records and received no control walkthrough. They normally closed the owned
+window; subsequent enumeration and independent process inspection found it gone.
+The launcher did not retain a raw process exit, so UI close/process absence is
+not raw-exit-0 evidence. Their reported size was approximately 1282x832 including
+window framing; smaller-size/accessibility testing is outside this attempt.
+No screenshot files were saved by the reviewer; transient tool observations were
+the interactive evidence, with private data kept out of routine summaries.
+
+Independent read-only persistence checks verify exactly one new LoanEvent and
+one new journal entry, zero new bank relationships/disbursement events, unchanged
+existing journals and a passing full copy audit/FK check. The owner database
+remains byte-identical to its preparation signature. Aggregate verification is
+ignored under `scratch/mohela-usability/569198158b/pythonw-review-outcome.json`.
+Seven other payment rows, 19 disbursements and two capitalization notices remain
+unposted; this was a bounded usability attempt, not complete reconciliation or
+owner acceptance. The disposable copy remains available for follow-up.
