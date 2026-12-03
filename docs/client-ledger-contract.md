@@ -218,6 +218,19 @@ and links both atomically. Existing openings/borrowing, assumed receipt dates,
 unequal amounts and reused/matched evidence block confirmation. Whole correction
 withdraws owned effects atomically while preserving an independent prior receipt.
 
+For admitted MOHELA activity with incomplete contextual evidence, an explicit
+guided explanation may associate source rows without posting or connect exact
+partial amounts between fully posted clearing endpoints. Each original lender
+and bank row is still consumed in full once. An authored school allocation posts
+only its explicitly supported expense against loan clearing, retaining typed
+original provenance without consuming the raw lender row again. Whole matches,
+partial relationships and school uses share one exact capacity limit. Unsupported
+specialist corrections remain refused; supported category/full-school corrections
+are explicit and atomic. Unknown remainder never implies a fee, expense or
+proportional principal/interest split. Later evidence requires reconsideration,
+not automatic replacement. The [single-store contract](client-unified-store.md#guided-loan-explanations-and-amount-allocations)
+defines persistence, coverage, history and receipt guarantees.
+
 Tangible assets use general managed classification and descriptive nicknames.
 An explicit **Asset purchase** interpretation moves the complete eligible cash,
 card or account-total register row into a selected tangible asset. It creates no
@@ -438,8 +451,13 @@ an unselected/card leg creates no selected cash movement. Residual clearing is
 qualified separately from the statement/account's own reconciliation result.
 Historical event context outside a report period adds no money. Account choices
 must distinguish permitted duplicate names; report refresh failures clear values.
-Later loan/split workflows must extend classification before completeness
-is claimed. See the [cash-movement packet](work/2026-10-25-v2-cash-movement.md).
+Confirmed MOHELA amount relationships retain one complete bank movement. When
+one bank side explains a full lender payment, its printed principal/interest split
+can be displayed; a partial lender attribution remains a gross loan-payment
+component with unavailable principal/interest attribution. Borrowing proceeds
+are not income. Unexplained bank capacity remains separately qualified. Later
+unsupported loan/split shapes must extend classification before completeness is
+claimed. See the [cash-movement packet](work/2026-10-25-v2-cash-movement.md).
 
 Track independently: balanced/posted state, interpretation review, evidence
 allocation completeness, statement reconciliation, source capture, and

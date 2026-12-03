@@ -181,6 +181,7 @@ class WorkspaceWindow(QMainWindow):
         self._import_presentation_timer.timeout.connect(self._show_import_surface)
         self._close_after_import = False
         self._pending_loan_task_source = None
+        self._loan_resolution_import = None
         self._loan_task_inventory_refreshed = False
         self._consolidation_dialog = None
         self._inventory_worker = None
@@ -621,6 +622,11 @@ class WorkspaceWindow(QMainWindow):
         self.review_tabs.currentChanged.connect(self._review_tab_changed)
         review_layout = QVBoxLayout(statement_review)
         review_layout.setSpacing(4)
+        self.review_document_header = QWidget()
+        header_layout = QVBoxLayout(self.review_document_header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(4)
+        review_layout.addWidget(self.review_document_header)
         self.pages.addWidget(review)
         document_switch = QHBoxLayout()
         document_switch.addWidget(QLabel("Document:"))
@@ -633,18 +639,18 @@ class WorkspaceWindow(QMainWindow):
         self.next_document_button = QPushButton("Next needs attention")
         self.next_document_button.clicked.connect(self._next_document)
         document_switch.addWidget(self.next_document_button)
-        review_layout.addLayout(document_switch)
+        header_layout.addLayout(document_switch)
         self.back_to_account_documents = QPushButton("Back to account statements")
         self.back_to_account_documents.clicked.connect(self._back_to_account_statements)
         self.back_to_account_documents.hide()
-        review_layout.addWidget(self.back_to_account_documents)
+        header_layout.addWidget(self.back_to_account_documents)
         self.review_period = QLabel()
         self.review_period.setWordWrap(True)
         self.review_period.setTextFormat(Qt.PlainText)
         self.review_period.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.review_period.setAccessibleName("Selected document period")
         self.review_period.hide()
-        review_layout.addWidget(self.review_period)
+        header_layout.addWidget(self.review_period)
         self.review_context = QLabel("Choose a document to review.")
         self.review_context.setWordWrap(True)
         self.review_context.setTextFormat(Qt.PlainText)
@@ -672,7 +678,7 @@ class WorkspaceWindow(QMainWindow):
         self.related_menu.addAction("Statement coverage and checks…", self._open_statement_coverage)
         related.setMenu(self.related_menu)
         review_heading.addWidget(related)
-        review_layout.addLayout(review_heading)
+        header_layout.addLayout(review_heading)
         journey_actions = QHBoxLayout()
         self.review_progress = QLabel()
         self.review_progress.setWordWrap(True)
@@ -690,7 +696,7 @@ class WorkspaceWindow(QMainWindow):
         self.back_to_report_button.clicked.connect(self._back_to_report)
         self.back_to_report_button.hide()
         review_heading.addWidget(self.back_to_report_button)
-        review_layout.addLayout(journey_actions)
+        header_layout.addLayout(journey_actions)
         completion_row = QHBoxLayout()
         self.review_completion = QLabel()
         self.review_completion.setWordWrap(True)
@@ -701,7 +707,7 @@ class WorkspaceWindow(QMainWindow):
         self.previous_document_button.clicked.connect(self._back_to_completed_statement)
         self.previous_document_button.hide()
         completion_row.addWidget(self.previous_document_button)
-        review_layout.addLayout(completion_row)
+        header_layout.addLayout(completion_row)
         account_group = QGroupBox("Account association")
         self.account_group = account_group
         account_controls = QHBoxLayout(account_group)
@@ -712,7 +718,7 @@ class WorkspaceWindow(QMainWindow):
         self.review_button = QPushButton("Assign rows without an account")
         self.review_button.clicked.connect(self._review_account)
         account_controls.addWidget(self.review_button)
-        review_layout.addWidget(account_group)
+        header_layout.addWidget(account_group)
         self.account_assignment_status = QLabel()
         self.account_assignment_status.setWordWrap(True)
         account_controls.insertWidget(0, self.account_assignment_status, 1)
@@ -751,7 +757,7 @@ class WorkspaceWindow(QMainWindow):
         self.review_guidance = QLabel()
         self.review_guidance.setWordWrap(True)
         activity_layout.addWidget(self.review_guidance)
-        review_layout.addWidget(activity_group)
+        header_layout.addWidget(activity_group)
         activity_group.hide()
         self.review_host = QVBoxLayout()
         review_layout.addLayout(self.review_host, 1)
@@ -1542,7 +1548,9 @@ class WorkspaceWindow(QMainWindow):
     def _discard_review(self):
         if self._review_widget is None:
             return True
-        if getattr(getattr(self._review_widget, "jobs", None), "writing", False):
+        if getattr(
+            self._review_widget, "review_writing", getattr(getattr(self._review_widget, "jobs", None), "writing", False)
+        ):
             self.status.setText("Finishing the confirmed review before changing its document…")
             return False
         if (
@@ -1577,6 +1585,7 @@ class WorkspaceWindow(QMainWindow):
             return
         if not self._discard_review():
             return
+        self.review_document_header.show()
         if summary.parser_id == REGISTER_PARSER:
             from parsetrail.gui.liability_register_review import LiabilityRegisterReview
 
@@ -1585,6 +1594,7 @@ class WorkspaceWindow(QMainWindow):
             from parsetrail.gui.loan_document_review import LoanDocumentReview
 
             view = LoanDocumentReview(self.workspace, source_id, self)
+            view.preferences_changed.connect(self._sync_preference_controls)
         elif summary.parser_id in SUMMARY_VALUE_PARSERS:
             from parsetrail.gui.statement_summary_review import StatementSummaryReview
 
@@ -1626,10 +1636,19 @@ class WorkspaceWindow(QMainWindow):
         transfers_requested = getattr(view, "transfers_requested", None)
         if transfers_requested is not None:
             transfers_requested.connect(self._open_transfers, Qt.QueuedConnection)
-        view.jobs.busy_changed.connect(self._embedded_busy)
+        import_requested = getattr(view, "import_requested", None)
+        if import_requested is not None:
+            import_requested.connect(self._import_for_loan_resolution)
+        resolution_visibility = getattr(view, "resolution_visibility_changed", None)
+        if resolution_visibility is not None:
+            resolution_visibility.connect(self._loan_resolution_visibility)
+        getattr(view, "busy_changed", view.jobs.busy_changed).connect(self._embedded_busy)
         columns = getattr(view, "columns", None)
         if columns is not None:
             columns.presentation.jobs.busy_changed.connect(self._embedded_busy)
+
+    def _loan_resolution_visibility(self, active):
+        self.review_document_header.setVisible(not active)
 
     def _tags_changed(self):
         """Reconcile annotations without refreshing financial drafts or journals."""
@@ -2442,6 +2461,43 @@ class WorkspaceWindow(QMainWindow):
         elif sources:
             self.start_batch_import(tuple(Path(source) for source in sources))
 
+    def _import_for_loan_resolution(self):
+        view = self._review_widget
+        if view is None or getattr(view, "resolution", None) is None or self._write_in_progress():
+            return
+        # Keep the reusable source workspace and its explicit draft through
+        # normal import previews, account assignment and the inventory refresh.
+        self._loan_resolution_import = (
+            self.workspace.profile_path,
+            ref(view),
+            self._review_source_id,
+            self._review_source_override,
+        )
+        self._review_source_override = self._review_source_id
+        self._choose_import()
+        if self.import_worker is None:
+            self._resume_loan_resolution_import()
+
+    def _resume_loan_resolution_import(self):
+        context, self._loan_resolution_import = self._loan_resolution_import, None
+        if context is None:
+            return
+        profile, owner_ref, source, prior_override = context
+        owner = owner_ref()
+        if (
+            self.workspace.profile_path != profile
+            or owner is None
+            or not isValid(owner)
+            or self._review_widget is not owner
+            or self._review_source_id != source
+        ):
+            return
+        self._review_source_override = prior_override
+        owner.refresh_preserving_draft()
+        self.status.setText(
+            "Returned to the selected loan activity. Draft amounts and evidence choices are retained; current coverage and preflight must be refreshed before confirmation."
+        )
+
     def _choose_import_folder(self) -> None:
         dialog = FolderImportDialog(self.workspace, self)
         try:
@@ -3170,6 +3226,11 @@ class WorkspaceWindow(QMainWindow):
             self.progress.update_outcomes(outcomes)
 
     def _import_finished(self) -> None:
+        self._finish_current_import()
+        if self.import_worker is None:
+            self._resume_loan_resolution_import()
+
+    def _finish_current_import(self) -> None:
         worker = self.import_worker
         if worker is None:
             return

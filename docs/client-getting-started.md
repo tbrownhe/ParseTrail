@@ -210,6 +210,23 @@ and its own confirmation. The original evidence and prior history remain
 available. **Back to report** returns to the report context. Source details and
 **Open original** provide supporting evidence when needed.
 
+For MOHELA activity with incomplete counterpart evidence, use **Resolve loan
+activity** from its statement review. First check that the relevant bank accounts
+and dates have adequate imported coverage; an activity export alone cannot
+establish complete coverage. Search nearby bank activity, including transactions
+you previously categorized differently. An association records related evidence
+without moving money. An amount allocation explains an explicitly entered part
+of a lender/bank movement. You can also record a supported, explicitly quantified
+direct-school expense with a category, reference and note. A missing bank result
+does not establish that the school received the funds.
+
+Check **Review changes** before confirming. Existing-category corrections and any
+new postings appear together; unexplained amounts remain visible. **Next
+unresolved** helps continue through the source without selecting or saving the next
+transaction. Later evidence can flag a saved explanation for reconsideration;
+inspect it and keep or change the explanation explicitly. Saving an explanation
+does not certify that the account reconciles.
+
 Open **Budget** to see monthly budget, reviewed spending and remaining across all
 profile accounts. Select a category and choose **Edit selected budget…**, or use
 **Set up budgets / categories…**. The editor opens in the same month and category;

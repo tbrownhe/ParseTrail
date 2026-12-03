@@ -107,7 +107,7 @@ def test_hub_counts_kind_filter_and_next_visible_unreviewed(
         "Capitalization (1)",
         "Other (1)",
     ]
-    assert view.action_button.text() == "View saved payment…"
+    assert view.action_button.text() == "Resolve loan activity…" and view.exact_button.isEnabled()
     before = workspace.profile_path.read_bytes()
     choose_combo(qtbot, view.kind_filter, "payment")
     view.table.sortItems(2, Qt.DescendingOrder)
@@ -116,7 +116,7 @@ def test_hub_counts_kind_filter_and_next_visible_unreviewed(
     assert view._current().row_id == rows[1]
     qtbot.mouseClick(view.next_unreviewed, Qt.LeftButton)
     assert view._current().row_id == rows[1]
-    assert view.action_button.text() == "Review this payment…"
+    assert view.action_button.text() == "Resolve loan activity…"
     assert [view._row_at(i).row_id for i in range(view.table.rowCount()) if not view.table.isRowHidden(i)] == [
         rows[1],
         rows[0],
@@ -202,11 +202,12 @@ def test_hub_only_opens_task_explicitly_and_preserves_posted_selection(qtbot, tm
 
     monkeypatch.setattr(LoanPaymentReview, "exec", post_selected)
     assert opened == []
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
+    assert view.action_button.text() == "Resolve loan activity…"
+    qtbot.mouseClick(view.exact_button, Qt.LeftButton)
     wait_for_jobs(view)
     assert opened == [True] and view._current().row_id == rows[1]
     assert view.explanation.text() == "5 source rows · 4 unreviewed · 1 posted"
-    assert view.action_button.text() == "View saved payment…" and view.transfers_button.isVisible()
+    assert view.action_button.text() == "Resolve loan activity…" and view.transfers_button.isVisible()
     qtbot.mouseClick(view.next_unreviewed, Qt.LeftButton)
     assert view._current().row_id == rows[2]
     assert view.request_cancel()
@@ -499,7 +500,8 @@ def test_hub_refreshes_when_payment_ack_is_lost_and_dialog_closes_before_reload(
     monkeypatch.setattr(LoanPaymentReview, "exec", post_then_close)
     changed = []
     hub.changed.connect(lambda: changed.append(True))
-    qtbot.mouseClick(hub.action_button, Qt.LeftButton)
+    assert hub.action_button.text() == "Resolve loan activity…"
+    qtbot.mouseClick(hub.exact_button, Qt.LeftButton)
     wait_for_jobs(hub)
     assert changed == [True]
     assert hub._event(hub._current()) is not None

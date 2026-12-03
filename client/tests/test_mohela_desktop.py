@@ -105,7 +105,7 @@ def test_activity_landing_types_numeric_sort_and_unknown_notice(qtbot, qapp, tmp
     assert "MOHELA activity export" in view.scope.text()
     assert "2026-09-01" in view.scope.text() and "2026-09-04" in view.scope.text()
     assert view.navigation.reveal_row(rows[0])
-    assert view.action_button.text() == "Review disbursement…"
+    assert view.action_button.text() == "Resolve loan activity…" and view.exact_button.isEnabled()
     assert "2,500.00" in view.components.text() and "destination" in view.status.text()
     view.table.sortItems(2, Qt.AscendingOrder)
     assert view._current().row_id == rows[0]
@@ -402,7 +402,8 @@ def test_integrated_source_entry_payment_handoff_and_disbursement_unknown(
 
     monkeypatch.setattr(LoanPaymentReview, "exec", payment)
     view.navigation.reveal_row(rows[1])
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
+    assert view.action_button.text() == "Resolve loan activity…"
+    qtbot.mouseClick(view.exact_button, Qt.LeftButton)
     assert inspected == ["payment"]
 
     def inspect_source(evidence):
@@ -428,7 +429,7 @@ def test_integrated_source_entry_payment_handoff_and_disbursement_unknown(
 
     monkeypatch.setattr(LoanDisbursementReview, "exec", unknown)
     view.navigation.reveal_row(rows[0])
-    qtbot.mouseClick(view.action_button, Qt.LeftButton)
+    qtbot.mouseClick(view.exact_button, Qt.LeftButton)
     assert inspected == ["payment", "source", "disbursement"]
     assert view._current().row_id == rows[0]
     assert (window.width(), window.height()) == size
@@ -579,7 +580,7 @@ def test_landing_refreshes_a_committed_disbursement_when_ack_is_lost_before_clos
     monkeypatch.setattr(LoanDisbursementReview, "exec", post_and_close)
     changed = []
     landing.changed.connect(lambda: changed.append(True))
-    qtbot.mouseClick(landing.action_button, Qt.LeftButton)
+    qtbot.mouseClick(landing.exact_button, Qt.LeftButton)
     wait_for_jobs(landing)
     assert changed == [True]
     assert rows[0] in landing.origination_events

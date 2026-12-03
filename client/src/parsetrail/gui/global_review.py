@@ -494,6 +494,8 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
             if isinstance(selection, OrdinaryTransferSelection)
             else f"{PURPOSE_LABELS.get(selection.purpose, selection.purpose)} staged · {self.category_labels.get(selection.category_id, selection.category_id)}"
             if selection is not None
+            else item.review_summary
+            if item.review_summary
             else f"{PURPOSE_LABELS.get(item.row.purpose, item.row.purpose or 'Reviewed')} · {self.category_labels.get(saved_destination(capability) if capability is not None else item.row.category_id, 'No category')}"
             if saved
             else "Review loan activity"
@@ -1702,11 +1704,12 @@ class GlobalReview(QWidget):
 
     def _saved_classification(self, item):
         capability = self._capabilities.get(item.row_id)
-        return (
+        purpose, category = (
             (capability.purpose, capability.category_id)
             if capability is not None
             else (item.row.purpose, item.row.category_id)
         )
+        return (purpose or ("expense" if item.review_category_ids else None), category)
 
     def _accepts_saved_classification(self, item):
         purpose, category = self._saved_classification(item)
@@ -1718,7 +1721,9 @@ class GlobalReview(QWidget):
             if purpose not in purposes:
                 return False
         return wanted_category is None or (
-            category is None if wanted_category == _NO_SAVED_VALUE else category == wanted_category
+            category is None and not item.review_category_ids
+            if wanted_category == _NO_SAVED_VALUE
+            else category == wanted_category or wanted_category in item.review_category_ids
         )
 
     def _search_text(self, item):

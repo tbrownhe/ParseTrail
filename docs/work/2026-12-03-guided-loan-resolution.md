@@ -10,13 +10,16 @@ testing. Preserve current work through migration; the older copy is a permitted
 fallback if preservation proves infeasible, not a reason to discard saved reviews.
 Automated verification: plan checks passed before implementation; implementation
 checks and results will be recorded below.
-Design verification: source-informed UI/UX planning; integrated native inspection
-and fresh discovery are implementation gates.
-Independent review: financial/persistence and UI/UX planning reviews complete;
-implementation reviews remain future gates.
+Design verification: integrated native screenshot review complete; fresh discovery
+remains in progress.
+Independent review: financial/persistence implementation review and UI/UX native
+rechecks complete; no remaining material findings.
 Owner acceptance: direction approved; implemented workflow not yet available.
-Release/profile activation: development and disposable tests authorized; do not
-silently replace or activate the owner's daily database.
+Release/profile activation: the owner's approval permits preserving migration of
+the newer daily database, with the older copy as an authorized fallback if needed.
+Disposable preservation checks have made fallback unnecessary. Back up and migrate
+the newer file only after integrated gates pass; do not launch the daily profile
+or infer owner acceptance. Development tests and migration are not a release.
 
 ## Outcome and boundaries
 
@@ -435,7 +438,8 @@ pass. Existing review consumers skip optional amount projections when no records
 exist; their established query-count scale gate passes unchanged. Receipt reference
 projection reads only participating rows instead of all profile observations.
 
-Warm populated paging is 0.20–0.22 s (cold saved workspace 0.49–0.54 s). Exact
+Warm populated paging after the scoped receipt-reference change is 0.085–0.092 s
+(cold saved workspace 0.37–0.39 s; 152/153 warm traced statements). Exact
 trial financial preview takes 0.55–0.56 s, commit 1.66–1.82 s, and separate current
 workspace reconciliation 0.37–0.39 s. Trace counts for those financial operations
 are 102 statements for preview and 1,279/1,336 for the atomic write (including
@@ -450,3 +454,34 @@ UI review then identified hidden authoring actions at 900px, money buried below
 coverage in preview, and inadequate saved bank-remainder/draft-state messaging.
 Those are open implementation findings; this functional pass does not close
 visual quality, later-evidence comparison or fresh discovery.
+
+Bounded history measurement used synthetic profiles only: 30 distinct saved
+associations/62 source rows yielded 11–12 ms workspace reads and 33 ms next save;
+100 versions sharing two participants yielded 26–27 ms reads and 42 ms next save.
+Associations created no journals/source consumption. Normal history currently
+issues about nine queries per review and deep validation about 26, with repeated
+metadata indexing; this remains a known larger-history optimization opportunity,
+not a measured current latency failure. Future batching can preserve identical
+canonical hashes without a schema change. These measurements do not establish
+unbounded history, cold startup or native performance.
+
+Desktop gate: the final combined Windows native run passes 85 checks in 54.29 s
+with raw process exit 0 and all test windows closed. Source hub discovery, embedded
+900x672/1280x800 containment, source inspection, evidence-only/import return,
+exact edited multi-loan allocations, income correction/school use/withdrawal,
+later evidence Keep/Change, cancellation, default-off date permission and lifetime
+cleanup are covered. Actual correction/school dialogs with long labels/references
+and saved/current coverage comparison were rendered, not inferred from patched
+dialog tests alone. Six desktop changed-file Ruff/format checks pass.
+
+UI/UX independently rechecked the native artifacts in
+`scratch/guided-loan-ui-p1-native/`: authoring tools and draft controls are visible
+at both sizes; lender/bank monetary effects lead the confirmation; saved results
+show both remainders and retained coverage instead of a false unsaved message.
+Verified receipt amounts render before current-state reconciliation. The comparison
+states that full historical candidate/ownership snapshots were not retained;
+saved/current scope and coverage remain available without claiming an exact
+candidate diff. A final nonblocking red-disabled-reason styling issue was fixed
+and covered by the approved native run in
+`scratch/guided-loan-ui-approved-native/`. These are implementation-informed agent
+checks, not fresh discovery, independent keyboard/scaling testing or owner acceptance.

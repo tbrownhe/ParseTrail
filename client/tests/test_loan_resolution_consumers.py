@@ -174,6 +174,7 @@ def test_profile_review_saved_category_finds_partial_school_use(qtbot, tmp_path)
     wait_for_jobs(view)
     view.descriptions.setCurrentIndex(view.descriptions.findData("ungrouped"))
     view.state.setCurrentIndex(view.state.findData("reviewed"))
+    view.saved_type.setCurrentIndex(view.saved_type.findData("expense"))
     view.saved_category.setCurrentIndex(view.saved_category.findData("expense:education"))
     assert {node.row_id for node in view.model.nodes} == {loan}
     assert "Education $250.00" in view.model.choice_text(

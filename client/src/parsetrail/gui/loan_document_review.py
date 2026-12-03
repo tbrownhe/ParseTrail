@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -44,6 +45,9 @@ class _LoanNavigation:
         owner = self._owner()
         if owner is not None:
             owner._selected_after_read = row_id
+            if owner.resolution is not None and owner.resolution.focus_row_id != row_id:
+                owner.pages.setCurrentWidget(owner.hub)
+                owner.resolution_visibility_changed.emit(False)
             return owner._select_row(row_id)
         return False
 
@@ -58,6 +62,10 @@ class LoanDocumentReview(QWidget):
     changed = Signal()
     initial_posted = Signal(str)
     transfers_requested = Signal(str)
+    import_requested = Signal()
+    busy_changed = Signal(bool)
+    resolution_visibility_changed = Signal(bool)
+    preferences_changed = Signal()
 
     def __init__(self, workspace, source_sha256, parent=None):
         super().__init__(parent)
@@ -70,6 +78,11 @@ class LoanDocumentReview(QWidget):
         self.origination_events = {}
         self.activity_kinds = {}
         self.source_parser_id = ""
+        self.resolution_row_ids = frozenset()
+        self.resolution_unresolved_row_ids = frozenset()
+        self.resolution_attention_row_ids = frozenset()
+        self.resolution_review_states = {}
+        self.resolution = None
         self.loan_setups = ()
         self._selected_after_read = None
         self.navigation = _LoanNavigation(self)
@@ -77,7 +90,13 @@ class LoanDocumentReview(QWidget):
         self.jobs.completed.connect(self._loaded)
         self.jobs.failed.connect(self._failed)
         self.jobs.busy_changed.connect(self._busy)
-        layout = QVBoxLayout(self)
+        shell = QVBoxLayout(self)
+        shell.setContentsMargins(0, 0, 0, 0)
+        self.pages = QStackedWidget()
+        shell.addWidget(self.pages)
+        self.hub = QWidget()
+        self.pages.addWidget(self.hub)
+        layout = QVBoxLayout(self.hub)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         title = QLabel("Loan activity")
@@ -167,6 +186,9 @@ class LoanDocumentReview(QWidget):
         self.action_button = QPushButton("Review loan payment…")
         self.action_button.clicked.connect(self._review_payment)
         actions.addWidget(self.action_button)
+        self.exact_button = QPushButton("Exact review…")
+        self.exact_button.clicked.connect(self._review_exact)
+        self.exact_button.hide()
         self.source_button = QPushButton("View source evidence…")
         self.source_button.clicked.connect(self._open_source)
         actions.addWidget(self.source_button)
@@ -179,6 +201,7 @@ class LoanDocumentReview(QWidget):
         actions.addWidget(reload_button)
         actions.addStretch()
         layout.addLayout(actions)
+        layout.addWidget(self.exact_button, 0, Qt.AlignLeft)
         self.refresh()
 
     def _original_request(self, index):
@@ -191,16 +214,26 @@ class LoanDocumentReview(QWidget):
 
     @property
     def review_pending(self):
-        return self.jobs.pending
+        return self.jobs.pending or self.resolution is not None and self.resolution.review_pending
 
     @property
     def has_unsaved_draft(self):
-        return False
+        return self.resolution is not None and self.resolution.has_unsaved_draft
+
+    @property
+    def review_writing(self):
+        return self.jobs.writing or self.resolution is not None and self.resolution.jobs.writing
 
     def request_cancel(self):
+        if self.resolution is not None and not self.resolution.request_cancel():
+            return False
         return self.jobs.close()
 
     def refresh_preserving_draft(self):
+        if self.resolution is not None:
+            if self.resolution.jobs.writing:
+                return
+            self.resolution.refresh_preserving_draft()
         self.refresh()
 
     def refresh(self):
@@ -220,6 +253,10 @@ class LoanDocumentReview(QWidget):
         snapshot, origination, setup = result.loan, result.origination, result.setup
         self.activity_kinds = dict(result.activity_kinds)
         self.source_parser_id = result.source_parser_id
+        self.resolution_row_ids = frozenset(result.resolution_row_ids)
+        self.resolution_unresolved_row_ids = frozenset(result.resolution_unresolved_row_ids)
+        self.resolution_attention_row_ids = frozenset(result.resolution_attention_row_ids)
+        self.resolution_review_states = dict(result.resolution_review_states)
         names = tuple(dict.fromkeys(row.account_name or "Unassigned loan" for row in snapshot.components))
         source = "MOHELA activity export" if result.source_parser_id.startswith("mohela_") else "Loan statement"
         span = (
@@ -265,11 +302,14 @@ class LoanDocumentReview(QWidget):
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(self.rows))
         for index, row in enumerate(self.rows):
+            guided_state = self._guided_row_state(row)
             values = (
                 row.activity_date or "Unknown",
                 row.description or "Description not printed",
                 _money(row.amount_minor),
-                self._disbursement_state(row)
+                guided_state
+                if guided_state is not None
+                else self._disbursement_state(row)
                 if self._kind(row) == "disbursement"
                 else "Unreviewed · amount not quantified"
                 if self._kind(row) == "capitalization" and self._zero_capitalization(row)
@@ -421,6 +461,13 @@ class LoanDocumentReview(QWidget):
 
     def _selected(self):
         row = self._current()
+        self.exact_button.setVisible(row is not None and row.row_id in self.resolution_row_ids)
+        self.exact_button.setText(
+            "Review full disbursement…"
+            if row is not None and self._kind(row) == "disbursement"
+            else "Exact payment review…"
+        )
+        self.exact_button.setEnabled(row is not None and row.account_id is not None and not self.jobs.pending)
         self.action_button.setEnabled(
             row is not None
             and not self.jobs.pending
@@ -508,6 +555,7 @@ class LoanDocumentReview(QWidget):
                     self.status.setText(
                         "Unreviewed. Choose an evidenced school-direct expense or receiving bank account. An unknown destination stays unreviewed."
                     )
+                self._guided_entry(row)
             return
         if self._is_origination(row):
             self.components.setText(
@@ -579,10 +627,124 @@ class LoanDocumentReview(QWidget):
                 "Review the printed payment and its assumed accounting date. The paying account can be resolved later."
             )
             self.status.setText(" ".join(messages))
+        self._guided_entry(row)
 
-    def _review_payment(self):
+    def _guided_entry(self, row):
+        if row.row_id not in self.resolution_row_ids:
+            return
+        self.action_button.setText("Resolve loan activity…")
+        event = self.origination_events.get(row.row_id) or self._event(row)
+        state = self.resolution_states.get(event.event_id) if event else None
+        review = self.resolution_review_states.get(row.row_id)
+        if row.row_id in self.resolution_attention_row_ids:
+            self.status.setText(
+                "New evidence may affect this saved explanation. It remains saved; compare the evidence before keeping or changing the explanation."
+            )
+        elif review == "associated":
+            self.status.setText(
+                "Saved related-evidence association. It creates no journal entry or capacity reservation; inspect current amounts and evidence limits in Resolve loan activity."
+            )
+        elif state == "allocated" and review == "incomplete":
+            self.status.setText(
+                "Selected loan amount fully allocated · related movements retain an unexplained remainder. View the saved explanation."
+            )
+        elif state == "allocated":
+            self.status.setText(
+                "Fully allocated — view the saved explanation and evidence limits. This does not establish complete capture or the full obligation."
+            )
+        elif state == "partially_allocated":
+            self.status.setText(
+                "Partially allocated — an unexplained remainder remains. Resolve loan activity to inspect the saved amounts or add newly available evidence."
+            )
+
+    def _guided_row_state(self, row):
+        if row.row_id in self.resolution_attention_row_ids:
+            return "Saved explanation · new evidence"
+        return {
+            "associated": "Saved association · incomplete",
+            "incomplete": "Saved explanation · incomplete",
+            "fully_allocated": "Saved explanation · fully allocated",
+        }.get(self.resolution_review_states.get(row.row_id))
+
+    def _review_exact(self):
+        self._review_payment(exact=True)
+
+    def _open_resolution(self):
+        row = self._current()
+        if row is None or row.row_id not in self.resolution_row_ids:
+            return
+        if self.resolution is not None and self.resolution.focus_row_id != row.row_id:
+            if self.resolution.has_unsaved_draft:
+                from PySide6.QtWidgets import QMessageBox
+
+                if (
+                    QMessageBox.question(
+                        self,
+                        "Change loan activity?",
+                        "Discard the current authored draft choices? Saved explanations and source evidence remain.",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.No,
+                    )
+                    != QMessageBox.Yes
+                ):
+                    return
+            if not self.resolution.request_cancel():
+                return
+            if self.resolution.outcome_may_have_changed:
+                self.refresh()
+                self.changed.emit()
+            self.pages.removeWidget(self.resolution)
+            self.resolution.deleteLater()
+            self.resolution = None
+        if self.resolution is None:
+            from parsetrail.gui.loan_activity_resolution import LoanActivityResolution
+
+            self.resolution = LoanActivityResolution(self.workspace, row.row_id, self)
+            self.pages.addWidget(self.resolution)
+            self.resolution.back_requested.connect(self._back_to_hub)
+            self.resolution.import_requested.connect(self.import_requested)
+            self.resolution.changed.connect(self._resolution_changed)
+            self.resolution.next_requested.connect(self._next_resolution)
+            self.resolution.busy_changed.connect(self._resolution_busy)
+            self.resolution.preferences_changed.connect(self.preferences_changed)
+        else:
+            self.resolution.refresh_preserving_draft()
+        self.pages.setCurrentWidget(self.resolution)
+        self.resolution_visibility_changed.emit(True)
+
+    def _resolution_busy(self, _busy):
+        self.busy_changed.emit(self.review_pending)
+
+    def _resolution_changed(self):
+        self.refresh()
+        self.changed.emit()
+
+    def _back_to_hub(self):
+        self.pages.setCurrentWidget(self.hub)
+        self.resolution_visibility_changed.emit(False)
+        if self.resolution is not None and self.resolution.outcome_may_have_changed:
+            self.refresh()
+            self.changed.emit()
+
+    def _next_resolution(self):
+        current = self.table.currentRow()
+        for offset in range(1, self.table.rowCount() + 1):
+            index = (current + offset) % self.table.rowCount()
+            row = self._row_at(index)
+            if not self.table.isRowHidden(index) and row.row_id in self.resolution_unresolved_row_ids:
+                self.table.selectRow(index)
+                self._open_resolution()
+                return
+        self.resolution.status.setText(
+            "No additional unresolved loan activity is visible in this filter. Return to Loan activity to change the kind filter; evidence limits remain separate."
+        )
+
+    def _review_payment(self, _checked=False, *, exact=False):
         row = self._current()
         if row is None or self.jobs.pending or not self.action_button.isEnabled():
+            return
+        if not exact and row.row_id in self.resolution_row_ids:
+            self._open_resolution()
             return
         event = self._event(row)
         if self._kind(row) in {"capitalization", "unsupported"}:
@@ -682,6 +844,7 @@ class LoanDocumentReview(QWidget):
         self._selected()
         if self.jobs.pending:
             self.status.setText("Checking loan activity and initial setup…")
+        self.busy_changed.emit(self.review_pending)
 
     def _failed(self, _key, _error):
         self.rows, self.snapshot = (), None

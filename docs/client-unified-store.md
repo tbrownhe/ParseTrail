@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 40 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 41 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -1381,6 +1381,69 @@ failure leaves the successfully imported evidence saved and reports manual revie
 Exact source retries never post again. Automatic posting uses the same lender
 entries, raw/derived evidence and whole-event correction/history as manual posting;
 it never selects a paying-account transaction or claims a human inspected the source.
+
+### Guided loan explanations and amount allocations
+
+Schema 41 adds normalized, append-only loan explanations, coverage snapshots,
+source associations, exact clearing allocations and authored direct-school uses.
+Its additive 40-to-41 migration preserves existing source identities, accounts,
+reviews, manifests and journals; no reset or reinterpretation is performed.
+The initial service capability is finite MOHELA payment/disbursement shapes.
+Unsupported capitalization and incomplete component arithmetic retain existing
+refusals. Parser identity alone never authorizes posting.
+
+The source-focused **Resolve loan activity** workspace begins with bank-account
+and date coverage. Actual imported statement periods establish covered intervals;
+activity-export dates do not establish complete coverage. Missing intervals,
+unknown periods, date assumptions and capture/reconciliation qualifications stay
+visible. Search includes unreviewed and previously categorized bank activity and
+unequal amounts. Browsing, ranking and selecting rows do not choose an allocation
+or authorize a correction. Saved source/accounting dates remain separate.
+
+`LoanResolutionReviews` and typed child tables retain the selected source members,
+scope, coverage, reason, preview/request proof, entry links and version history.
+Source associations save a user's related-evidence judgment independently of
+posting or capacity. `ClearingAllocations` connect available outgoing/incoming
+endpoints by an explicitly entered positive integer amount; those relationships
+post no journal and consume no raw source a second time. The lender and bank each
+retain one full, independently dated financial movement. Shared capacity combines
+whole legacy matches, new amount allocations and school uses, rejecting reuse,
+over-allocation and specialist-owner mutation until dependent allocations are
+explicitly withdrawn. Embedded bank payments and full-school interpretations
+remain unavailable unless a supported explicit correction releases them.
+
+An authored school use records its exact expense category, amount, date, reference
+and note in `LoanDirectSchoolUses`, and posts only expense versus loan clearing.
+It retains typed provenance to the lender original without another raw source
+allocation. Remaining unexplained clearing is not an inferred expense, fee,
+principal/interest split or equity entry. Partial school spending is available to
+saved-category browsing, expense reports, exports and original navigation. Cash
+reports retain one complete bank movement; a partially attributed lender payment
+has unavailable principal/interest attribution rather than a proportional guess.
+
+Preview and confirmation atomically apply the explicitly reviewed set, including
+supported correction of prior ordinary bank categories or full-school expense.
+Cancellation, stale evidence or a failure saves none of the set. Withdrawal
+reverses authored school expense and retires relationships, preserving independently
+posted lender/bank movements and their audit history. Keep/change/withdraw actions
+produce new normalized receipts. Actor acknowledgment recovery independently
+checks the durable typed receipt and its authorization generation; unknown outcomes
+are reconciled before retry or a confirmed result is shown.
+
+Later in-scope evidence flags reconsideration without overwriting saved choices.
+The acknowledged evidence fingerprint includes the saved coverage scope and
+relevant facts/owners, excluding its own acknowledgment and presentation names.
+Keep records explicit acknowledgment; it neither clears an unexplained balance
+nor invalidates itself. Saved candidates remain inspectable outside the current
+browse window/page. Original source facts are never changed by these judgments.
+
+Scoped discovery reads distilled SQL facts without decoding originals or parser
+blobs or constructing the profile-wide transfer candidate graph. Immutable
+presentation capacity DTOs may be reused across reads under profile revision,
+SQLite external data version and local change-count guards, with a bounded cache.
+Audits and write transactions bypass that presentation cache; confirmation derives
+its own financial authority. Routine consumers skip optional amount projections
+when none exist, while admission and explicit audits verify their full history.
 
 ## Separate transfer resolution and loan funding
 

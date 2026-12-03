@@ -472,7 +472,15 @@ class TransferWorkspace(QWidget):
         elif item is None:
             result = "The selected activity is not in the prepared results. Return to its source or refresh; no different activity is selected for you."
         elif item.status == "matched":
-            result = "Confirmed match. Inspect the saved relationship below."
+            result = (
+                "Confirmed match. Inspect the saved relationship below."
+                if self._link(item)
+                else "Fully allocated in loan activity. Review the source explanation for its breakdown."
+            )
+        elif item.status == "blocked" and item.kind != "source":
+            result = (
+                "Partially allocated in loan activity. An unexplained remainder remains; review the source explanation."
+            )
         elif self._limit_reason():
             result = "Preparation incomplete. Counterpart availability is unknown; refresh to retry."
         elif item.id in self._waiting_ids and not self._candidates_by_side.get(item.id):
@@ -878,6 +886,10 @@ class TransferWorkspace(QWidget):
                 "withdrawn": "Withdrawn",
                 "unposted": "Transfer saved · not recorded",
             }.get(item.status, item.status)
+            if item.kind != "source" and item.status == "blocked":
+                state = "Recorded · partially allocated in loan activity"
+            elif item.status == "matched" and self._link(item) is None:
+                state = "Recorded · fully allocated in loan activity"
             if item.id in self._pending_raw_ids:
                 state = "Transfer saved · not recorded"
             group = self._groups_by_side.get(item.id)
@@ -898,7 +910,9 @@ class TransferWorkspace(QWidget):
         self.table.setSortingEnabled(True)
         self.table.resizeRowsToContents()
         self.table.blockSignals(False)
-        unmatched = sum(item.status == "unmatched" and not item.id.startswith("row:") for item in self.snapshot.items)
+        unmatched = sum(
+            item.status in {"unmatched", "blocked"} and not item.id.startswith("row:") for item in self.snapshot.items
+        )
         self.counts.setText(
             f"{len(self._visible)} sides shown · {unmatched} recorded sides awaiting resolution across the profile"
         )
@@ -999,6 +1013,12 @@ class TransferWorkspace(QWidget):
         self.tabs.setTabText(0, "Proposed · unavailable" if limited else "Proposed pairs")
         self.tabs.setTabText(1, "Needs attention")
         self.tabs.setTabText(2, "Unclassified sides" if limited else "Waiting sides")
+        self.tabs.setTabText(
+            3,
+            "Confirmed / allocated"
+            if any(item.status == "matched" and self._link(item) is None for item in self.snapshot.items)
+            else "Confirmed matches",
+        )
         self.tabs.setTabEnabled(0, not limited)
         self.tabs.setTabEnabled(2, True)
         self._update_prepared_counts()
@@ -1412,7 +1432,9 @@ class TransferWorkspace(QWidget):
             self.status.setText("Enter a match note before reviewing the confirmation.")
         elif item.status == "matched":
             self.status.setText(
-                "Protected saved match. Unpin to change this match. Confirm the unpin before preparing a replacement."
+                "Fully allocated in loan activity. Review the source explanation before changing its allocation."
+                if self._link(item) is None
+                else "Protected saved match. Unpin to change this match. Confirm the unpin before preparing a replacement."
                 if decision and decision.protected
                 else "Confirmed match. Inspect origin and history, or prepare a pin. Recorded amounts remain unchanged."
             )
