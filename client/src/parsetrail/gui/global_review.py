@@ -764,6 +764,21 @@ class GlobalReview(QWidget):
         self.counts = QLabel()
         self.counts.setWordWrap(True)
         layout.addWidget(self.counts)
+        self.search_recovery = QWidget(self)
+        recovery = QHBoxLayout(self.search_recovery)
+        recovery.setContentsMargins(0, 0, 0, 0)
+        self.search_recovery_text = QLabel()
+        self.search_recovery_text.setTextFormat(Qt.PlainText)
+        self.search_recovery_text.setWordWrap(True)
+        recovery.addWidget(self.search_recovery_text, 1)
+        self.search_accounts_button = QPushButton("Search account names")
+        self.search_accounts_button.clicked.connect(lambda: self._search_another_column("account"))
+        recovery.addWidget(self.search_accounts_button)
+        self.search_all_button = QPushButton("Search all fields")
+        self.search_all_button.clicked.connect(lambda: self._search_another_column("all"))
+        recovery.addWidget(self.search_all_button)
+        self.search_recovery.hide()
+        layout.addWidget(self.search_recovery)
         self.model = ProfileReviewModel(self)
         self.model.staged = self.staged
         self.model.modelAboutToBeReset.connect(self._invalidate_selection)
@@ -1434,6 +1449,11 @@ class GlobalReview(QWidget):
         self.date_toggle.setChecked(False)
         self._filter()
 
+    def _search_another_column(self, column):
+        # An explicit search recovery changes only this predicate. It does not
+        # select newly visible transactions or discard other filters/drafts.
+        self.search_field.setCurrentIndex(self.search_field.findData(column))
+
     def _filter(self, *_args):
         if self.snapshot is None:
             return
@@ -1545,6 +1565,16 @@ class GlobalReview(QWidget):
             )
             + (f" · {scope_summary}" if scope_summary else "")
         )
+        recover_search = bool(text and not rows and self.search_field.currentData() == "description")
+        self.search_recovery.setVisible(recover_search)
+        if recover_search:
+            self.search_recovery_text.setText(
+                f"No descriptions match “{self.search.text().strip()}” in this view. "
+                "Looking for an account? Choose a search below. Other filters and the pending tab still apply."
+            )
+            self.search_accounts_button.setVisible(
+                any(text in (item.financial_account or "").casefold() for item in scoped)
+            )
         if self._saved_rows:
             self.counts.setText(
                 self._saved_notice

@@ -92,6 +92,47 @@ def test_review_choice_search_matches_visible_saved_and_unreviewed_labels(filter
 
 
 @pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
+def test_empty_description_search_offers_explicit_account_recovery_without_changing_other_filters(
+    filtered_review, qtbot, qapp, journey_artifacts, monkeypatch, size
+):
+    view, coffee, refund = filtered_review
+    view.resize(*size)
+    view.show()
+    view.state.setCurrentIndex(view.state.findData("all"))
+    select_ids(view, (coffee,))
+    view.staged[coffee] = OrdinaryChangeSelection(
+        coffee, "classify", "expense", "expense:gear", view._items[coffee].row.entry_key
+    )
+    staged = dict(view.staged)
+    requests = []
+    monkeypatch.setattr(view.jobs, "submit", lambda *args, **kwargs: requests.append((args, kwargs)))
+    view.search.setText("US Bank REI")
+    assert not visible(view) and view.search_recovery.isVisible()
+    assert view.search_accounts_button.isVisible() and "Other filters" in view.search_recovery_text.text()
+    assert view.search_field.currentData() == "description"
+    JourneyArtifacts(journey_artifacts, qapp, size).capture("empty-description-account-search-recovery", view)
+    view.search_accounts_button.setFocus()
+    qtbot.keyClick(view.search_accounts_button, Qt.Key_Space)
+    assert view.search_field.currentData() == "account" and view.search.text() == "US Bank REI"
+    assert len(visible(view)) == 4 and refund in visible(view)
+    assert not view.selected_items() and view.staged == staged
+    assert view.state.currentData() == "all" and not view.search_recovery.isVisible()
+    assert not requests
+
+
+def test_empty_description_recovery_keeps_restrictive_filters_and_never_broadens_automatically(filtered_review):
+    view, _coffee, _refund = filtered_review
+    view.state.setCurrentIndex(view.state.findData("reviewed"))
+    view.account.setCurrentIndex(view.account.findData("cash"))
+    view.search.setText("US Bank REI")
+    assert not visible(view) and view.search_field.currentData() == "description"
+    assert view.search_accounts_button.isHidden()
+    view.search_all_button.click()
+    assert not visible(view) and view.search_field.currentData() == "all"
+    assert view.account.currentData() == "cash" and view.state.currentData() == "reviewed"
+
+
+@pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
 def test_reset_filters_is_one_local_projection_preserving_review_mode_and_staged_ids(
     filtered_review, qtbot, qapp, journey_artifacts, monkeypatch, size
 ):
