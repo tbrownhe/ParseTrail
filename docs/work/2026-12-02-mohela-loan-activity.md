@@ -277,4 +277,31 @@ existing accounting contract. No new financial interpretation, Defer state,
 daily-profile mutation or schema migration is selected by this usability task.
 Private snapshots/screens and logs stay ignored. Development/runtime edits follow
 the documented plan and focused/native gates; commit in logical hunks. Initial
-fresh-review attempt and any resulting changes are pending.
+fresh-review attempt was made, with the limitation below; resulting UX changes
+remain pending actual usability evidence.
+
+Prepared a new, exact schema-40 copy of the current owner profile, including
+current preferences and public catalog/trust, with isolated app/machine settings,
+state, home/config roots and managed Originals path. All copied logical rows,
+quick/FK integrity and the source's unchanged byte signature were verified. The
+normal native full workspace opened against that copy; no MOHELA-specific page
+was preselected and no interaction walkthrough was supplied.
+
+A new acceptance reviewer had no implementation, test, prior review or work-record
+context. After selecting the unique disposable window from actual enumeration,
+Computer Use refused the first target access with the exact error
+`product policy blocks this app: python.exe`. The reviewer stopped immediately.
+No UI content was observed, transaction inspected, workflow action attempted,
+review saved or usability inference established. This is an unsuccessful
+interactive attempt, not fresh discovery/comprehension evidence. No renamed
+executable, alternative UI-control channel or policy bypass was attempted.
+
+Only the two owned test processes, identified by their exact helper-script command
+line, were stopped as cleanup; this is not normal native shutdown evidence.
+Subsequent checks prove the owner database byte-identical and every baseline row
+in the disposable copy unchanged. Private preparation/outcome logs remain ignored
+under `scratch/mohela-usability/569198158b/`; the copy is retained for a permitted
+future attempt. No runtime changes, financial interpretation or daily-profile
+changes were made. The requested interactive usability evaluation remains
+incomplete until an allowed app-control surface or a human-led attempt is
+available. Existing screenshot-only reviews do not satisfy this new request.
