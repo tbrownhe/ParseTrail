@@ -72,6 +72,15 @@ That result does not require a copied runtime or change the normal terminal
 startup command. Record the actual executable, interactive outcome and shutdown
 evidence separately from scripted Qt checks and static screenshot reviews.
 
+When launching through Codex shell tools on Windows, the workspace sandbox can
+place GUI processes outside the interactive desktop: Qt reports a visible window
+while both the user and Computer Use cannot find it. The guided-loan retry
+confirmed that the same existing `pythonw.exe -m parsetrail` command, isolated
+profile and settings become visible with authorized `require_escalated` execution.
+Use that interactive execution context for these GUI launches and continue to
+respect the normal Computer Use app policy. Sandbox-native widget captures alone
+do not establish that the user can see or interact with the window.
+
 Use one [work record](docs/work/README.md#packet-template) for substantial scope,
 decisions and verification. Update affected contracts and roadmap/TODO entries
 when applicable; keep validation details in the record and historical archives

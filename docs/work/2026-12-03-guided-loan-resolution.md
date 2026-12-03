@@ -499,7 +499,44 @@ discovery issue; no application or app policy was changed. The owner was asked
 whether the window is visible/desktop unlocked. This is a pending fresh-discovery
 gate, not a successful walkthrough or a confirmed locked-desktop diagnosis.
 
+The owner confirmed that no test window was visible and requested another try.
+Startup-only diagnostics confirmed the normal Qt Windows platform, completed
+workspace construction and `show()` reporting visible. The same normal source
+entry on the same isolated copy became targetable through Computer Use when
+launched with authorized interactive (`require_escalated`) execution instead of
+the workspace shell sandbox. No runtime, interpreter or app-policy change was
+needed. The fresh agent then started the task. Its first pre-activation capture
+briefly showed occluding VS Code with implementation prose; it immediately
+activated ParseTrail and did not deliberately inspect that prose. Record this
+incidental exposure when qualifying discovery evidence.
+
+Fresh native task completed on the disposable unresolved copy. The agent found
+the source through Accounts, entered resolution, understood missing/unverified
+coverage, canceled confirmation while retaining its draft, then saved a partial
+payment explanation. It distinguished a fully attributed lender amount from an
+unexplained bank remainder, revisited saved history and continued to another
+unresolved activity. It also inspected a disbursement and previewed a deliberately
+unsupported test proposal correcting an entire saved income interpretation; it
+understood the full inverse/replacement and distinct residuals and removed that
+proposal without saving. No control instructions or significant discovery failure
+were reported. Direct-school, later-import recovery, broader keyboard/accessibility
+and other sizes were not fresh-tested; the earlier scripted/native evidence is
+separate. The incidental pre-activation exposure above limits strict blindness;
+these observations are agent inference, not human comprehension or owner acceptance.
+
+The app closed normally through its UI, raw exit 0. Reopening the copy with full
+audit confirms the one saved guided review, exact nonnegative residuals, untouched
+imported facts/originals and unchanged prior immutable journals; the unsupported
+income proposal was not saved. A minor observed wrong turn was addressed by
+renaming **Reload saved state** to **Refresh evidence**, with an explicit tooltip
+that unsaved drafts are retained. The final 10 focused native tests pass in 12.31 s,
+raw exit 0. That interactive run emitted a handled Windows diagnostic
+`0x8001010d` while Qt pumped events; the process continued and all assertions passed.
+[Microsoft identifies that code as a COM input-synchronous call restriction](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/705fb797-2175-4a90-b5a3-3918024b10b8).
+Its exact trigger was not isolated; no suppression or lifetime workaround was added.
+
 The daily-profile preserving backup/migration script is prepared and syntax checked
 in ignored scratch, but has not run. Both original owner-file signatures still
-match the initial baselines. Current financial/native/UI gates pass; fresh discovery,
-daily migration/reopen and actual owner acceptance remain separately recorded work.
+match the initial baselines. Financial/native/UI and fresh-discovery development
+gates are complete with the limits above; daily migration/reopen and actual owner
+acceptance remain separately recorded work.
