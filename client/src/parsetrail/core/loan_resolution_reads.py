@@ -10,6 +10,13 @@ from datetime import date, timedelta
 from parsetrail.core.evidence_reference import decode_source_allocation
 from parsetrail.core.financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
 from parsetrail.core.loan_activity import MOHELA_PARSERS, activity_kind
+from parsetrail.core.loan_resolution_presentation import (
+    SORT_ORDERS,
+    LoanCoverageAccount,
+    LoanCoverageSource,
+    rank_candidates,
+    summarize_coverage,
+)
 from parsetrail.core.loan_resolution_types import (
     LoanCoverageBasis,
     LoanResolutionResidual,
@@ -39,6 +46,10 @@ class LoanResolutionRow:
     date_provenance: str = "unknown"
     correction_entry_keys: tuple[str, ...] = ()
     allocated_minor: int | None = None
+    # Presentation only: released solely by the explicit whole-owner correction
+    # identified in correction_entry_keys; a preview still revalidates authority.
+    correction_capacity_minor: int | None = None
+    financial_blocker: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +70,12 @@ class LoanResolutionCandidate:
     direction: str = ""
     correction_entry_keys: tuple[str, ...] = ()
     allocated_minor: int | None = None
+    days_difference: int | None = None
+    amount_gap_minor: int | None = None
+    direction_compatible: bool = False
+    suggestion_score_numerator: int = 0
+    suggestion_score_denominator: int = 1
+    financial_blocker: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,6 +97,8 @@ class LoanResolutionSnapshot:
     evidence_sha256: str = ""
     selected_candidates: tuple[LoanResolutionCandidate, ...] = ()
     current_residuals: tuple[LoanResolutionResidual, ...] = ()
+    coverage_accounts: tuple[LoanCoverageAccount, ...] = ()
+    sort_order: str = "suggested"
 
 
 _BINDINGS = (
@@ -178,15 +197,15 @@ def _source_rows(store, *, start=None, end=None, row_ids=()):
     return tuple(records)
 
 
-def _coverage(store, scope):
-    result = []
+def _coverage_bindings(store):
     # Bound section periods, not first/last transaction dates, establish intervals.
-    bindings = store._read_snapshot_cached(
+    return store._read_snapshot_cached(
         "guided_loan_coverage_periods",
         lambda: tuple(
             store.connection.execute(
                 "SELECT DISTINCT a.key,lower(hex(s.sha256)),lower(hex(x.canonical_sha256)),lower(hex(sn.logical_id)),"
-                "f.kind,f.start_iso,f.end_iso,f.start_provenance,f.end_provenance,f.capture_verified,f.coverage_verified "
+                "f.kind,f.start_iso,f.end_iso,f.start_provenance,f.end_provenance,f.capture_verified,f.coverage_verified,"
+                "f.independent_balance_verified,z.balance_scope "
                 "FROM SourceSections z JOIN SourceFactNodes sn ON sn.node_id=z.section_id "
                 "LEFT JOIN SourceObservations co ON co.section_id=z.section_id AND z.source_identity IS NULL "
                 "JOIN SourceExtractions x ON x.id=z.extraction_id JOIN Sources s ON s.id=x.source_id "
@@ -198,9 +217,27 @@ def _coverage(store, scope):
             ).fetchall()
         ),
     )
+
+
+def _coverage(store, scope):
+    result = []
     selected = set(scope.account_ids)
     by_account = {key: [] for key in selected}
-    for key, source, extraction, section, kind, start, end, sp, ep, capture, _verified in bindings:
+    for (
+        key,
+        source,
+        extraction,
+        section,
+        kind,
+        start,
+        end,
+        sp,
+        ep,
+        capture,
+        _verified,
+        _balance_check,
+        _balance_scope,
+    ) in _coverage_bindings(store):
         canonical = store.canonical_account_id(key)
         if canonical not in selected:
             continue
@@ -254,6 +291,50 @@ def _coverage(store, scope):
                 )
             )
     return tuple(result)
+
+
+def _coverage_accounts(store, accounts, scope, activity_date):
+    sources = {}
+    for (
+        key,
+        source,
+        extraction,
+        section,
+        kind,
+        start,
+        end,
+        sp,
+        ep,
+        capture,
+        verified,
+        balance_check,
+        balance_scope,
+    ) in _coverage_bindings(store):
+        canonical = store.canonical_account_id(key)
+        sources.setdefault(canonical, []).append(
+            LoanCoverageSource(
+                source,
+                extraction,
+                section,
+                kind,
+                _day(start),
+                _day(end),
+                sp,
+                ep,
+                None if capture is None else bool(capture),
+                None if verified is None else bool(verified),
+                None if balance_check is None else bool(balance_check),
+                balance_scope,
+            )
+        )
+    return summarize_coverage(
+        tuple((account.id, store.effective_account_name(account.id)) for account in accounts),
+        set(scope.account_ids),
+        activity_date=activity_date,
+        start=scope.start,
+        end=scope.end,
+        sources_by_account=sources,
+    )
 
 
 def resolution_basis(store, scope, loan_row_ids, preferences, *, _records=None, _owner_rows=None):
@@ -358,7 +439,40 @@ def _parts(store, rows):
     return parts
 
 
-def _loan_row(store, row, owners, parts, by_row):
+def _source_capabilities(store, rows):
+    identifiers = tuple({row[1] for row in rows})
+    if not identifiers:
+        return {}
+    return {
+        row[0]: row[1:]
+        for row in store.connection.execute(
+            "SELECT o.row_id,f.kind,o.date_role,o.amount_provenance,count(c.component_id),"
+            "sum(CASE WHEN c.component_id IS NOT NULL AND c.amount_provenance<>'observed' THEN 1 ELSE 0 END) "
+            "FROM SourceObservations o JOIN SourceFacts f ON f.extraction_id=o.extraction_id "
+            "LEFT JOIN SourceObservationComponents c ON c.row_id=o.row_id "
+            "WHERE o.row_id IN (SELECT value FROM json_each(?)) GROUP BY o.row_id",
+            (json.dumps(identifiers),),
+        )
+    }
+
+
+def _school_correction_owners(store, rows):
+    identifiers = tuple({row[1] for row in rows})
+    if not identifiers:
+        return {}
+    return {
+        row: (event, principal)
+        for row, event, principal in store.connection.execute(
+            "SELECT e.row_id,e.key,f.principal_minor FROM LoanOriginationEvents e "
+            "JOIN OriginationTransferFacts f ON f.event_id=e.event_id "
+            "WHERE f.mode='expense' AND f.entry_count=1 AND e.row_id IN (SELECT value FROM json_each(?)) "
+            "AND NOT EXISTS(SELECT 1 FROM LoanOriginationActions a WHERE a.event_id=e.event_id)",
+            (json.dumps(identifiers),),
+        )
+    }
+
+
+def _loan_row(store, row, owners, parts, by_row, source_capabilities, school_owners, preferences):
     (
         key,
         physical,
@@ -387,6 +501,45 @@ def _loan_row(store, row, owners, parts, by_row):
     if currency != "USD" or amount is None or day is None:
         blockers.append("A dated USD amount is required.")
     values = parts.get(physical, {})
+    _source_kind, date_role, amount_provenance, component_count, unobserved_components = source_capabilities[physical]
+    finite_parts = (
+        date_role == "activity_date"
+        and provenance == amount_provenance == "observed"
+        and component_count == 3
+        and not unobserved_components
+        and set(values) == {"principal", "interest", "fee"}
+        and values["fee"] == 0
+        and all(type(value) is int for value in values.values())
+        and type(amount) is int
+        and (
+            (
+                kind == "payment"
+                and amount < 0
+                and values["principal"] <= 0
+                and values["interest"] <= 0
+                and values["principal"] + values["interest"] == amount
+            )
+            or (kind == "disbursement" and amount > 0 and values["principal"] == amount and values["interest"] == 0)
+        )
+    )
+    if not finite_parts:
+        blockers.append("These source components do not support the finite payment/disbursement workflow.")
+    correctable = (
+        kind == "disbursement"
+        and not blockers
+        and owner[2] == "origination"
+        and owner[4]
+        and school_owners.get(physical) == (owner[3], amount)
+    )
+    correction_keys = owner[0] if correctable else ()
+    correction_capacity = amount if correctable else None
+    if owner[0] and capacity is None and not correctable:
+        blockers.append(
+            "An existing complete lender or specialist event owns this source; review that whole event first."
+        )
+    financial_blocker = " ".join(blockers)
+    if capacity is None and not preferences.allow_assumed_posting_dates:
+        blockers.append("New lender postings require permission to use assumed accounting dates.")
     factor = -1 if kind == "payment" else 1
     return LoanResolutionRow(
         key,
@@ -399,24 +552,41 @@ def _loan_row(store, row, owners, parts, by_row):
         kind,
         values.get("principal") * factor if values.get("principal") is not None else None,
         values.get("interest") * factor if values.get("interest") is not None else None,
-        capacity.remaining_minor if capacity else (0 if owner[2] == "origination" else abs(amount or 0)),
+        capacity.remaining_minor if capacity else (0 if owner[0] else abs(amount)) if amount is not None else None,
         owner[0],
         capacity.endpoint_id if capacity else owner[3],
         " ".join(blockers),
         provenance,
-        owner[0] if owner[2] == "origination" and owner[4] else (),
-        capacity.allocated_minor if capacity else (abs(amount or 0) if owner[2] == "origination" else 0),
+        correction_keys,
+        capacity.allocated_minor if capacity else (abs(amount) if owner[0] else 0) if amount is not None else None,
+        correction_capacity,
+        financial_blocker,
     )
 
 
-def snapshot(store, preferences, *, focus_row_id, scope=None, search="", page=0, page_size=50, cancelled=None):
+def snapshot(
+    store,
+    preferences,
+    *,
+    focus_row_id,
+    scope=None,
+    search="",
+    page=0,
+    page_size=50,
+    sort_order="suggested",
+    cancelled=None,
+):
+    from parsetrail.core.cash_source_policy import HSA_CASH_PARSER, cash_accounting_description, cash_tracking_scope
     from parsetrail.core.clearing_allocations import capacities
     from parsetrail.core.loan_resolution import history, request_status
+    from parsetrail.core.profile_store import BANK_CASH_STATEMENT_PARSERS
 
     if type(page) is not int or page < 0 or type(page_size) is not int or not 1 <= page_size <= 100:
         raise ProfileFormatError("loan_resolution_page_invalid")
     if type(search) is not str or len(search) > 500:
         raise ProfileFormatError("loan_resolution_search_invalid")
+    if type(sort_order) is not str or sort_order not in SORT_ORDERS:
+        raise ProfileFormatError("loan_resolution_sort_invalid")
     if cancelled and cancelled():
         raise ProfileFormatError("loan_resolution_cancelled")
     focus_rows = _source_rows(store, row_ids=(focus_row_id,))
@@ -449,13 +619,18 @@ def snapshot(store, preferences, *, focus_row_id, scope=None, search="", page=0,
     if focus_row_id not in {row[0] for row in loan_records}:
         loan_records = (*focus_rows, *loan_records)
     owner_rows = _owners(store, tuple(row[1] for row in (*records, *focus_rows)))
+    source_capabilities = _source_capabilities(store, (*records, *focus_rows))
     by_row = {
         key: item
         for item in _presentation_cached(store, "capacities", lambda: capacities(store))
         for key in item.row_ids
     }
     parts = _parts(store, loan_records)
-    loan_rows = tuple(_loan_row(store, row, owner_rows, parts, by_row) for row in loan_records)
+    school_owners = _school_correction_owners(store, loan_records)
+    loan_rows = tuple(
+        _loan_row(store, row, owner_rows, parts, by_row, source_capabilities, school_owners, preferences)
+        for row in loan_records
+    )
     focus = next(row for row in loan_rows if row.row_id == focus_row_id)
     selected = set(scope.account_ids)
     candidates = []
@@ -504,10 +679,25 @@ def snapshot(store, preferences, *, focus_row_id, scope=None, search="", page=0,
             blocker = "Context only: requires a nonzero USD bank/cash asset movement."
         elif balance_scope not in {"account_total", "cash_component"}:
             blocker = "Context only: source account scope does not establish this bank movement."
-        elif capacity is not None and capacity.remaining_minor == 0:
-            blocker = "This movement is already fully allocated; review its existing relationships."
-        elif owner[0] and capacity is None and not owner[4]:
+        source_kind, date_role, amount_provenance, component_count, _bad_components = source_capabilities[physical]
+        if not blocker and (
+            day is None
+            or provenance not in {"observed", "derived", "assumed"}
+            or date_role != "posting_date"
+            or amount_provenance != "observed"
+            or component_count
+            or tracking != cash_tracking_scope(parser)
+            or not (source_kind == "activity_export" or parser in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER})
+            or cash_accounting_description(parser, cash_tracking_scope(parser), description) is None
+        ):
+            blocker = "Context only: this source does not establish an eligible dated bank movement."
+        if not blocker and owner[0] and capacity is None and not owner[4]:
             blocker = "An existing specialist payment or transfer owns this movement; review that whole event first."
+        financial_blocker = blocker
+        if not blocker and capacity is None and provenance == "assumed" and not preferences.allow_assumed_posting_dates:
+            blocker = "Permission to use the assumed bank accounting date is required."
+        if not blocker and capacity is not None and capacity.remaining_minor == 0:
+            blocker = "This movement is already fully allocated; review its existing relationships."
         candidates.append(
             LoanResolutionCandidate(
                 key,
@@ -526,16 +716,16 @@ def snapshot(store, preferences, *, focus_row_id, scope=None, search="", page=0,
                 "incoming" if amount is not None and amount > 0 else "outgoing",
                 owner[0] if owner[2] == "ordinary" and owner[4] else (),
                 capacity.allocated_minor if capacity else (0 if amount is not None else None),
+                financial_blocker=financial_blocker,
             )
         )
-    # Deterministic hints never select evidence or discard unequal amounts.
-    candidates.sort(
-        key=lambda row: (
-            abs(abs(row.amount_minor or 0) - abs(focus.amount_minor or 0)),
-            abs((row.source_date - center).days) if row.source_date else 10**9,
-            row.source_date or date.max,
-            row.row_id,
-        )
+    # Global ordering precedes paging; hints never select or grant authority.
+    candidates = rank_candidates(
+        candidates,
+        activity_date=center,
+        loan_amount_minor=focus.amount_minor,
+        loan_kind=focus.kind,
+        sort_order=sort_order,
     )
     selected_candidates = tuple(row for row in candidates if row.row_id in saved_bank_ids)
     candidates = [
@@ -574,11 +764,12 @@ def snapshot(store, preferences, *, focus_row_id, scope=None, search="", page=0,
         if saved_result
         else ()
     )
+    accounts = _accounts(store)
     return LoanResolutionSnapshot(
         focus,
         tuple(row for row in loan_rows if row.kind in {"payment", "disbursement"}),
         tuple(candidates[page * page_size : (page + 1) * page_size]),
-        _accounts(store),
+        accounts,
         store.category_accounts(),
         scope,
         coverage,
@@ -592,4 +783,6 @@ def snapshot(store, preferences, *, focus_row_id, scope=None, search="", page=0,
         basis,
         selected_candidates,
         current_residuals,
+        _coverage_accounts(store, accounts, scope, center),
+        sort_order,
     )

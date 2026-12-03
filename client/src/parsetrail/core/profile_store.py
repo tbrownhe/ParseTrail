@@ -7043,7 +7043,16 @@ class ProfileStore:
 
     @_store_transaction(write=False)
     def loan_resolution_snapshot(
-        self, preferences, *, focus_row_id, scope=None, search="", page=0, page_size=50, cancelled=None
+        self,
+        preferences,
+        *,
+        focus_row_id,
+        scope=None,
+        search="",
+        page=0,
+        page_size=50,
+        sort_order="suggested",
+        cancelled=None,
     ):
         from parsetrail.core.loan_resolution_reads import snapshot
 
@@ -7055,6 +7064,7 @@ class ProfileStore:
             search=search,
             page=page,
             page_size=page_size,
+            sort_order=sort_order,
             cancelled=cancelled,
         )
 

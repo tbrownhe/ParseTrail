@@ -297,3 +297,155 @@ def test_saved_candidates_and_exact_allocations_survive_paging_search_and_browse
             if scope != SCOPE or search:
                 assert snapshot.candidates == () and snapshot.total_count == 0
         assert store.connection.total_changes == before
+
+
+def test_global_ranking_applies_before_paging_and_sort_changes_never_change_authority(tmp_path):
+    path = tmp_path / "global-rank.db"
+    banks = (
+        *(("01/01/2026", -50000) for _ in range(55)),
+        *(("01/15/2026", -51000) for _ in range(5)),
+        ("01/15/2026", 50000),
+    )
+    (loan,), bank_rows = guided_profile(path, banks=banks)
+    with ProfileStore.open(path) as store:
+        before = store.connection.total_changes
+        by_order = {}
+        for order in ("suggested", "closest_date", "closest_amount"):
+            first = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE, sort_order=order)
+            second = store.loan_resolution_snapshot(
+                PREFERENCES, focus_row_id=loan, scope=SCOPE, sort_order=order, page=1
+            )
+            by_order[order] = (*first.candidates, *second.candidates)
+            assert first.sort_order == second.sort_order == order
+            assert first.total_count == second.total_count == 61
+            assert {row.row_id for row in by_order[order]} == set(bank_rows)
+            assert first.basis_sha256 == second.basis_sha256 == store._source_overlap_basis()
+        assert [row.amount_minor for row in by_order["suggested"][:5]] == [-51000] * 5
+        assert by_order["suggested"][-1].amount_minor == 50000 and not by_order["suggested"][-1].direction_compatible
+        assert by_order["closest_date"][0].amount_minor == by_order["closest_amount"][0].amount_minor == 50000
+        assert [row.amount_minor for row in by_order["closest_date"][1:6]] == [-51000] * 5
+        assert [row.amount_minor for row in by_order["closest_amount"][1:56]] == [-50000] * 55
+        assert all(not row.financial_blocker for rows in by_order.values() for row in rows)
+        assert store.connection.total_changes == before and store._active_consumed() == {}
+        with pytest.raises(ProfileFormatError, match="sort_invalid"):
+            store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE, sort_order="merchant_guess")
+
+
+def test_all_account_coverage_is_inline_presentation_without_expanding_saved_search_scope(tmp_path):
+    path = tmp_path / "all-coverage.db"
+    (loan,), _banks = guided_profile(path)
+    with ProfileStore.open(path) as store:
+        for key in ("unselected", "missing"):
+            add_test_financial_account(store, FinancialAccount(key, key.title(), "asset", "synthetic"))
+        statement = _import_statement_period(store, "unselected", start=date(2026, 1, 1), end=date(2026, 1, 31))
+        snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        summaries = {item.account_id: item for item in snapshot.coverage_accounts}
+        assert summaries.keys() == {"bank", "unselected", "missing"}
+        assert snapshot.scope.account_ids == ("bank",) and {item.account_id for item in snapshot.coverage} == {"bank"}
+        assert summaries["bank"].selected and summaries["bank"].window_status == "period_unknown"
+        full = summaries["unselected"]
+        assert not full.selected and full.window_status == "full" and full.date_covered is True
+        assert full.sources[0].source_sha256 == statement.source_sha256
+        assert full.sources[0].capture_verified is False and full.sources[0].independent_balance_verified is True
+        assert full.reconciliation_status == "not_assessed"
+        assert summaries["missing"].window_status == "missing" and summaries["missing"].date_covered is False
+
+
+def test_soft_consumed_capacity_and_full_school_correction_metadata_are_explicit(tmp_path):
+    from .test_mohela_accounting import expense_preview
+
+    path = tmp_path / "soft-capacity.db"
+    (loan,), (bank,) = guided_profile(path, banks=(("01/14/2026", -50000),))
+    with ProfileStore.open(path) as store:
+        _save_partial_review(store, loan, bank)
+        snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        saved_bank = snapshot.selected_candidates[0]
+        assert saved_bank.remaining_minor == 0 and saved_bank.financial_blocker == ""
+        assert "fully allocated" in saved_bank.action_blocker
+        assert snapshot.focus.correction_capacity_minor is None
+    school_path = tmp_path / "school-capability.db"
+    (loan,), _banks = guided_profile(school_path, kind="disbursement")
+    with ProfileStore.open(school_path) as store:
+        school = store.post_loan_origination(expense_preview(store, loan))
+        snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        assert snapshot.focus.remaining_minor == 0
+        assert snapshot.focus.correction_capacity_minor == 1200000
+        assert snapshot.focus.correction_entry_keys == school.entry_keys
+        assert not snapshot.focus.blocker
+
+
+def test_assumed_bank_date_permission_is_soft_for_staging_and_clears_when_enabled(tmp_path):
+    path = tmp_path / "assumed-bank-date.db"
+    (loan,), _banks = guided_profile(path)
+    raw = b"Date,Account,Description,Amount,ReportedBalance\n01/15/2026,Checking A,Assumed posting date,-$500.00,Unavailable\n"
+    observed = build_source_evidence(raw, CASH_DEFINITION, suffix=".csv")
+    row = observed.payload.rows[0]
+    assumed = row.model_copy(update={"date": row.date.model_copy(update={"provenance": "assumed", "raw": None})})
+    evidence = observed.model_copy(update={"payload": observed.payload.model_copy(update={"rows": (assumed,)})})
+    row_id = source_observation_reference(evidence, assumed.row_id)
+    with ProfileStore.open(path) as store:
+        store.import_source(raw, CASH_DEFINITION, evidence, suffix=".csv")
+        store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "bank")
+        disabled = store.loan_resolution_snapshot(
+            replace(PREFERENCES, allow_assumed_posting_dates=False), focus_row_id=loan, scope=SCOPE
+        )
+        blocked = next(row for row in disabled.candidates if row.row_id == row_id)
+        assert blocked.financial_blocker == "" and "assumed bank accounting date" in blocked.action_blocker
+        enabled = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        eligible = next(row for row in enabled.candidates if row.row_id == row_id)
+        assert eligible.financial_blocker == eligible.action_blocker == ""
+        assert eligible.amount_gap_minor == 0 and eligible.days_difference == 0
+        assert store._active_consumed() == {}
+
+
+def test_loan_date_permission_is_soft_for_staging_but_unsupported_components_are_hard(tmp_path):
+    from .test_mohela_accounting import mohela_profile
+
+    path = tmp_path / "loan-permission.db"
+    (loan,), _banks = guided_profile(path)
+    with ProfileStore.open(path) as store:
+        snapshot = store.loan_resolution_snapshot(
+            replace(PREFERENCES, allow_assumed_posting_dates=False), focus_row_id=loan, scope=SCOPE
+        )
+        assert snapshot.focus.financial_blocker == ""
+        assert "assumed accounting dates" in snapshot.focus.blocker
+        assert store._active_consumed() == {}
+    unsupported = tmp_path / "unsupported-loan-parts.db"
+    _bank, loan, _evidence = mohela_profile(
+        unsupported, description="Payment", principal="-$80.00", interest="-$20.00", fee="$1.00", total="-$99.00"
+    )
+    with ProfileStore.open(unsupported) as store:
+        snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        assert "finite payment/disbursement workflow" in snapshot.focus.financial_blocker
+        assert snapshot.focus.correction_capacity_minor is None
+
+
+def test_embedded_bank_loan_owner_exposes_no_new_capacity_or_correction_escape(tmp_path):
+    path = tmp_path / "embedded-owner.db"
+    (loan,), (bank,) = guided_profile(path, banks=(("01/14/2026", -50000),))
+    with ProfileStore.open(path) as store:
+        store.post_reviewed_loan_payment(
+            bank,
+            (loan,),
+            preferences=PREFERENCES,
+            expected_basis_sha256=store._source_overlap_basis(),
+            reference="Whole evidenced payment",
+            reason="Already settled owned event",
+        )
+        snapshot = store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)
+        assert snapshot.focus.remaining_minor == 0 and snapshot.focus.allocated_minor == 50000
+        assert "complete lender or specialist event" in snapshot.focus.financial_blocker
+        assert snapshot.focus.correction_capacity_minor is None and snapshot.focus.correction_entry_keys == ()
+        assert snapshot.candidates[0].financial_blocker
+        assert store._active_consumed() == {loan: -50000, bank: -50000}
+
+
+def test_other_family_acquisition_remains_outside_guided_resolution_capabilities(tmp_path):
+    from .test_origination import origination_profile, preview
+
+    path = tmp_path / "other-family-acquisition.db"
+    _bank, loan = origination_profile(path)
+    with ProfileStore.open(path) as store:
+        store.post_loan_origination(preview(store, loan))
+        with pytest.raises(ProfileFormatError, match="source_unsupported"):
+            store.loan_resolution_snapshot(PREFERENCES, focus_row_id=loan, scope=SCOPE)

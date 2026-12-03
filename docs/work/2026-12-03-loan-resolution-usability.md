@@ -107,7 +107,23 @@ walkthrough. Significant UX findings must be resolved and rechecked.
 
 ## Result and remaining work
 
-Implementation, focused/integrated tests, native design inspection, independent
-review and fresh acceptance are pending. No daily profile writes are authorized
-by the testing step. Update this record and current contracts through closeout;
-actual owner acceptance and release remain separate.
+Read/display gate: 45 focused read/presentation/financial tests pass (18.48 s),
+plus three coverage/review view tests. Suggested ordering alone prefers eligible
+compatible directions; explicit closest-date/amount modes honor the literal
+global metric. Coverage retains unknown source flags and separate selected-scope
+saved evidence. Typed hard blockers distinguish protected owners from temporary
+date-permission requirements; old embedded-bank owners expose no false capacity.
+There is no schema, posting or saved-basis change. Ruff/format checks pass.
+
+Both authorized populated copies expose 17 coverage rows and 296 candidates.
+Cold reads are 0.38–0.42 s; warm search-order/page reads are 0.090–0.095 s with
+154/155 traced statements, two additional fixed set queries. Original/parser BLOB
+reads were denied and none were attempted. No per-candidate query or transfer
+candidate graph is introduced. Existing owner files remain untouched.
+
+Independent boundary review identified edited-pair subtraction, protected owner
+availability, unused correction consent, overbroad date gating and stale-parent
+release issues during UI development. They were routed to their owners; integrated
+regressions/review are still pending. Native design inspection and fresh acceptance
+remain required. No daily profile writes are authorized by the testing step.
+Actual owner acceptance and release remain separate.
