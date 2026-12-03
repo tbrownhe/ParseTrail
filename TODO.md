@@ -6,6 +6,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Guided loan resolution with incomplete evidence](docs/work/2026-12-03-guided-loan-resolution.md)
+is planned following the owner's workflow decisions. Six ordered chunks cover
+normalized capacity/migration, scoped discovery and coverage, atomic changes and
+consumers, desktop guidance, later evidence, and populated/native verification.
+This request completes the implementation plan; runtime implementation and
+daily-profile migration/activation have not begun.
+
 [Complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md)
 is implemented and agent-verified: all pending transfers, one confirmed proposal
 set, protected saved choices and explicit connected-group reconsideration. Native

@@ -1,0 +1,382 @@
+# Resolve loan activity with incomplete evidence
+
+Date: 2026-12-03. Component: desktop client. Baseline: `c31f718`, format 40,
+Alembic baseline 34. Owner selected the feature shape and requested an implementation
+plan. This record owns that plan and its eventual implementation evidence.
+
+Implementation: planned; this change edits documentation only.
+Automated verification: 269 local document links resolve across the four edited
+documents; `git diff --check` passes. Runtime checks are not applicable to this
+documentation-only planning change.
+Design verification: source-informed UI/UX planning; integrated native inspection
+and fresh discovery are implementation gates.
+Independent review: financial/persistence and UI/UX planning reviews complete;
+implementation reviews remain future gates.
+Owner acceptance: direction approved; implemented workflow not yet available.
+Release/profile activation: not authorized by this planning request.
+
+## Outcome and boundaries
+
+Provide **Resolve loan activity** for admitted MOHELA activity exports, with a
+deliberate extension point for future parser families. Users can find related bank
+activity despite amount differences, correct prior classifications, explain part
+of an activity and retain an unexplained remainder. Historical reconstruction is
+useful evidence, not a prerequisite to making progress.
+
+Current context: [implemented loan activity review](2026-12-02-mohela-loan-activity.md),
+[transfer resolution](2026-12-01-transfer-resolution.md),
+[ledger contract](../client-ledger-contract.md), and
+[single-store contract](../client-unified-store.md). The current exact workflows
+remain appropriate for sufficiently evidenced transactions. This feature does not
+loosen their equal-amount rules or reinterpret historical manifests.
+
+Controlling decisions:
+
+- The service admits finite parser/fact shapes and supported operations. A parser
+  declaration or GUI branch cannot grant posting authority. Initial admission is
+  MOHELA payment/disbursement activity; future families require explicit code,
+  contracts and tests. Malformed facts, invalid arithmetic and unsupported
+  capitalization stay blocked. No generic escape from failed validation.
+- Observed source facts, authored judgments, related evidence and financial
+  allocations remain separate. A user can author an education-cost interpretation
+  with category, exact amount, reference and note; its provenance remains authored.
+  Missing bank results never automatically establish direct-school spending.
+- Keep exact money, actual source/bank dates, existing assumed-date permission,
+  occurrence safeguards, confirmation, atomicity and append-only correction history.
+- **Unexplained difference** is the default term for an unallocated amount. Reserve
+  **disagreement** for evidence asserting incompatible values for the same fact.
+  Never infer a fee, tax, additional interest/principal, income or equity plug.
+- No Defer state. Closing an unreviewed activity leaves it unreviewed; a saved
+  association or partial explanation has an explicit incomplete status.
+- No new per-account authorization setup or enablement wizard. The supported
+  workflow entry and explicit confirmation provide the user decision; saved search
+  scope belongs to the review, not a separate permission registry.
+- Reported-balance checkpoints, retrospective debt reconstruction, new parsers,
+  OCR, tax advice and general arbitrary split editing are separate scope. Missing
+  openings continue to qualify positions; this feature cannot establish a complete
+  obligation or reconciled history.
+- Preserve current profiles through a forward migration. No reset, reimport,
+  copied runtime, pre-baseline compatibility paths or automatic daily activation.
+
+## Journey and observable behavior
+
+Reuse the Loan activity source hub and selected-row navigation from profile
+Review/Documents. For MOHELA, **Resolve loan activity…** opens a reusable focused
+workspace with three steps: **Check coverage → Evidence & allocations → Review
+changes**. Keep source/account, activity date, gross/components and saved status
+visible. Existing source/history inspection and ordinary exact payment review stay
+discoverable. Back returns to the same activity; saving offers the next unresolved
+activity without selecting or confirming new evidence implicitly.
+
+### Check coverage
+
+Lead with this advisory, immediately before search:
+
+> Import statements for related bank or other accounts first. Missing statements
+> can hide related transactions. No search result does not mean no bank movement.
+
+Show the accounts included in the search, actual imported statement intervals,
+detected calendar gaps and unknown period bounds for the selected window. Provide
+**Import statements…**, **View coverage details…** and **Search available data**.
+The advisory does not block proceeding or require a repetitive acknowledgment.
+
+- Default to all eligible bound bank/cash accounts, including historical accounts
+  after canonical consolidation. Users can change the account scope and inspect
+  relevant other-account evidence. Unsupported activity remains visible as context
+  with its financial-action limit, rather than disappearing from search.
+- Display **No imported statement for this window** for absent periods and
+  **Statement-period coverage unknown** for activity-only exports/unknown bounds.
+  First/last transaction dates do not prove intervening coverage. Derived period
+  boundaries retain their qualifier. Overlapping statements do not certify capture.
+- Calendar periods, row capture, balance checks and reconciliation are separate
+  dimensions. No assertion that all relevant external accounts are known.
+- Confirmation and saved history retain exact account/date scope and the
+  coverage-as-of qualification. Returning from import updates current coverage and
+  evidence while retaining authored draft choices and requiring fresh preflight.
+
+Implement this as a reusable source workspace, so existing import/navigation can
+be reached without trapping users behind a modal dialog or losing the draft.
+
+### Evidence and allocations
+
+Start with an editable +/-30-day window around the source activity date. Search
+all review states/categories and both directions, including saved income/expense;
+equal amounts and matching descriptions are ranking hints, never discovery gates.
+Keep source date, saved accounting date and provenance distinct. Widening the search
+does not change accounting-date permission or exact-match rules elsewhere.
+
+Use stable pages of 50 results with explicit scope and counts/more-available state.
+Each candidate shows account, date, description, full source amount, saved choice,
+current ownership and any action blocker. Preserve explicit selected IDs and
+authored amounts across pages, sorting, search, original inspection and return.
+New results cannot select themselves. Limits/cancellation retain rows and explain
+whether the search is complete.
+
+Give three distinct authoring tools:
+
+1. **Related evidence**: save an asserted association and reason; no posting,
+   clearing capacity reservation or implied financial reconciliation.
+2. **Allocate funds**: select eligible bank/lender endpoints and explicitly enter
+   an exact amount. Show full amount, already allocated amount and remaining amount
+   on both sides. Multiple related rows are supported within one reviewed set.
+   Offer **Add related loan activity…** for other admitted lender entries so one
+   bank payment can explain several loans. Preserve each existing whole event's
+   required members; create separate valid lender events rather than broadening
+   old combined-manifest rules. Unsupported lender evidence stays context only.
+3. **Add direct-school allocation…**: disbursements only; enter category, amount,
+   supporting reference, note and qualified accounting date. No preselected
+   Education category and no automatic allocation of the difference. A payment
+   remainder cannot become invented lender principal/interest through this tool.
+   Initially use the lender's explicitly permitted accounting date; a different
+   date requires separately admitted supporting evidence, never a silent rewrite.
+
+Show separate summaries for source amount, attributed/explained amount, unexplained
+remainder and bank relationship status. A zero remainder explains that amount;
+it does not prove source capture, current debt or historical reconciliation.
+
+### Review, correction and later evidence
+
+Preview **Current → Proposed** for every affected interpretation and relationship:
+retired income/expense, reused/new lender entries, complete bank movement, dated
+inverses/replacements, amount allocations, direct-school use, residuals and reports.
+Evidence-only associations appear separately from journal-changing effects.
+
+Explicit confirmation saves the complete compatible set atomically. Protect existing
+confirmed relationships: show the whole affected group and required correction;
+never silently unlink, unpin or reuse consumed source rows. If a supported owner
+cannot be corrected atomically, show the blocker and its owning workflow, retaining
+the draft. Do not market two committed operations as one atomic correction.
+
+After saving distinguish **Saved decision**, **Partially allocated / Fully allocated**,
+**Unexplained remainder**, and **Evidence limits**. A fully allocated loan payment
+can belong to a bank outflow that still has an unresolved remainder. Uncertain
+acknowledgments lock further writes until saved-history reconciliation; exact retry
+returns the verified receipt without duplicating or reviving superseded work.
+
+Later relevant imports, binding/ownership corrections or newly available loan
+evidence can display **New evidence may affect this explanation**. Existing decisions
+stay saved. Compare the old and new evidence; **Keep explanation** records an explicit
+acknowledgment, while **Change explanation…** previews a new version. Opening,
+dismissing or cancelling the notice does not acknowledge it or change money.
+
+## Accounting and persistence design
+
+### Three independent boundaries
+
+1. **Source consumption:** a source row has one complete active financial effect.
+   Reuse existing lender principal/interest journals. A bank outlay/receipt posts
+   its full observed movement exactly once against transfer clearing, after any
+   explicitly confirmed correction of its old classification.
+2. **Association:** an authored claim that source observations are related. It
+   neither consumes raw evidence again nor reserves money.
+3. **Clearing allocation:** a nonposting amount relationship between already posted
+   typed endpoints. Aggregate active amounts cannot exceed either side's capacity.
+   Unallocated clearing remains explicitly unresolved, never a new expense.
+
+The shared capacity read must include current whole `TransferResolutionLinks`,
+new partial allocations and internally settled embedded-bank `LoanEvents`/other
+owned settlements. Existing full expense-mode loan originations have no available
+loan capacity until an atomic correction; inspect their typed owner facts even
+though they do not appear in current funding endpoints. Embedded bank rows have
+no second available capacity. New direct-school amounts count against loan capacity
+alongside bank allocations. Do not
+write both an old full link and a new amount allocation for the same settlement.
+Keep current whole-link history and receipts intact; one current domain service
+combines these supported event kinds for capacity, correction and presentation.
+
+New normalized tables (final names/DDL fixed in chunk 1):
+
+- Loan review revisions: owning source/account, operation/status, predecessor,
+  reason, rule version, scoped evidence fingerprint and exact request/effect receipt.
+- Typed source associations and member/version references.
+- Review scope accounts and coverage basis rows referencing immutable extraction/
+  section facts; explicit unavailable/unknown coverage states. Avoid entire profile
+  snapshots or serialized lists of candidates.
+- Allocation sets, positive integer amount rows between typed `ResolutionEndpoints`,
+  and append-only retirement/replacement actions linked to the owning review.
+- Authored direct-school use facts: loan endpoint/source and owning lender/review
+  revision, exact amount/currency, expense-category FK, accounting date and date
+  provenance, reference/note, and exact journal IDs. These consume loan allocation
+  capacity, create their separately validated expense/clearing effect, and never
+  consume the raw lender source a second time. They cannot be represented solely
+  by bank-to-loan endpoint edges or buried in an opaque receipt/manifest.
+- Reconsideration acknowledgments with predecessor and acknowledged scoped basis.
+
+Use integer PK/FKs, immutable/revision guards, constraints and indexed endpoint,
+source-row, account/date and current-revision lookups. Compact operation digests/
+receipts retain idempotency without reproducing authoritative tables as JSON.
+Expected next revision is **41**; confirm the actual head before implementation.
+Freeze historical revisions 34–40 and preserve every existing value/identity.
+Migration creates no authored associations, inferred allocations or new journals.
+
+### Synthetic accounting acceptance examples
+
+These values are fictional verification fixtures, not retained private records.
+
+- Payment: lender gross 500, principal 420, interest 80; bank outlay 650. Reuse/post
+  lender debit liability 420 + debit interest expense 80 + credit clearing 500;
+  bank credit cash 650 + debit clearing 650 on its own date. Allocate 500 without
+  new postings. Bank remainder 150 stays unexplained; interest expense remains 80.
+- Disbursement: loan principal 12,000 and bank receipt 11,650. Loan credits liability
+  and debits clearing 12,000; bank debits cash and credits clearing 11,650 on its own
+  date. Allocate 11,650; 350 stays unexplained. If the user explicitly classifies
+  250 as education cost, debit that expense/credit clearing 250 through a versioned
+  lender interpretation; 100 remains unexplained. No extra loan/bank source use.
+- If that receipt was income, retire its income interpretation and replace the
+  complete bank movement in the same confirmed operation. If the loan was already
+  full Education expense, retire/replace that whole interpretation with the chosen
+  funding/direct-use breakdown atomically. Preserve original journals and inverses;
+  never merely subtract the bank receipt from spending without a reviewed change.
+- Several lender entries can allocate into one bank row; one lender amount can
+  relate to several bank rows. Preserve each entry's dates. A partial gross payment
+  allocation does not identify which bank row funded principal versus interest.
+  Show gross allocated loan payment with component attribution unavailable at that
+  bank granularity; never prorate it automatically. Whole lender component totals
+  remain known. Explicit per-bank principal/interest assignment is deferred.
+
+## Implementation chunks and commit gates
+
+### 1. Domain contract, normalized storage and shared capacity
+
+Owner: ledger, with independent integrity review; primary owns shared contracts.
+Define immutable selections/previews/results and explicit association/allocation/
+incomplete states. Add finite capability policy, tables and preserving migration.
+The initial family uses existing admitted MOHELA facts; no signed catalog
+republication or parser-schema change is required to expose the client workflow.
+Suggested new modules: `core/loan_resolution.py`, `core/clearing_allocations.py`,
+and an isolated schema module/migration. Integrate current endpoint ownership.
+
+Gate: pure exact-money/state tests; concurrent over-allocation, duplicate capacity,
+wrong currency/direction, whole-link and embedded-bank exclusion; populated format-40
+preservation/rollback and baseline-34 forward-chain tests, corruption/audit guards.
+No UI or existing algorithm may observe partially supported allocation records.
+
+### 2. Scoped discovery and coverage reads
+
+Owner: ledger/evidence as disjoint assigned modules. Add a revision-owned compound
+read for selected loan, current owners/capacity, nearby candidates and coverage.
+Use admitted SQL facts and canonical account bindings. Reuse statement-coverage
+semantics, avoiding the full report/evidence reconstruction path used by the current
+`ProfileStore.statement_coverage`. Add pagination, parameterized scope, stable
+ordering and selected-original requests. Inspect query plans before adding indexes.
+
+Gate: already categorized rows remain discoverable; amount mismatch cannot hide
+them; statement holes/unknown bounds/exports qualify correctly; no BLOB/declaration
+decode; no per-candidate queries; search/sort/page never selects new IDs. Stale,
+cancelled and limited reads cannot publish a complete no-counterpart claim.
+
+### 3. Atomic financial changes and all current consumers
+
+Owner: ledger; independent integrity reviews actual integrated code/failpoints.
+Add explicit preview/post/change commands to `ProfileStore`/`profile_commands` and
+the actor. Prepare the whole plan before writing, then revalidate under one write
+transaction. Extract prepared internal correction helpers from `ordinary_changes`
+and `origination` as needed; do not chain independently committed public commands.
+
+Recheck profile identity, revision, selected facts/bindings/owners, endpoint capacity,
+occurrence/date permission, scope and preview equality. Related source selection
+does not expand supported accounting shapes. Correcting linked/embedded/specialist
+owners requires complete dependency handling or a visible blocker.
+Keep source identity, tags and independent account/transaction metadata intact
+when correcting the financial interpretation.
+
+Update `resolution.require_unmatched`, payment/origination correction/withdrawal
+guards, `resolution.unmatched_items`, `transaction_reads`, Loan activity completion,
+Transfers pending/confirmed states and reconciliation inputs to understand remaining
+capacity. Generic automatic proposals exclude partially allocated endpoints unless
+the algorithm explicitly supports their remaining amounts; never propose their
+original whole amount again.
+
+Update cash/spending/position read models, drill-down, backup/audit and exports in
+this chunk, before enabling financial UI. Bank cash appears once; loan proceeds are
+not income; lender interest appears once; direct-school spending requires a saved
+authored allocation. Partial per-bank P/I remains unavailable where not established.
+Residual clearing is qualified and cannot stand in for a known account asset,
+income or expense. Date/account filters retain their own money boundaries while
+showing related evidence outside the period as supporting context only.
+
+Gate: synthetic examples above, original-date inverses, mixed existing/new owners,
+source use once, relationship-only withdrawal, dependent-side correction, failpoints
+after every operation, cancellation before commit, rollback, exact retry and both
+committed/rolled-back lost acknowledgments. Compare exact report/export totals.
+
+### 4. Guided desktop journey
+
+Owner: desktop; UI/UX owns interaction recheck; primary integrates navigation.
+Add the reusable source workspace, scoped candidate model, allocation editor and
+exact whole-change confirmation; reuse `LoanDocumentReview`, original navigation,
+form states, `ProfileJobs` and lifetime protocols. Expose coverage before search,
+on confirmation and in history. Preserve draft/selection/scope through import,
+source inspection, cancellation, refresh and return. Scope/profile changes reject
+stale completions; closing an uncertain save refreshes its parent.
+
+Gate: meaningful native interaction tests at 900x672 and 1280x800, long labels,
+keyboard order/focus, empty and limited results, multi-page explicit selection,
+already categorized income/expense, unsupported/context-only candidates, unknown
+destination, exact cancellation and repeated open/close with raw process exits.
+Resolve integrated design findings rather than accepting tests alone.
+
+### 5. Later evidence and saved review lifecycle
+
+Owner: ledger for scoped basis/decisions; desktop for notices/history, serialized
+where shared files overlap. Persist search/coverage context and exact authored
+decision history. Reuse a conservative financial write basis separately from the
+scoped evidence fingerprint for reconsideration. Relevant imports/owner/binding/
+coverage changes flag saved explanations; unrelated profile changes and their own
+acknowledgments do not continually retrigger them. Coalesce notices by affected
+review/import; do not present a new candidate as proof the old decision was wrong.
+
+Gate: new bank statement/loan component, source supersession, consolidation, changed
+classification and improved coverage; keep/change/cancel; no automatic overwrites,
+repeated self-invalidation or unnoticed changes to protected existing matches.
+An acknowledged review can still have a genuine unexplained remainder.
+
+### 6. Populated performance, fresh discovery and preserving handoff
+
+Owner: primary/acceptance/integrity with explicit file/data assignments. Use
+synthetic fixtures and authorized disposable profile copies, isolated config,
+catalog and Originals; keep the owner profile read-only. Verify signatures and
+pre-existing journals, exact effects and full audit/reopen after test reviews.
+
+Measure cold/warm source-to-workspace, scoped search/coverage, original inspection,
+preview/save/refresh, paging and return. Record SQL/query/decode counts and relevant
+memory/limits. Initial populated p95 targets: warm scope/page response <=300 ms,
+selected workspace/preview <=1 s and save-to-current-result <=2 s. Search/preview
+must not invoke the profile-wide transfer graph. Any unmet target gets measured
+cause/remediation before performance completion; visibly qualify remaining limits.
+
+Fresh acceptance uses the normal `pythonw.exe` source launch and only a goal plus
+allowed data, without code/tests/walkthrough. Include incomplete coverage, an
+already categorized receipt, unequal amounts, an intentionally partial explanation,
+no candidate, direct-school judgment and later-evidence reconsideration. Verify
+actual screenshots, independent comprehension and normal raw process completion.
+Scripted tests cover rare failure paths separately; no agent attests owner acceptance.
+
+Gate: focused checks per logical commit, relevant integrated/native regressions,
+independent financial/migration and UI rechecks, fresh discovery with significant
+findings resolved, current contracts updated. Only then prepare a concrete backup/
+migration handoff for the owner-authorized daily-profile step. No implicit activation.
+
+Dependencies: 1 precedes 2 and 3; 2 and 3 precede 4; persisted scope/basis from 2/3
+precedes 5; 4/5 precede 6. Implementation routing uses one writer per shared file;
+read-only design/integrity work may run in parallel. Commit the reviewed plan before
+runtime changes, then each cohesive chunk only after its focused gate passes.
+
+## Planning review and verification
+
+Primary inspected the current loan/transfer contracts, whole-link and embedded-bank
+ownership, source coverage read model, migration head and existing desktop routing.
+UI/UX supplied source-informed journey, coverage and native-discovery criteria.
+Ledger supplied financial/persistence/correction boundaries. No live profile,
+private originals, runtime code or migrations were changed during planning.
+
+Independent integrity review found no blocking accounting/policy gap. Its storage
+clarification was incorporated: direct-school allocations have normalized authored
+facts and count against loan capacity, including the full-consumption effect of
+existing expense-mode originations that are absent from funding endpoint lists.
+UI/UX supplied the coverage-first journey, stable paging, preserved selection and
+fresh-review criteria. No implementation or owner acceptance is inferred from
+these planning reviews. All 269 local links in the four edited documents resolve,
+and the whitespace/diff check passes; no runtime regression run is claimed.
+All runtime tests, migration execution, native implementation inspection and fresh
+acceptance above remain future implementation gates, not completed verification.
