@@ -9,6 +9,9 @@ Implementation: complete. Core, populated-copy and final combined native checks
 pass. Independent financial and UI findings are resolved.
 Owner acceptance and release authorization remain separate from agent checks.
 The subsequent owner-authorized preserving profile activation is complete.
+The guided-flow follow-up is also implemented and independently checked, including
+a fresh populated native attempt. Remaining preparation latency and the bounded
+review's limits are recorded in its closeout below.
 
 ## Evidence and accounting decisions
 
@@ -401,3 +404,95 @@ selected activity before preparation finishes, visibly works without implying a
 saved match, and explains what to do when no counterpart exists. Inspect readable
 900x672 and 1280x800 layouts, keyboard actions, unknown destination and
 capitalization, saved history/correction, refresh/cancel and repeated close.
+
+Independent follow-up review found two relevant issues before populated retest:
+focused review reselected a deliberately unchecked row after Reload, and the
+existing payment dialog treated an uncertain commit acknowledgment as a definite
+failure. The selected-payment path now retains authored selection intent through
+reload/date changes. The payment dialog also qualifies uncertain post, replacement
+and withdrawal outcomes, blocks further writes until explicit read-only saved
+history reconciliation, and signals parent refresh even when closed before
+reconciliation. These are presentation/recovery fixes; service write authority
+and journal semantics remain unchanged. Focused native tests cover committed
+lost acknowledgments, an uncommitted outcome, failed reconciliation and parent
+refresh. Independent recheck and the final integrated/fresh checks follow below.
+
+UI/UX inspected 12 native synthetic renders at widths 900 and 1280: empty
+Description recovery, selected-activity preparation/result, integrated Transfers,
+the hub and focused payment. Primary actions and qualifications fit. Its one
+wording finding was corrected: the shared handoff defaults to **Back to source
+review**, while loan-specific entry explicitly says **Back to loan activity**.
+The source navigation itself is unchanged. This rendered inspection is separate
+from the upcoming fresh interactive attempt.
+
+The integrated Windows native run passed 121 tests in 67.34 seconds with raw
+process exit 0. It combined the loan guidance, source landing, MOHELA,
+payment-dialog, search-filter, transfer hub/source-return, workspace and command
+lifetime checks. Changed-file Ruff lint/format and commit hooks pass. The earlier
+focused runs remain supporting checks rather than additional distinct coverage.
+
+Independent integrity recheck passed 39 focused tests, reproduced preserved
+deselection across reload/date changes, and separately exercised the real profile
+actor for post/replacement/withdrawal with either committed or rolled-back writes
+followed by lost acknowledgments. All six actor cases returned the qualified
+uncertain outcome; subsequent reads/reopen/audit showed the actual state,
+committed exact retries produced no duplicates, and rollback retained original
+source uses. No actionable integrity findings remain in the reviewed changes.
+These checks use synthetic data; populated discovery remains separate.
+
+### Guided-flow fresh populated discovery and closeout
+
+A new acceptance reviewer received only the goal and permitted disposable app,
+without implementation, tests, previous findings or a control walkthrough. The
+committed source ran through the normal `pythonw.exe` interpreter against a new
+exact schema-40 copy with isolated settings/catalog. They used normal Windows
+Computer Use input and screenshots and found Documents search, the MOHELA loan
+page and its activity filters without help. They inspected saved evidence and
+the original export, left an unsupported disbursement unreviewed, and reviewed
+one selected payment. Declining confirmation retained its ready draft; their
+subsequent explicit confirmation posted exactly that payment.
+
+They understood the visible principal reduction, interest expense, qualified
+assumed accounting date, gross clearing and unresolved bank side. The hub showed
+29 source rows / 28 unreviewed / 1 posted. Transfers retained the selected loan
+context through preparation, selected its Waiting side and explained that no
+eligible counterpart existed within the prepared seven-day scope. No match was
+confirmed. Back to loan activity restored the selected posted row and unresolved
+state. Other (0) showed an explicit empty result with row/Next actions disabled.
+Keyboard focus was visible; primary text/actions were readable at the observed
+1282x832 framed window. A border-drag attempt did not resize it, so this attempt
+does not establish small-window coverage; the separate native scripted renders do.
+
+No task-blocking discovery/comprehension finding remained in the bounded attempt.
+Two non-blocking observations remain: preparation took roughly tens of seconds
+(subjective observation, not an instrumented regression measurement), and the
+global Waiting list remains dense even though the target stays visible. This
+guidance change does not claim a transfer-computation speedup. Measuring and
+optimizing populated preparation is a follow-up; absent bank/destination evidence
+still requires future information. One filter click required keyboard recovery,
+and accessibility focus reporting disagreed with visible focus twice; screenshot
+control remained usable. No inference of owner or screen-reader acceptance follows.
+
+The reviewer normally closed the owned window and verified its disappearance.
+The helper recorded Qt exit 0 after resource cleanup. PowerShell did not retain
+the child's raw exit value, so that interactive observation is not claimed as raw
+process-exit-0 evidence. A separate native reopen/normal-close smoke retains its
+raw child exit 0, alongside the combined native suite's actual raw exit above.
+Its ignored auto-close helper referenced a nonexistent main-window attribute;
+the reviewer instead normally closed that exact reopened window and verified its
+disappearance. The helper was corrected afterward; this is an isolated harness
+defect, not a product finding or clean automated auto-close claim. The separately
+captured raw exit remains valid for that informed manual close.
+Private copies, signatures, logs and outcomes stay ignored under
+`scratch/mohela-usability/58bc2ca91b/`.
+
+Independent read-only checks after discovery confirm one new LoanEvent and one
+new journal entry, zero new origination events/transfer links/unresolved bank
+legs, unchanged pre-existing journals, valid foreign keys and a full passing
+copy audit. The owner profile remains byte-identical to its preparation signature.
+The unreviewed disbursements/capitalization and seven other payments remain for
+future review. The attempt did not exercise an eligible match, correction,
+withdrawal, forced failure or preparation cancellation; targeted synthetic/native
+checks cover those relevant recovery paths separately. Other platforms, complete
+reconciliation, owner acceptance and release authorization remain outside this
+bounded development check. No schema change or daily-profile activation occurred.

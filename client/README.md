@@ -240,9 +240,22 @@ the explicit date permission and qualifiers. Saved history, source inspection an
 whole-event withdrawal remain available. Existing profiles use the preserving
 schema-40 migration; there is no reimport or database reset.
 
+The Loan activity page shows source-row completion counts and filters for
+payments, disbursements and evidence-limited activity. **Next unreviewed** moves
+through the visible activity in table order without saving anything. Reviewing
+a selected MOHELA or Capital One payment carries that payment into its own draft;
+Wells Fargo keeps its multi-component selection. Saved payments retain their
+whole-event history and correction scope. Transfers keeps the selected activity
+visible while preparing profile-wide matches, with an activity bar, a return to
+the loan page and a clear explanation when bank evidence is still needed.
+If a payment save has an unconfirmed outcome, reload saved history before another
+financial action; the app does not replay the save automatically.
+
 Transaction search in both profile and statement review defaults to Description.
-Use **Search in** to choose another column or **All fields** explicitly. Profile
-review also has **Saved type** and **Saved category** filters, separate from the
+Use **Search in** to choose another column or **All fields** explicitly. When
+Description has no results, profile review offers explicit account-name or
+all-field search recovery; other filters and the pending tab continue to apply.
+The **Saved type** and **Saved category** filters are separate from the
 New choice editor: these follow confirmed classifications, including saved
 transfer designations, and never staged replacements. Expense/refund and
 income/adjustment families keep related directions discoverable; categories
