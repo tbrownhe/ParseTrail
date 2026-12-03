@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
     QDialogButtonBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPlainTextEdit,
@@ -89,12 +90,44 @@ class CoveragePanel(QWidget):
         self.details_button.setEnabled(False)
         self.details_button.clicked.connect(self._selected_details)
         self.table.itemSelectionChanged.connect(self._selection_changed)
-        layout.addWidget(self.details_button, 0, Qt.AlignLeft)
+        controls = QHBoxLayout()
+        self.select_all = QPushButton("Select all")
+        self.select_all.setAccessibleName("Include all listed accounts in the search")
+        self.select_all.setToolTip("Check every listed account. Draft transaction choices are retained.")
+        self.select_all.clicked.connect(self._select_all)
+        self.select_none = QPushButton("Select none")
+        self.select_none.setAccessibleName("Clear account checks for the search")
+        self.select_none.setToolTip("Clear account checks, then choose relevant accounts. Draft choices are retained.")
+        self.select_none.clicked.connect(self._select_none)
+        controls.addWidget(self.select_all)
+        controls.addWidget(self.select_none)
+        controls.addWidget(self.details_button)
+        controls.addStretch()
+        layout.addLayout(controls)
+
+    def _set_checks(self, checked):
+        if not self.table.isEnabled() or not self.table.rowCount():
+            return
+        self.table.blockSignals(True)
+        try:
+            for row in range(self.table.rowCount()):
+                self.table.item(row, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+        finally:
+            self.table.blockSignals(False)
+        self._account_changed(self.table.item(0, 0))
+
+    def _select_all(self):
+        self._set_checks(True)
+
+    def _select_none(self):
+        self._set_checks(False)
 
     def set_pending(self, message, *, editable_accounts=False):
         self.summary.setText(message)
         self._dirty = True
         self.table.setEnabled(editable_accounts)
+        self.select_all.setEnabled(editable_accounts and bool(self._accounts))
+        self.select_none.setEnabled(editable_accounts and bool(self._accounts))
         if editable_accounts:
             self.table.blockSignals(True)
             try:
@@ -137,6 +170,8 @@ class CoveragePanel(QWidget):
             self.table.clearSelection()
             self.table.setCurrentCell(-1, -1)
             self.table.setEnabled(True)
+            self.select_all.setEnabled(bool(self._accounts))
+            self.select_none.setEnabled(bool(self._accounts))
             selected = tuple(item for item in self._accounts if item.selected)
             count = sum(item.date_covered is True for item in selected)
             full = sum(item.window_status == "full" for item in selected)

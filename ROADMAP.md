@@ -75,6 +75,14 @@ copied into the daily profile. Existing exact workflows retain their rules;
 reported-balance checkpoints are separate scope. Actual owner acceptance and
 release remain separate.
 
+[Loan-resolution usability refinements](docs/work/2026-12-03-loan-resolution-usability.md)
+are implemented: concise selectable coverage/status summaries, complete-set
+candidate ordering, readable inspection, unified bank linking with live
+unexplained amounts, and automatic tabular review. Independent financial/UI and
+native/fresh checks pass; observed scope-selection friction was resolved with
+bulk controls. Existing schema 41, saved interpretations and daily data are
+preserved. Actual owner acceptance and platform/release gates remain separate.
+
 [Review columns and tag colors](docs/work/2026-11-29-review-columns-tag-colors.md)
 are implemented: shared configurable review columns, independent remembered
 profile/statement layouts, compact kind-colored tag badges and direct tag

@@ -214,8 +214,10 @@ For MOHELA activity with incomplete counterpart evidence, use **Resolve loan
 activity** from its statement review. First check that the relevant bank accounts
 and dates have adequate imported coverage; an activity export alone cannot
 establish complete coverage. The account table distinguishes the activity date
-from coverage across the search window. Select relevant accounts directly in it,
-then search nearby bank activity, including transactions you categorized
+from coverage across the search window. Select relevant accounts directly in it;
+**Select none** lets you start with just the accounts you need, and **Select all**
+restores every listed account without discarding draft transactions. Then
+search nearby bank activity, including transactions you categorized
 differently. Choose Suggested order, Closest date or Closest amount to browse
 the full result set; ordering never selects a match.
 

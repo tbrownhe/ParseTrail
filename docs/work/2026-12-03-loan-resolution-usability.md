@@ -3,13 +3,14 @@
 Date: 2026-12-03. Component: desktop client. Baseline: `1dd92f0`, schema 41.
 Authorization: owner approved the six discussed usability refinements, adding live
 unexplained differences in the link editor and a concise older-MOHELA caution.
-Implementation: active; plan committed before runtime edits.
-Automated verification: pending implementation.
-Design verification: source-informed UI/UX review complete; integrated native and
-fresh discovery remain required.
-Independent review: pending final interpretation/presentation boundary review.
-Owner acceptance: original feature positively received; these refinements not yet
-implemented or accepted.
+Implementation: complete; plan committed before runtime edits.
+Automated verification: focused/read/financial/native and 117 broader integration
+checks pass; populated audit/reopen and owner-file preservation verified below.
+Design verification: integrated native review and fresh discovery complete;
+identified issues resolved and rechecked with the stated limits.
+Independent review: no remaining actionable financial/presentation findings.
+Owner acceptance: original feature positively received; these refinements are
+ready for owner use, with actual owner acceptance pending.
 Release authorization: development and disposable testing only. No daily database
 mutation, reset or schema change is planned.
 
@@ -150,7 +151,45 @@ semantics have read/view tests; the 17-account native fixture itself shows
 missing/unknown states. Broader keyboard/scaling/platform and owner acceptance are
 not inferred.
 
-Fresh discovery is next on an isolated exact copy of the owner's current schema-41
-profile. Its original signature is unchanged; all settings/catalog and Originals
-destinations are isolated. No daily profile writes, schema changes or migration
-are part of this task. Actual owner acceptance and release remain separate.
+Fresh discovery completed on an isolated exact copy of the owner's current
+schema-41 profile, with independent settings/catalog/Originals destinations. The
+reviewer received a task goal without source, implementation documents, prior
+screenshots or control instructions. It initially tried Loan setup, recovered
+independently through Accounts/source review, compared historical activity against
+missing coverage and a later activity with covered bank periods, and understood
+the capture/reconciliation qualifications. Suggested ordering surfaced a nearby
+smaller receipt; date/magnitude hints were understood as relevance, not proof.
+
+The reviewer staged related evidence with an uncertainty note, edited that same
+pair into an exact partial allocation while retaining its note, understood both
+resulting unexplained amounts and the distinction between full source postings
+and a nonposting allocation, then canceled confirmation without losing the draft.
+It did not save an unsupported test judgment. It observed existing classifications
+but did not exercise their correction consent; direct-school and saved persistence
+are covered by the independent/scripted evidence, not this fresh attempt. Window
+sizes observed were the normal initial size and a maximized desktop; the separate
+native captures cover 900x672/1280x800. Full keyboard/assistive technology and other
+platforms remain unverified. This is agent observation/inference, not human
+comprehension or actual owner acceptance.
+
+Fresh discovery found moderate scope friction: narrowing all listed accounts to
+two required individual exclusions. Added **Select all / Select none**, preserving
+explicit draft choices and emitting one scope update per bulk action. Five view
+tests pass; two actual service-backed native sizes pass (2.80 s, raw exit 0),
+including empty-to-two-account narrowing, search, draft retention and restoring
+all accounts. Independent UI/UX reviewed the new captures in
+`scratch/loan-refinement-bulk-native/` and closed the finding without crowding
+controls. It did not independently interact with those buttons.
+
+The fresh app closed normally through its UI (raw exit 0). Read-only reopen with
+full audit verifies every original protected row in the test copy unchanged, no
+financial test decisions saved, and the owner's original signature unchanged.
+Private evidence resides under `scratch/loan-resolution-usability/`; no raw
+financial content is committed. Broader read/service/consumer/source-guidance
+integration passes 117 checks (57.72 s). No daily profile writes, schema changes,
+migration, runtime copying or production publication occurred.
+
+Logical commits: plan `c7a5d9f`, complete-set reads/display `61c7be1`, integrated
+linking/automatic review `ab81a23`; final bulk-scope fix and evidence use their
+focused gates above. Commit hooks, changed-file lint/format and local documentation
+checks pass. Actual owner acceptance and release remain separate.

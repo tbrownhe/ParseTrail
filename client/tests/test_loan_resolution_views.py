@@ -46,6 +46,12 @@ def test_seventeen_accounts_summary_unknowns_and_scope_selection(qtbot):
         view.table.item(0, 0).setCheckState(Qt.Unchecked)
     assert signal.args[0] == tuple(f"bank:{i}" for i in range(1, 17))
     assert view.table.rowCount() == 17
+    selections = []
+    view.accounts_changed.connect(selections.append)
+    qtbot.mouseClick(view.select_none, Qt.LeftButton)
+    assert selections == [()] and view.table.rowCount() == 17
+    qtbot.mouseClick(view.select_all, Qt.LeftButton)
+    assert selections[-1] == tuple(f"bank:{i}" for i in range(17)) and len(selections) == 2
     view.set_pending("Search scope changed; checking current statement periods…")
     assert not view.table.isEnabled() and "scope changed" in view.summary.text()
 
