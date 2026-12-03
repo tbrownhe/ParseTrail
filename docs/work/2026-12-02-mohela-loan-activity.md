@@ -260,3 +260,21 @@ folder; the private exact path/result is also retained in ignored
 `scratch/mohela-validation/owner-activation.json`. This establishes authorized
 schema activation and preservation, not owner acceptance of the new review journey
 or general release/platform readiness.
+
+## Follow-up: populated first-use journey
+
+The owner reports that the pieces work but the workflow remains confusing, and
+requests a fresh reviewer attempt resolving MOHELA using a disposable copy of
+the current profile. ParseTrail is closed. Capture the current database and
+preferences without changing them, isolate all writable configuration/state,
+catalog and managed-original paths, then give a new reviewer only the goal and
+permitted data. Do not supply an implementation walkthrough. Record actual
+completion, wrong turns, misunderstandings, assistance, remaining evidence and
+tool limitations; static comprehension is not interactive task completion.
+
+The integrator owns findings and subsequent UX remediation/rechecks within the
+existing accounting contract. No new financial interpretation, Defer state,
+daily-profile mutation or schema migration is selected by this usability task.
+Private snapshots/screens and logs stay ignored. Development/runtime edits follow
+the documented plan and focused/native gates; commit in logical hunks. Initial
+fresh-review attempt and any resulting changes are pending.
