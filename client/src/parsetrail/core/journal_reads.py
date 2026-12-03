@@ -5,6 +5,15 @@ import sqlite3
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 
+# Supporting provenance is distinct from raw-source consumption. Direct-school
+# use and its inverse reference the lender evidence without consuming it twice.
+ROW_ENTRY_SUPPORT_SQL = (
+    "SELECT row_id,entry_id FROM JournalAllocations UNION "
+    "SELECT row_id,entry_id FROM LoanSourceUses UNION SELECT row_id,entry_id FROM LoanOriginationSourceUses UNION "
+    "SELECT loan_row_id,entry_id FROM LoanDirectSchoolUses UNION "
+    "SELECT d.loan_row_id,r.reversal_id FROM LoanDirectSchoolUses d JOIN JournalRetirements r ON r.original_id=d.entry_id"
+)
+
 
 def selected_journal_entries(store, keys):
     """Complete selected entries, shared only within the unchanged read snapshot."""
@@ -161,8 +170,7 @@ def journal_index(store):
     active = {key: entry for key, entry in entries.items() if key in active_keys}
     by_row = {}
     for row_id, key in connection.execute(
-        "WITH uses(row_id,entry_id) AS (SELECT row_id,entry_id FROM JournalAllocations UNION "
-        "SELECT row_id,entry_id FROM LoanSourceUses UNION SELECT row_id,entry_id FROM LoanOriginationSourceUses) "
+        "WITH uses(row_id,entry_id) AS (" + ROW_ENTRY_SUPPORT_SQL + ") "
         "SELECT 'source:v1:'||lower(hex(s.sha256))||':'||lower(hex(x.canonical_sha256))||':'||lower(hex(n.logical_id)),j.key "
         "FROM uses u JOIN SourceFactNodes n ON n.node_id=u.row_id "
         "JOIN SourceExtractions x ON x.id=n.extraction_id JOIN Sources s ON s.id=x.source_id "

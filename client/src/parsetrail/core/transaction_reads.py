@@ -11,7 +11,7 @@ from parsetrail.core.cash_source_policy import (
 )
 from parsetrail.core.evidence_reference import decode_source_allocation
 from parsetrail.core.financial_bindings import OBSERVATION_JOINS, REFERENCE_SQL
-from parsetrail.core.journal_reads import journal_index, selected_journal_entries
+from parsetrail.core.journal_reads import ROW_ENTRY_SUPPORT_SQL, journal_index, selected_journal_entries
 from parsetrail.core.ledger import Allocation
 from parsetrail.core.liability_register import REGISTER_PARSER, RegisterActivityReviewRow
 from parsetrail.core.loan_activity import MOHELA_PARSERS, unreviewed_status
@@ -90,8 +90,7 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
     else:
         bindings = selected_current_bindings(connection, row_ids, _storage_ids=selected_ids)
         uses = connection.execute(
-            "SELECT " + REFERENCE_SQL + ",j.key FROM (SELECT row_id,entry_id FROM JournalAllocations UNION "
-            "SELECT row_id,entry_id FROM LoanSourceUses UNION SELECT row_id,entry_id FROM LoanOriginationSourceUses) a "
+            "SELECT " + REFERENCE_SQL + ",j.key FROM (" + ROW_ENTRY_SUPPORT_SQL + ") a "
             "JOIN CurrentJournalEntries c ON c.entry_id=a.entry_id AND c.active=1 JOIN JournalEntries j ON j.entry_id=a.entry_id "
             "JOIN SourceObservations o ON o.row_id=a.row_id"
             + OBSERVATION_JOINS
@@ -183,6 +182,16 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         )
         for identity in pair
     }
+    from parsetrail.core.clearing_allocations import capacities, direct_school_uses
+
+    guided_capacities = {item.endpoint_id: item for item in capacities(store)}
+    matched.update(
+        item.endpoint_id for item in guided_capacities.values() if item.allocated_minor and item.remaining_minor == 0
+    )
+    school_by_row = {}
+    for use in direct_school_uses(store):
+        school_by_row.setdefault(use.loan_row_id, []).append(use)
+    category_names = {key: item[0] for key, item in accounts.items()}
     result = []
     excluded = 0
     for raw in rows:
@@ -331,7 +340,16 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
                     label = "Reviewed loan-funded expense"
             elif owner_event in leg_events or loan_events.get(owner_event) is True or loan_events.get(owner_event) == 1:
                 owner_kind = "resolution"
-                label = "Posted transfer ? matched" if owner_event in matched else "Posted transfer ? awaiting match"
+                capacity = guided_capacities.get(owner_event)
+                label = (
+                    "Posted loan/transfer · fully allocated"
+                    if capacity and capacity.allocated_minor and not capacity.remaining_minor
+                    else "Posted loan/transfer · partially allocated"
+                    if capacity and capacity.allocated_minor
+                    else "Posted transfer · matched"
+                    if owner_event in matched
+                    else "Posted transfer · awaiting match"
+                )
             elif owner_event in transfer_events:
                 owner_kind = transfer_events[owner_event]
                 label = "Reviewed " + owner_kind
@@ -391,5 +409,16 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             and transfer_review_scope(financial_kind, tracking_scope)
             and owner is None
         )
-        result.append((source, row_kind, row, account_id, transfer, owner, pending.get(row_id)))
+        uses = school_by_row.get(row_id, ())
+        categories = tuple(sorted({use.category_id for use in uses}))
+        summary = (
+            "Loan funding · "
+            + "; ".join(
+                f"{category_names.get(use.category_id, use.category_id)} ${use.amount_minor // 100}.{use.amount_minor % 100:02d}"
+                for use in uses
+            )
+            if uses
+            else ""
+        )
+        result.append((source, row_kind, row, account_id, transfer, owner, pending.get(row_id), categories, summary))
     return tuple(result), excluded

@@ -10,6 +10,7 @@ from parsetrail.core.profile_store import ProfileStore
 from parsetrail.core.storage_journals import stored_journal_payloads
 from parsetrail.core.transaction_schema import revision_trigger_sql
 
+from .test_guided_loan_migration import remove_guided_schema
 from .test_origination import origination_profile, preview
 
 
@@ -25,6 +26,7 @@ def populated_39(path):
         expected = stored_journal_payloads(store.connection)
     table_sql = FROZEN_SIDE_SQL.split("CREATE TABLE OriginationTransferFacts (", 1)[1].split(";", 1)[0]
     with closing(sqlite3.connect(path)) as connection, connection:
+        remove_guided_schema(connection)
         facts = connection.execute("SELECT * FROM OriginationTransferFacts ORDER BY event_id").fetchall()
         assert facts and all(record[1] != "expense" for record in facts)
         connection.execute("DROP TABLE OriginationTransferFacts")
@@ -68,7 +70,7 @@ def test_populated39_preserves_every_row_revision_and_backup_or_rolls_back(tmp_p
             assert migrations.inspect_revision(connection) == "v2_0039"
             migrations._verify_protected_rows(connection, before)
         return
-    assert migrations.upgrade_profile(path) == "v2_0040"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     with ProfileStore.open(path) as store:
         migrations._verify_protected_rows(store.connection, before)
         assert stored_journal_payloads(store.connection) == journals
@@ -79,7 +81,7 @@ def test_populated39_preserves_every_row_revision_and_backup_or_rolls_back(tmp_p
                 store.connection.execute(action)
         store.audit_profile()
     assert backup.read_bytes() == recovery_bytes
-    assert migrations.upgrade_profile(backup) == "v2_0040"
+    assert migrations.upgrade_profile(backup) == migrations.REVISIONS[-1].revision
     with ProfileStore.open(backup, read_only=True) as restored:
         migrations._verify_protected_rows(restored.connection, before)
         assert stored_journal_payloads(restored.connection) == journals

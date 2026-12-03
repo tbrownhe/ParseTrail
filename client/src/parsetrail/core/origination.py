@@ -182,11 +182,24 @@ def _validate_manifest(store, data, principal):
     }
     if type(data) is dict and data.get("mode") == "expense":
         expected.add("destination_reference")
+    if type(data) is dict and "resolution_rule" in data:
+        expected.add("resolution_rule")
     if type(data) is not dict or set(data) != expected:
         raise ValueError("origination_manifest_shape")
     if type(data["proof"]) is not dict or type(data["proof"].get("account_id")) is not str:
         raise ValueError("origination_manifest_proof")
     mohela = data["proof"].get("parser_id") in MOHELA_PARSERS
+    guided = "resolution_rule" in data
+    if guided and (
+        data["resolution_rule"] != "guided-mohela-1"
+        or not mohela
+        or data["mode"] != "funding"
+        or any(
+            data[name] is not None
+            for name in ("destination_account_id", "acquisition_value_minor", "acquisition_date", "bank")
+        )
+    ):
+        raise ValueError("origination_guided_funding_invalid")
     if data["mode"] == "expense":
         if (
             not mohela
@@ -200,7 +213,7 @@ def _validate_manifest(store, data, principal):
         raise ValueError("origination_mode_invalid")
     destination = _destination(store, data["destination_account_id"], data["proof"]["account_id"])
     if data["mode"] == "funding":
-        if mohela:
+        if mohela and not guided:
             _bank_destination(store, data["destination_account_id"], data["proof"]["account_id"])
         if data["acquisition_value_minor"] is not None or data["bank"] is not None:
             raise ValueError("origination_funding_has_acquisition")

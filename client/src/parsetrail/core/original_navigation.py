@@ -264,6 +264,7 @@ def transaction_original_targets(store, requests, *, cancelled=None):
                 "UNION SELECT a.entry_id,a.row_id FROM support p JOIN JournalAllocations a ON a.entry_id=p.entry_id "
                 "UNION SELECT a.entry_id,a.row_id FROM support p JOIN LoanSourceUses a ON a.entry_id=p.entry_id "
                 "UNION SELECT a.entry_id,a.row_id FROM support p JOIN LoanOriginationSourceUses a ON a.entry_id=p.entry_id "
+                "UNION SELECT a.entry_id,a.loan_row_id FROM support p JOIN LoanDirectSchoolUses a ON a.entry_id=p.entry_id "
                 "UNION SELECT a.entry_id,d.row_id FROM support p JOIN JournalDerivedAllocations a ON a.entry_id=p.entry_id "
                 "JOIN DerivedFinancialObservations d ON d.observation_id=a.observation_id), "
                 "all_links(entry_id,row_id) AS (SELECT entry_id,row_id FROM links UNION "

@@ -81,6 +81,147 @@ def _consolidation_metadata(workbook: Workbook, report: ReviewedJournalExport) -
     return ["Account Consolidations"]
 
 
+def _guided_loan_metadata(workbook: Workbook, report: ReviewedJournalExport) -> list[str]:
+    if not report.loan_resolution_reviews:
+        return []
+    workbook["Scope"].append(
+        (
+            "Guided loan context",
+            "Profile-wide authored explanation history and nonposting amount relationships; these sheets add no money "
+            "to the selected journal period. Unexplained amounts are not inferred expenses. Coverage is the scope "
+            "available at confirmation, not proof that all relevant accounts or transactions were captured.",
+        )
+    )
+    _sheet(
+        workbook,
+        "Loan Explanations",
+        (
+            "Review",
+            "Prior review",
+            "Action",
+            "Status",
+            "Loan source row",
+            "Search from",
+            "Search through",
+            "Searched accounts",
+            "Reason",
+            "Saved at",
+            "Scoped evidence",
+            "Acknowledged evidence",
+        ),
+        [
+            (
+                r.review_id,
+                r.prior_review_id,
+                r.action,
+                r.status,
+                r.focus_row_id,
+                str(r.scope.start),
+                str(r.scope.end),
+                "\n".join(r.scope.account_ids),
+                r.reason,
+                r.created_at,
+                r.evidence_sha256,
+                r.acknowledged_evidence_sha256,
+            )
+            for r in report.loan_resolution_reviews
+        ],
+    )
+    _sheet(
+        workbook,
+        "Loan Related Evidence",
+        ("Review", "Loan row", "Related row", "Authored reason", "Financial effect"),
+        [
+            (r.review_id, a.loan_row_id, a.related_row_id, a.reason, "Association only; no posting or allocation")
+            for r in report.loan_resolution_reviews
+            for a in r.selection.associations
+        ],
+    )
+    _sheet(
+        workbook,
+        "Loan Amount Allocations",
+        ("Review", "Outgoing endpoint", "Incoming endpoint", "Loan row", "Bank row", "USD minor units", "Active"),
+        [
+            (a.review_id, a.outgoing_id, a.incoming_id, a.loan_row_id, a.bank_row_id, str(a.amount_minor), a.active)
+            for a in report.loan_clearing_allocations
+        ],
+    )
+    _sheet(
+        workbook,
+        "Loan School Uses",
+        (
+            "Review",
+            "Loan endpoint",
+            "Loan row",
+            "Expense category",
+            "USD minor units",
+            "Accounting date",
+            "Date provenance",
+            "Authored reference",
+            "Authored note",
+            "Journal entry",
+            "Active",
+        ),
+        [
+            (
+                u.review_id,
+                u.endpoint_id,
+                u.loan_row_id,
+                u.category_id,
+                str(u.amount_minor),
+                str(u.accounting_date),
+                u.date_provenance,
+                u.reference,
+                u.note,
+                u.entry_key,
+                u.active,
+            )
+            for u in report.loan_direct_school_uses
+        ],
+    )
+    _sheet(
+        workbook,
+        "Loan Search Coverage",
+        (
+            "Review",
+            "Account",
+            "State",
+            "Source",
+            "Extraction",
+            "Section",
+            "From",
+            "Through",
+            "Start provenance",
+            "End provenance",
+            "Qualification",
+        ),
+        [
+            (
+                r.review_id,
+                c.account_id,
+                c.state,
+                c.source_sha256,
+                c.extraction_sha256,
+                c.section_id,
+                str(c.start) if c.start else None,
+                str(c.end) if c.end else None,
+                c.start_provenance,
+                c.end_provenance,
+                c.note,
+            )
+            for r in report.loan_resolution_reviews
+            for c in r.coverage
+        ],
+    )
+    return [
+        "Loan Explanations",
+        "Loan Related Evidence",
+        "Loan Amount Allocations",
+        "Loan School Uses",
+        "Loan Search Coverage",
+    ]
+
+
 def _loan_metadata(workbook: Workbook, report: ReviewedJournalExport, derived_allocations: list[tuple]) -> list[str]:
     """Full raw-row use and derived principal support are distinct audit dimensions."""
     if not report.loan_events:
@@ -1022,6 +1163,7 @@ def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_p
     expected_sheets.extend(_value_metadata(workbook, report, accounts))
     expected_sheets.extend(_resolution_metadata(workbook, report))
     expected_sheets.extend(_consolidation_metadata(workbook, report))
+    expected_sheets.extend(_guided_loan_metadata(workbook, report))
     descriptor, partial_name = tempfile.mkstemp(
         prefix=f".{destination.name}.partial.", suffix=".xlsx", dir=destination.parent
     )

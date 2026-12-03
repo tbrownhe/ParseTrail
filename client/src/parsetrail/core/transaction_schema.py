@@ -6,6 +6,7 @@ import re
 import sqlite3
 
 from parsetrail.core import storage_schema as storage
+from parsetrail.core.loan_resolution_schema import FINANCIAL_INPUT_TABLES
 from parsetrail.core.storage_draft_history import DRAFT_SQL, claim_trigger_sql
 from parsetrail.core.storage_journals import JOURNAL_SQL
 
@@ -18,48 +19,51 @@ JOURNAL_TRIGGER_SQL = JOURNAL_SQL + DRAFT_SQL
 
 # Saved checks are outputs. Only their actual source/accounting dependencies
 # advance this input generation; saving another check cannot stale a current one.
-RECONCILIATION_INPUT_TABLES = frozenset(
-    {
-        "Sources",
-        "SourceExtractions",
-        "CurrentExtractions",
-        "CurrentSourceAssessments",
-        "Accounts",
-        "Institutions",
-        "AccountConsolidations",
-        "SourceAccountBindings",
-        "FileAccountAssertions",
-        "RowAccountAssignments",
-        "BindingCorrections",
-        "JournalEntries",
-        "JournalEntryFacts",
-        "JournalPostings",
-        "JournalPostingAllocations",
-        "CurrentJournalEntries",
-        "JournalAllocations",
-        "JournalCorrections",
-        "JournalRetirements",
-        "StatementSourceReviews",
-        "OpeningDecisions",
-        "OpeningDecisionRevisions",
-        "AccountDatedValues",
-        "DatedValueWithdrawals",
-        "AccountLifecycleDecisions",
-        "LoanEvents",
-        "LoanEventActions",
-        "LoanSourceUses",
-        "DerivedFinancialObservations",
-        "JournalDerivedAllocations",
-        "LoanOriginationEvents",
-        "LoanOriginationActions",
-        "LoanOriginationSourceUses",
-        "TransferEvents",
-        "TransferEventActions",
-        "TransferPairReviews",
-        "SourceInterpretationActions",
-        "PostedRepeatRepairs",
-        "SourceOverlapReviews",
-    }
+RECONCILIATION_INPUT_TABLES = (
+    frozenset(
+        {
+            "Sources",
+            "SourceExtractions",
+            "CurrentExtractions",
+            "CurrentSourceAssessments",
+            "Accounts",
+            "Institutions",
+            "AccountConsolidations",
+            "SourceAccountBindings",
+            "FileAccountAssertions",
+            "RowAccountAssignments",
+            "BindingCorrections",
+            "JournalEntries",
+            "JournalEntryFacts",
+            "JournalPostings",
+            "JournalPostingAllocations",
+            "CurrentJournalEntries",
+            "JournalAllocations",
+            "JournalCorrections",
+            "JournalRetirements",
+            "StatementSourceReviews",
+            "OpeningDecisions",
+            "OpeningDecisionRevisions",
+            "AccountDatedValues",
+            "DatedValueWithdrawals",
+            "AccountLifecycleDecisions",
+            "LoanEvents",
+            "LoanEventActions",
+            "LoanSourceUses",
+            "DerivedFinancialObservations",
+            "JournalDerivedAllocations",
+            "LoanOriginationEvents",
+            "LoanOriginationActions",
+            "LoanOriginationSourceUses",
+            "TransferEvents",
+            "TransferEventActions",
+            "TransferPairReviews",
+            "SourceInterpretationActions",
+            "PostedRepeatRepairs",
+            "SourceOverlapReviews",
+        }
+    )
+    | FINANCIAL_INPUT_TABLES
 )
 
 

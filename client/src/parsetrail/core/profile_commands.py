@@ -100,6 +100,9 @@ READ_METHODS = frozenset(
     prepare_transfer_resolutions preview_transfer_resolutions preview_transfer_resolution_changes transfer_resolution_decision_history
     financial_accounts active_financial_accounts effective_account_name
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
+    loan_resolution_snapshot preview_loan_resolution loan_resolution_history loan_resolution_request_status
+    preview_withdraw_loan_resolution preview_keep_loan_resolution
+    loan_resolution_attention
     loan_payment_preview loan_history loan_actions loan_source_links
     origination_snapshot loan_setup_snapshot loan_setup_funding_snapshot
     preview_loan_setup_funding preview_loan_origination preview_loan_funding preview_loan_disbursement_expense
@@ -136,6 +139,7 @@ WRITE_METHODS = frozenset(
     correct_reviewed_register_category withdraw_reviewed_interpretation repair_posted_repeat
     review_zero_amount withdraw_zero_amount_review set_pending_transfer withdraw_pending_transfer
     post_reviewed_loan_payment replace_reviewed_loan withdraw_reviewed_loan
+    post_loan_resolution keep_loan_resolution withdraw_loan_resolution
     post_loan_origination withdraw_loan_origination post_loan_setup_funding withdraw_loan_setup_funding
     post_reviewed_settlement replace_reviewed_settlement post_reviewed_transfer_batch
     post_reviewed_transfer_selection post_reviewed_transfer record_transfer_pair_review
@@ -381,6 +385,7 @@ def read_compound(store, command, cancelled):
         selected = command.args[0]
         return store.active_financial_accounts(), store.canonical_account_id(selected) if selected is not None else None
     if command.name == "loan_disbursement_workspace":
+        from parsetrail.core.clearing_allocations import capacities
         from parsetrail.core.storage_event_sides import read_origination_items
 
         source, _preferences = command.args
@@ -393,11 +398,19 @@ def read_compound(store, command, cancelled):
                 "WHERE NOT EXISTS(SELECT 1 FROM TransferResolutionActions a WHERE a.link_id=v.link_id)"
             )
         }
+        allocation_states = {
+            item.endpoint_id: "allocated" if item.remaining_minor == 0 else "partially_allocated"
+            for item in capacities(store)
+            if item.allocated_minor
+        }
         return (
             store.origination_snapshot(source_sha256=source, include_bank=False),
             store.active_financial_accounts(),
             store.category_accounts(),
-            {item.id: "matched" if item.id in linked else item.status for item in items},
+            {
+                item.id: "matched" if item.id in linked else allocation_states.get(item.id, item.status)
+                for item in items
+            },
         )
     if command.name == "origination_workspace":
         source, preferences = command.args
@@ -549,6 +562,10 @@ def confirmed_receipt_id(command, value):
     """Identify only writes whose exact effects have an audited durable receipt."""
     if type(command) is not StoreCommand:
         return None
+    if command.method in {"post_loan_resolution", "keep_loan_resolution", "withdraw_loan_resolution"}:
+        from parsetrail.core.loan_resolution_types import LoanResolutionResult
+
+        return value.request_id if type(value) is LoanResolutionResult else None
     if command.method in TAG_WRITE_METHODS:
         return command.kwargs.get("request_id")
     if command.method == "post_profile_review_batch":
@@ -587,6 +604,12 @@ TAG_WRITE_METHODS = frozenset(
 
 
 def confirmed_receipt_table(command):
+    if type(command) is StoreCommand and command.method in {
+        "post_loan_resolution",
+        "keep_loan_resolution",
+        "withdraw_loan_resolution",
+    }:
+        return "LoanResolutionReviews"
     if type(command) is StoreCommand and command.method == "post_transfer_resolution_changes":
         return "ResolutionChangeReceipts"
     return (

@@ -4,16 +4,19 @@ Date: 2026-12-03. Component: desktop client. Baseline: `c31f718`, format 40,
 Alembic baseline 34. Owner selected the feature shape and requested an implementation
 plan. This record owns that plan and its eventual implementation evidence.
 
-Implementation: planned; this change edits documentation only.
-Automated verification: 269 local document links resolve across the four edited
-documents; `git diff --check` passes. Runtime checks are not applicable to this
-documentation-only planning change.
+Implementation: active. Owner approved the plan and authorized both a mostly
+processed current profile and an earlier unresolved copy for disposable real-data
+testing. Preserve current work through migration; the older copy is a permitted
+fallback if preservation proves infeasible, not a reason to discard saved reviews.
+Automated verification: plan checks passed before implementation; implementation
+checks and results will be recorded below.
 Design verification: source-informed UI/UX planning; integrated native inspection
 and fresh discovery are implementation gates.
 Independent review: financial/persistence and UI/UX planning reviews complete;
 implementation reviews remain future gates.
 Owner acceptance: direction approved; implemented workflow not yet available.
-Release/profile activation: not authorized by this planning request.
+Release/profile activation: development and disposable tests authorized; do not
+silently replace or activate the owner's daily database.
 
 ## Outcome and boundaries
 
@@ -380,3 +383,35 @@ these planning reviews. All 269 local links in the four edited documents resolve
 and the whitespace/diff check passes; no runtime regression run is claimed.
 All runtime tests, migration execution, native implementation inspection and fresh
 acceptance above remain future implementation gates, not completed verification.
+
+## Implementation evidence
+
+The source-running application was checked and stopped before editing runtime
+files. Both authorized inputs were opened read-only and copied through SQLite
+backup into isolated ignored test directories with private catalog/settings and
+managed-original destinations. Each format-40 copy matches its protected rows,
+quick/FK checks pass and the owner-file signatures remain unchanged. Public records
+use processed/unresolved fixture labels; private paths, hashes and raw artifacts
+remain outside Git. No daily-profile write or fallback activation has occurred.
+
+Ownership: ledger owns new financial DTO/service/capacity/schema/migration and
+focused core tests, plus required prepared ordinary/origination helpers. Desktop
+owns the guided widget, source-host/import routing and focused GUI tests. Primary
+owns scoped discovery/coverage, store/command adapters, shared consumer/guard/report
+integration and this record. Integrity independently reviews/probes the integrated
+financial/migration changes. Shared files have one assigned writer.
+
+Core implementation gate: 106 focused financial, migration, scoped-read, consumer
+and real-actor tests pass (42.36 s). These include partial school use, exact
+whole-source ownership, correction rollback, competing allocations, original/report
+provenance, and save/keep/withdraw with independently observed committed versus
+rolled-back lost acknowledgments. Existing lender payment regressions pass.
+Independent core probes found no confirmed financial finding; final integrated
+receipt/report and native UI review remain in progress.
+
+Both authorized format-40 disposable copies migrated to format 41 (21.98/22.30 s),
+preserving every protected pre-existing row and journal. FK/quick checks and full
+admission pass; source-file signatures remain unchanged. Initial scoped workspace
+reads were 0.35–0.37 s with 296 candidates, 50-row pages and 35 coverage records.
+No fallback to the earlier owner copy is needed. These are preliminary headless
+measurements; final native journey and write/refresh profiling remain pending.

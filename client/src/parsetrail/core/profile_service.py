@@ -323,6 +323,15 @@ def _file_instance(path):
 
 def _confirmed_receipt_proof(connection, table, request_id):
     """Resolve one durable domain receipt across explicit historical formats."""
+    if table == "LoanResolutionReviews":
+        rows = connection.execute(
+            "SELECT request_sha256,preview_sha256,authorization_generation,record_sha256 "
+            "FROM LoanResolutionReviews WHERE request_id=?",
+            (request_id,),
+        ).fetchall()
+        if len(rows) > 1:
+            raise ProfileServiceError("profile_receipt_identity_conflict")
+        return (table, rows[0]) if rows else None
     if table in {"CompactPostingReceipts", "PostingRequestReceipts"}:
         tables = ("CompactPostingReceipts", "PostingRequestReceipts")
     elif table in {"TagMutationReceipts", "ResolutionChangeReceipts"}:

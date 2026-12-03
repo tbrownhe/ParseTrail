@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from parsetrail.core.financial_bindings import REFERENCE_SQL
-from parsetrail.core.journal_reads import selected_journal_entries
+from parsetrail.core.journal_reads import ROW_ENTRY_SUPPORT_SQL, selected_journal_entries
 from parsetrail.core.ledger import JournalEntry
 from parsetrail.core.profile_store import (
     JournalExportAccount,
@@ -78,7 +78,9 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         for key, row_id in store.connection.execute(
             "SELECT j.key,"
             + REFERENCE_SQL
-            + " FROM JournalAllocations a JOIN JournalEntries j ON j.entry_id=a.entry_id "
+            + " FROM ("
+            + ROW_ENTRY_SUPPORT_SQL
+            + ") a JOIN JournalEntries j ON j.entry_id=a.entry_id "
             "JOIN SourceObservations o ON o.row_id=a.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id AND n.extraction_id=o.extraction_id "
             "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id"
         ):
@@ -87,6 +89,10 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
             by_source_row.setdefault(link.row_id, set()).add(link.entry_key)
             if link.derived_observation_id is not None:
                 by_source_row.setdefault(link.derived_observation_id, set()).add(link.entry_key)
+        sources_by_entry = {}
+        for row_id, keys in by_source_row.items():
+            for key in keys:
+                sources_by_entry.setdefault(key, set()).add(row_id)
         all_corrections = tuple(
             JournalExportCorrection(*row)
             for row in store.connection.execute(
@@ -140,6 +146,8 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         related_keys = []
         for entry in entries:
             keys = {entry.key}
+            for row_id in sources_by_entry.get(entry.key, ()):
+                keys.update(by_source_row[row_id])
             for posting in entry.postings:
                 for allocation in posting.allocations:
                     keys.update(by_source_row.get(allocation.observation_id, ()))
@@ -170,6 +178,7 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         for link in report.loan_source_links:
             if link.entry_key in related:
                 needed_rows.add(link.row_id)
+        needed_rows.update(row_id for key in related for row_id in sources_by_entry.get(key, ()))
         report = replace(report, source_rows=tuple(row for row in report.source_rows if row[0] in needed_rows))
         return ReviewedEntryDrilldown(
             report, account, entries, total, corrections, retirements, tuple(related_keys), audit_entries, members

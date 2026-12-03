@@ -27,6 +27,10 @@ class LoanDocumentSnapshot:
     activity_start: str | None = None
     activity_end: str | None = None
     activity_range_provenance: str = "unknown"
+    resolution_row_ids: tuple[str, ...] = ()
+    resolution_unresolved_row_ids: tuple[str, ...] = ()
+    resolution_attention_row_ids: tuple[str, ...] = ()
+    resolution_review_states: tuple[tuple[str, str], ...] = ()
 
 
 def snapshot(store, preferences, *, source_sha256, cancelled=None):
@@ -75,12 +79,78 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
                 if link.status == "active"
                 for identity in (link.outgoing_id, link.incoming_id)
             }
-            states = tuple((item.id, "matched" if item.id in matched else item.status) for item in items)
+            from parsetrail.core.clearing_allocations import capacity_map
+
+            capacities = capacity_map(store)
+            states = tuple(
+                (
+                    item.id,
+                    "matched"
+                    if item.id in matched
+                    else "allocated"
+                    if item.id in capacities
+                    and capacities[item.id].allocated_minor
+                    and capacities[item.id].remaining_minor == 0
+                    else "partially_allocated"
+                    if item.id in capacities and capacities[item.id].allocated_minor
+                    else item.status,
+                )
+                for item in items
+            )
             origination = origination_snapshot(store, source_sha256, include_bank=False, _basis_sha256=basis)
             check()
             setup = setup_snapshot(store, source_sha256, include_receipts=False, _basis_sha256=basis)
             check()
-            from parsetrail.core.loan_activity import activity_kind
+            from parsetrail.core.loan_activity import activity_kind, guided_resolution_supported
+
+            resolution_rows = tuple(
+                row.row_id
+                for row in components
+                if row.account_id is not None
+                and row.tracking_scope == "principal_component"
+                and guided_resolution_supported(source.parser_id, row.description)
+            )
+            by_row = {row_id: capacity for capacity in capacities.values() for row_id in capacity.row_ids}
+            complete = {
+                proof.row_id
+                for event in history
+                if event.status == "active" and event.manifest.bank is not None
+                for proof in event.manifest.components
+            } | {event.row_id for event in origination.events if event.status == "active" and event.mode == "expense"}
+            unresolved = {
+                row_id
+                for row_id in resolution_rows
+                if row_id not in complete and (row_id not in by_row or by_row[row_id].remaining_minor > 0)
+            }
+            from parsetrail.core.loan_resolution import history as resolution_history
+
+            review_states = {}
+            for review in resolution_history(store):
+                if review.status not in {"active", "incomplete", "fully_allocated"}:
+                    continue
+                related = (*review.selection.loan_row_ids, *(a.bank_row_id for a in review.selection.allocations))
+                only_evidence = (
+                    bool(review.selection.associations)
+                    and not review.selection.allocations
+                    and not review.selection.direct_school
+                )
+                incomplete = any(
+                    row_id not in by_row
+                    and row_id not in complete
+                    or row_id in by_row
+                    and by_row[row_id].remaining_minor > 0
+                    for row_id in related
+                )
+                for row_id in set(review.selection.loan_row_ids) & set(resolution_rows):
+                    review_states[row_id] = (
+                        "associated" if only_evidence else "incomplete" if incomplete else "fully_allocated"
+                    )
+                if incomplete or only_evidence:
+                    unresolved.update(set(review.selection.loan_row_ids) & set(resolution_rows))
+            from parsetrail.core.loan_resolution_reads import attention
+
+            changed_evidence = attention(store, preferences, source_sha256=source_sha256)
+            unresolved.update(changed_evidence)
 
             return LoanDocumentSnapshot(
                 loan,
@@ -93,4 +163,8 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
                 source.start.iso,
                 source.end.iso,
                 source.start.provenance if source.start.provenance == source.end.provenance else "mixed",
+                resolution_rows,
+                tuple(row_id for row_id in resolution_rows if row_id in unresolved),
+                changed_evidence,
+                tuple(sorted(review_states.items())),
             )

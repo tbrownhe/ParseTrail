@@ -158,6 +158,9 @@ def insert_link(store, outgoing_id, incoming_id, outgoing_version, incoming_vers
         raise error("resolution_requires_transaction")
     reason = saved_reason_text(reason)
     endpoints = endpoint_ids(store, (outgoing_id, incoming_id), create=True) if _endpoints is None else _endpoints
+    from parsetrail.core.clearing_allocations import require_unallocated_ids
+
+    require_unallocated_ids(store, (endpoints[outgoing_id], endpoints[incoming_id]))
     link_id = "resolution:" + digest([outgoing_id, incoming_id, outgoing_version, incoming_version, basis, reason])
     values = (link_id, outgoing_id, incoming_id, outgoing_version, incoming_version, reason, basis)
     created = now(store)
@@ -496,10 +499,25 @@ def unmatched_items(store, *, start=None, end=None, as_of=None):
             for day, _provenance in dates
         )
 
-    return tuple(item for item in items if item.status != "withdrawn" and item.id not in matched and in_period(item))
+    from parsetrail.core.clearing_allocations import capacity_map
+
+    capacities = capacity_map(store)
+    return tuple(
+        replace(item, gross_minor=capacities[item.id].remaining_minor)
+        if item.id in capacities and capacities[item.id].allocated_minor
+        else item
+        for item in items
+        if item.status != "withdrawn"
+        and item.id not in matched
+        and in_period(item)
+        and (item.id not in capacities or capacities[item.id].remaining_minor > 0)
+    )
 
 
 def require_unmatched(store, event_id):
+    from parsetrail.core.clearing_allocations import require_unallocated
+
+    require_unallocated(store, event_id)
     items, history = validate_history(store)
     if any(link.status == "active" and event_id in (link.outgoing_id, link.incoming_id) for link in history):
         raise error("resolution_unlink_before_correction")
@@ -559,6 +577,25 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
     items, history = validate_history(store)
     matched = {i for link in history if link.status == "active" for i in (link.outgoing_id, link.incoming_id)}
     items = tuple(replace(item, status="matched") if item.id in matched else item for item in items)
+    from parsetrail.core.clearing_allocations import allocation_details, capacity_map, direct_school_uses
+
+    reserved = {
+        key for allocation in allocation_details(store) for key in (allocation.outgoing_id, allocation.incoming_id)
+    } | {use.endpoint_id for use in direct_school_uses(store)}
+    capacities = capacity_map(store) if reserved else {}
+    items = tuple(
+        replace(
+            item,
+            status="matched" if capacities[item.id].remaining_minor == 0 else "blocked",
+            posting_allowed=False,
+            reason=item.reason
+            + f"\nLoan allocation: ${capacities[item.id].allocated_minor // 100}.{capacities[item.id].allocated_minor % 100:02d} allocated; "
+            f"${capacities[item.id].remaining_minor // 100}.{capacities[item.id].remaining_minor % 100:02d} unexplained. Review the source loan explanation.",
+        )
+        if item.id in reserved
+        else item
+        for item in items
+    )
     # Raw rows are deliberate manual alternatives. They are never automatic
     # proposals unless the user has explicitly saved a transfer designation.
     from parsetrail.core.pending_transfers import _context, read_history
@@ -617,7 +654,7 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
             canonical_accounts[item.expected_destination_account_id] = store.canonical_account_id(
                 item.expected_destination_account_id
             )
-        if item.status not in {"unmatched", "unposted", "matched", "stale"}:
+        if item.id in reserved or item.status not in {"unmatched", "unposted", "matched", "stale"}:
             continue
         dates = item.source_dates or ((item.posting_date, item.date_provenance),)
         ordinals = tuple(date.fromisoformat(day).toordinal() for day, _provenance in dates)
@@ -658,6 +695,8 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
     candidates = []
     for outgoing in all_items:
         budget.check()
+        if outgoing.id in reserved:
+            continue
         if outgoing.direction != "outgoing" or outgoing.status not in {"unmatched", "unposted", "matched", "stale"}:
             continue
         indexes, account_sets, expected_indexes = (

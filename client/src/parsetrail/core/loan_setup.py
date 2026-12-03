@@ -649,9 +649,13 @@ def withdraw(store, event_id, *, expected_version, reason):
                 "SELECT manifest,request_basis FROM LoanOriginationEvents WHERE key=?", (event_id,)
             ).fetchone()
             data = json.loads(manifest)
+            from parsetrail.core.clearing_allocations import require_unallocated
+
+            require_unallocated(store, event_id)
             receipt_id = data["receipt_event_id"] or "review:unresolved:" + digest(
                 [canonical(data["bank"]), request_basis, event.reason]
             )
+            require_unallocated(store, receipt_id)
             items, saved_links = validate_history(store)
             receipt = next(i for i in items if i.id == receipt_id)
             original_link_id = "resolution:" + digest(

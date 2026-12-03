@@ -3,6 +3,11 @@
 MOHELA_PARSERS = frozenset({"mohela_account_history_export", "mohela_detailed_export"})
 
 
+def guided_resolution_supported(parser_id, description):
+    """Finite navigation capability; posting still requires the complete proof."""
+    return parser_id in MOHELA_PARSERS and activity_kind(parser_id, description) in {"payment", "disbursement"}
+
+
 def activity_kind(parser_id, description):
     label = (description or "").strip().casefold()
     if parser_id in MOHELA_PARSERS:

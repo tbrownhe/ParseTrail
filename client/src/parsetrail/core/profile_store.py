@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 40
+SCHEMA_VERSION = 41
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -1043,6 +1043,9 @@ class ReviewedJournalExport:
     tangible_asset_value_history: tuple = ()
     account_consolidations: tuple = ()
     asset_acquisitions: tuple = ()
+    loan_resolution_reviews: tuple = ()
+    loan_clearing_allocations: tuple = ()
+    loan_direct_school_uses: tuple = ()
 
 
 BANK_CASH_STATEMENT_PARSERS = frozenset(
@@ -1739,6 +1742,7 @@ class ProfileStore:
                         lambda: audit_side_facts(self.connection),
                         lambda: transaction_tags.audit(self),
                         lambda: review_presentation.snapshot(self),
+                        lambda: self._validate_guided_loan_records(deep=True),
                     ):
                         if cancelled is not None and cancelled():
                             raise ProfileFormatError("profile_audit_cancelled")
@@ -4031,6 +4035,7 @@ class ProfileStore:
 
         if not self._origination_mutating:
             origination_history(self)
+        self._validate_guided_loan_records(deep=True)
         active_usage = {}
         for table in ("JournalAllocations", "LoanSourceUses", "LoanOriginationSourceUses"):
             for _key, row_id, amount in storage_journals.read_source_uses(self.connection, table, active_only=True):
@@ -4194,6 +4199,22 @@ class ProfileStore:
         from parsetrail.core.asset_acquisitions import validate_records
 
         validate_records(self)
+        self._validate_guided_loan_records()
+
+    def _validate_guided_loan_records(self, *, deep=False):
+        from parsetrail.core.clearing_allocations import validate_allocation_history
+        from parsetrail.core.loan_resolution import mutation_in_progress
+
+        if self._loan_mutating or self._origination_mutating or mutation_in_progress(self):
+            return
+        if not deep and self.connection.execute("SELECT 1 FROM LoanResolutionReviews LIMIT 1").fetchone() is None:
+            return
+        if deep:
+            validate_allocation_history(self, deep=True)
+        else:
+            self._read_snapshot_cached(
+                "guided_loan_current_capacity_validation", lambda: validate_allocation_history(self)
+            )
 
     def _has_posted_repeat_proof(self, row_id: str) -> bool:
         if self._active_consumed().get(row_id, 0):
@@ -4307,6 +4328,12 @@ class ProfileStore:
             if link.status == "active"
             for identity in (link.outgoing_id, link.incoming_id)
         }
+        from parsetrail.core.clearing_allocations import capacity_map
+
+        capacities = capacity_map(self)
+        matched_ids.update(
+            item.endpoint_id for item in capacities.values() if item.allocated_minor and item.remaining_minor == 0
+        )
         for item in resolution_items:
             if item.status != "withdrawn" and item.kind != "origination":
                 for row_id in set(item.row_ids) & row_ids:
@@ -4314,7 +4341,13 @@ class ProfileStore:
                         row_id,
                         "resolution",
                         item.id,
-                        "Posted transfer · matched" if item.id in matched_ids else "Posted transfer · awaiting match",
+                        "Posted loan/transfer · partially allocated"
+                        if item.id in capacities
+                        and capacities[item.id].allocated_minor
+                        and capacities[item.id].remaining_minor
+                        else "Posted transfer · matched"
+                        if item.id in matched_ids
+                        else "Posted transfer · awaiting match",
                     )
         for event in self._read_transfer_history()[0]:
             if event.status != "active":
@@ -7009,6 +7042,125 @@ class ProfileStore:
         return snapshot(self, preferences, source_sha256=source_sha256, cancelled=cancelled)
 
     @_store_transaction(write=False)
+    def loan_resolution_snapshot(
+        self, preferences, *, focus_row_id, scope=None, search="", page=0, page_size=50, cancelled=None
+    ):
+        from parsetrail.core.loan_resolution_reads import snapshot
+
+        return snapshot(
+            self,
+            preferences,
+            focus_row_id=focus_row_id,
+            scope=scope,
+            search=search,
+            page=page,
+            page_size=page_size,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=False)
+    def preview_loan_resolution(self, selection, *, scope, preferences, expected_basis_sha256, reason, cancelled=None):
+        from parsetrail.core.loan_resolution import preview
+
+        return preview(
+            self,
+            selection,
+            scope=scope,
+            preferences=preferences,
+            expected_basis_sha256=expected_basis_sha256,
+            reason=reason,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=True)
+    def post_loan_resolution(self, preview, *, cancelled=None):
+        from parsetrail.core.loan_resolution import post
+
+        return post(self, preview, cancelled=cancelled)
+
+    @_store_transaction(write=False)
+    def preview_withdraw_loan_resolution(
+        self, review_id, *, expected_version, expected_basis_sha256, preferences, reason, cancelled=None
+    ):
+        from parsetrail.core.loan_resolution import preview_withdraw
+
+        return preview_withdraw(
+            self,
+            review_id,
+            expected_version=expected_version,
+            expected_basis_sha256=expected_basis_sha256,
+            preferences=preferences,
+            reason=reason,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=False)
+    def preview_keep_loan_resolution(
+        self, review_id, *, expected_version, expected_basis_sha256, preferences, reason, cancelled=None
+    ):
+        from parsetrail.core.loan_resolution import preview_keep
+
+        return preview_keep(
+            self,
+            review_id,
+            expected_version=expected_version,
+            expected_basis_sha256=expected_basis_sha256,
+            preferences=preferences,
+            reason=reason,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=False)
+    def loan_resolution_history(self, *, loan_row_id=None):
+        from parsetrail.core.loan_resolution import history
+
+        return history(self, loan_row_id=loan_row_id)
+
+    @_store_transaction(write=False)
+    def loan_resolution_request_status(self, request_id):
+        from parsetrail.core.loan_resolution import request_status
+
+        return request_status(self, request_id)
+
+    @_store_transaction(write=False)
+    def loan_resolution_attention(self, preferences, *, source_sha256=None):
+        from parsetrail.core.loan_resolution_reads import attention
+
+        return attention(self, preferences, source_sha256=source_sha256)
+
+    @_store_transaction(write=True)
+    def keep_loan_resolution(
+        self, review_id, *, expected_version, expected_basis_sha256, preferences, reason, cancelled=None
+    ):
+        from parsetrail.core.loan_resolution import keep
+
+        return keep(
+            self,
+            review_id,
+            expected_version=expected_version,
+            expected_basis_sha256=expected_basis_sha256,
+            preferences=preferences,
+            reason=reason,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=True)
+    def withdraw_loan_resolution(
+        self, review_id, *, expected_version, expected_basis_sha256, preferences, reason, cancelled=None
+    ):
+        from parsetrail.core.loan_resolution import withdraw
+
+        return withdraw(
+            self,
+            review_id,
+            expected_version=expected_version,
+            expected_basis_sha256=expected_basis_sha256,
+            preferences=preferences,
+            reason=reason,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=False)
     def loan_review_snapshot(
         self, preferences: Preferences, *, source_sha256: str | None = None, replacing_event_id: str | None = None
     ) -> LoanReviewSnapshot:
@@ -7934,6 +8086,10 @@ class ProfileStore:
         from parsetrail.core.review_decisions import zero_history
 
         resolution_items, resolution_links = resolution_history(self)
+        from parsetrail.core.clearing_allocations import allocation_details, capacity_map, direct_school_uses
+        from parsetrail.core.loan_resolution import history as loan_resolution_history
+
+        capacities = capacity_map(self)
         matched_ids = {
             identity
             for link in resolution_links
@@ -7941,7 +8097,14 @@ class ProfileStore:
             for identity in (link.outgoing_id, link.incoming_id)
         }
         resolution_items = tuple(
-            replace(item, status="matched") if item.id in matched_ids else item for item in resolution_items
+            replace(item, status="matched")
+            if item.id in matched_ids
+            else replace(
+                item, status="fully_allocated" if capacities[item.id].remaining_minor == 0 else "partially_allocated"
+            )
+            if item.id in capacities and capacities[item.id].allocated_minor
+            else item
+            for item in resolution_items
         )
         return ReviewedJournalExport(
             start,
@@ -7971,6 +8134,9 @@ class ProfileStore:
             value_history(self),
             tuple(self.account_consolidation_history()),
             tuple(item for item in validate_records(self) if start <= item.accounting_date < end),
+            loan_resolution_history(self),
+            allocation_details(self, active_only=False),
+            direct_school_uses(self, active_only=False),
         )
 
     def _insert_reviewed_category(

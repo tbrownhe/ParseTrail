@@ -30,6 +30,7 @@ MOVEMENT_LABELS = {
     "liability_payment": "Reviewed card or loan-register repayment",
     "loan_payment": "Reviewed loan payment",
     "loan_principal": "Reviewed loan principal payment",
+    "loan_proceeds": "Reviewed loan proceeds",
     "unsettled_transfer": "Owned transfer with unresolved clearing",
     "mixed_settlement": "Owned settlement with reviewed fee",
     "unclassified": "Unclassified reviewed movement",
@@ -143,6 +144,22 @@ def cash_movement_from_store(store, selected_account_ids, *, start, end, cancell
             # this period. Its money is still excluded from this period's rows.
             events = {event.event_id: event for event in store._read_transfer_history()[0] if event.status == "active"}
             loans = {event.event_id: event for event in store.loan_history() if event.status == "active"}
+            from parsetrail.core.clearing_allocations import allocation_details
+            from parsetrail.core.resolution import transfer_legs
+
+            guided = allocation_details(store)
+            by_bank, by_loan = {}, {}
+            for allocation in guided:
+                amounts = by_bank.setdefault(allocation.bank_row_id, {})
+                amounts[allocation.loan_row_id] = amounts.get(allocation.loan_row_id, 0) + allocation.amount_minor
+                by_loan[allocation.loan_row_id] = by_loan.get(allocation.loan_row_id, 0) + allocation.amount_minor
+            guided_entries = {
+                key: item.row_ids[0]
+                for item in transfer_legs(store)
+                if item.status != "withdrawn" and item.row_ids[0] in by_bank
+                for key in item.entry_keys
+            }
+            proofs = {proof.row_id: proof for event in loans.values() for proof in event.manifest.components}
             accounts = {account.id: account for account in journal.accounts}
             category_names = category_labels((account.id, account.name, account.kind) for account in journal.accounts)
             rows = []
@@ -158,7 +175,43 @@ def cash_movement_from_store(store, selected_account_ids, *, start, end, cancell
                 amount = sum(value for _account, value in effects)
                 classification, note = "unclassified", "No admitted movement classification for this reviewed entry."
                 components = ()
-                if entry.key.startswith("review:cash:") and len(entry.postings) == 2:
+                if entry.key in guided_entries:
+                    allocated = by_bank[guided_entries[entry.key]]
+                    parts = []
+                    attributed = sum(allocated.values())
+                    if attributed > abs(amount):
+                        raise ProfileFormatError("cash_loan_allocation_integrity")
+                    if amount > 0:
+                        classification = "loan_proceeds"
+                        parts.append(CashMovementComponent("loan_proceeds", attributed))
+                    else:
+                        classification = "loan_payment"
+                        for source, value in allocated.items():
+                            proof = proofs.get(source)
+                            if proof and value == proof.gross_minor == by_loan[source]:
+                                parts.extend(
+                                    CashMovementComponent(purpose, -component)
+                                    for purpose, component in (
+                                        ("loan_principal", proof.principal_minor),
+                                        ("expense", proof.interest_minor),
+                                    )
+                                    if component
+                                )
+                            else:
+                                parts.append(CashMovementComponent("loan_payment", -value))
+                    remainder = abs(amount) - attributed
+                    if remainder:
+                        parts.append(
+                            CashMovementComponent("unsettled_transfer", remainder if amount > 0 else -remainder)
+                        )
+                    components = tuple(parts)
+                    note = (
+                        "Confirmed loan allocations explain part or all of this one bank movement. "
+                        "The remainder is unresolved, not income or an inferred expense. "
+                        "Principal/interest attribution is unavailable for partial lender payments; no proportional split is inferred. "
+                        "Lender expense retains its own accounting date; these cash-purpose components add no journal expense."
+                    )
+                elif entry.key.startswith("review:cash:") and len(entry.postings) == 2:
                     categories = [p for p in entry.postings if accounts[p.account_id].kind in {"expense", "income"}]
                     if len(categories) == 1 and amount == -categories[0].amount_minor:
                         kind = accounts[categories[0].account_id].kind

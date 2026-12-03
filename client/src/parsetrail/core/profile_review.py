@@ -32,6 +32,8 @@ class ProfileReviewItem:
     eligible_transfer: bool = False
     owner: object | None = None
     pending_transfer_revision_id: int | None = None
+    review_category_ids: tuple[str, ...] = ()
+    review_summary: str = ""
 
     @property
     def row_id(self):
