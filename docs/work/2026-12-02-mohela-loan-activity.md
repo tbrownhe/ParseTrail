@@ -364,3 +364,40 @@ ignored under `scratch/mohela-usability/569198158b/pythonw-review-outcome.json`.
 Seven other payment rows, 19 disbursements and two capitalization notices remain
 unposted; this was a bounded usability attempt, not complete reconciliation or
 owner acceptance. The disposable copy remains available for follow-up.
+
+
+### Guided-flow implementation follow-up
+
+Owner approved the guided-flow update after the fresh interactive attempt. The
+windowed Python launch is already documented in `development.md`. This follow-up
+changes presentation/navigation only: schema 40, posting eligibility, exact
+journals, date permission, explicit confirmation, saved history and unknown
+outcomes retain their existing service authority. The daily profile is read-only;
+mutating native discovery uses a new disposable copy and isolated settings.
+
+Implementation chunks and ownership:
+
+1. Primary: explicit zero-result Description-search recovery to Account or All
+   fields, without changing search semantics, dropping other filters or selecting
+   new results. Primary also owns Transfers handoff context/progress and routing.
+2. Desktop specialist: turn the source Loan activity landing into a scoped task
+   hub with remaining counts, activity-kind navigation, next-unreviewed selection
+   and a clear selected-activity action/result. Keep supported payment and
+   disbursement dialogs as the explicit decision/confirmation surfaces. A focused
+   payment journey must foreground the already selected payment without selecting
+   unrelated rows, altering date permission or changing correction siblings.
+3. Primary integrates focused tests, native repeated/navigation checks and
+   contracts. UI/UX rechecks the integrated screens; a new goal-only reviewer
+   attempts the populated workflow using `pythonw.exe`. Capture normal shutdown
+   and raw process exit, and independently verify copy effects and unchanged owner
+   data. Commit cohesive hunks only after their focused checks pass.
+
+Observable criteria: account-name search failure has discoverable explicit
+recovery; the hub states account/source/span, remaining supported work and
+activities needing more evidence; the selected activity has one obvious next
+step and its posted/matched/unreviewed result remains distinct; next-unreviewed
+navigation is local and cannot stage/post anything; a Transfers handoff names the
+selected activity before preparation finishes, visibly works without implying a
+saved match, and explains what to do when no counterpart exists. Inspect readable
+900x672 and 1280x800 layouts, keyboard actions, unknown destination and
+capitalization, saved history/correction, refresh/cancel and repeated close.
