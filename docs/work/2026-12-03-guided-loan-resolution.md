@@ -4,22 +4,24 @@ Date: 2026-12-03. Component: desktop client. Baseline: `c31f718`, format 40,
 Alembic baseline 34. Owner selected the feature shape and requested an implementation
 plan. This record owns that plan and its eventual implementation evidence.
 
-Implementation: active. Owner approved the plan and authorized both a mostly
+Implementation: complete. Owner approved the plan and authorized both a mostly
 processed current profile and an earlier unresolved copy for disposable real-data
 testing. Preserve current work through migration; the older copy is a permitted
 fallback if preservation proves infeasible, not a reason to discard saved reviews.
-Automated verification: plan checks passed before implementation; implementation
-checks and results will be recorded below.
-Design verification: integrated native screenshot review complete; fresh discovery
-remains in progress.
+Automated verification: focused financial/service/migration/consumer checks,
+populated preservation/audits and integrated native checks pass; details below.
+Design verification: integrated native screenshot review and fresh discovery
+complete with the recorded limits.
 Independent review: financial/persistence implementation review and UI/UX native
 rechecks complete; no remaining material findings.
-Owner acceptance: direction approved; implemented workflow not yet available.
+Owner acceptance: direction approved; migrated profile and implementation ready
+for actual owner use. No owner acceptance of the new workflow is inferred.
 Release/profile activation: the owner's approval permits preserving migration of
 the newer daily database, with the older copy as an authorized fallback if needed.
 Disposable preservation checks have made fallback unnecessary. Back up and migrate
-the newer file only after integrated gates pass; do not launch the daily profile
-or infer owner acceptance. Development tests and migration are not a release.
+the newer file only after integrated gates pass; this preserving migration is now
+complete with a verified recovery backup. The daily profile was not launched.
+Development tests and migration are not a release.
 
 ## Outcome and boundaries
 
@@ -535,8 +537,24 @@ raw exit 0. That interactive run emitted a handled Windows diagnostic
 [Microsoft identifies that code as a COM input-synchronous call restriction](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/705fb797-2175-4a90-b5a3-3918024b10b8).
 Its exact trigger was not isolated; no suppression or lifetime workaround was added.
 
-The daily-profile preserving backup/migration script is prepared and syntax checked
-in ignored scratch, but has not run. Both original owner-file signatures still
-match the initial baselines. Financial/native/UI and fresh-discovery development
-gates are complete with the limits above; daily migration/reopen and actual owner
-acceptance remain separately recorded work.
+Daily preserving migration completed after the gates above. Immediately before
+mutation, both owner-file signatures still matched the initial baselines and all
+owned GUI processes were stopped. A new recovery directory under the current
+profile's `offline-backups` contains an exact format-40 SQLite backup, available
+profile/application/machine/public-trust configuration and private verification
+manifest. Backup integrity/FK checks and every protected prior row were verified
+before migration. The authorized 40-to-41 upgrade then completed with its full
+transactional audit; read-only reopen verified all protected existing values,
+unchanged immutable journals, quick/FK checks and zero authored guided reviews.
+No disposable test decisions were transferred into the daily profile. The older
+manual copy and filesystem Originals were left untouched; fallback was unnecessary.
+Private evidence is in `scratch/guided-loan-resolution/1e467f1701/daily-migration.json`.
+Actual owner workflow acceptance, additional platform/scaling/accessibility checks
+and release remain separate. No daily GUI activation or production publication
+was performed.
+
+Logical commits: plan `ebd390b`; financial/migration core `1d56726`; presentation
+reuse/legacy performance `a3ab84f`; guided desktop/consumer contracts `fa4cd2e`;
+intermediate verification `bfc47be`; clarified refresh/native discovery `71fc041`.
+Focused gates and all commit hooks passed. Current local documentation links and
+whitespace checks pass; this final record/board update adds no runtime changes.

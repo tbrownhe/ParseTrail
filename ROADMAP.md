@@ -67,10 +67,13 @@ supports explicit partial allocations and atomic classification corrections, and
 flags later evidence without overwriting confirmed work. The plan includes a
 preserving forward migration and shared capacity/reporting changes. Disposable
 copies preserve all prior records; independent financial/UI review and 85 combined
-native checks pass. Fresh discovery awaits resolution of a desktop/tool window
-visibility issue; the daily preserving migration has not run. Existing exact
-workflows retain their rules; reported-balance checkpoints are separate scope.
-Actual owner acceptance and release remain separate.
+native checks pass. Fresh native discovery completed, including partial payment,
+cancel/save/history and explicit income-correction preview. A verified recovery
+backup preceded the authorized daily format-41 migration; every pre-existing row
+and journal was preserved and full audit/reopen passed. No test judgments were
+copied into the daily profile. Existing exact workflows retain their rules;
+reported-balance checkpoints are separate scope. Actual owner acceptance and
+release remain separate.
 
 [Review columns and tag colors](docs/work/2026-11-29-review-columns-tag-colors.md)
 are implemented: shared configurable review columns, independent remembered

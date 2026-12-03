@@ -6,15 +6,6 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Guided loan resolution with incomplete evidence](docs/work/2026-12-03-guided-loan-resolution.md)
-is implemented and committed, including normalized capacity/migration, scoped
-coverage/discovery, atomic corrections and shared consumers, guided desktop review
-and later-evidence reconsideration. Financial, populated-copy preservation,
-independent integrity/UI review and 85 combined native checks pass. Fresh native
-discovery awaits a desktop/tool window-visibility check; the agent has received no
-implementation walkthrough. The authorized daily preserving migration has not run;
-actual owner workflow acceptance and release remain separate.
-
 [Complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md)
 is implemented and agent-verified: all pending transfers, one confirmed proposal
 set, protected saved choices and explicit connected-group reconsideration. Native
