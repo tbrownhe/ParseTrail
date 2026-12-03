@@ -93,3 +93,65 @@ def test_service_preview_and_saved_tables_preserve_both_remainders(qtbot, tmp_pa
         view.set_saved(history, saved.residuals, captions.get)
         assert "Saved decision" in view.status.text() and "incomplete" in view.status.text()
         assert view.amounts.item(rows["Bank payment"], 3).text() == "$150.00"
+        assert view.changes.horizontalHeaderItem(2).text() == "Saved explanation"
+        assert view.changes.item(0, 2).text() == "Allocated exact amount"
+        assert "nonposting" in view.changes.item(0, 4).text()
+
+
+def test_validated_related_evidence_identifies_both_endpoints_without_journals(qtbot, tmp_path):
+    path = tmp_path / "related-view.db"
+    (loan,), (bank,) = guided_profile(path)
+    with ProfileStore.open(path) as store:
+        selection = LoanResolutionSelection(
+            (loan,), associations=(LoanAssociationSelection(loan, bank, "Uncertain historical relationship"),)
+        )
+        preview = store.preview_loan_resolution(
+            selection,
+            scope=SCOPE,
+            preferences=PREFERENCES,
+            expected_basis_sha256=store._source_overlap_basis(),
+            reason="Keep evidence only",
+        )
+        view = ReviewTables()
+        qtbot.addWidget(view)
+        captions = {loan: "Loan principal · payment", bank: "Checking · historical bank transaction"}
+        view.set_preview(preview, captions.get, {})
+        assert view.changes.rowCount() == 1
+        endpoints = view.changes.item(0, 0).text()
+        assert captions[loan] in endpoints and captions[bank] in endpoints
+        assert "no new postings or allocation" in view.changes.item(0, 2).text()
+        assert "Uncertain historical relationship" in view.details.toPlainText()
+        assert view.changes.wordWrap() and view.changes.textElideMode() == Qt.ElideNone
+        assert not preview.entries
+
+
+def test_withdrawal_pair_keeps_note_in_history_and_removes_active_association(qtbot, tmp_path):
+    path = tmp_path / "withdraw-view.db"
+    (loan,), (bank,) = guided_profile(path)
+    with ProfileStore.open(path) as store:
+        selection = LoanResolutionSelection(
+            (loan,),
+            associations=(LoanAssociationSelection(loan, bank, "Retained supporting note"),),
+            allocations=(LoanClearingSelection(loan, bank, 50000),),
+        )
+        prepared = store.preview_loan_resolution(
+            selection,
+            scope=SCOPE,
+            preferences=PREFERENCES,
+            expected_basis_sha256=store._source_overlap_basis(),
+            reason="Explicit related allocation",
+        )
+        saved = store.post_loan_resolution(prepared)
+        withdrawal = store.preview_withdraw_loan_resolution(
+            saved.review_id,
+            expected_version=saved.version,
+            expected_basis_sha256=store._source_overlap_basis(),
+            preferences=PREFERENCES,
+            reason="Withdraw both relationship dimensions",
+        )
+        view = ReviewTables()
+        qtbot.addWidget(view)
+        view.set_preview(withdrawal, lambda row: "Lender" if row == loan else "Bank", {})
+        proposed = [view.changes.item(row, 2).text() for row in range(view.changes.rowCount())]
+        assert any("related evidence also removed; note retained in history" in value for value in proposed)
+        assert not withdrawal.entries

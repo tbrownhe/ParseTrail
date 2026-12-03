@@ -123,7 +123,34 @@ candidate graph is introduced. Existing owner files remain untouched.
 
 Independent boundary review identified edited-pair subtraction, protected owner
 availability, unused correction consent, overbroad date gating and stale-parent
-release issues during UI development. They were routed to their owners; integrated
-regressions/review are still pending. Native design inspection and fresh acceptance
-remain required. No daily profile writes are authorized by the testing step.
-Actual owner acceptance and release remain separate.
+release issues during UI development. All were fixed and covered by service-backed
+regressions; the final independent review has no remaining actionable findings.
+It additionally verified correction-key pruning across multiple financial/context
+loans, retained related notes, and old income/full-school interpretations unchanged
+for evidence-only sets. The date-off loan picker uses typed hard admission and
+withdrawal labels correctly distinguish retired associations from historical notes.
+
+The final main/refinement Windows native run passes 26 tests (25.61 s, raw exit 0),
+followed by two native sizes for the corrected dirty-scope heading/count (2.86 s,
+raw exit 0). Five focused coverage/review-table tests pass (2.02 s). Normal GC and
+GUI cleanup assertions remain enabled. The interactive native runs emitted the
+previously observed handled Windows COM diagnostic `0x8001010d` while waiting for
+initial admission; all tests continued and exited normally. Raw output is retained
+under ignored scratch; no suppression or native-lifetime workaround was added.
+
+Independent UI/UX rechecked actual 900x672/1280x800 captures in
+`scratch/loan-refinement-native-final/`; the primary inspected the corrected scope
+heading/count capture in `scratch/loan-refinement-scope-native/`. Fixed findings include stale live errors,
+incomplete inspector metadata, missing bank identity in related-only confirmation,
+clipped Current/Proposed text, saved rows labeled as draft, and account checkboxes
+locking after one change. Actual images cover live invalid/corrected amounts,
+provisional full-school correction, missing-reason draft and automatic preview,
+retained notes, saved remainders and 17-account edits. Positive/gapped coverage
+semantics have read/view tests; the 17-account native fixture itself shows
+missing/unknown states. Broader keyboard/scaling/platform and owner acceptance are
+not inferred.
+
+Fresh discovery is next on an isolated exact copy of the owner's current schema-41
+profile. Its original signature is unchanged; all settings/catalog and Originals
+destinations are isolated. No daily profile writes, schema changes or migration
+are part of this task. Actual owner acceptance and release remain separate.

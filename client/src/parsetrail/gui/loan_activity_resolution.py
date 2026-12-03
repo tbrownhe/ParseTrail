@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -29,8 +29,10 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSizePolicy,
+    QSplitter,
     QStackedWidget,
     QTabBar,
     QTableWidget,
@@ -55,6 +57,7 @@ from parsetrail.gui.account_anchors import _typed_minor
 from parsetrail.gui.evidence_preview import _money, preview_saved_source
 from parsetrail.gui.form_state import install_form_styles, install_review_tabs, set_field_state
 from parsetrail.gui.gui_lifetime import exec_disposable
+from parsetrail.gui.loan_resolution_views import CoveragePanel, ReviewTables
 from parsetrail.gui.original_navigation import install_original_navigation
 from parsetrail.gui.preferences_request import update_preference
 from parsetrail.gui.profile_jobs import ProfileJobs
@@ -107,7 +110,18 @@ class _StepStack(QStackedWidget):
 class _SelectionDialog(QDialog):
     """Disposable authoring form; no store connection or financial authority."""
 
-    def __init__(self, parent, title, *, loans=(), categories=(), school=False, association=False, correction=False):
+    def __init__(
+        self,
+        parent,
+        title,
+        *,
+        loans=(),
+        categories=(),
+        school=False,
+        association=False,
+        correction=False,
+        projection=None,
+    ):
         super().__init__(parent)
         install_form_styles(self)
         self.setWindowTitle(title)
@@ -162,9 +176,36 @@ class _SelectionDialog(QDialog):
         self._school, self._association = school, association
         self._correction = correction
         self.amount_minor = None
+        self._projection = projection
+        if projection is not None:
+            self.loan.currentIndexChanged.connect(self._loan_changed)
+            self.amount.textChanged.connect(self._update_projection)
+            self.correct.toggled.connect(self._update_projection)
+            self._update_projection()
+
+    def _loan_changed(self, *_args):
+        self.correct.setChecked(False)
+        self._update_projection()
+
+    def _update_projection(self, *_args):
+        try:
+            amount = _typed_minor(self.amount.text())
+        except ValueError:
+            amount = None
+        text, required, self._capacity_error = self._projection(
+            self.loan.currentData(), amount, self.correct.isChecked()
+        )
+        self.context.setText(text)
+        self.error.setText(self._capacity_error if self.amount.text().strip() else "")
+        self._correction = bool(required)
+        self.correct.setVisible(bool(required))
 
     def _accept(self):
         try:
+            if self._projection is not None:
+                self._update_projection()
+                if self._capacity_error:
+                    raise ValueError(self._capacity_error)
             if self.loan.currentData() is None:
                 raise ValueError("Choose the related loan activity.")
             if not self._association:
@@ -179,6 +220,139 @@ class _SelectionDialog(QDialog):
                 raise ValueError(
                     "Explicitly include the complete current interpretation's correction, or cancel this allocation."
                 )
+        except ValueError as error:
+            self.error.setText(str(error))
+            return
+        self.accept()
+
+
+class _LinkBankDialog(QDialog):
+    """One explicit lender/bank pair; projections are advisory, never posting authority."""
+
+    def __init__(self, parent, bank, loans, projection, *, loan_id=None, allocation=None, association=None):
+        super().__init__(parent)
+        install_form_styles(self)
+        self.setWindowTitle("Link bank activity")
+        self.resize(740, 550)
+        self._projection = projection
+        self._initial_pair = (loan_id, bank.row_id) if loan_id else None
+        self.bank = bank
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                f"{bank.account_name} - {bank.source_date or 'date unknown'} - {bank.description} - source {_money(bank.amount_minor)}"
+            )
+        )
+        layout.addWidget(
+            _label(
+                "Amounts in older MOHELA records may not match your bank records exactly. Review the supporting evidence; any difference stays unexplained."
+            )
+        )
+        self.saved_choice = _label("Current bank interpretation: " + bank.saved_choice)
+        layout.addWidget(self.saved_choice)
+        self.loan = QComboBox()
+        self.loan.setMinimumContentsLength(25)
+        self.loan.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        for row_id, caption in loans:
+            self.loan.addItem(caption, row_id)
+            self.loan.setItemData(self.loan.count() - 1, caption, Qt.ToolTipRole)
+        if loan_id:
+            self.loan.setCurrentIndex(self.loan.findData(loan_id))
+        layout.addWidget(self.loan)
+        modes = QHBoxLayout()
+        self.allocate_mode = QRadioButton("Allocate an exact amount")
+        self.evidence_mode = QRadioButton("Related evidence only - no money")
+        modes.addWidget(self.allocate_mode)
+        modes.addWidget(self.evidence_mode)
+        layout.addLayout(modes)
+        self.allocate_mode.setChecked(allocation is not None or association is None)
+        self.evidence_mode.setChecked(not self.allocate_mode.isChecked())
+        form = QFormLayout()
+        self.amount = QLineEdit()
+        self.amount.setAccessibleName("Explicit allocation amount in USD")
+        form.addRow("Exact amount (USD)", self.amount)
+        self.note = QLineEdit(association.reason if association else "")
+        self.note.setMaxLength(500)
+        self.note.setPlaceholderText("Required for related evidence only; existing notes are retained")
+        form.addRow("Supporting note", self.note)
+        layout.addLayout(form)
+        self.correct = QCheckBox("Include correction of the complete saved financial interpretation")
+        layout.addWidget(self.correct)
+        self.context = _label()
+        layout.addWidget(self.context)
+        self.error = _label()
+        layout.addWidget(self.error)
+        layout.addStretch()
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.amount_minor = None
+        self._retained_note = association is not None
+        state = self._projection(self.loan.currentData(), self._initial_pair, 0, False)
+        suggestion = state[0]
+        self.amount.setText(
+            f"{allocation.amount_minor // 100}.{allocation.amount_minor % 100:02d}"
+            if allocation
+            else f"{suggestion // 100}.{suggestion % 100:02d}"
+            if suggestion is not None and suggestion > 0
+            else ""
+        )
+        self._suggestion = suggestion
+        self.loan.currentIndexChanged.connect(self._loan_changed)
+        self.amount.textChanged.connect(self._update)
+        self.correct.toggled.connect(self._correction_changed)
+        self.allocate_mode.toggled.connect(self._update)
+        self._update()
+
+    def _loan_changed(self, *_args):
+        self.correct.setChecked(False)
+        self._update()
+
+    def _correction_changed(self, enabled):
+        if enabled and not self.amount.text() and not self.amount.isModified():
+            suggestion = self._projection(self.loan.currentData(), self._initial_pair, 0, True)[0]
+            if suggestion is not None and suggestion > 0:
+                self.amount.setText(f"{suggestion // 100}.{suggestion % 100:02d}")
+        self._update()
+
+    def _update(self, *_args):
+        allocating = self.allocate_mode.isChecked()
+        self.amount.setEnabled(allocating)
+        try:
+            amount = _typed_minor(self.amount.text()) if allocating else 0
+        except ValueError:
+            amount = None
+        suggestion, text, required, blocker = self._projection(
+            self.loan.currentData(), self._initial_pair, amount, self.correct.isChecked()
+        )
+        self._required, self._blocker = required, blocker
+        self.error.setText(blocker if allocating and self.amount.text().strip() else "")
+        self.correct.setVisible(allocating and bool(required))
+        self.context.setText(
+            (
+                f"Suggested amount: {_money(suggestion)} - the smaller available remainder. Your edits are never clamped.\n"
+                if suggestion is not None
+                else ""
+            )
+            + text
+        )
+
+    def _accept(self):
+        self._update()
+        try:
+            if self.loan.currentData() is None:
+                raise ValueError("Choose the loan activity.")
+            if self.allocate_mode.isChecked():
+                self.amount_minor = _typed_minor(self.amount.text())
+                if self.amount_minor <= 0:
+                    raise ValueError("Enter a positive exact amount.")
+                if self._blocker:
+                    raise ValueError(self._blocker)
+                if self._required and not self.correct.isChecked():
+                    raise ValueError("Explicitly include the complete correction before allocating.")
+            if (self.evidence_mode.isChecked() or self._retained_note) and not self.note.text().strip():
+                raise ValueError("Retain or edit the supporting note. Remove the pair explicitly to discard it.")
         except ValueError as error:
             self.error.setText(str(error))
             return
@@ -229,7 +403,7 @@ class _LoanPicker(QDialog):
 
     def _selected(self, _index):
         row = self.rows.get(self.selected_row_id)
-        self.ok.setEnabled(row is not None and not row.blocker)
+        self.ok.setEnabled(row is not None and not row.financial_blocker)
         self.details.setText(
             row.blocker
             if row and row.blocker
@@ -308,6 +482,10 @@ class LoanActivityResolution(QWidget):
         self.scope = None
         self.page = 0
         self._rendering = False
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setSingleShot(True)
+        self._auto_timer.setInterval(300)
+        self._auto_timer.timeout.connect(self._automatic_preflight)
         self._draft_revision = 0
         self._preview_revision = None
         self._loan_ids = [focus_row_id]
@@ -418,20 +596,12 @@ class LoanActivityResolution(QWidget):
         dates.addWidget(_label("through"))
         dates.addWidget(self.end)
         dates.addStretch()
-        self.account_scope = QPushButton("All eligible bank/cash accounts…")
-        self.account_scope.clicked.connect(self._choose_accounts)
-        dates.addWidget(self.account_scope)
         layout.addLayout(dates)
         self.scope_summary = _label()
         layout.addWidget(self.scope_summary)
-        self.coverage = QPlainTextEdit()
-        self.coverage.setReadOnly(True)
-        self.coverage.setAccessibleName("Imported statement intervals, calendar gaps and unknown bounds")
-        layout.addWidget(self.coverage, 1)
-        self.coverage_limits = _label(
-            "Calendar coverage, row capture, balance checks and reconciliation are separate. Other external accounts may be unknown."
-        )
-        layout.addWidget(self.coverage_limits)
+        self.coverage_panel = CoveragePanel(self)
+        self.coverage_panel.accounts_changed.connect(self._accounts_changed)
+        layout.addWidget(self.coverage_panel, 1)
         actions = QHBoxLayout()
         self.import_button = QPushButton("Import statements…")
         self.import_button.clicked.connect(self._import)
@@ -464,9 +634,11 @@ class LoanActivityResolution(QWidget):
         )
 
     def request_cancel(self):
+        self._auto_timer.stop()
         return self.jobs.close()
 
     def pause_reads(self):
+        self._auto_timer.stop()
         if self.jobs.writing:
             return False
         self.jobs.cancel_reads()
@@ -523,6 +695,7 @@ class LoanActivityResolution(QWidget):
                     "search": self.search.text().strip(),
                     "page": self.page,
                     "page_size": 50,
+                    "sort_order": self.sort_order.currentData(),
                 },
             ),
         )
@@ -535,51 +708,23 @@ class LoanActivityResolution(QWidget):
         self.scope = self._current_scope()
         self.page = 0
         self._draft_changed()
-        self.coverage.setPlainText(
-            "The search scope changed. Search available data to refresh current coverage; prior intervals do not describe this new scope."
+        self.coverage_panel.set_pending(
+            "Scope changed. Search available data to refresh coverage for this exact window.", editable_accounts=True
         )
 
-    def _choose_accounts(self):
-        if self.snapshot is None or self._unconfirmed:
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Accounts included in the evidence search")
-        dialog.resize(620, 440)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(
-            _label("Choose the exact account scope. Missing or unknown external accounts remain an evidence limit.")
+        self.scope_summary.setText(
+            f"{len(self.scope.account_ids)} {'eligible' if self.scope.all_accounts else 'selected'} accounts - "
+            f"{self.scope.start} through {self.scope.end}, inclusive. Coverage pending for this scope."
         )
-        all_accounts = QCheckBox("All eligible bound bank/cash accounts, including historical accounts")
-        all_accounts.setChecked(self.scope.all_accounts)
-        layout.addWidget(all_accounts)
-        choices = QListWidget()
-        for account in self.snapshot.accounts:
-            item = QListWidgetItem(account.name)
-            item.setData(Qt.UserRole, account.id)
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.Checked if account.id in self.scope.account_ids else Qt.Unchecked)
-            choices.addItem(item)
-        layout.addWidget(choices, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        try:
-            if dialog.exec() != QDialog.Accepted:
-                return
-            selected = tuple(
-                sorted(
-                    choices.item(i).data(Qt.UserRole)
-                    for i in range(choices.count())
-                    if choices.item(i).checkState() == Qt.Checked
-                )
-            )
-            self.scope = LoanResolutionScope(
-                selected, self.start.date().toPython(), self.end.date().toPython(), all_accounts.isChecked()
-            )
-            self._scope_changed()
-        finally:
-            dialog.deleteLater()
+        self.status.setText(
+            "Scope changed. Coverage is pending; search available data to refresh it. Draft choices are retained."
+        )
+
+    def _accounts_changed(self, ids):
+        if self.scope is None or self._rendering:
+            return
+        self.scope = LoanResolutionScope(ids, self.start.date().toPython(), self.end.date().toPython(), False)
+        self._scope_changed()
 
     def _search_available(self):
         self.page = 0
@@ -615,6 +760,8 @@ class LoanActivityResolution(QWidget):
     def _step_changed(self, index):
         self.pages.setCurrentIndex(index)
         self._actions()
+        if index == 2:
+            self._auto_timer.start()
 
     def _candidate(self):
         index = self.candidates.currentRow()
@@ -633,10 +780,9 @@ class LoanActivityResolution(QWidget):
     def _candidate_selected(self):
         row = self._candidate()
         self.candidate_details.setPlainText(
-            f"Source date {row.source_date or 'unknown'} ({row.date_provenance}); saved accounting date {row.accounting_date or 'not saved'}. "
-            f"Full amount {_money(row.amount_minor)} · remaining {_money(row.remaining_minor)}.\n{row.action_blocker or 'Current ownership and any required correction are rechecked before confirmation.'}"
+            self._candidate_context(row)
             if row
-            else "Select a row to inspect source/accounting dates and the current financial owner. New results never select evidence."
+            else "Select a bank row to inspect source and saved dates, exact amounts, saved choice, ownership and suggestion context. New results never select evidence."
         )
         self._actions()
 
@@ -655,83 +801,213 @@ class LoanActivityResolution(QWidget):
             if row_id in self._loans and (not school or self._loans[row_id].kind == "disbursement")
         )
 
-    def _add_association(self):
-        row = self._candidate()
-        if row is None:
+    def _editing_stale(self):
+        if self._editing_review is None or self.snapshot is None:
+            return False
+        current = self.snapshot.current_review
+        return current is None or (current.review_id, current.version) != (
+            self._editing_review.review_id,
+            self._editing_review.version,
+        )
+
+    def _discard_stale(self):
+        if not self._editing_stale() or self.jobs.writing:
             return
-        dialog = _SelectionDialog(
-            self, "Save related evidence without posting", loans=self._loan_options(), association=True
+        if (
+            QMessageBox.question(
+                self,
+                "Discard stale draft?",
+                "The saved explanation changed elsewhere. Discard these retained draft edits and load the current saved state?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        self._editing_review = None
+        self._associations.clear()
+        self._allocations.clear()
+        self._school.clear()
+        self._corrections.clear()
+        self._loan_ids = [self.focus_row_id]
+        self.reason.clear()
+        self._draft_changed()
+        self.refresh_preserving_draft()
+
+    def _capacity(self, row_id, *, bank=False, excluded_pair=None, excluded_school=None, corrections=()):
+        row = (self._candidates if bank else self._loans).get(row_id)
+        if row is None or row.remaining_minor is None:
+            return None
+        available = row.remaining_minor
+        if self._editing_review is not None and not self._editing_stale():
+            for item in self._editing_review.selection.allocations:
+                if (item.bank_row_id if bank else item.loan_row_id) == row_id:
+                    available += item.amount_minor
+            if not bank:
+                available += sum(
+                    item.amount_minor
+                    for item in self._editing_review.selection.direct_school
+                    if item.loan_row_id == row_id
+                )
+        if (
+            not bank
+            and row.correction_capacity_minor is not None
+            and row.correction_entry_keys
+            and set(row.correction_entry_keys) <= set(corrections)
+        ):
+            available = row.correction_capacity_minor
+        for pair, item in self._allocations.items():
+            if pair != excluded_pair and (item.bank_row_id if bank else item.loan_row_id) == row_id:
+                available -= item.amount_minor
+        if not bank:
+            available -= sum(
+                item.amount_minor
+                for index, item in enumerate(self._school)
+                if index != excluded_school and item.loan_row_id == row_id
+            )
+        return available
+
+    def _pair_projection(self, bank, loan_id, excluded_pair, amount, consent):
+        loan = self._loans.get(loan_id)
+        required = set(bank.correction_entry_keys) | (set(loan.correction_entry_keys) if loan else set())
+        corrections = self._corrections | required if consent else self._corrections
+        lender = self._capacity(loan_id, excluded_pair=excluded_pair, corrections=corrections)
+        cash = self._capacity(bank.row_id, bank=True, excluded_pair=excluded_pair)
+        suggestion = min(lender, cash) if lender is not None and cash is not None else None
+        after_lender = lender - amount if lender is not None and amount is not None else None
+        after_bank = cash - amount if cash is not None and amount is not None else None
+        gross_gap = (
+            abs(abs(loan.amount_minor) - abs(bank.amount_minor))
+            if loan and loan.amount_minor is not None and bank.amount_minor is not None
+            else None
         )
-        dialog.context.setText(
-            f"Related evidence: {row.account_name} · {row.source_date} · {row.description} · {_money(row.amount_minor)}. This association neither posts money nor reserves clearing capacity."
+        text = (
+            f"Loan available {_money(lender)} - unexplained after this choice {_money(after_lender)}.\n"
+            f"Bank available {_money(cash)} - unexplained after this choice {_money(after_bank)}.\n"
+            f"Gross source amount difference {_money(gross_gap)}; this differs from the remainders after all draft uses."
         )
-        try:
-            if dialog.exec() != QDialog.Accepted:
-                return
-            choice = LoanAssociationSelection(dialog.loan.currentData(), row.row_id, dialog.note.text().strip())
-            self._associations[(choice.loan_row_id, choice.related_row_id)] = choice
-            self._draft_changed()
-        finally:
-            dialog.deleteLater()
+        if loan and loan.correction_capacity_minor is not None:
+            text += f"\nWhole school-expense correction could release {_money(loan.correction_capacity_minor)}; capacity is provisional until explicitly included and service-checked."
+        if loan and loan.blocker:
+            text += "\nLender preflight limit: " + loan.blocker
+        blocker = bank.financial_blocker or (loan.financial_blocker if loan else "Choose the loan activity.")
+        if amount is None:
+            blocker = blocker or "Enter an exact amount."
+        elif lender is None or cash is None:
+            blocker = blocker or "Available capacity is unknown; inspect the source and saved explanation."
+        elif after_lender < 0 or after_bank < 0:
+            blocker = blocker or "This amount exceeds a remaining capacity after all other draft choices."
+        return suggestion, text, required, blocker
+
+    def _add_association(self):
+        self._link_bank(evidence=True)
 
     def _add_allocation(self):
-        row = self._candidate()
+        self._link_bank()
+
+    def _link_bank(self, *, evidence=False, pair=None):
+        if self._editing_stale():
+            return
+        editing_pair = pair is not None
+        row = self._candidates.get(pair[1]) if pair else self._candidate()
         if row is None:
             return
-        if row.action_blocker:
-            QMessageBox.information(self, "Allocation needs another workflow", row.action_blocker)
-            return
-        correction_keys = row.correction_entry_keys
-        dialog = _SelectionDialog(
-            self, "Allocate an explicit amount", loans=self._loan_options(), correction=bool(correction_keys)
+        if pair is None:
+            focused = (self._loan_ids[0], row.row_id)
+            pair = focused if focused in self._associations or focused in self._allocations else None
+        allocation = self._allocations.get(pair)
+        association = self._associations.get(pair)
+        dialog = _LinkBankDialog(
+            self,
+            row,
+            self._loan_options(),
+            lambda loan, excluded, amount, consent: self._pair_projection(
+                row,
+                loan,
+                excluded if editing_pair or excluded is None or loan == excluded[0] else None,
+                amount,
+                consent,
+            ),
+            loan_id=pair[0] if pair else None,
+            allocation=allocation,
+            association=association,
         )
-
-        def selected(*_args):
-            loan = self._loans.get(dialog.loan.currentData())
-            dialog.context.setText(self._allocation_context(loan, row))
-
-        dialog.loan.currentIndexChanged.connect(selected)
-        selected()
+        if evidence and allocation is None:
+            dialog.evidence_mode.setChecked(True)
+        dialog.correct.setChecked(bool(dialog._required) and dialog._required <= self._corrections)
         try:
             if dialog.exec() != QDialog.Accepted:
                 return
-            choice = LoanClearingSelection(dialog.loan.currentData(), row.row_id, dialog.amount_minor)
-            self._allocations[(choice.loan_row_id, choice.bank_row_id)] = choice
-            self._corrections.update(correction_keys)
+            new_pair = (dialog.loan.currentData(), row.row_id)
+            if new_pair != pair and (new_pair in self._allocations or new_pair in self._associations):
+                self.status.setText(
+                    "That lender/bank pair already has a draft. Edit it instead; nothing was overwritten."
+                )
+                return
+            if pair and (editing_pair or new_pair == pair):
+                self._allocations.pop(pair, None)
+                self._associations.pop(pair, None)
+            if dialog.allocate_mode.isChecked():
+                self._allocations[new_pair] = LoanClearingSelection(*new_pair, dialog.amount_minor)
+                if dialog.correct.isChecked():
+                    self._corrections.update(dialog._required)
+            if dialog.note.text().strip():
+                self._associations[new_pair] = LoanAssociationSelection(*new_pair, dialog.note.text().strip())
             self._draft_changed()
         finally:
-            dialog.loan.currentIndexChanged.disconnect(selected)
+            dialog._projection = None
             dialog.deleteLater()
 
-    def _allocation_context(self, loan, bank):
-        lender = (
-            f"{self._loan_caption(loan)}\nAlready allocated {_money(loan.allocated_minor)} · remaining {_money(loan.remaining_minor)}."
-            if loan
-            else "Choose the lender entry."
+    def _school_projection(self, loan_id, amount, consent, *, excluded=None):
+        loan = self._loans[loan_id]
+        required = set(loan.correction_entry_keys)
+        corrections = self._corrections | required if consent else self._corrections
+        available = self._capacity(loan_id, excluded_school=excluded, corrections=corrections)
+        after = available - amount if available is not None and amount is not None else None
+        text = (
+            f"{self._loan_caption(loan)}\nLoan available after all other draft uses {_money(available)}; unexplained after this school use {_money(after)}. "
+            "School use is an authored judgment supported by your reference, never inferred from the bank difference."
         )
-        return (
-            lender
-            + f"\n{bank.account_name} · {bank.description} · full source {_money(bank.amount_minor)}\nAlready allocated {_money(bank.allocated_minor)} · remaining {_money(bank.remaining_minor)}. Current choice: {bank.saved_choice}. Any unallocated difference stays unexplained; current owners/corrections are checked in preflight."
-        )
+        if loan.correction_capacity_minor is not None:
+            text += f"\nWhole saved school correction could release {_money(loan.correction_capacity_minor)} only after explicit consent and service verification."
+        if loan.blocker:
+            text += "\nLender preflight limit: " + loan.blocker
+        blocker = loan.financial_blocker
+        if amount is None:
+            blocker = blocker or "Enter an exact amount."
+        elif available is None or after < 0:
+            blocker = (
+                blocker
+                or "The school amount exceeds available loan capacity after other draft uses, or capacity is unknown."
+            )
+        return text, required, blocker
 
     def _add_school(self):
+        self._school_dialog()
+
+    def _school_dialog(self, index=None):
         options = self._loan_options(school=True)
-        if not options or self.snapshot is None:
+        if not options or self.snapshot is None or self._editing_stale():
             return
+        choice = self._school[index] if index is not None else None
         dialog = _SelectionDialog(
             self,
-            "Author a direct-school expense allocation",
+            "Record school expense",
             loans=options,
             categories=self.snapshot.categories,
             school=True,
+            projection=lambda loan, amount, consent: self._school_projection(loan, amount, consent, excluded=index),
         )
+        if choice is not None:
+            dialog.loan.setCurrentIndex(dialog.loan.findData(choice.loan_row_id))
+            dialog.amount.setText(f"{choice.amount_minor // 100}.{choice.amount_minor % 100:02d}")
+            dialog.category.setCurrentIndex(dialog.category.findData(choice.category_id))
+            dialog.reference.setText(choice.reference)
+            dialog.note.setText(choice.note)
 
         def selected(*_args):
-            row = self._loans[dialog.loan.currentData()]
-            dialog.day.setText(f"{row.activity_date} (assumed from observed activity; permission required)")
-            dialog.context.setText(
-                f"{self._loan_caption(row)}. This is your reviewed school-use judgment, supported by your reference. No fee or school use is inferred from a bank difference."
-            )
+            loan = self._loans[dialog.loan.currentData()]
+            dialog.day.setText(f"{loan.activity_date} (assumed from observed activity; permission required)")
 
         dialog.loan.currentIndexChanged.connect(selected)
         selected()
@@ -739,18 +1015,23 @@ class LoanActivityResolution(QWidget):
             if dialog.exec() != QDialog.Accepted:
                 return
             loan = self._loans[dialog.loan.currentData()]
-            self._school.append(
-                LoanDirectSchoolSelection(
-                    loan.row_id,
-                    dialog.category.currentData(),
-                    dialog.amount_minor,
-                    dialog.reference.text().strip(),
-                    dialog.note.text().strip(),
-                    loan.activity_date,
-                )
+            authored = LoanDirectSchoolSelection(
+                loan.row_id,
+                dialog.category.currentData(),
+                dialog.amount_minor,
+                dialog.reference.text().strip(),
+                dialog.note.text().strip(),
+                loan.activity_date,
             )
+            if index is None:
+                self._school.append(authored)
+            else:
+                self._school[index] = authored
+            if dialog.correct.isChecked():
+                self._corrections.update(loan.correction_entry_keys)
             self._draft_changed()
         finally:
+            dialog._projection = None
             dialog.loan.currentIndexChanged.disconnect(selected)
             dialog.deleteLater()
 
@@ -769,7 +1050,7 @@ class LoanActivityResolution(QWidget):
         try:
             if dialog.exec() == QDialog.Accepted and dialog.selected_row_id is not None:
                 row = dialog.rows[dialog.selected_row_id]
-                if not row.blocker:
+                if not row.financial_blocker:
                     self._loan_ids.append(row.row_id)
                     self._loans[row.row_id] = row
                     self._draft_changed()
@@ -790,12 +1071,22 @@ class LoanActivityResolution(QWidget):
     def _draft_changed(self, *_args):
         if self._rendering:
             return
+        allowed = self._required_lender_corrections() | {
+            entry
+            for item in self._allocations.values()
+            for entry in self._candidates[item.bank_row_id].correction_entry_keys
+        }
+        self._corrections.intersection_update(allowed)
         self.jobs.cancel_reads()
         self._draft_revision += 1
         self.preview = None
-        self.effects.setPlainText(
-            "Draft changed. Check the complete current → proposed set before confirming. Nothing is saved by editing these choices."
+        self.review_view.set_draft(
+            self._selection(),
+            self._row_caption,
+            status="Unsaved draft - changes checked automatically when reason and consent are complete",
+            names=self._names(),
         )
+        self._auto_timer.start()
         self._render_draft()
         self._actions()
 
@@ -810,26 +1101,20 @@ class LoanActivityResolution(QWidget):
         rows = []
         for row_id in self._loan_ids[1:]:
             rows.append((("loan", row_id), "Additional lender entry", row_id, "Explicitly included related loan", None))
-        for key, choice in self._associations.items():
-            row = self._candidates.get(choice.related_row_id)
+        for key in dict.fromkeys((*self._associations, *self._allocations)):
+            association, allocation = self._associations.get(key), self._allocations.get(key)
+            row = self._candidates.get(key[1])
             rows.append(
                 (
-                    ("association", key),
-                    "Related evidence",
-                    choice.loan_row_id,
-                    row.description if row else choice.related_row_id,
-                    None,
-                )
-            )
-        for key, choice in self._allocations.items():
-            row = self._candidates.get(choice.bank_row_id)
-            rows.append(
-                (
-                    ("allocation", key),
-                    "Bank allocation",
-                    choice.loan_row_id,
-                    row.description if row else choice.bank_row_id,
-                    choice.amount_minor,
+                    ("pair", key),
+                    "Bank amount + note"
+                    if allocation and association
+                    else "Bank amount"
+                    if allocation
+                    else "Related evidence only",
+                    key[0],
+                    row.description if row else key[1],
+                    allocation.amount_minor if allocation else None,
                 )
             )
         categories = {item.id: item.name for item in self.snapshot.categories} if self.snapshot else {}
@@ -893,9 +1178,8 @@ class LoanActivityResolution(QWidget):
         if item is None:
             return
         kind, key = item.data(Qt.UserRole)
-        if kind == "association":
+        if kind == "pair":
             self._associations.pop(key, None)
-        elif kind == "allocation":
             self._allocations.pop(key, None)
         elif kind == "school":
             del self._school[key]
@@ -904,11 +1188,6 @@ class LoanActivityResolution(QWidget):
             self._associations = {pair: item for pair, item in self._associations.items() if item.loan_row_id != key}
             self._allocations = {pair: item for pair, item in self._allocations.items() if item.loan_row_id != key}
             self._school = [item for item in self._school if item.loan_row_id != key]
-        self._corrections = {
-            entry
-            for choice in self._allocations.values()
-            for entry in self._candidates[choice.bank_row_id].correction_entry_keys
-        }
         self._draft_changed()
 
     def _edit_draft(self):
@@ -918,84 +1197,10 @@ class LoanActivityResolution(QWidget):
         kind, key = item.data(Qt.UserRole)
         if kind == "loan":
             return
-        choice = (
-            self._school[key]
-            if kind == "school"
-            else self._associations[key]
-            if kind == "association"
-            else self._allocations[key]
-        )
-        bank = (
-            self._candidates.get(choice.related_row_id if kind == "association" else choice.bank_row_id)
-            if kind != "school"
-            else None
-        )
-        required = bank.correction_entry_keys if bank and kind == "allocation" else ()
-        dialog = _SelectionDialog(
-            self,
-            "Edit this explicit draft choice",
-            loans=self._loan_options(school=kind == "school"),
-            categories=self.snapshot.categories,
-            school=kind == "school",
-            association=kind == "association",
-            correction=bool(required),
-        )
-        dialog.loan.setCurrentIndex(dialog.loan.findData(choice.loan_row_id))
-        dialog.context.setText(
-            self._loan_caption(self._loans[choice.loan_row_id])
-            + (
-                f"\n{bank.account_name} · {bank.description} · full source {_money(bank.amount_minor)} · remaining {_money(bank.remaining_minor)}"
-                if bank
-                else "\nAuthored school use remains separate from imported source facts."
-            )
-        )
-        if kind != "association":
-            dialog.amount.setText(f"{choice.amount_minor // 100}.{choice.amount_minor % 100:02d}")
-        if kind == "school":
-            dialog.category.setCurrentIndex(dialog.category.findData(choice.category_id))
-            dialog.reference.setText(choice.reference)
-            dialog.note.setText(choice.note)
-            dialog.day.setText(f"{choice.accounting_date} (assumed from observed lender activity)")
-        elif kind == "association":
-            dialog.note.setText(choice.reason)
-        dialog.correct.setChecked(bool(required) and set(required) <= self._corrections)
-        try:
-            if dialog.exec() != QDialog.Accepted:
-                return
-            loan = dialog.loan.currentData()
-            if kind == "association":
-                new_key = (loan, choice.related_row_id)
-                if new_key != key and new_key in self._associations:
-                    self.status.setText(
-                        "That association already has a draft choice. Edit that choice instead; nothing was overwritten."
-                    )
-                    return
-                self._associations.pop(key)
-                self._associations[new_key] = LoanAssociationSelection(
-                    loan, choice.related_row_id, dialog.note.text().strip()
-                )
-            elif kind == "allocation":
-                new_key = (loan, choice.bank_row_id)
-                if new_key != key and new_key in self._allocations:
-                    self.status.setText(
-                        "That lender/bank pair already has a draft amount. Edit that choice instead; no amount was overwritten."
-                    )
-                    return
-                self._allocations.pop(key)
-                self._allocations[new_key] = LoanClearingSelection(loan, choice.bank_row_id, dialog.amount_minor)
-                self._corrections.update(required)
-            else:
-                self._school[key] = LoanDirectSchoolSelection(
-                    loan,
-                    dialog.category.currentData(),
-                    dialog.amount_minor,
-                    dialog.reference.text().strip(),
-                    dialog.note.text().strip(),
-                    self._loans[loan].activity_date,
-                )
-            self._draft_changed()
-        finally:
-            dialog.deleteLater()
+        if kind == "pair":
+            self._link_bank(pair=key)
+            return
+        self._school_dialog(key)
 
     def _toggle_dates(self, enabled):
         if self._rendering:
@@ -1018,7 +1223,11 @@ class LoanActivityResolution(QWidget):
         self.preferences_changed.emit()
 
     def _names(self):
-        return {item.id: item.name for item in self.snapshot.accounts} if self.snapshot else {}
+        return (
+            {item.id: item.name for item in (*self.snapshot.accounts, *self.snapshot.categories)}
+            if self.snapshot
+            else {}
+        )
 
     def _scope_text(self, scope):
         names = self._names()
@@ -1211,6 +1420,7 @@ class LoanActivityResolution(QWidget):
                     "search": "",
                     "page": 0,
                     "page_size": 50,
+                    "sort_order": self.sort_order.currentData(),
                 },
             ),
         )
@@ -1280,35 +1490,57 @@ class LoanActivityResolution(QWidget):
         self.steps.setCurrentIndex(2)
         self.status.setText("Checking the complete saved explanation and proposed lifecycle change…")
 
-    def _preflight(self):
-        if self.snapshot is None or self._unconfirmed:
+    def _required_lender_corrections(self):
+        used = {item.loan_row_id for item in self._allocations.values()} | {item.loan_row_id for item in self._school}
+        return {entry for row_id in used for entry in self._loans[row_id].correction_entry_keys}
+
+    def _lender_consent(self, enabled):
+        keys = self._required_lender_corrections()
+        if enabled:
+            self._corrections.update(keys)
+        else:
+            self._corrections.difference_update(keys)
+        self._draft_changed()
+
+    def _automatic_preflight(self):
+        if (
+            self.steps.currentIndex() != 2
+            or self.snapshot is None
+            or self._unconfirmed
+            or self.jobs.writing
+            or self._editing_stale()
+            or not self.isVisible()
+        ):
             return
-        missing = (
-            {entry for row_id in self._loan_ids for entry in self._loans[row_id].correction_entry_keys}
-            - self._corrections
-            if self._allocations or self._school
-            else set()
-        )
-        if missing:
-            captions = "\n".join(
-                self._loan_caption(self._loans[row_id])
-                for row_id in self._loan_ids
-                if self._loans[row_id].correction_entry_keys
+        if self.jobs.pending:
+            self._auto_timer.start()
+            return
+        if self._saved_review is not None and self._editing_review is None:
+            return
+        if not self.reason.text().strip():
+            self.review_view.set_status(
+                "Needs review reason - draft is unsaved; enter a reason to check the complete changes automatically"
             )
-            if (
-                QMessageBox.question(
-                    self,
-                    "Include complete loan correction?",
-                    "This proposed allocation requires correcting the complete saved lender interpretation. Include that correction in the proposed atomic set? The exact dated inverses and replacements will be shown before saving.\n\n"
-                    + captions,
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.No,
-                )
-                != QMessageBox.Yes
-            ):
-                return
-            self._corrections.update(missing)
-            self._draft_revision += 1
+            return
+        if self._required_lender_corrections() - self._corrections:
+            self.review_view.set_status(
+                "Needs correction consent - explicitly include the complete saved interpretation"
+            )
+            return
+        if self.preview is not None and self._preview_revision == self._draft_revision:
+            return
+        self._preflight()
+
+    def _preflight(self):
+        self._auto_timer.stop()
+        if self.snapshot is None or self._unconfirmed or self._editing_stale():
+            return
+        missing = self._required_lender_corrections() - self._corrections
+        if missing:
+            self.review_view.set_status(
+                "Needs consent - include the complete saved lender correction before checking financial changes"
+            )
+            return
         self._preview_revision = self._draft_revision
         self.preview = None
         self.jobs.submit(
@@ -1324,6 +1556,7 @@ class LoanActivityResolution(QWidget):
                 },
             ),
         )
+        self.review_view.set_status("Checking the complete draft against current evidence; nothing has been saved")
         self.status.setText("Checking all current interpretations, required corrections, capacities and dated effects…")
 
     def _preview_text(self, preview):
@@ -1401,7 +1634,7 @@ class LoanActivityResolution(QWidget):
                 "The scope, preferences or draft changed. Check the complete set again before confirming."
             )
             return
-        if exec_disposable(_ConfirmChanges(self, self.effects.toPlainText())) != QDialog.Accepted:
+        if exec_disposable(_ConfirmChanges(self, self._preview_text(preview))) != QDialog.Accepted:
             self.status.setText(
                 "Confirmation canceled. Nothing saved; explicit draft choices and amounts are retained."
             )
@@ -1468,7 +1701,13 @@ class LoanActivityResolution(QWidget):
                 self.status.setText("The draft or settings changed while checking. Review the current choices again.")
                 return
             self.preview = result
-            self.effects.setPlainText(self._preview_text(result))
+            self.review_view.set_preview(
+                result,
+                self._row_caption,
+                self._names(),
+                self._preview_text(result),
+                current_choices={key: row.saved_choice for key, row in self._candidates.items()},
+            )
             self.status.setText(
                 "Current → proposed checked. Review every affected amount, correction, coverage limit and remainder before confirming."
             )
@@ -1486,6 +1725,7 @@ class LoanActivityResolution(QWidget):
                             "search": self.search.text().strip(),
                             "page": self.page,
                             "page_size": 50,
+                            "sort_order": self.sort_order.currentData(),
                         },
                     ),
                 )
@@ -1511,6 +1751,7 @@ class LoanActivityResolution(QWidget):
         self._editing_review = None
         self._loan_ids = [self.focus_row_id]
         self.reason.clear()
+        self._auto_timer.stop()
         historical = result.status in {"superseded", "withdrawn"}
         self._saved_header(result.residuals, result.status, historical=historical)
         receipt_text = [
@@ -1525,7 +1766,11 @@ class LoanActivityResolution(QWidget):
         receipt_text.append(
             "Current saved history is being reconciled. No further financial action is enabled until it is checked."
         )
-        self.effects.setPlainText("\n\n".join(receipt_text))
+        self.review_view.set_preview(
+            confirmed, self._row_caption, self._names(), "\n\n".join(receipt_text)
+        ) if confirmed is not None else self.review_view.set_status("\n".join(receipt_text))
+        self.review_view.set_residuals(result.residuals, self._row_caption)
+        self.review_view.set_status("Verified request outcome - " + result.status.replace("_", " "))
         if not historical and self.snapshot is not None:
             focus = self.snapshot.focus
             current = next((item for item in result.residuals if item.row_id == self.focus_row_id), None)
@@ -1569,10 +1814,7 @@ class LoanActivityResolution(QWidget):
         self.scope_summary.setText(
             f"{len(result.scope.account_ids)} {'eligible' if result.scope.all_accounts else 'selected'} accounts · {result.scope.start} through {result.scope.end}, inclusive. Full account names and qualifications are in coverage details below."
         )
-        self.account_scope.setText(
-            f"{'All eligible' if result.scope.all_accounts else 'Selected'} accounts ({len(result.scope.account_ids)})…"
-        )
-        self.coverage.setPlainText(self._coverage_text(result.coverage, result.scope))
+        self.coverage_panel.set_snapshot(result)
         keep = {item.related_row_id for item in self._associations.values()} | {
             item.bank_row_id for item in self._allocations.values()
         }
@@ -1601,7 +1843,7 @@ class LoanActivityResolution(QWidget):
                 item.setData(Qt.UserRole, row.row_id)
                 item.setToolTip(self._candidate_tooltip(row))
                 self.candidates.setItem(index, column, item)
-        self.candidates.setSortingEnabled(True)
+        self.candidates.setSortingEnabled(False)
         self.candidates.setCurrentCell(-1, -1)
         self.candidates.clearSelection()
         self.candidates.blockSignals(False)
@@ -1619,17 +1861,17 @@ class LoanActivityResolution(QWidget):
         self._candidate_selected()
         self._render_draft()
         if result.current_review is not None and self._editing_review is None and not self.has_unsaved_draft:
-            self.effects.setPlainText(
-                "\n\n".join(
-                    [
-                        f"SAVED DECISION · {result.current_review.status.replace('_', ' ')}",
-                        *self._residual_lines(result.current_residuals),
-                        "Bank and lender remainders are separate. Evidence coverage, an unknown opening and the full obligation stay qualified.",
+            self.review_view.set_saved(
+                result.current_review,
+                result.current_residuals,
+                self._row_caption,
+                details="\n\n".join(
+                    (
                         *self._decision_lines(result.current_review),
-                        "Saved account/date scope and coverage:",
                         self._coverage_text(result.current_review.coverage, result.current_review.scope),
-                    ]
-                )
+                    )
+                ),
+                names=self._names(),
             )
         if self._search_after_read:
             self._search_after_read = False
@@ -1640,19 +1882,49 @@ class LoanActivityResolution(QWidget):
             or "Evidence refreshed. Draft retained; check current → proposed changes before saving."
         )
         self._outcome_notice = ""
+        if self._editing_stale():
+            message = "Saved explanation changed elsewhere. Draft edits are retained, but cannot replace the stale version. Discard the stale draft and reload current saved state before another change."
+            self.status.setText(message)
+            self.review_view.set_draft(self._selection(), self._row_caption, status=message, names=self._names())
+        elif self.steps.currentIndex() == 2:
+            self._auto_timer.start()
+
+    def _candidate_context(self, row):
+        days = row.days_difference
+        relative = (
+            "Date difference unknown"
+            if days is None
+            else (
+                "Same source date"
+                if days == 0
+                else f"Bank source date {abs(days)} days {'after' if days > 0 else 'before'} lender activity"
+            )
+        )
+        ownership = row.action_blocker or (
+            "Saved financial interpretation is retained unless its complete correction is explicitly included."
+            if row.owner_entry_keys
+            else "No saved financial interpretation; service will check admission before any posting."
+        )
+        return (
+            f"{row.account_name}: {row.description}\n"
+            f"Source date {row.source_date or 'unknown'} ({row.date_provenance}); saved accounting date {row.accounting_date or 'not saved'}.\n"
+            f"Full source {_money(row.amount_minor)}; already allocated {_money(row.allocated_minor)}; remaining {_money(row.remaining_minor)}.\n"
+            f"Saved choice: {row.saved_choice}.\nOwnership / limits: {ownership}\n"
+            f"Suggestion context: {relative}; gross source amount gap {_money(row.amount_gap_minor)}; direction {'compatible' if row.direction_compatible else 'not compatible'}. Suggestions do not establish a relationship."
+        )
 
     def _candidate_tooltip(self, row):
-        return f"{row.account_name} · {row.description}\nSource date {row.source_date or 'unknown'} ({row.date_provenance}); saved accounting date {row.accounting_date or 'none'}\nSource amount {_money(row.amount_minor)}; remaining capacity {_money(row.remaining_minor)}\n{row.saved_choice}. {row.action_blocker}\nSource {row.source_sha256}"
+        return self._candidate_context(row) + f"\nSource {row.source_sha256}"
 
     def _actions(self, *_args):
         if not hasattr(self, "confirm"):
             return
         busy, locked = self.jobs.pending, self.jobs.writing or self._unconfirmed
-        editable = self._saved_review is None or self._editing_review is not None
+        editable = (self._saved_review is None or self._editing_review is not None) and not self._editing_stale()
         row = self._candidate()
         for widget in (self.reason, self.assumed_dates):
             widget.setEnabled(not locked and editable and self.snapshot is not None)
-        for widget in (self.start, self.end, self.account_scope):
+        for widget in (self.start, self.end, self.coverage_panel, self.sort_order):
             widget.setEnabled(not locked and self.snapshot is not None)
         self.source_button.setEnabled(not busy and self.snapshot is not None)
         self.back.setEnabled(not self.jobs.writing)
@@ -1668,10 +1940,9 @@ class LoanActivityResolution(QWidget):
         self.more.setEnabled(
             not busy and not locked and self.snapshot is not None and (self.page + 1) * 50 < self.snapshot.total_count
         )
-        self.associate.setEnabled(not busy and not locked and editable and row is not None)
-        self.allocate.setEnabled(not busy and not locked and editable and row is not None and not row.action_blocker)
+        self.allocate.setEnabled(not busy and not locked and editable and row is not None)
         self.allocate.setToolTip(
-            row.action_blocker if row else "Select available bank evidence and explicitly enter its allocation amount."
+            "Choose an exact amount or related evidence only. Hard financial limits remain enforced."
         )
         self.school.setEnabled(not busy and not locked and editable and bool(self._loan_options(school=True)))
         self.related_loan.setEnabled(not busy and not locked and editable and self.snapshot is not None)
@@ -1696,10 +1967,18 @@ class LoanActivityResolution(QWidget):
         self.change.setEnabled(not busy and not locked and self._saved_review is not None)
         self.cancel.setVisible(busy and not self.jobs.writing)
         self.cancel.setEnabled(busy and not self.jobs.writing)
+        self.restart_stale.setVisible(self._editing_stale())
+        self.restart_stale.setEnabled(not busy and not locked)
         self.retry.setVisible(self._unconfirmed)
         self.resume_draft.setVisible(self._unconfirmed)
         self.retry.setEnabled(not busy and self._receipt_missing)
         self.resume_draft.setEnabled(not busy and self._receipt_missing)
+        required = self._required_lender_corrections()
+        self.correct_lenders.setVisible(bool(required) and editable)
+        self.correct_lenders.blockSignals(True)
+        self.correct_lenders.setChecked(bool(required) and required <= self._corrections)
+        self.correct_lenders.blockSignals(False)
+        self.correct_lenders.setEnabled(not locked and editable)
         set_field_state(self.confirm, "ready" if self.confirm.isEnabled() else "neutral")
         set_field_state(
             self.reason, "neutral" if not editable else "ready" if self.reason.text().strip() else "required"
@@ -1730,6 +2009,11 @@ class LoanActivityResolution(QWidget):
             self.status.setText(
                 "Current evidence or changes could not be verified. Explicit draft choices are retained. " + str(error)
             )
+        self.review_view.set_status(
+            "Outcome unconfirmed - verify the saved request before further changes"
+            if self._unconfirmed
+            else "Needs attention - " + str(error)
+        )
         self._actions()
 
     def _build_evidence(self):
@@ -1743,6 +2027,19 @@ class LoanActivityResolution(QWidget):
         self.search.setAccessibleName("Search related bank descriptions and accounts")
         self.search.returnPressed.connect(self._search_current)
         search.addWidget(self.search, 1)
+        self.sort_order = QComboBox()
+        for caption, value in (
+            ("Suggested", "suggested"),
+            ("Closest date", "closest_date"),
+            ("Closest amount", "closest_amount"),
+        ):
+            self.sort_order.addItem(caption, value)
+        self.sort_order.setAccessibleName("Global bank activity order")
+        self.sort_order.setToolTip(
+            "Suggestions compare direction, amount and date across all results; they do not select or prove a relationship."
+        )
+        self.sort_order.currentIndexChanged.connect(self._search_current)
+        search.addWidget(self.sort_order)
         self.search_button = QPushButton("Search")
         self.search_button.clicked.connect(self._search_current)
         search.addWidget(self.search_button)
@@ -1771,35 +2068,38 @@ class LoanActivityResolution(QWidget):
         )
         for column in (0, 2, 4, 6):
             self.candidates.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
-        self.candidates.setSortingEnabled(True)
+        self.candidates.setSortingEnabled(False)
         self.candidates.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         self.candidates.setMinimumHeight(105)
         self.candidates.itemSelectionChanged.connect(self._candidate_selected)
         install_original_navigation(
             self.candidates, self, self._candidate_original, profile=self.workspace.profile_path
         )
-        layout.addWidget(self.candidates, 2)
+        inspector = QSplitter(Qt.Horizontal)
+        inspector.addWidget(self.candidates)
         self.candidate_details = QPlainTextEdit(
             "Select a bank row to inspect source and saved dates, amounts and current ownership."
         )
         self.candidate_details.setReadOnly(True)
-        self.candidate_details.setFixedHeight(32)
+        self.candidate_details.setMinimumWidth(210)
+        self.candidate_details.setMinimumHeight(105)
         self.candidate_details.setAccessibleName("Selected bank activity dates, amounts, current ownership and limits")
-        layout.addWidget(self.candidate_details)
+        inspector.addWidget(self.candidate_details)
+        inspector.setStretchFactor(0, 3)
+        inspector.setStretchFactor(1, 1)
+        inspector.setChildrenCollapsible(False)
+        inspector.setSizes([600, 230])
         tools = QHBoxLayout()
-        self.associate = QPushButton("Related evidence…")
-        self.associate.clicked.connect(self._add_association)
-        tools.addWidget(self.associate)
-        self.allocate = QPushButton("Allocate amount…")
+        self.allocate = QPushButton("Link bank activity...")
         self.allocate.clicked.connect(self._add_allocation)
         tools.addWidget(self.allocate)
-        self.school = QPushButton("Direct school…")
+        self.school = QPushButton("Record school expense...")
         self.school.setToolTip(
             "Add an authored direct-school expense allocation with category, exact amount, reference and note."
         )
         self.school.clicked.connect(self._add_school)
         tools.addWidget(self.school)
-        self.related_loan = QPushButton("Related loan…")
+        self.related_loan = QPushButton("Include another loan activity...")
         self.related_loan.setToolTip(
             "Add another admitted loan activity explicitly; amounts are never selected automatically."
         )
@@ -1809,6 +2109,7 @@ class LoanActivityResolution(QWidget):
         self.selected_details_button.clicked.connect(self._selected_details)
         tools.addWidget(self.selected_details_button)
         layout.addLayout(tools)
+        layout.addWidget(inspector, 2)
         self.draft_table = _table(("Draft choice", "Loan", "Related row / category", "Exact amount"))
         self.draft_table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.draft_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -1837,13 +2138,14 @@ class LoanActivityResolution(QWidget):
         layout.setContentsMargins(0, 4, 0, 0)
         layout.setSpacing(3)
         layout.addWidget(_label(COVERAGE_ADVISORY))
-        self.effects = QPlainTextEdit()
-        self.effects.setReadOnly(True)
-        self.effects.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        self.effects.setAccessibleName(
-            "Current to proposed loan interpretations, relationships and exact journal effects"
+        self.review_view = ReviewTables(self)
+        layout.addWidget(self.review_view, 1)
+        self.correct_lenders = QCheckBox(
+            "Include correction of the complete saved lender interpretation for these financial choices"
         )
-        layout.addWidget(self.effects, 1)
+        self.correct_lenders.setVisible(False)
+        self.correct_lenders.toggled.connect(self._lender_consent)
+        layout.addWidget(self.correct_lenders)
         reason_row = QHBoxLayout()
         reason_row.addWidget(_label("Review reason *"))
         self.reason = QLineEdit()
@@ -1870,6 +2172,10 @@ class LoanActivityResolution(QWidget):
         self.resume_draft = QPushButton("Return to retained draft")
         self.resume_draft.clicked.connect(self._resume_draft)
         recovery.addWidget(self.resume_draft)
+        self.restart_stale = QPushButton("Discard stale draft and reload...")
+        self.restart_stale.clicked.connect(self._discard_stale)
+        self.restart_stale.hide()
+        recovery.addWidget(self.restart_stale)
         recovery.addStretch()
         layout.addLayout(recovery)
         self.pages.addWidget(panel)

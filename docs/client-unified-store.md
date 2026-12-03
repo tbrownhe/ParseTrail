@@ -1400,6 +1400,34 @@ visible. Search includes unreviewed and previously categorized bank activity and
 unequal amounts. Browsing, ranking and selecting rows do not choose an allocation
 or authorize a correction. Saved source/accounting dates remain separate.
 
+Coverage presentation has one selectable account row, separate activity-date and
+whole-search-window status, textual/icon cues and a selected-account count summary.
+Dirty scope edits keep all account checkboxes available and label old window
+results pending until refreshed. Source/provenance details retain typed unknown
+capture/balance flags. Suggested ordering combines exact relative amount/date
+costs and prefers compatible available movements; explicit closest-date/amount
+orders honor their literal metric across all candidates before paging. Category
+labels are not matching penalties, and suggestion scores are not probabilities.
+
+One **Link bank transaction** editor stages either an exact allocation or related
+evidence only. Each pair appears once while distinct saved notes are retained.
+The editable suggested amount uses the smaller projected remaining capacity;
+display projections include other staged uses and the current version being
+replaced, without double-counting an edited pair. Correction-dependent capacity
+is provisional and requires explicit consent. Gross source differences and both
+resulting allocation remainders remain separate; no typed value is silently
+clamped. A concise older-MOHELA caution warns about possible mismatches without
+establishing an error or fee. School expense remains a separate authored action.
+
+Review shows draft tables immediately and prepares the exact preview automatically
+once required reasons/consents are present. Scoped debouncing, read cleanup and
+generation checks reject stale previews without discarding drafts. Date permission
+continues to be enforced by the service for new assumed-date postings, preserving
+historical consent on reused entries. A changed saved parent disables stale edit
+authority and requires explicit recovery; its amounts are never released twice.
+The final complete confirmation remains explicit. Current/proposed effects,
+saved explanations and verified receipt remainders use distinct presentation.
+
 `LoanResolutionReviews` and typed child tables retain the selected source members,
 scope, coverage, reason, preview/request proof, entry links and version history.
 Source associations save a user's related-evidence judgment independently of

@@ -213,15 +213,25 @@ available. **Back to report** returns to the report context. Source details and
 For MOHELA activity with incomplete counterpart evidence, use **Resolve loan
 activity** from its statement review. First check that the relevant bank accounts
 and dates have adequate imported coverage; an activity export alone cannot
-establish complete coverage. Search nearby bank activity, including transactions
-you previously categorized differently. An association records related evidence
-without moving money. An amount allocation explains an explicitly entered part
-of a lender/bank movement. You can also record a supported, explicitly quantified
-direct-school expense with a category, reference and note. A missing bank result
-does not establish that the school received the funds.
+establish complete coverage. The account table distinguishes the activity date
+from coverage across the search window. Select relevant accounts directly in it,
+then search nearby bank activity, including transactions you categorized
+differently. Choose Suggested order, Closest date or Closest amount to browse
+the full result set; ordering never selects a match.
 
-Check **Review changes** before confirming. Existing-category corrections and any
-new postings appear together; unexplained amounts remain visible. **Next
+Use **Link bank transaction** for either an exact allocation or a related-evidence
+note without allocating money. The editor shows source differences and the
+remaining amount on each side as you type. Its suggested amount is editable;
+differences stay unexplained. Existing-category corrections require explicit
+consent. **Record school expense** separately records a supported category, exact
+amount, reference and note. A missing bank result does not establish that the
+school received the funds.
+
+Open **Review changes** to see the draft immediately. Complete the reason and
+any required correction consent; the validated preview prepares automatically.
+Existing-category corrections and any new postings appear together in tables;
+unexplained amounts remain visible. Confirm only when the complete set is ready.
+**Next
 unresolved** helps continue through the source without selecting or saving the next
 transaction. Later evidence can flag a saved explanation for reconsideration;
 inspect it and keep or change the explanation explicitly. Saving an explanation

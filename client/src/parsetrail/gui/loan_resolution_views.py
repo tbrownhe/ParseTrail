@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -65,6 +65,7 @@ class CoveragePanel(QWidget):
         super().__init__(parent)
         self._accounts = ()
         self._rendering = False
+        self._dirty = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -90,13 +91,22 @@ class CoveragePanel(QWidget):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.details_button, 0, Qt.AlignLeft)
 
-    def set_pending(self, message):
+    def set_pending(self, message, *, editable_accounts=False):
         self.summary.setText(message)
-        self.table.setEnabled(False)
+        self._dirty = True
+        self.table.setEnabled(editable_accounts)
+        if editable_accounts:
+            self.table.blockSignals(True)
+            try:
+                for row in range(self.table.rowCount()):
+                    self.table.setItem(row, 3, _cell("Refresh to check this window", tint="#EEF0F4"))
+            finally:
+                self.table.blockSignals(False)
         self.details_button.setEnabled(False)
 
     def set_snapshot(self, snapshot):
         self._accounts = snapshot.coverage_accounts
+        self._dirty = False
         self._rendering = True
         self.table.blockSignals(True)
         try:
@@ -151,7 +161,9 @@ class CoveragePanel(QWidget):
         self.accounts_changed.emit(identifiers)
 
     def _selection_changed(self):
-        self.details_button.setEnabled(bool(self.table.selectionModel().selectedRows()) and self.table.isEnabled())
+        self.details_button.setEnabled(
+            bool(self.table.selectionModel().selectedRows()) and self.table.isEnabled() and not self._dirty
+        )
 
     def _selected_details(self):
         row = self.table.currentRow()
@@ -217,11 +229,17 @@ class ReviewTables(QWidget):
         layout.addWidget(self.amounts)
         self.changes = _table(("Transaction", "Current", "Proposed", "Amount", "Accounting date"))
         self.changes.setAccessibleName("Current and proposed interpretations and accounting dates")
+        self.changes.setWordWrap(True)
+        self.changes.setTextElideMode(Qt.ElideNone)
         for column in (0, 1, 2):
             self.changes.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
         self.changes.setMinimumHeight(85)
         self.changes.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         layout.addWidget(self.changes, 1)
+        self._row_timer = QTimer(self)
+        self._row_timer.setSingleShot(True)
+        self._row_timer.timeout.connect(self._fit_rows)
+        self.changes.horizontalHeader().sectionResized.connect(self._schedule_rows)
         self.qualification = _label(
             "An unexplained remainder is not an inferred fee or expense. "
             "A zero remainder does not establish complete records or reconciliation."
@@ -248,15 +266,23 @@ class ReviewTables(QWidget):
     def set_status(self, text):
         self.status.setText(text)
 
+    def _schedule_rows(self, *_args):
+        self._row_timer.start(0)
+
+    def _fit_rows(self):
+        self.changes.resizeRowsToContents()
+
     def _rows(self, table, rows, money_columns=()):
         table.setRowCount(len(rows))
         for row, values in enumerate(rows):
             for column, value in enumerate(values):
                 table.setItem(row, column, _cell(value, right=column in money_columns))
         table.clearSelection()
+        if table is self.changes:
+            self._schedule_rows()
 
     def _amounts(self, residuals, row_caption):
-        self.amounts.show()
+        self.amounts.setVisible(bool(residuals))
         self._rows(
             self.amounts,
             tuple(
@@ -277,6 +303,7 @@ class ReviewTables(QWidget):
 
     def set_draft(self, selection, row_caption, details="", status="Draft · not yet checked", *, names=None):
         names = names or {}
+        self.changes.setHorizontalHeaderLabels(("Transaction", "Current", "Proposed", "Amount", "Accounting date"))
         self.set_status(status)
         self.amounts.hide()
         associated = {(item.loan_row_id, item.related_row_id): item for item in selection.associations}
@@ -286,7 +313,7 @@ class ReviewTables(QWidget):
             description = "Allocate amount" + (" · related note retained" if association else "")
             rows.append(
                 (
-                    f"{row_caption(item.loan_row_id)} ↔ {row_caption(item.bank_row_id)}",
+                    f"{row_caption(item.loan_row_id)}\n↔ {row_caption(item.bank_row_id)}",
                     "Pending validation",
                     description,
                     _money(item.amount_minor),
@@ -296,7 +323,7 @@ class ReviewTables(QWidget):
         for item in associated.values():
             rows.append(
                 (
-                    f"{row_caption(item.loan_row_id)} ↔ {row_caption(item.related_row_id)}",
+                    f"{row_caption(item.loan_row_id)}\n↔ {row_caption(item.related_row_id)}",
                     "Source evidence",
                     "Related evidence only · no new postings",
                     "—",
@@ -317,6 +344,7 @@ class ReviewTables(QWidget):
         self.details.setPlainText(details or self._draft_detail(selection))
 
     def set_preview(self, preview, row_caption, names, details="", *, current_choices=None):
+        self.changes.setHorizontalHeaderLabels(("Transaction", "Current", "Proposed", "Amount", "Accounting date"))
         self.set_status("Ready · current evidence and complete proposed changes checked")
         self._amounts(preview.residuals, row_caption)
         current_choices = current_choices or {}
@@ -336,6 +364,8 @@ class ReviewTables(QWidget):
         }
         rows = []
         for effect in preview.effects:
+            if effect.kind in {"allocate", "associate"}:
+                continue
             rows.append(
                 (
                     row_caption(effect.row_id),
@@ -350,16 +380,83 @@ class ReviewTables(QWidget):
                     ),
                 )
             )
+        associations = {(item.loan_row_id, item.related_row_id): item for item in preview.selection.associations}
+        for allocation in preview.selection.allocations:
+            association = associations.pop((allocation.loan_row_id, allocation.bank_row_id), None)
+            proposed = {
+                "save": "Allocate exact amount · no new posting for this relationship",
+                "keep": "Retain exact allocation",
+                "withdraw": "Remove allocation · retain bank and lender postings",
+            }[preview.action]
+            if association:
+                proposed += (
+                    " · related evidence also removed; note retained in history"
+                    if preview.action == "withdraw"
+                    else " · related note retained"
+                )
+            rows.append(
+                (
+                    f"{row_caption(allocation.loan_row_id)}\n↔ {row_caption(allocation.bank_row_id)}",
+                    "Available clearing capacity" if preview.action == "save" else "Saved allocation",
+                    proposed,
+                    _money(allocation.amount_minor),
+                    "—",
+                )
+            )
+        for association in associations.values():
+            proposed = (
+                "Remove related-evidence association"
+                if preview.action == "withdraw"
+                else "Related evidence only · no new postings or allocation"
+            )
+            rows.append(
+                (
+                    f"{row_caption(association.loan_row_id)}\n↔ {row_caption(association.related_row_id)}",
+                    "Source evidence",
+                    proposed,
+                    "—",
+                    "—",
+                )
+            )
         self._rows(self.changes, tuple(rows), (3,))
-        self.details.setPlainText(details or self._journal_text(preview, names))
+        self.details.setPlainText(
+            details or (self._journal_text(preview, names) + "\n\n" + self._draft_detail(preview.selection))
+        )
 
     def set_saved(self, review, residuals, row_caption, details="", *, names=None):
         self.set_draft(
             review.selection, row_caption, details, "Saved decision · " + review.status.replace("_", " "), names=names
         )
         self._amounts(residuals, row_caption)
+        self.changes.setHorizontalHeaderLabels(
+            ("Transaction", "Saved context", "Saved explanation", "Amount", "Accounting date")
+        )
+        allocation_count = len(review.selection.allocations)
+        allocated_pairs = {(item.loan_row_id, item.bank_row_id) for item in review.selection.allocations}
+        evidence_count = sum(
+            (item.loan_row_id, item.related_row_id) not in allocated_pairs for item in review.selection.associations
+        )
         for row in range(self.changes.rowCount()):
-            self.changes.item(row, 1).setText("Saved relationship / authored use")
+            if row < allocation_count:
+                allocation = review.selection.allocations[row]
+                linked_note = any(
+                    (item.loan_row_id, item.related_row_id) == (allocation.loan_row_id, allocation.bank_row_id)
+                    for item in review.selection.associations
+                )
+                self.changes.item(row, 1).setText("Saved nonposting allocation")
+                self.changes.item(row, 2).setText(
+                    "Allocated exact amount" + (" · related note retained" if linked_note else "")
+                )
+                self.changes.item(row, 4).setText("— (nonposting)")
+            elif row < allocation_count + evidence_count:
+                self.changes.item(row, 1).setText("Saved source relationship")
+                self.changes.item(row, 2).setText("Related evidence only · no allocation")
+            else:
+                self.changes.item(row, 1).setText("Authored school expense")
+                self.changes.item(row, 2).setText(
+                    self.changes.item(row, 2).text().replace("Record school expense", "Recorded school expense", 1)
+                )
+        self._schedule_rows()
 
     @staticmethod
     def _draft_detail(selection):

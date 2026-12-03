@@ -11,10 +11,10 @@ from parsetrail.core.profile_service import ProfileCommitUncertain
 from parsetrail.core.profile_store import ProfileStore
 from parsetrail.core.workspace import Workspace
 from parsetrail.gui.loan_activity_resolution import (
-    COVERAGE_ADVISORY,
     LoanActivityResolution,
     _ConfirmChanges,
     _EvidenceComparison,
+    _LinkBankDialog,
     _LoanPicker,
     _SelectionDialog,
 )
@@ -82,13 +82,16 @@ def author(
 ):
     def accept(dialog):
         if amount is not None:
-            assert not dialog.amount.text()
+            assert isinstance(dialog, _LinkBankDialog) or not dialog.amount.text()
             dialog.amount.setText(amount)
-        if not dialog.category.isHidden():
+        if hasattr(dialog, "category") and not dialog.category.isHidden():
             assert dialog.category.currentData() is None
             dialog.category.setCurrentIndex(dialog.category.findData(category))
-        dialog.reference.setText(reference)
+        if hasattr(dialog, "reference"):
+            dialog.reference.setText(reference)
         dialog.note.setText(note)
+        if isinstance(dialog, _LinkBankDialog):
+            (dialog.allocate_mode if amount is not None else dialog.evidence_mode).setChecked(True)
         if correct:
             assert not dialog.correct.isChecked()
             dialog.correct.setChecked(True)
@@ -99,6 +102,7 @@ def author(
         return dialog.result()
 
     monkeypatch.setattr(_SelectionDialog, "exec", accept)
+    monkeypatch.setattr(_LinkBankDialog, "exec", accept)
 
 
 @pytest.mark.parametrize("size", [(900, 672), (1280, 800)])
@@ -118,9 +122,12 @@ def test_coverage_paging_explicit_amount_and_complete_payment_set(
         and view.scope.start == date(2025, 12, 16)
         and view.scope.end == date(2026, 2, 14)
     )
-    assert COVERAGE_ADVISORY in view.coverage.toPlainText()
-    assert "Statement-period coverage unknown" in view.coverage.toPlainText()
-    assert "No imported statement for this window" in view.coverage.toPlainText()
+    assert view.coverage_panel.table.rowCount() >= 1
+    assert "incomplete coverage" in view.coverage_panel.qualification.text()
+    assert any(
+        "unknown" in view.coverage_panel.table.item(i, 3).text().lower()
+        for i in range(view.coverage_panel.table.rowCount())
+    )
     assert not view._selection().allocations and not view._selection().associations
     artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
     artifacts.capture("01-coverage-before-search", view)
@@ -149,7 +156,8 @@ def test_coverage_paging_explicit_amount_and_complete_payment_set(
     assert view.preview is not None, view.status.text()
     assert [(item.gross_minor, item.remaining_minor) for item in view.preview.residuals] == [(50000, 0), (65000, 15000)]
     assert (
-        "Loan principal" in view.effects.toPlainText() and "unexplained remainder $150.00" in view.effects.toPlainText()
+        "Loan principal" in view.review_view.details.toPlainText()
+        and "unexplained remainder $150.00" in view.review_view.details.toPlainText()
     )
     assert (view.width(), view.height()) == size
     artifacts.capture("02-current-to-proposed-exact-payment", view)
@@ -163,9 +171,12 @@ def test_coverage_paging_explicit_amount_and_complete_payment_set(
     wait_for_jobs(view)
     assert view.snapshot.current_review is not None
     assert "unexplained $0.00" in view.saved_state.text() and "unexplained $150.00" in view.saved_state.text()
-    assert "Draft changed" not in view.effects.toPlainText() and "Nothing is saved" not in view.effects.toPlainText()
+    assert (
+        "Draft changed" not in view.review_view.details.toPlainText()
+        and "Nothing is saved" not in view.review_view.details.toPlainText()
+    )
     assert view.reason.property("formState") == "neutral" and not view.reason.isEnabled()
-    assert "fully_allocated" not in view.effects.toPlainText()
+    assert "fully_allocated" not in view.review_view.details.toPlainText()
     assert any(item.remaining_minor == 15000 for item in view.snapshot.current_residuals)
     artifacts.capture("03-saved-loan-bank-remainders-distinct", view)
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
@@ -277,10 +288,11 @@ def test_evidence_only_import_return_and_next_do_not_select_money(
         hub.minimumSizeHint(),
         view.minimumSizeHint(),
     )
-    JourneyArtifacts(journey_artifacts, qapp, size).capture("embedded-evidence-authoring", window)
     select_candidate(view, bank)
+    JourneyArtifacts(journey_artifacts, qapp, size).capture("embedded-evidence-authoring", window)
     author(monkeypatch)
-    qtbot.mouseClick(view.associate, Qt.LeftButton)
+    view._add_association()
+    JourneyArtifacts(journey_artifacts, qapp, size).capture("embedded-evidence-retained-draft", window)
     original_choice = view._selection().associations
     assert not view._selection().allocations
     monkeypatch.setattr(window, "_choose_import", lambda: None)
@@ -402,7 +414,7 @@ def test_multiple_loan_entries_explicit_amount_edit_and_removal(qtbot, tmp_path,
         dialog._accept()
         return dialog.result()
 
-    monkeypatch.setattr(_SelectionDialog, "exec", second)
+    monkeypatch.setattr(_LinkBankDialog, "exec", second)
     qtbot.mouseClick(view.allocate, Qt.LeftButton)
     assert len(view._selection().allocations) == 2
     view.draft_table.selectRow(2)
@@ -413,7 +425,7 @@ def test_multiple_loan_entries_explicit_amount_edit_and_removal(qtbot, tmp_path,
         dialog._accept()
         return dialog.result()
 
-    monkeypatch.setattr(_SelectionDialog, "exec", edit)
+    monkeypatch.setattr(_LinkBankDialog, "exec", edit)
     qtbot.mouseClick(view.edit_draft, Qt.LeftButton)
     assert view._selection().allocations[1].amount_minor == 20000
     view.steps.setCurrentIndex(2)
@@ -445,7 +457,7 @@ def test_later_evidence_keep_then_change_uses_current_saved_version(
     view.steps.setCurrentIndex(1)
     select_candidate(view, bank)
     author(monkeypatch)
-    qtbot.mouseClick(view.associate, Qt.LeftButton)
+    view._add_association()
     view.steps.setCurrentIndex(2)
     view.reason.setText("Evidence association only; leave the movement unexplained")
     qtbot.mouseClick(view.preview_button, Qt.LeftButton)
