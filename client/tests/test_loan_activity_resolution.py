@@ -82,7 +82,6 @@ def author(
 ):
     def accept(dialog):
         if amount is not None:
-            assert isinstance(dialog, _LinkBankDialog) or not dialog.amount.text()
             dialog.amount.setText(amount)
         if hasattr(dialog, "category") and not dialog.category.isHidden():
             assert dialog.category.currentData() is None

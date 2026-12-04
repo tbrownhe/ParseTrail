@@ -7,6 +7,7 @@ service owns admission, capacity, dates, financial effects and atomic posting.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 
 from PySide6.QtCore import QDate, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -54,6 +55,8 @@ from parsetrail.core.profile_commands import StoreCommand
 from parsetrail.core.profile_service import ProfileCommitUncertain
 from parsetrail.core.profile_store import ProfileFormatError
 from parsetrail.gui.account_anchors import _typed_minor
+from parsetrail.gui.categories import CategoryDialog
+from parsetrail.gui.document_browser import profile_revision
 from parsetrail.gui.evidence_preview import _money, preview_saved_source
 from parsetrail.gui.form_state import install_form_styles, install_review_tabs, set_field_state
 from parsetrail.gui.gui_lifetime import exec_disposable
@@ -130,7 +133,9 @@ class _SelectionDialog(QDialog):
         self.context = _label()
         layout.addWidget(self.context)
         self.form = QFormLayout()
-        self.loan = QComboBox()
+        # Attach the form before any row visibility change can show its fields.
+        layout.addLayout(self.form)
+        self.loan = QComboBox(self)
         self.loan.setMinimumContentsLength(30)
         self.loan.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.loan.setAccessibleName("Loan activity for this explanation")
@@ -138,35 +143,40 @@ class _SelectionDialog(QDialog):
             self.loan.addItem(caption, row_id)
             self.loan.setItemData(self.loan.count() - 1, caption, Qt.ToolTipRole)
         self.form.addRow("Loan activity", self.loan)
-        self.category = QComboBox()
+        category_row = QWidget(self)
+        category_layout = QHBoxLayout(category_row)
+        category_layout.setContentsMargins(0, 0, 0, 0)
+        self.category = QComboBox(category_row)
         self.category.addItem("Choose an expense category…", None)
         for item in categories:
             if item.kind == "expense":
                 self.category.addItem(item.name, item.id)
-        self.form.addRow("Expense category *", self.category)
-        self.amount = QLineEdit()
+        category_layout.addWidget(self.category, 1)
+        self.manage_categories = QPushButton("Manage categories…", category_row)
+        category_layout.addWidget(self.manage_categories)
+        self.form.addRow("Expense category *", category_row)
+        self.amount = QLineEdit(self)
         self.amount.setPlaceholderText("Exact amount, for example 250.00")
         self.amount.setAccessibleName("Explicit allocation amount in USD")
         self.form.addRow("Allocation amount *", self.amount)
-        self.reference = QLineEdit()
+        self.reference = QLineEdit(self)
         self.reference.setMaxLength(500)
         self.reference.setPlaceholderText("Inspected school statement or other supporting evidence")
         self.form.addRow("Supporting reference *", self.reference)
-        self.note = QLineEdit()
+        self.note = QLineEdit(self)
         self.note.setMaxLength(500)
         self.note.setPlaceholderText("Explain the evidence or authored school use")
         self.form.addRow("Reason / note *", self.note)
         self.day = _label()
         self.form.addRow("Accounting date", self.day)
-        self.form.setRowVisible(self.category, school)
+        self.form.setRowVisible(category_row, school)
         self.form.setRowVisible(self.reference, school)
         self.form.setRowVisible(self.day, school)
         self.form.setRowVisible(self.amount, not association)
         self.form.setRowVisible(self.note, school or association)
-        self.correct = QCheckBox("Include correction of the complete saved financial interpretation")
+        self.correct = QCheckBox("Include correction of the complete saved financial interpretation", self)
         self.correct.setVisible(correction)
         self.form.addRow(self.correct)
-        layout.addLayout(self.form)
         self.error = _label()
         layout.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -479,6 +489,7 @@ class LoanActivityResolution(QWidget):
         self.workspace, self.focus_row_id = workspace, focus_row_id
         self.setWindowTitle("Resolve loan activity")
         self.snapshot = self.preview = None
+        self._snapshot_current = False
         self.scope = None
         self.page = 0
         self._rendering = False
@@ -486,6 +497,10 @@ class LoanActivityResolution(QWidget):
         self._auto_timer.setSingleShot(True)
         self._auto_timer.setInterval(300)
         self._auto_timer.timeout.connect(self._automatic_preflight)
+        self._empty_review_timer = QTimer(self)
+        self._empty_review_timer.setSingleShot(True)
+        self._empty_review_timer.timeout.connect(self._explain_empty_review)
+        self._review_entry_pending = False
         self._draft_revision = 0
         self._preview_revision = None
         self._loan_ids = [focus_row_id]
@@ -498,6 +513,7 @@ class LoanActivityResolution(QWidget):
         self._receipt_missing = False
         self.outcome_may_have_changed = False
         self._outcome_notice = ""
+        self._next_available = None
         self._candidates, self._loans = {}, {}
         self._search_after_read = False
         self.jobs = ProfileJobs(self, workspace.profile_path)
@@ -635,10 +651,12 @@ class LoanActivityResolution(QWidget):
 
     def request_cancel(self):
         self._auto_timer.stop()
+        self._empty_review_timer.stop()
         return self.jobs.close()
 
     def pause_reads(self):
         self._auto_timer.stop()
+        self._empty_review_timer.stop()
         if self.jobs.writing:
             return False
         self.jobs.cancel_reads()
@@ -682,6 +700,7 @@ class LoanActivityResolution(QWidget):
         if self._unconfirmed:
             self._check_outcome()
             return
+        self._snapshot_current = False
         self.preview = None
         self.scope = self._current_scope()
         self.jobs.submit(
@@ -758,10 +777,54 @@ class LoanActivityResolution(QWidget):
             self.refresh_preserving_draft()
 
     def _step_changed(self, index):
+        self._review_entry_pending = index == 2 and (self.snapshot is None or self.jobs.pending)
+        if index == 2 and self._empty_review():
+            self._auto_timer.stop()
+            self._empty_review_timer.start(0)
+            return
         self.pages.setCurrentIndex(index)
         self._actions()
         if index == 2:
             self._auto_timer.start()
+
+    def _empty_review(self):
+        if self.snapshot is None or self.jobs.pending or self._unconfirmed or self._pending_preview is not None:
+            return False
+        if self._saved_review is not None and self._editing_review is None:
+            return False
+        if self._outcome_notice or self.preview is not None and self.preview.action != "save":
+            return False
+        return not (self._associations or self._allocations or self._school)
+
+    def _explain_empty_review(self):
+        if not self.isVisible() or self.steps.currentIndex() != 2 or not self._empty_review():
+            return
+        self.steps.blockSignals(True)
+        try:
+            self.steps.setCurrentIndex(1)
+        finally:
+            self.steps.blockSignals(False)
+        self.pages.setCurrentIndex(1)
+        self._actions()
+        actions = (
+            "Link a bank transaction or record school spending supported by your records."
+            if self._loan_options(school=True)
+            else "Link a bank transaction before reviewing changes."
+        )
+        if self._editing_review is not None:
+            actions += " To remove a saved explanation, use Withdraw explanation."
+        QMessageBox.information(
+            self,
+            "Choose an explanation first",
+            "Nothing is in the draft yet. "
+            + actions
+            + " A related-evidence-only link is also valid. You can leave this activity unreviewed.",
+        )
+        (self.allocate if self.allocate.isEnabled() else self.candidates).setFocus()
+
+    def set_next_activity_available(self, available):
+        self._next_available = available
+        self._actions()
 
     def _candidate(self):
         index = self.candidates.currentRow()
@@ -1005,11 +1068,57 @@ class LoanActivityResolution(QWidget):
             dialog.reference.setText(choice.reference)
             dialog.note.setText(choice.note)
 
+        categories_changed = False
+
+        def manage_categories():
+            nonlocal categories_changed
+            before = profile_revision(self.workspace.profile_path)
+            current = dialog.category.currentData()
+            old_ids = {dialog.category.itemData(i) for i in range(dialog.category.count())}
+            manager = CategoryDialog(
+                self.workspace.profile_path,
+                dialog,
+                selected_category_id=current,
+                preferences_paths=self.workspace.preferences_paths,
+            )
+            if current is None:
+                manager.begin_add()
+            try:
+                manager.exec()
+                if manager._readable:
+                    categories = manager._category_accounts
+                    selected_item = manager.categories.currentItem()
+                    selected_id = selected_item.data(Qt.UserRole) if selected_item is not None else None
+                    self.snapshot = replace(self.snapshot, categories=categories)
+                    dialog.category.clear()
+                    dialog.category.addItem("Choose an expense category…", None)
+                    for category in categories:
+                        if category.kind == "expense":
+                            dialog.category.addItem(category.name, category.id)
+                    target = selected_id if selected_id not in old_ids else current
+                    position = dialog.category.findData(target)
+                    if position < 0:
+                        position = dialog.category.findData(current)
+                    dialog.category.setCurrentIndex(max(0, position))
+            finally:
+                manager.deleteLater()
+                categories_changed |= profile_revision(self.workspace.profile_path) != before
+
         def selected(*_args):
             loan = self._loans[dialog.loan.currentData()]
             dialog.day.setText(f"{loan.activity_date} (assumed from observed activity; permission required)")
+            # Retain typed values and existing edits when changing source rows.
+            # Provisional capacity requires explicit correction consent.
+            if choice is None and not dialog.amount.isModified():
+                corrections = self._corrections | (
+                    set(loan.correction_entry_keys) if dialog.correct.isChecked() else set()
+                )
+                amount = self._capacity(loan.row_id, excluded_school=index, corrections=corrections)
+                dialog.amount.setText(f"{amount // 100}.{amount % 100:02d}" if amount and amount > 0 else "")
 
         dialog.loan.currentIndexChanged.connect(selected)
+        dialog.correct.toggled.connect(selected)
+        dialog.manage_categories.clicked.connect(manage_categories)
         selected()
         try:
             if dialog.exec() != QDialog.Accepted:
@@ -1033,7 +1142,12 @@ class LoanActivityResolution(QWidget):
         finally:
             dialog._projection = None
             dialog.loan.currentIndexChanged.disconnect(selected)
+            dialog.correct.toggled.disconnect(selected)
+            dialog.manage_categories.clicked.disconnect(manage_categories)
             dialog.deleteLater()
+            if categories_changed:
+                # Draft mutation cancels superseded reads; refresh its basis afterward.
+                self.refresh_preserving_draft()
 
     def _add_loan(self):
         if self.snapshot is None:
@@ -1517,6 +1631,8 @@ class LoanActivityResolution(QWidget):
             return
         if self._saved_review is not None and self._editing_review is None:
             return
+        if self._empty_review() or self.preview is not None and self.preview.action != "save":
+            return
         if not self.reason.text().strip():
             self.review_view.set_status(
                 "Needs review reason - draft is unsaved; enter a reason to check the complete changes automatically"
@@ -1790,6 +1906,7 @@ class LoanActivityResolution(QWidget):
         self.refresh_preserving_draft()
 
     def _apply_snapshot(self, result):
+        self._snapshot_current = True
         self.snapshot, self.scope, self.page = result, result.scope, result.page
         self._saved_review = result.current_review
         self._rendering = True
@@ -1962,7 +2079,23 @@ class LoanActivityResolution(QWidget):
         self.confirm.setEnabled(
             not busy and not locked and self.preview is not None and self._preview_revision == self._draft_revision
         )
-        self.next.setEnabled(not locked and not busy and self._saved_review is not None)
+        self.next.setEnabled(
+            not locked
+            and not busy
+            and self._snapshot_current
+            and self._saved_review is not None
+            and self._next_available is True
+        )
+        self.next.setText(
+            "No other unresolved activity in this filter"
+            if self._next_available is False
+            else "Next unresolved loan activity"
+        )
+        self.next.setToolTip(
+            "Open the next unresolved activity in the current loan-activity filter. Remaining evidence limits stay separate."
+            if self._next_available is not False
+            else "Return to Loan activity to change the filter. Unexplained amounts remain visible in saved history."
+        )
         self.keep.setEnabled(not busy and not locked)
         self.change.setEnabled(not busy and not locked and self._saved_review is not None)
         self.cancel.setVisible(busy and not self.jobs.writing)
@@ -1980,6 +2113,7 @@ class LoanActivityResolution(QWidget):
         self.correct_lenders.blockSignals(False)
         self.correct_lenders.setEnabled(not locked and editable)
         set_field_state(self.confirm, "ready" if self.confirm.isEnabled() else "neutral")
+        set_field_state(self.next, "ready" if self.next.isEnabled() else "neutral")
         set_field_state(
             self.reason, "neutral" if not editable else "ready" if self.reason.text().strip() else "required"
         )
@@ -1992,6 +2126,10 @@ class LoanActivityResolution(QWidget):
     def _busy(self, busy):
         self.loading.setVisible(busy)
         self._actions()
+        if not busy and self._review_entry_pending:
+            self._review_entry_pending = False
+            if self.steps.currentIndex() == 2 and self._empty_review():
+                self._empty_review_timer.start(0)
         self.busy_changed.emit(busy)
 
     def _failed(self, key, error):
@@ -2108,8 +2246,8 @@ class LoanActivityResolution(QWidget):
         self.selected_details_button = QPushButton("Details…")
         self.selected_details_button.clicked.connect(self._selected_details)
         tools.addWidget(self.selected_details_button)
-        layout.addLayout(tools)
         layout.addWidget(inspector, 2)
+        layout.addLayout(tools)
         self.draft_table = _table(("Draft choice", "Loan", "Related row / category", "Exact amount"))
         self.draft_table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.draft_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)

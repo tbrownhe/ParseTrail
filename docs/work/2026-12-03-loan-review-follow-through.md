@@ -3,10 +3,10 @@
 Date: 2026-12-03. Component: desktop client. Baseline: `271e49d`, schema 41.
 Authorization: owner approved implementation of the five discussed follow-through
 and school-expense refinements.
-Implementation: active; plan committed before runtime edits.
-Automated verification: pending implementation.
-Design verification: source-informed criteria; integrated native inspection pending.
-Independent review: proportionate UI/financial-boundary verification pending.
+Implementation: complete; plan `6fa342e` committed before runtime edits.
+Automated verification: focused and native checks pass; details below.
+Design verification: independent code and integrated native screenshot review pass.
+Independent review: fresh populated-profile discovery pending.
 Owner acceptance: previous loan workflow positively received; new changes pending.
 Release authorization: development and isolated tests; no daily-profile writes,
 schema changes or publication.
@@ -60,5 +60,29 @@ context, with isolated settings/catalog/Originals. Keep private fixtures out of 
 
 ## Result and remaining work
 
-Implementation and verification pending. Actual owner acceptance, other platform/
-accessibility checks and release are separate.
+The five changes are implemented without schema or accounting changes. Category
+CRUD uses the existing profile actor and expense-only choices; changed categories
+trigger a fresh basis read after draft mutation, retaining typed form values.
+Form parenting precedes visibility changes. Empty Review attempts defer their
+modal until native tab handling returns and recheck after pending reads. Saved,
+lifecycle and uncertain-result inspection stay available. Next excludes the
+current/hidden activities and waits for successful child and hub reconciliation;
+failed reads leave it disabled.
+
+- 44 focused UI/category/source checks passed offscreen (30.35s).
+- 33 combined native Windows guided/refinement/follow-through checks passed
+  (31.43s), raw process exit 0. Final next-read guards and repeated opens passed
+  a further 7 native follow-through checks (6.34s), raw exit 0.
+- Instrumented construction/repeated opens observed no stray top-level field
+  Show events; disposable dialogs became invalid after GUI-thread deferred
+  deletion with normal collection. Exact service preview/audit assertions pass.
+- Independent UI/UX inspected school/category dialogs, toolbar and both completion
+  states at 900x672 and 1280x800. No significant visual findings remain.
+- Native pytest retains the previously recorded Windows COM `0x8001010d`
+  diagnostic during input-synchronous test waits; tests continue and processes
+  exit 0. Raw logs/screenshots remain under ignored `scratch/loan-follow-through-*`.
+  This is not described as a diagnostic-free native run.
+
+Fresh normal-pythonw populated discovery and final no-mutation audit remain.
+Actual owner acceptance, other platform/accessibility checks and release are
+separate.

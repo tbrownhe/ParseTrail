@@ -237,6 +237,7 @@ class LoanDocumentReview(QWidget):
         self.refresh()
 
     def refresh(self):
+        self._resolution_next_current = False
         current = self._current()
         if self._selected_after_read is None and current is not None:
             self._selected_after_read = current.row_id
@@ -250,6 +251,7 @@ class LoanDocumentReview(QWidget):
     def _loaded(self, _key, result):
         if result is None:
             return
+        self._resolution_next_current = True
         snapshot, origination, setup = result.loan, result.origination, result.setup
         self.activity_kinds = dict(result.activity_kinds)
         self.source_parser_id = result.source_parser_id
@@ -460,6 +462,7 @@ class LoanDocumentReview(QWidget):
         return (row.description or "").strip().casefold() == "amount financed"
 
     def _selected(self):
+        self._update_resolution_next()
         row = self._current()
         self.exact_button.setVisible(row is not None and row.row_id in self.resolution_row_ids)
         self.exact_button.setText(
@@ -710,6 +713,7 @@ class LoanDocumentReview(QWidget):
         else:
             self.resolution.refresh_preserving_draft()
         self.pages.setCurrentWidget(self.resolution)
+        self._update_resolution_next()
         self.resolution_visibility_changed.emit(True)
 
     def _resolution_busy(self, _busy):
@@ -726,15 +730,39 @@ class LoanDocumentReview(QWidget):
             self.refresh()
             self.changed.emit()
 
-    def _next_resolution(self):
-        current = self.table.currentRow()
-        for offset in range(1, self.table.rowCount() + 1):
-            index = (current + offset) % self.table.rowCount()
+    def _next_resolution_index(self):
+        if self.resolution is None or self.jobs.pending or not self._resolution_next_current:
+            return None
+        focus = self.resolution.focus_row_id
+        count = self.table.rowCount()
+        current = next((i for i in range(count) if self._row_at(i).row_id == focus), -1)
+        for offset in range(1, count + 1):
+            index = (current + offset) % count
             row = self._row_at(index)
-            if not self.table.isRowHidden(index) and row.row_id in self.resolution_unresolved_row_ids:
-                self.table.selectRow(index)
-                self._open_resolution()
-                return
+            if (
+                row.row_id != focus
+                and not self.table.isRowHidden(index)
+                and row.row_id in self.resolution_unresolved_row_ids
+            ):
+                return index
+        return None
+
+    def _update_resolution_next(self):
+        if self.resolution is not None:
+            self.resolution.set_next_activity_available(
+                None
+                if self.jobs.pending or not self._resolution_next_current
+                else self._next_resolution_index() is not None
+            )
+
+    def _next_resolution(self):
+        if self.resolution is None or self.jobs.pending or self.resolution.review_pending:
+            return
+        index = self._next_resolution_index()
+        if index is not None:
+            self.table.selectRow(index)
+            self._open_resolution()
+            return
         self.resolution.status.setText(
             "No additional unresolved loan activity is visible in this filter. Return to Loan activity to change the kind filter; evidence limits remain separate."
         )
