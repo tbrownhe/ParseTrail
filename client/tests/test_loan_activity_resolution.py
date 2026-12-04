@@ -22,7 +22,7 @@ from parsetrail.gui.loan_document_review import LoanDocumentReview
 from parsetrail.gui.profile_jobs import ProfileJobs, finish_profile_jobs
 from parsetrail.gui.workspace_window import WorkspaceWindow
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtWidgets import QDialog, QInputDialog, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox, QPlainTextEdit, QWidget
 from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
@@ -254,6 +254,25 @@ def test_income_correction_direct_school_and_withdraw_are_one_set(
         assert total(store, "expense:education") == 0 and total(store, "bank") == 1165000
         assert total(store, "loan") == -1200000
         assert len(store.loan_resolution_history(loan_row_id=loan)) == 2
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda _p, _t, text: messages.append(text))
+    view.steps.setCurrentIndex(1)
+    view.steps.setCurrentIndex(2)
+    qapp.processEvents()
+    view._automatic_preflight()
+    assert view.steps.currentIndex() == 2 and not messages
+    assert "Verified request outcome" in view.review_view.status.text()
+    view.refresh_preserving_draft()
+    wait_for_jobs(view)
+    view.steps.setCurrentIndex(1)
+    view.steps.setCurrentIndex(2)
+    qapp.processEvents()
+    assert view.steps.currentIndex() == 2 and not messages
+    view.reason.setText("New draft reason alone is not an explanation")
+    view.steps.setCurrentIndex(1)
+    view.steps.setCurrentIndex(2)
+    qapp.processEvents()
+    assert view.steps.currentIndex() == 1 and len(messages) == 1
     assert view.request_cancel()
     view.close()
 

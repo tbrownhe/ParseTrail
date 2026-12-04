@@ -16,6 +16,7 @@ from .qt_journey_helpers import JourneyArtifacts
 from .test_loan_activity_resolution import prepared
 from .test_loan_activity_resolution import profile_host as profile_host
 from .test_loan_resolution_refinements import opened
+from .test_mohela_accounting import expense_preview
 
 
 class WindowShows(QObject):
@@ -150,6 +151,34 @@ def test_school_defaults_remaining_and_preserves_edit(qtbot, tmp_path, monkeypat
     monkeypatch.setattr(_SelectionDialog, "exec", edit)
     view._school_dialog(0)
     assert view._school[0].amount_minor == 25000
+    assert view.request_cancel()
+    view.close()
+
+
+def test_school_default_does_not_release_saved_capacity_without_consent(qtbot, tmp_path, monkeypatch, profile_host):
+    workspace, (loan,), (_bank,) = prepared(tmp_path, kind="disbursement")
+    with ProfileStore.open(workspace.profile_path) as store:
+        store.post_loan_origination(expense_preview(store, loan))
+    view = opened(qtbot, workspace, loan, profile_host)
+
+    def inspect(dialog):
+        assert not dialog.amount.text() and not dialog.correct.isChecked()
+        assert not view._selection().correct_entry_keys
+        dialog.correct.setChecked(True)
+        assert dialog.amount.text() == "12000.00"
+        # User-entered money survives subsequent consent changes.
+        dialog.amount.setText("11000.00")
+        dialog.amount.setModified(True)
+        dialog.correct.setChecked(False)
+        assert dialog.amount.text() == "11000.00" and "exceeds" in dialog.error.text()
+        return QDialog.Rejected
+
+    monkeypatch.setattr(_SelectionDialog, "exec", inspect)
+    view._add_school()
+    assert not view._selection().direct_school and not view._selection().correct_entry_keys
+    with ProfileStore.open(workspace.profile_path, read_only=True) as store:
+        assert store.category_accounts()
+        store.audit_profile()
     assert view.request_cancel()
     view.close()
 

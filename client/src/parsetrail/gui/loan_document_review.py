@@ -466,9 +466,14 @@ class LoanDocumentReview(QWidget):
         row = self._current()
         self.exact_button.setVisible(row is not None and row.row_id in self.resolution_row_ids)
         self.exact_button.setText(
-            "Review full disbursement…"
+            "Exact full-disbursement review…"
             if row is not None and self._kind(row) == "disbursement"
             else "Exact payment review…"
+        )
+        self.exact_button.setToolTip(
+            "Review one exact destination for the full disbursement. For partial amounts or uncertain evidence, use Resolve loan activity."
+            if row is not None and self._kind(row) == "disbursement"
+            else "Review an exact payment and its printed components."
         )
         self.exact_button.setEnabled(row is not None and row.account_id is not None and not self.jobs.pending)
         self.action_button.setEnabled(

@@ -490,6 +490,7 @@ class LoanActivityResolution(QWidget):
         self.setWindowTitle("Resolve loan activity")
         self.snapshot = self.preview = None
         self._snapshot_current = False
+        self._verified_result_visible = False
         self.scope = None
         self.page = 0
         self._rendering = False
@@ -792,7 +793,7 @@ class LoanActivityResolution(QWidget):
             return False
         if self._saved_review is not None and self._editing_review is None:
             return False
-        if self._outcome_notice or self.preview is not None and self.preview.action != "save":
+        if self._verified_result_visible or self.preview is not None and self.preview.action != "save":
             return False
         return not (self._associations or self._allocations or self._school)
 
@@ -1185,6 +1186,15 @@ class LoanActivityResolution(QWidget):
     def _draft_changed(self, *_args):
         if self._rendering:
             return
+        if (
+            self._associations
+            or self._allocations
+            or self._school
+            or len(self._loan_ids) > 1
+            or self._editing_review is not None
+            or self.reason.text().strip()
+        ):
+            self._verified_result_visible = False
         allowed = self._required_lender_corrections() | {
             entry
             for item in self._allocations.values()
@@ -1194,12 +1204,13 @@ class LoanActivityResolution(QWidget):
         self.jobs.cancel_reads()
         self._draft_revision += 1
         self.preview = None
-        self.review_view.set_draft(
-            self._selection(),
-            self._row_caption,
-            status="Unsaved draft - changes checked automatically when reason and consent are complete",
-            names=self._names(),
-        )
+        if not self._verified_result_visible:
+            self.review_view.set_draft(
+                self._selection(),
+                self._row_caption,
+                status="Unsaved draft - changes checked automatically when reason and consent are complete",
+                names=self._names(),
+            )
         self._auto_timer.start()
         self._render_draft()
         self._actions()
@@ -1631,7 +1642,12 @@ class LoanActivityResolution(QWidget):
             return
         if self._saved_review is not None and self._editing_review is None:
             return
-        if self._empty_review() or self.preview is not None and self.preview.action != "save":
+        if (
+            self._verified_result_visible
+            or self._empty_review()
+            or self.preview is not None
+            and self.preview.action != "save"
+        ):
             return
         if not self.reason.text().strip():
             self.review_view.set_status(
@@ -1868,6 +1884,9 @@ class LoanActivityResolution(QWidget):
         self._loan_ids = [self.focus_row_id]
         self.reason.clear()
         self._auto_timer.stop()
+        # Receipt inspection survives reconciliation/tab changes, even withdrawal.
+        # This flag grants no preflight, confirmation or mutation authority.
+        self._verified_result_visible = True
         historical = result.status in {"superseded", "withdrawn"}
         self._saved_header(result.residuals, result.status, historical=historical)
         receipt_text = [
@@ -1918,7 +1937,7 @@ class LoanActivityResolution(QWidget):
         self._loans[result.focus.row_id] = result.focus
         focus = result.focus
         self.context.setText(
-            f"Resolve loan activity · {focus.account_name} · {focus.description} · {focus.activity_date or 'unknown'} ({focus.date_provenance})\nSource {_money(focus.amount_minor)} · principal {_money(focus.principal_minor)} · interest {_money(focus.interest_minor)} · remaining capacity {_money(focus.remaining_minor)}"
+            f"Resolve loan activity · {focus.account_name} · {focus.description} · {focus.activity_date or 'unknown'} ({focus.date_provenance})\nSource {_money(focus.amount_minor)} · principal {_money(focus.principal_minor)} · interest {_money(focus.interest_minor)} · capacity before this draft {_money(focus.remaining_minor)}"
         )
         self.saved_state.setText(
             f"Saved decision · {result.current_review.status.replace('_', ' ')}. Opening balance/full obligation and complete capture remain unknown."
