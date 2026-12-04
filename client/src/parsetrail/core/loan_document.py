@@ -31,6 +31,8 @@ class LoanDocumentSnapshot:
     resolution_unresolved_row_ids: tuple[str, ...] = ()
     resolution_attention_row_ids: tuple[str, ...] = ()
     resolution_review_states: tuple[tuple[str, str], ...] = ()
+    notice_reviews: tuple = ()
+    notice_row_ids: tuple[str, ...] = ()
 
 
 def snapshot(store, preferences, *, source_sha256, cancelled=None):
@@ -152,6 +154,8 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
 
             changed_evidence = attention(store, preferences, source_sha256=source_sha256)
             unresolved.update(changed_evidence)
+            from parsetrail.core.loan_notice_reviews import history as notice_history
+            from parsetrail.core.loan_notice_reviews import qualifying_rows
 
             return LoanDocumentSnapshot(
                 loan,
@@ -168,4 +172,6 @@ def snapshot(store, preferences, *, source_sha256, cancelled=None):
                 tuple(row_id for row_id in resolution_rows if row_id in unresolved),
                 changed_evidence,
                 tuple(sorted(review_states.items())),
+                notice_history(store, tuple(row.row_id for row in components)),
+                tuple(qualifying_rows(store, tuple(row.row_id for row in components))),
             )

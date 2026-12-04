@@ -365,9 +365,19 @@ def read_draft_candidates(connection, source_sha256=None):
     ):
         saved.setdefault(version, []).append(code)
     result = []
+    acknowledged = {
+        row[0]
+        for row in connection.execute(
+            "SELECT " + _REF + " FROM LoanNoticeReviews r JOIN SourceObservations o ON o.row_id=r.row_id "
+            "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id JOIN CurrentExtractions current ON current.extraction_id=x.id "
+            "WHERE r.action='reviewed' AND NOT EXISTS "
+            "(SELECT 1 FROM LoanNoticeReviews later WHERE later.prior_revision_id=r.revision_id)"
+        )
+    }
     for draft, source, row, kind, version, action, consumed, account, components, local_version in records:
         requirements = set(saved.get(local_version, ()))
-        if action not in {"posted", "zero_reviewed"}:
+        if action not in {"posted", "zero_reviewed"} and row not in acknowledged:
             requirements.add("zero_review_required" if kind == "zero" else "interpretation_required")
             if components and kind != "zero":
                 requirements.add("component_interpretation_required")

@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 42
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -206,6 +206,7 @@ def current_profile_sql() -> str:
 _INACTIVE_JOURNAL_SQL = "SELECT entry_id FROM CurrentJournalEntries WHERE active=0"
 _UNSET_REVIEW_REVISION = object()
 _ORDINARY_BINDING_BLOCKER_ORDER = (
+    "account_binding_has_loan_notice_review",
     "account_binding_has_pending_transfer",
     "account_binding_has_journal_history",
     "account_binding_has_overlap_review_history",
@@ -2559,6 +2560,7 @@ class ProfileStore:
             "PendingTransferReviews",
             "TangibleAssetValues",
             "ZeroAmountReviews",
+            "LoanNoticeReviews",
         ):
             if self.connection.execute(
                 f"SELECT 1 FROM {table} WHERE account_id=? LIMIT 1", (physical_account,)
@@ -3078,6 +3080,10 @@ class ProfileStore:
         zero_latest = {review.row_id: review for review in zero_history(self)}
         if any(row in zero_latest and zero_latest[row].action == "reviewed" for row in row_ids):
             raise ProfileFormatError("account_binding_has_zero_review")
+        from parsetrail.core.loan_notice_reviews import current_review_map
+
+        if set(row_ids) & current_review_map(self).keys():
+            raise ProfileFormatError("account_binding_has_loan_notice_review")
 
         latest = {r.row_id: r for r in read_history(self)}
         if any(row in latest and latest[row].action == "pending" for row in row_ids):
@@ -4031,6 +4037,9 @@ class ProfileStore:
         from parsetrail.core.review_decisions import zero_history
 
         zero_history(self)
+        from parsetrail.core.loan_notice_reviews import history as loan_notice_history
+
+        loan_notice_history(self)
         from parsetrail.core.origination import history as origination_history
 
         if not self._origination_mutating:
@@ -7042,6 +7051,28 @@ class ProfileStore:
         return snapshot(self, preferences, source_sha256=source_sha256, cancelled=cancelled)
 
     @_store_transaction(write=False)
+    def loan_notice_history(self, row_ids=None):
+        from parsetrail.core.loan_notice_reviews import history
+
+        return history(self, row_ids)
+
+    @_store_transaction(write=True)
+    def write_loan_notice_reviews(
+        self, row_ids, *, reason, expected_basis_sha256, expected_revisions, action="reviewed", cancelled=None
+    ):
+        from parsetrail.core.loan_notice_reviews import write
+
+        return write(
+            self,
+            row_ids,
+            reason=reason,
+            expected_basis_sha256=expected_basis_sha256,
+            expected_revisions=expected_revisions,
+            action=action,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=False)
     def loan_resolution_snapshot(
         self,
         preferences,
@@ -9731,6 +9762,10 @@ class ProfileStore:
         pending_latest = {r.row_id: r for r in read_history(self)}
         if any(row in pending_latest and pending_latest[row].action == "pending" for row in rows):
             blockers.append("pending_transfer_requires_withdrawal")
+        from parsetrail.core.loan_notice_reviews import current_review_map
+
+        if set(rows) & current_review_map(self).keys():
+            blockers.append("loan_notice_requires_reopening")
         anchors = self._binding_opening_anchors(target, accounts)
         if anchors:
             blockers.append("source_backed_opening_anchor")
@@ -9744,6 +9779,7 @@ class ProfileStore:
             self._require_ordinary_binding_change(target)
         except ProfileFormatError as exc:
             if str(exc) not in {
+                "account_binding_has_loan_notice_review",
                 "account_binding_has_pending_transfer",
                 "account_binding_has_journal_history",
                 "account_binding_has_overlap_review_history",
@@ -10217,12 +10253,16 @@ class ProfileStore:
         }
         source_opening_locked = bool(source_review_accounts.intersection(source_openings))
         row_assignments = self._row_assignments(tuple(row.row_id for row in rows))
+        from parsetrail.core.loan_notice_reviews import current_review_map
+
+        notice_rows = current_review_map(self)
         row_blockers = {}
         for binding in bindings:
             row_id = binding.row_id
             row_blockers[row_id] = tuple(
                 code
                 for code, blocked in (
+                    ("account_binding_has_loan_notice_review", row_id in notice_rows),
                     ("account_binding_has_journal_history", row_id in posted),
                     ("account_binding_has_overlap_review_history", row_id in overlap),
                     ("account_binding_has_transfer_review_history", row_id in transfer),
@@ -10491,6 +10531,9 @@ class ProfileStore:
         reviewed_zeros = {
             r.row_id for r in {r.row_id: r for r in zero_history(self)}.values() if r.action == "reviewed"
         }
+        from parsetrail.core.loan_notice_reviews import current_review_map
+
+        reviewed_zeros.update(current_review_map(self))
         source_accounts = {}
         from parsetrail.core.loan_setup import discover
 

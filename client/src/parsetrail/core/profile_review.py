@@ -34,6 +34,7 @@ class ProfileReviewItem:
     pending_transfer_revision_id: int | None = None
     review_category_ids: tuple[str, ...] = ()
     review_summary: str = ""
+    notice_review: object | None = None
 
     @property
     def row_id(self):
@@ -67,7 +68,12 @@ class ProfileReviewItem:
 
     @property
     def pending(self):
-        return self.owner is None and self.row.entry_key is None and self.row.status != "Reviewed zero amount"
+        return (
+            self.owner is None
+            and self.row.entry_key is None
+            and self.row.status != "Reviewed zero amount"
+            and self.notice_review is None
+        )
 
 
 @dataclass(frozen=True)

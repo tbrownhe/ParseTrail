@@ -471,6 +471,8 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
             return "Posted"
         if item.row.status == "Reviewed zero amount":
             return "Reviewed zero · no financial entry"
+        if item.notice_review is not None:
+            return "Acknowledged · no posting"
         return review_status_label(item.status)
 
     def choice_text(self, item):

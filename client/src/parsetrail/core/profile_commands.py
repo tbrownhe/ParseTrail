@@ -100,6 +100,7 @@ READ_METHODS = frozenset(
     prepare_transfer_resolutions preview_transfer_resolutions preview_transfer_resolution_changes transfer_resolution_decision_history
     financial_accounts active_financial_accounts effective_account_name
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
+    loan_notice_history
     loan_resolution_snapshot preview_loan_resolution loan_resolution_history loan_resolution_request_status
     preview_withdraw_loan_resolution preview_keep_loan_resolution
     loan_resolution_attention
@@ -138,6 +139,7 @@ WRITE_METHODS = frozenset(
     post_reviewed_register_category correct_reviewed_cash_category correct_reviewed_card_purchase
     correct_reviewed_register_category withdraw_reviewed_interpretation repair_posted_repeat
     review_zero_amount withdraw_zero_amount_review set_pending_transfer withdraw_pending_transfer
+    write_loan_notice_reviews
     post_reviewed_loan_payment replace_reviewed_loan withdraw_reviewed_loan
     post_loan_resolution keep_loan_resolution withdraw_loan_resolution
     post_loan_origination withdraw_loan_origination post_loan_setup_funding withdraw_loan_setup_funding

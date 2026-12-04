@@ -5,8 +5,8 @@ schema 41. Owner requests a way to finish reviewing zero-dollar MOHELA CAPITALIZ
 INTEREST lines while retaining concern that prior-servicer history had nonzero
 amounts. The owner closed the source-running app before edits.
 
-Implementation: planned. Automated, independent integrity, native and fresh UI
-verification: pending. Owner acceptance and daily-profile migration/activation
+Implementation: complete; final integrated discovery pending. Automated,
+independent integrity and native verification pass. Owner acceptance and daily-profile migration/activation
 remain separate. Live sources stay read-only; use synthetic and authorized
 disposable profile copies for changes. No reset or alteration of past accounting.
 
@@ -14,7 +14,9 @@ disposable profile copies for changes. No reset or alteration of past accounting
 
 Provide an explicit, reversible **Reviewed zero-value notice — no posting**
 decision for finite admitted MOHELA capitalization rows whose total, principal,
-interest and fees are explicitly observed USD zero. Unknown/missing/nonzero
+interest and fees are explicitly observed zero, bound to a USD principal account.
+Source currency remains undeclared; do not claim the export printed USD.
+Unknown/missing/nonzero
 components and unsupported activities remain unresolved. This acknowledges the
 imported notice; it does not certify historical capitalization, correctness of the
 servicer record, complete capture, opening balance or reconciliation. Keep that
@@ -50,5 +52,33 @@ native process exits. Commit cohesive hunks gated by focused checks.
 
 ## Result and remaining work
 
-Implementation and verification pending. Daily migration is not part of isolated
-test authority; prepare a concrete verified result before requesting that step.
+The typed append-only table and preserving 41-to-42 migration are implemented.
+Acknowledgment/reopening is atomic, revision-guarded, idempotent and nonposting.
+Source/profile/Documents/candidate states share the typed disposition. Ordinary
+zero reviews retain their category/account restrictions. Active acknowledgments
+protect bindings, with an explicit reopen requirement visible before save.
+
+- 73 combined notice/MOHELA/accounting/store checks passed; the final 11 notice
+  checks passed after final cancellation/action-type safeguards.
+- 78 migration, profile-service and notice checks passed (42.15s), including frozen
+  synthetic format-41 preservation and failed-migration byte rollback.
+- 17 native Windows notice/source/follow-through checks passed (21.08s), raw exit
+  0. Final wording plus uncertain-outcome and failed-read checks passed a further
+  6 native tests (5.74s), raw exit 0.
+- Uncertain acknowledgments reconcile requested action/prior/basis/reason against
+  saved history without replay. Failed reads retain choices and disable mutations.
+- Independent integrity ran 14 checks and found one binding-preview gap: save was
+  protected but preview did not explain the lock. Fixed projection, correction
+  hard blocker and GUI recovery text; the independent recheck found no outstanding
+  material issue. No money/source/DraftVersion mutation was observed.
+- Independent native screenshot review at 900x672 and 1280x800 found one stale
+  source-state label (amount not quantified). Eligible rows now say reported zero,
+  and the final native assertions verify it. Final visual recheck pending.
+- Changed-file Ruff/format and whitespace checks pass. Native pytest retains the
+  previously documented Windows COM `0x8001010d` input-synchronous diagnostic;
+  tests continue and raw exits are 0. Preserve raw logs under ignored scratch.
+
+Source extraction identity/current-head behavior is inspected. Current import
+refuses actual extraction replacement; no claim is made that archived-extraction
+supersession was executed. Fresh populated-copy migration/discovery and final
+owner-preservation checks remain. Daily migration is separate from test authority.

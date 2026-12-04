@@ -126,6 +126,9 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             + "JOIN Accounts a ON a.id=z.category_id"
         )
     }
+    from parsetrail.core.loan_notice_reviews import current_review_map
+
+    notices = current_review_map(store)
     pending = dict(
         connection.execute(
             "SELECT " + REFERENCE_SQL + ",p.revision_id FROM PendingTransferReviews p "
@@ -330,6 +333,8 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             allowed = ("expense", "expense_refund", "income", "income_adjustment")
         if parser in MOHELA_PARSERS and not entries:
             status, allowed = unreviewed_status(parser, description), ()
+            if row_id in notices:
+                status = "Zero activity acknowledged · no posting"
         owner = None
         if entry_key is None and entries:
             entry = entries[0]
@@ -421,5 +426,10 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             if uses
             else ""
         )
-        result.append((source, row_kind, row, account_id, transfer, owner, pending.get(row_id), categories, summary))
+        notice = notices.get(row_id)
+        if notice is not None:
+            summary = "Zero activity acknowledged · no posting"
+        result.append(
+            (source, row_kind, row, account_id, transfer, owner, pending.get(row_id), categories, summary, notice)
+        )
     return tuple(result), excluded

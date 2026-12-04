@@ -82,6 +82,8 @@ class LoanDocumentReview(QWidget):
         self.resolution_unresolved_row_ids = frozenset()
         self.resolution_attention_row_ids = frozenset()
         self.resolution_review_states = {}
+        self.notice_reviews = {}
+        self.notice_row_ids = frozenset()
         self.resolution = None
         self.loan_setups = ()
         self._selected_after_read = None
@@ -259,6 +261,8 @@ class LoanDocumentReview(QWidget):
         self.resolution_unresolved_row_ids = frozenset(result.resolution_unresolved_row_ids)
         self.resolution_attention_row_ids = frozenset(result.resolution_attention_row_ids)
         self.resolution_review_states = dict(result.resolution_review_states)
+        self.notice_reviews = {review.row_id: review for review in result.notice_reviews}
+        self.notice_row_ids = frozenset(result.notice_row_ids)
         names = tuple(dict.fromkeys(row.account_name or "Unassigned loan" for row in snapshot.components))
         source = "MOHELA activity export" if result.source_parser_id.startswith("mohela_") else "Loan statement"
         span = (
@@ -311,6 +315,10 @@ class LoanDocumentReview(QWidget):
                 _money(row.amount_minor),
                 guided_state
                 if guided_state is not None
+                else "Zero activity acknowledged · no posting"
+                if self._notice_acknowledged(row.row_id)
+                else "Reported zero · needs review"
+                if row.row_id in self.notice_row_ids
                 else self._disbursement_state(row)
                 if self._kind(row) == "disbursement"
                 else "Unreviewed · amount not quantified"
@@ -367,7 +375,14 @@ class LoanDocumentReview(QWidget):
         return False
 
     def _saved(self, row):
-        return row.row_id in self.origination_events or self._event(row) is not None
+        return (
+            row.row_id in self.origination_events
+            or self._event(row) is not None
+            or self._notice_acknowledged(row.row_id)
+        )
+
+    def _notice_acknowledged(self, row_id):
+        return row_id in self.notice_reviews and self.notice_reviews[row_id].action == "reviewed"
 
     def _matches_kind(self, row, kind):
         return (
@@ -378,9 +393,11 @@ class LoanDocumentReview(QWidget):
         )
 
     def _update_progress(self):
-        posted = sum(self._saved(row) for row in self.rows)
+        posted = sum(row.row_id in self.origination_events or self._event(row) is not None for row in self.rows)
+        acknowledged = sum(self._notice_acknowledged(row.row_id) for row in self.rows)
         self.explanation.setText(
-            f"{len(self.rows)} source rows · {len(self.rows) - posted} unreviewed · {posted} posted"
+            f"{len(self.rows)} source rows · {len(self.rows) - posted - acknowledged} unreviewed · {posted} posted"
+            + (f" · {acknowledged} acknowledged without posting" if acknowledged else "")
         )
         self.kind_filter.blockSignals(True)
         for index, label in enumerate(("All activity", "Payments", "Disbursements", "Capitalization", "Other")):
@@ -520,12 +537,25 @@ class LoanDocumentReview(QWidget):
                 f"{row.description or 'Loan activity'} · printed total {_money(row.amount_minor)} · {details}"
             )
             if kind == "capitalization":
-                self.action_button.setText("Inspect source evidence…")
-                if self._zero_capitalization(row):
+                if row.row_id in self.notice_row_ids:
+                    self.action_button.setText(
+                        "View zero acknowledgment…"
+                        if self._notice_acknowledged(row.row_id)
+                        else "Acknowledge zero activity…"
+                    )
                     self.status.setText(
-                        "Unreviewed. This capitalization notice establishes no quantified principal or interest change. Inspect supporting evidence; a zero amount cannot complete this review."
+                        "Zero activity acknowledged without posting. View the retained reason/history or reopen for review. Earlier-servicer capitalization remains unverified."
+                        if self._notice_acknowledged(row.row_id)
+                        else "The imported notice explicitly reports zero principal, interest, fees and total. You can acknowledge the reported zeros without a financial entry; historical capitalization remains unverified."
+                    )
+                    set_field_state(self.action_button, "neutral" if self._notice_acknowledged(row.row_id) else "ready")
+                elif self._zero_capitalization(row):
+                    self.action_button.setText("Inspect source evidence…")
+                    self.status.setText(
+                        "This zero notice needs complete observed components and a supported bound principal account before acknowledgment. Inspect source evidence; historical capitalization remains unverified."
                     )
                 else:
+                    self.action_button.setText("Inspect source evidence…")
                     self.status.setText(
                         "Unreviewed. Capitalization accounting is outside the supported review shapes. Inspect the printed amounts in source evidence before establishing any principal or interest change."
                     )
@@ -780,6 +810,19 @@ class LoanDocumentReview(QWidget):
             self._open_resolution()
             return
         event = self._event(row)
+        if row.row_id in self.notice_row_ids:
+            from parsetrail.gui.loan_notice_review import LoanNoticeReview
+
+            dialog = LoanNoticeReview(self.workspace, self.source_sha256, row.row_id, self)
+            try:
+                dialog.exec()
+                changed = dialog.outcome_may_have_changed
+            finally:
+                dialog.deleteLater()
+            if changed:
+                self.refresh()
+                self.changed.emit()
+            return
         if self._kind(row) in {"capitalization", "unsupported"}:
             self._open_source()
             return

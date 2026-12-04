@@ -54,6 +54,7 @@ def _assignments(account_ids, accounts) -> str:
 
 def ordinary_binding_lock_notice(blockers) -> str:
     messages = {
+        "account_binding_has_loan_notice_review": "A saved zero-notice acknowledgment protects this assignment. Reopen the notice in Loan activity before changing its account.",
         "account_binding_has_journal_history": "This assignment has posted journal history, which locks ordinary reassignment. Withdraw active interpretations before reviewing an account correction.",
         "account_binding_has_overlap_review_history": "Saved repeated-row review history locks ordinary reassignment, including after returning a pair to pending.",
         "account_binding_has_correction_history": "Recorded account-correction history locks ordinary reassignment. Use the reviewed correction workflow for another change.",
@@ -88,6 +89,7 @@ class BindingCorrection(QDialog):
     """Correction changes authored account context; it never moves old journals."""
 
     BLOCKERS = {
+        "loan_notice_requires_reopening": "Reopen the zero-notice acknowledgment in Loan activity before correcting this assignment. Prior acknowledgment history will remain.",
         "active_source_consumption": "Active source allocations remain. Withdraw the relevant cash/card interpretations or the whole transfer event first.",
         "source_backed_opening_anchor": "A source-backed opening decision still anchors this source/account context. Opening withdrawal is a separate workflow; this correction cannot proceed.",
         "source_backed_dated_value_anchor": "An active source closing value protects this source section, including a section without activity. Withdraw that value before correcting its assignment; prior source proof remains under its original account.",
