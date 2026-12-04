@@ -6,6 +6,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Loan review follow-through](docs/work/2026-12-03-loan-review-follow-through.md)
+implements the approved next-step, school entry, flicker, toolbar and empty-draft
+refinements with schema 41 and saved accounting unchanged.
+
 [Complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md)
 is implemented and agent-verified: all pending transfers, one confirmed proposal
 set, protected saved choices and explicit connected-group reconsideration. Native
