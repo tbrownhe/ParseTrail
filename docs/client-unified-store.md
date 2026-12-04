@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 41 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 42 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -1285,6 +1285,36 @@ Disbursements and capitalization are not repayments; the finite MOHELA
 disbursement policy below is separate. These are principal-component liability interpretations; Yamaha's
 account-total register is a separate shape.
 
+### Nonposting reported-zero MOHELA notices
+
+Schema 42 adds `LoanNoticeReviews`, a typed append-only history separate from
+ordinary category-based zero reviews and from monetary interpretations. Only
+current admitted MOHELA CAPITALIZED INTEREST activity with observed zero total and
+exactly observed-zero principal, interest and fee components qualifies. A bound
+USD liability account with principal-component scope is required. Source currency
+remains undeclared. Missing, derived, unknown or nonzero amounts do not qualify.
+
+Explicit selected-ID batches record acknowledgment/reopening, a reason, exact
+source/extraction/account identity and prior review revision. Stale basis/head
+checks and atomic rollback protect the complete set; exact retries do not append
+duplicates. No category, journal, source consumption, transfer, accounting date or
+DraftVersion is created. Reopening restores pending visibility while preserving
+history. An active acknowledgment protects account assignment until reopened.
+
+Source/profile/Documents/candidate reads agree on the nonposting disposition.
+Acknowledged rows remain discoverable through all activity and retained history;
+posted and acknowledged counts stay distinct. The UI explicitly says that the
+imported record reports zero, without verifying earlier servicer history or
+establishing historical capitalization was zero. A changed extraction never
+inherits an earlier row's acknowledgment; current import still refuses extraction
+replacement rather than silently superseding reviewed evidence.
+
+The additive 41-to-42 migration preserves every existing record. Deep admission
+audits validate source qualification and history; ordinary scoped reads reuse
+admitted SQL facts and snapshot-scoped history indexes without original-byte
+decoding. Uncertain acknowledgments reconcile saved action/prior/basis/reason
+without replay; unavailable reads retain choices and disable mutations.
+
 ### Explicit MOHELA disbursement destinations
 
 Schema 40 admits exact MOHELA history/detailed disbursements with observed
@@ -1293,8 +1323,8 @@ an explicitly assigned principal-component loan account. The export supplies no
 bank/school destination evidence; user-authored destination review remains
 separate from imported facts. An unknown destination stays unreviewed. Nonzero
 fees, incomplete components and unsupported capitalization cannot pass through
-this branch or ordinary zero review. Zero capitalization notices remain unreviewed
-and do not establish a quantified change.
+this branch or ordinary zero review. Explicit-zero capitalization notices use the
+separate nonposting acknowledgment above; they establish no historical amount.
 
 An explicitly reviewed school-direct use requires a selected USD expense category,
 supporting reference and review reason. Origination mode `expense` posts one exact

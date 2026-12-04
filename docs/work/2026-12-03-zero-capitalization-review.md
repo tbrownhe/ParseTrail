@@ -5,8 +5,8 @@ schema 41. Owner requests a way to finish reviewing zero-dollar MOHELA CAPITALIZ
 INTEREST lines while retaining concern that prior-servicer history had nonzero
 amounts. The owner closed the source-running app before edits.
 
-Implementation: complete; final integrated discovery pending. Automated,
-independent integrity and native verification pass. Owner acceptance and daily-profile migration/activation
+Implementation: complete (`02690e4`). Automated, independent integrity, native
+and fresh integrated discovery verification pass. Owner acceptance and daily-profile migration/activation
 remain separate. Live sources stay read-only; use synthetic and authorized
 disposable profile copies for changes. No reset or alteration of past accounting.
 
@@ -73,12 +73,34 @@ protect bindings, with an explicit reopen requirement visible before save.
   material issue. No money/source/DraftVersion mutation was observed.
 - Independent native screenshot review at 900x672 and 1280x800 found one stale
   source-state label (amount not quantified). Eligible rows now say reported zero,
-  and the final native assertions verify it. Final visual recheck pending.
+  and the final native assertions verify it. Independent final recheck closed the
+  finding with no significant visual issue remaining.
 - Changed-file Ruff/format and whitespace checks pass. Native pytest retains the
   previously documented Windows COM `0x8001010d` input-synchronous diagnostic;
   tests continue and raw exits are 0. Preserve raw logs under ignored scratch.
 
+An additional 27 ordinary/profile-review and preflight regressions passed (17.18s).
+Fresh discovery used the normal stock pythonw entry on a verified, migrated copy
+of the current profile, with isolated settings/catalog/Originals. Without coaching,
+the reviewer found the source, acknowledged both eligible notices together with a
+test-qualified concern note, inspected history, then reopened only one with a new
+reason. They understood that imported zeros do not establish zero historical
+capitalization. The long document selector and initial Shift-selection attempt
+were minor discovery friction; the explicit select-all control was found and the
+goal completed. No significant completion/recovery finding remains. No additional
+confirmation popup is needed: the named count/scope and Acknowledge button are
+the explicit nonfinancial confirmation.
+
+Normal pythonw exited 0 (234.529s), stderr empty. The full reopened-copy audit
+verified every prior financial/source record unchanged, exactly three new notice
+revisions and only their expected profile-revision metadata increments. The owner
+file identity, size, mtime and hash stayed unchanged. The preserving backup and
+activation helper also passed on the frozen synthetic format-41 profile, creating
+zero notice decisions and preserving all earlier records and ProfileState.
+
 Source extraction identity/current-head behavior is inspected. Current import
 refuses actual extraction replacement; no claim is made that archived-extraction
-supersession was executed. Fresh populated-copy migration/discovery and final
-owner-preservation checks remain. Daily migration is separate from test authority.
+supersession was executed. Actual owner acceptance, other-platform/full assistive
+technology checks and release remain separate. A concrete verified backup plus
+41-to-42 daily migration has been offered for explicit owner authorization; no
+daily notice decisions will be made on the owner's behalf.

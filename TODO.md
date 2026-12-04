@@ -7,8 +7,9 @@ queue position does not authorize a candidate. Keep it short and link details.
 ## Selected packet
 
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
-adds explicit nonposting review and reopening without asserting historical interest
-was zero; preserving schema migration and isolated verification are planned.
+is implemented and independently/native/fresh verified. Preserving schema-42 daily
+migration awaits explicit authorization; no notices will be acknowledged for the
+owner.
 
 [Complete transfer resolution and later evidence](docs/work/2026-12-01-transfer-resolution.md)
 is implemented and agent-verified: all pending transfers, one confirmed proposal

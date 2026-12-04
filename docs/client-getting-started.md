@@ -210,6 +210,14 @@ and its own confirmation. The original evidence and prior history remain
 available. **Back to report** returns to the report context. Source details and
 **Open original** provide supporting evidence when needed.
 
+For zero-dollar MOHELA **CAPITALIZED INTEREST**, choose **Acknowledge zero
+activity…**. The editor shows explicit zero components and lets you select all
+unreviewed eligible notices in that source. Review the note, then acknowledge the
+selected set once. This clears pending review without posting money or asserting
+that earlier servicer capitalization was zero. Acknowledged rows remain in All
+activity; open their acknowledgment to inspect history or **Reopen for review**
+with a reason. Missing or nonzero components remain unsupported by this action.
+
 For MOHELA activity with incomplete counterpart evidence, use **Resolve loan
 activity** from its statement review. First check that the relevant bank accounts
 and dates have adequate imported coverage; an activity export alone cannot

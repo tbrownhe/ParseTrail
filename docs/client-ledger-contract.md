@@ -58,6 +58,10 @@ eligible import; automatic authorization is recorded truthfully and never inferr
 from parsing or account matching. The lender-only gross remains in transfer clearing
 until separately resolved in Transfers. The precise eligibility, consent and retry
 rules are in the [single-store contract](client-unified-store.md).
+Explicitly reported-zero MOHELA capitalization notices can be acknowledged as
+reviewed without a financial posting, or reopened while retaining history. This
+records inspection of the imported zeros, not agreement that earlier historical
+interest was zero. No category, money, accounting date or balance is inferred.
 General category splits,
 other loan transactions, suspense and securities accounting require their own
 admitted workflows; examples below specify financial meaning rather than
