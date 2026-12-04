@@ -114,6 +114,8 @@ Final 15 native Windows follow-through, withdrawal and source-navigation checks
 passed (11.84s), raw exit 0; this includes provisional-school consent, repeated
 dialog opens and receipt re-entry. Changed-file Ruff and whitespace checks pass.
 Implementation commit `ccdf60f` contains the main changes; the final receipt guard,
-regression additions and discovery wording are a separate test-gated hunk.
+regression additions and discovery wording are test-gated commit `a3cca79`.
+Independent UI/UX rechecked the final capacity wording at both native sizes and
+the secondary entry caption/tooltip; no significant findings remain.
 The work is implemented and agent-verified. Actual owner acceptance, other
 platform/accessibility checks and release are separate.

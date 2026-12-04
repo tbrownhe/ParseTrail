@@ -1418,6 +1418,11 @@ is provisional and requires explicit consent. Gross source differences and both
 resulting allocation remainders remain separate; no typed value is silently
 clamped. A concise older-MOHELA caution warns about possible mismatches without
 establishing an error or fee. School expense remains a separate authored action.
+Its editor defaults to remaining lender capacity after other staged uses, preserves
+typed/existing values and offers scoped category management. A category write
+refreshes expense choices immediately and the financial basis after draft mutation;
+it never grants correction consent. Forms are parented before visibility changes.
+Candidate actions appear below the results/inspector and above the draft table.
 
 Review shows draft tables immediately and prepares the exact preview automatically
 once required reasons/consents are present. Scoped debouncing, read cleanup and
@@ -1427,6 +1432,12 @@ historical consent on reused entries. A changed saved parent disables stale edit
 authority and requires explicit recovery; its amounts are never released twice.
 The final complete confirmation remains explicit. Current/proposed effects,
 saved explanations and verified receipt remainders use distinct presentation.
+Empty Review entry explains the missing draft and returns to Evidence, including
+when the entry occurs during a pending read. Evidence-only associations count as
+choices; saved/lifecycle/uncertain outcomes remain inspectable. The highlighted
+next-activity action requires successful current child and source-hub reads and a
+different unresolved row in the visible filter. It does not imply that the saved
+activity's unexplained amount, coverage or reconciliation has been resolved.
 
 `LoanResolutionReviews` and typed child tables retain the selected source members,
 scope, coverage, reason, preview/request proof, entry links and version history.

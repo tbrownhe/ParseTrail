@@ -226,16 +226,21 @@ note without allocating money. The editor shows source differences and the
 remaining amount on each side as you type. Its suggested amount is editable;
 differences stay unexplained. Existing-category corrections require explicit
 consent. **Record school expense** separately records a supported category, exact
-amount, reference and note. A missing bank result does not establish that the
-school received the funds.
+amount, reference and note. Its amount starts at the available loan amount after
+other draft allocations; edit it to the amount your records support. Use **Manage
+categories…** in that editor to create or rename an expense category without losing
+your draft. A missing bank result does not establish that the school received the
+funds. Actions sit below the available bank-activity table, above your draft choices.
 
 Open **Review changes** to see the draft immediately. Complete the reason and
 any required correction consent; the validated preview prepares automatically.
 Existing-category corrections and any new postings appear together in tables;
-unexplained amounts remain visible. Confirm only when the complete set is ready.
-**Next
-unresolved** helps continue through the source without selecting or saving the next
-transaction. Later evidence can flag a saved explanation for reconsideration;
+unexplained amounts remain visible. An empty draft returns you to Evidence with
+guidance; a related-evidence-only link is a valid explanation. Confirm only when
+the complete set is ready. After saving and checking current state, **Next
+unresolved loan activity** is highlighted when another activity is available in
+the current filter. It never selects or saves the next transaction's evidence.
+Later evidence can flag a saved explanation for reconsideration;
 inspect it and keep or change the explanation explicitly. Saving an explanation
 does not certify that the account reconciles.
 
