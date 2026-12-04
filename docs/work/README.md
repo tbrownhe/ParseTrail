@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Zero capitalization notice review](2026-12-03-zero-capitalization-review.md) | Client loan review and profile persistence | Explicit reversible nonposting acknowledgment of observed-zero MOHELA notices; implementation and verification planned. |
 | [Loan review follow-through and school entry](2026-12-03-loan-review-follow-through.md) | Client loan review | Implemented next-step guidance, school categories/defaults, construction lifetime fix, contextual toolbar and empty-draft guidance; focused/native and fresh populated discovery verified, no owner-data changes. |
 | [Loan resolution usability](2026-12-03-loan-resolution-usability.md) | Client loan review presentation and discovery | Complete: concise coverage/scope table, global candidate ordering, unified linking/live remainders and automatic tabular review. Independent/native/fresh findings resolved; populated audit preserves all rows, schema 41 and daily data unchanged. Owner/platform/release limits recorded. |
 | [Guided loan resolution with incomplete evidence](2026-12-03-guided-loan-resolution.md) | Client loan review, allocations and coverage | Complete: preserving format-41 migration, exact partial allocations/corrections, coverage and later evidence; independent/native/fresh verification recorded. Owner-authorized backup/migration preserves prior rows/journals; actual owner acceptance remains separate. |
