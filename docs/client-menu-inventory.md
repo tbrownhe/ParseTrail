@@ -66,6 +66,11 @@ Reports. Review can post evidenced transfer and lender-payment sides with unreso
 counterparts; Transfers resolves relationships separately, without another principal
 or interest posting. Origination has a distinct finite vehicle acquisition route.
 Accounts exposes vehicle dated values/optional nonposting annual decline estimates.
+Accounts also exposes **Asset history...** for gift ownership, sale and uninsured
+or insured loss, with optional later proceeds and reviewed lender-payer handoffs.
+The current **Estimated net worth...** report uses eligible owned tangible estimates
+once, separately from exact journal positions, with missing inputs visible. It is
+a finite summary rather than the deferred history charts/dashboard redesign.
 These [owner-requested refinements](work/2026-11-16-origination-transfer-resolution.md)
 retain the remaining initial-release deferrals and owner/platform/release gates.
 

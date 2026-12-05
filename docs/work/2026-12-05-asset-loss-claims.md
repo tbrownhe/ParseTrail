@@ -541,7 +541,26 @@ helpers/JSON under `scratch/asset-events-benchmark` retain measurements, not pri
 
 ### Remaining verification
 
-Final broad core regression, combined native lifetime/order checks and fresh
-uncoached stock-app discovery are in progress. Do not treat these checkpoints as
-completed fresh discovery, owner acceptance, daily-profile migration or release.
+Foundation committed as `e08724c`. Broader core selection reached 238 passes before
+an ordinary-review query-budget finding. The no-event fast path was fixed, and the
+affected complete tail (ordinary review plus core/service/migration/report cases)
+passed 58 tests. Final focused core/service/migration/export/reporting selection
+after removing an unused event-list date argument passed 31 in 14.70 seconds.
+Event lists retain full current scope; journal periods and estimated-net-worth dates
+are explicit separate read scopes, not an ignored history filter.
+
+With 25 existing gifts, ordinary correction sets of 1/40/400 rows used
+366/366/389 SELECTs and 0.028/0.095/0.797 seconds, zero original reads. The extra
+23 queries at 400 rows are one bounded selected-journal phase, not a per-row
+reconstruction; a regression distinguishes this from repeated event-history reads.
+
+Root's combined native asset/navigation/original-view set passed 66 tests in 19.47
+seconds, raw process exit zero; the known COM diagnostic remained visible. Related
+global-review/grouping/reveal selection passed 27 in 14.26 seconds. Its first run
+concurrent with native tests hit the existing five-second held-clustering timeout;
+the isolated case passed in 2.75 seconds and the complete selection then passed.
+No assertion/GC suppression or production grouping changes were used.
+
+Fresh uncoached stock-app discovery remains pending. Do not treat these checkpoints
+as completed discovery, owner acceptance, daily-profile migration or release.
 The latter live/profile/platform boundaries remain explicit even after tests pass.

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -108,6 +109,17 @@ class TangibleAssets(QDialog):
         self.history_button = QPushButton("View recorded purchases…", self)
         self.history_button.clicked.connect(self._history)
         layout.addWidget(self.history_button)
+        ownership_actions = QHBoxLayout()
+        self.asset_history_button = QPushButton("View asset history…", self)
+        self.asset_history_button.clicked.connect(self._asset_history)
+        self.gift_button = QPushButton("Record gift received…", self)
+        self.gift_button.clicked.connect(self._gift)
+        self.disposition_button = QPushButton("Record sale or loss…", self)
+        self.disposition_button.clicked.connect(self._disposition)
+        for button in (self.asset_history_button, self.gift_button, self.disposition_button):
+            ownership_actions.addWidget(button)
+        ownership_actions.addStretch()
+        layout.addLayout(ownership_actions)
         form = QFormLayout()
         self.account = QComboBox()
         self.account.setAccessibleName("Tangible asset")
@@ -307,6 +319,29 @@ class TangibleAssets(QDialog):
             )
         )
 
+    def _asset_history(self):
+        self._open_asset_event()
+
+    def _gift(self):
+        self._open_asset_event("gift")
+
+    def _disposition(self):
+        self._open_asset_event("sale")
+
+    def _open_asset_event(self, kind=None):
+        if self.jobs.pending:
+            return
+        from parsetrail.gui.asset_disposition import open_asset_event
+
+        if open_asset_event(
+            self.profile_path,
+            self,
+            preferences_paths=self.preferences_paths,
+            kind=kind,
+            asset_account_id=self.account.currentData(),
+        ):
+            self.refresh()
+
     def _inputs(self):
         creating = self.account.currentData() is None
         if creating and not self.name.text().strip():
@@ -457,6 +492,8 @@ class TangibleAssets(QDialog):
         self.jobs.submit("save", write, write=True)
 
     def _busy(self, busy):
+        for button in (self.asset_history_button, self.gift_button, self.disposition_button):
+            button.setEnabled(not busy)
         for field in (self.account, self.table, self.name, self.valuation):
             field.setEnabled(not self.jobs.writing)
         self.edit_value_button.setEnabled(not busy and self._view_account_id in self._values)

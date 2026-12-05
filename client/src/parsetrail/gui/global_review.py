@@ -103,6 +103,8 @@ _SAVED_TYPES = (
     ("Income & adjustments", "income", frozenset({"income", "income_adjustment"})),
     ("Transfers / card payments", "transfer", frozenset({"transfer"})),
     ("Asset purchases & returns", "asset_purchase", frozenset({"asset_purchase", "asset_purchase_return"})),
+    ("Sale proceeds", "sale_proceeds", frozenset({"sale_proceeds"})),
+    ("Insurance recovery", "insurance_recovery", frozenset({"insurance_recovery"})),
 )
 _NO_SAVED_VALUE = "__none__"
 
@@ -475,6 +477,8 @@ class ProfileReviewModel(ReviewTagCells, QAbstractItemModel):
             return "Posted"
         if item.row.status == "Reviewed zero amount":
             return "Reviewed zero · no financial entry"
+        if item.owner is not None and item.owner.owner_kind == "asset_event":
+            return "Posted · asset history"
         if item.notice_review is not None:
             return "Acknowledged · no posting"
         return review_status_label(item.status)
@@ -1490,10 +1494,42 @@ class GlobalReview(QWidget):
         if isinstance(node, _Group):
             return
         row_id = node.row_id
+        if node.owner is not None and node.owner.owner_kind == "asset_event":
+            event = menu.addAction("View asset history event…")
+            event.setEnabled(not self.jobs.pending)
+            event.triggered.connect(
+                lambda _checked=False, row_id=row_id: self._asset_receipt(
+                    "sale" if node.row.purpose == "sale_proceeds" else "theft", row_id
+                )
+            )
+        elif node.amount_minor is not None and node.amount_minor > 0:
+            sale = menu.addAction("Sale proceeds…")
+            recovery = menu.addAction("Insurance recovery…")
+            sale.setEnabled(not self.jobs.pending)
+            recovery.setEnabled(not self.jobs.pending)
+            sale.triggered.connect(lambda _checked=False, row_id=row_id: self._asset_receipt("sale", row_id))
+            recovery.triggered.connect(lambda _checked=False, row_id=row_id: self._asset_receipt("theft", row_id))
         menu.addSeparator()
         action = menu.addAction("Deselect transaction")
         action.setEnabled(row_id in {item.row_id for item in self.selected_items()})
         action.triggered.connect(lambda: self._deselect_original_row(row_id))
+
+    def _asset_receipt(self, kind, row_id):
+        if self.jobs.pending:
+            return
+        from parsetrail.gui.asset_disposition import open_asset_event
+
+        if open_asset_event(
+            self.workspace.profile_path,
+            self,
+            preferences_paths=self.workspace.preferences_paths,
+            kind=kind,
+            source_row_id=row_id,
+        ):
+            self._read_epoch += 1
+            self._loaded_revision = None
+            self.changed.emit()
+            self.refresh_preserving_draft()
 
     def _deselect_original_row(self, row_id):
         self._select_ids({row.row_id for row in self.selected_items()} - {row_id})

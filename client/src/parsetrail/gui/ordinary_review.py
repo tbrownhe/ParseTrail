@@ -112,6 +112,7 @@ class OrdinaryReviewMixin:
             profile=profile,
             preferences_paths=preferences_paths,
             descriptions_for_index=self._original_descriptions,
+            extra_actions=self._asset_context_actions,
         )
         self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._job_completed)
@@ -272,6 +273,40 @@ class OrdinaryReviewMixin:
     def _original_descriptions(self, index):
         source = self.navigation.proxy.mapToSource(index)
         return (self.model.rows[source.row()].description or "",) if source.isValid() else ()
+
+    def _asset_context_actions(self, menu, index):
+        source = self.navigation.proxy.mapToSource(index)
+        if not source.isValid():
+            return
+        row = self.model.rows[source.row()]
+        if row.amount_minor is None or row.amount_minor <= 0:
+            return
+        owner = next((owner for owner in getattr(self._snapshot, "owners", ()) if owner.row_id == row.row_id), None)
+        if owner is not None and owner.owner_kind == "asset_event":
+            action = menu.addAction("View asset history event…")
+            action.setEnabled(not self.jobs.pending)
+            action.triggered.connect(
+                lambda _checked=False, row_id=row.row_id: self._asset_receipt(
+                    "sale" if row.purpose == "sale_proceeds" else "theft", row_id
+                )
+            )
+            return
+        sale = menu.addAction("Sale proceeds…")
+        recovery = menu.addAction("Insurance recovery…")
+        sale.setEnabled(not self.jobs.pending)
+        recovery.setEnabled(not self.jobs.pending)
+        sale.triggered.connect(lambda _checked=False, row_id=row.row_id: self._asset_receipt("sale", row_id))
+        recovery.triggered.connect(lambda _checked=False, row_id=row.row_id: self._asset_receipt("theft", row_id))
+
+    def _asset_receipt(self, kind, row_id):
+        if self.jobs.pending:
+            return
+        from parsetrail.gui.asset_disposition import open_asset_event
+
+        if open_asset_event(
+            self.jobs.profile, self, preferences_paths=self.jobs.preferences_paths, kind=kind, source_row_id=row_id
+        ):
+            self.refresh_preserving_draft()
 
     def _selection_membership_changed(self, *_args):
         if self.jobs.pending and not self.jobs.writing and self._change_restore is not None:
@@ -1710,6 +1745,9 @@ class OrdinaryReviewMixin:
         if row is None or self._snapshot is None:
             return
         owner = next((owner for owner in getattr(self._snapshot, "owners", ()) if owner.row_id == row.row_id), None)
+        if owner is not None and owner.owner_kind == "asset_event":
+            self._asset_receipt("sale" if row.purpose == "sale_proceeds" else "theft", row.row_id)
+            return
         workspace = getattr(self, "workspace", None)
         if owner is not None and owner.owner_kind == "resolution" and workspace is not None:
             self.transfers_requested.emit(row.row_id)

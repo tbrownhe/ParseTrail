@@ -277,6 +277,28 @@ unrelated new-name validation. **View spending** from a document also selects it
 first month for Budget; a multi-month document labels which month is shown.
 Ordinary Budget/Reports navigation preserves your chosen month and report dates.
 
+Use **Accounts → Asset history...** for tangible gifts, sales, theft and total loss.
+**Tangible assets...** also provides **Record gift received...** and **Record sale or
+loss...**. A gift needs its ownership date and note, with an optional independent
+value/annual change; it needs no bank payment. A sale or loss ends ownership and
+removes the supported recorded balance. It does not automatically repay a loan.
+An uninsured loss is complete without a claim; insurance can be added later.
+
+In transaction review, select one incoming row and use **Sale proceeds...** or
+**Insurance recovery...** to choose/create the relevant event. You can also link a
+receipt later from Asset history. Review the proposed changes before confirming.
+Insurance paid directly to a lender reuses the reviewed loan payment; it must not
+reduce principal a second time. Conflicting existing matches need correction first.
+Optional allocations to particular assets do not have to use all compensation.
+Claim status stays separate from accounting completion and unknown amounts.
+
+**Reports → Estimated net worth...** shows owned tangible estimates separately from
+reviewed books. Each asset counts once. A gift with no usable value is unknown,
+not worth zero; a sold/lost holding is excluded from its disposition date. Missing
+values or incomplete ordinary-account positions make the displayed known subtotal
+incomplete. **Export estimate...** saves the currently displayed snapshot, including
+its date, scope and qualifications. It does not certify complete net worth.
+
 In **Categories and budgets**, use **Save monthly budget** to save an optional USD
 budget from an effective month. It
 continues until the next saved change. **Remove budget from month** ends it from

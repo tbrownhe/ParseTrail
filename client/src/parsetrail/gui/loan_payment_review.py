@@ -332,6 +332,13 @@ class LoanPaymentReview(QDialog):
         self.resolve_button.clicked.connect(self._resolve_transfer)
         self.resolve_button.hide()
         actions.addWidget(self.resolve_button)
+        self.insurer_button = QPushButton("Paid by insurer…")
+        self.insurer_button.setToolTip(
+            "Reuse this saved lender payment and record insurance recovery without reducing the loan again."
+        )
+        self.insurer_button.clicked.connect(self._paid_by_insurer)
+        self.insurer_button.hide()
+        actions.addWidget(self.insurer_button)
         layout.addLayout(actions)
         self.status = _label()
         layout.addWidget(self.status)
@@ -886,6 +893,8 @@ class LoanPaymentReview(QDialog):
             bool(self.snapshot and active and not linked and self.reason.text().strip() and not self.jobs.writing)
         )
         unresolved = active and event.manifest.bank is None and not linked
+        self.insurer_button.setVisible(bool(active and event.manifest.bank is None))
+        self.insurer_button.setEnabled(bool(unresolved and not self.jobs.pending))
         self.resolve_button.setVisible(bool(active and event.manifest.bank is None))
         self.resolve_button.setText("View in Transfers…" if linked else "Resolve in Transfers…")
         self.resolve_button.setEnabled(bool(active and event.manifest.bank is None and not self.jobs.writing))
@@ -981,6 +990,23 @@ class LoanPaymentReview(QDialog):
                 index = next((i for i, row in enumerate(self.rows) if row.row_id == checked[0]), -1)
         if 0 <= index < len(self.rows):
             self._open_source(self.rows[index].source_sha256)
+
+    def _paid_by_insurer(self):
+        event = self.selected_event
+        if event is None or event.manifest.bank is not None or not event.manifest.components or self.jobs.pending:
+            return
+        from parsetrail.gui.asset_disposition import open_asset_event
+
+        if open_asset_event(
+            self.workspace.profile_path,
+            self,
+            preferences_paths=self.workspace.preferences_paths,
+            kind="total_loss",
+            source_row_id=event.manifest.components[0].row_id,
+            receipt_kind="loan",
+        ):
+            self.outcome_may_have_changed = True
+            self.refresh()
 
     def _resolve_transfer(self):
         event = self.selected_event

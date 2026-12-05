@@ -412,6 +412,8 @@ class WorkspaceWindow(QMainWindow):
         reports_menu = self.menuBar().addMenu("Reports")
         self.reviewed_reports_action = reports_menu.addAction("Reviewed reports…")
         self.reviewed_reports_action.triggered.connect(self._open_reviewed_reports)
+        self.estimated_net_worth_action = reports_menu.addAction("Estimated net worth…")
+        self.estimated_net_worth_action.triggered.connect(self._open_estimated_net_worth)
         self.cash_movement_action = reports_menu.addAction("Cash movement by reviewed purpose…")
         self.cash_movement_action.triggered.connect(
             lambda: exec_disposable(CashMovementDialog(self.workspace.profile_path, self))
@@ -807,6 +809,9 @@ class WorkspaceWindow(QMainWindow):
         self.tangible_button = QPushButton("Tangible assets…")
         self.tangible_button.clicked.connect(self._review_tangible_assets)
         account_actions.addWidget(self.tangible_button)
+        self.asset_history_button = QPushButton("Asset history…")
+        self.asset_history_button.clicked.connect(self._open_asset_history)
+        account_actions.addWidget(self.asset_history_button)
         self.edit_account_button = QPushButton("Edit account…")
         self.edit_account_button.clicked.connect(self._edit_account)
         account_actions.addWidget(self.edit_account_button)
@@ -871,6 +876,9 @@ class WorkspaceWindow(QMainWindow):
         self.reports_button = QPushButton("Review pending activity")
         self.reports_button.clicked.connect(lambda: self._open_pending_review(self.REPORTS))
         report_actions.addWidget(self.reports_button)
+        self.net_worth_button = QPushButton("Estimated net worth…")
+        self.net_worth_button.clicked.connect(self._open_estimated_net_worth)
+        report_actions.addWidget(self.net_worth_button)
         movement_button = QPushButton("Cash movement…")
         movement_button.clicked.connect(lambda: exec_disposable(CashMovementDialog(self.workspace.profile_path, self)))
         report_actions.addWidget(movement_button)
@@ -1125,6 +1133,30 @@ class WorkspaceWindow(QMainWindow):
 
     def _review_tangible_assets(self):
         self._open_tangible_assets()
+
+    def _open_asset_history(self):
+        if self._write_in_progress():
+            return
+        from parsetrail.gui.asset_disposition import open_asset_event
+
+        item = self.accounts_list.currentItem()
+        account_id = (
+            item.data(Qt.UserRole) if item is not None and item.data(Qt.UserRole + 1) == "tangible_asset" else None
+        )
+        open_asset_event(
+            self.workspace.profile_path,
+            self,
+            preferences_paths=self.workspace.preferences_paths,
+            asset_account_id=account_id,
+        )
+        self._refresh_changed_profile()
+
+    def _open_estimated_net_worth(self):
+        from parsetrail.gui.asset_disposition import EstimatedNetWorth
+
+        exec_disposable(
+            EstimatedNetWorth(self.workspace.profile_path, self, preferences_paths=self.workspace.preferences_paths)
+        )
 
     def _review_selected_tangible_asset(self):
         item = self.accounts_list.currentItem()

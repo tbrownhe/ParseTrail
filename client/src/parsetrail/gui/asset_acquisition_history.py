@@ -66,6 +66,8 @@ class AssetAcquisitionHistory(QDialog):
         self.original_button = buttons.addButton("View original…", QDialogButtonBox.ActionRole)
         self.original_button.clicked.connect(self._original)
         self.original_button.setEnabled(False)
+        self.asset_history_button = buttons.addButton("View sale / loss / gift history…", QDialogButtonBox.ActionRole)
+        self.asset_history_button.clicked.connect(self._asset_history)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
@@ -129,6 +131,18 @@ class AssetAcquisitionHistory(QDialog):
             "A purchase return needs a fresh ownership/value review. Older estimates may no longer describe the holding."
             if snapshot.valuation_review_required
             else "Original evidence and replaced or withdrawn interpretations remain available in history."
+        )
+
+    def _asset_history(self):
+        if self.jobs.pending:
+            return
+        from parsetrail.gui.asset_disposition import open_asset_event
+
+        open_asset_event(
+            self.jobs.profile,
+            self,
+            preferences_paths=self.jobs.preferences_paths,
+            asset_account_id=self.asset_account_id,
         )
 
     def _selected(self):

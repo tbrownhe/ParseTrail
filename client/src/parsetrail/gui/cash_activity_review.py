@@ -43,6 +43,8 @@ PURPOSE_LABELS = {
     "asset_purchase_return": "Asset purchase return",
     "income": "Income",
     "income_adjustment": "Income adjustment",
+    "sale_proceeds": "Sale proceeds",
+    "insurance_recovery": "Insurance recovery",
 }
 PURPOSE_KINDS = {"expense": "expense", "expense_refund": "expense", "income": "income", "income_adjustment": "income"}
 PURPOSE_ASSERTIONS = {

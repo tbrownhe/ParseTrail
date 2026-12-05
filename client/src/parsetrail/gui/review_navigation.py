@@ -115,7 +115,7 @@ class StagedRowPresentation:
                 if staged and row.row_id in self.staging_changed
                 else "Staged · not saved"
                 if staged
-                else "Reviewed elsewhere"
+                else getattr(self, "owners", {}).get(row.row_id, "Reviewed elsewhere")
                 if reviewed_elsewhere(row)
                 else "Reviewed · " + (row.purpose or "").replace("_", " ").title()
                 if row.entry_key is not None or row.status == "Reviewed zero amount"

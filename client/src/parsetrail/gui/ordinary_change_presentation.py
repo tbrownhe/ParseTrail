@@ -135,6 +135,7 @@ def workflow_label(route):
         "resolution": "transfer details",
         "transfer": "transfer review",
         "settlement": "transfer details",
+        "asset_event": "asset history",
     }.get(route, "related review")
 
 
