@@ -6,9 +6,9 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Tangible asset losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
-is planned in seven dependent chunks: typed preserving schema, loss/holding cutoff,
-bank and insurer-funded loan recovery, claim/read models, desktop journey, reports
+[Tangible asset sales, losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
+is planned in seven dependent chunks: typed preserving schema, sale/loss holding cutoff,
+optional sale receipts and insurer-funded recovery, claim/read models, desktop journey, reports
 and independent verification. The owner requested a plan; implementation is not
 started. Supporting-document attachments are explicitly deferred. No live migration
 or release action is authorized by the planning task.
