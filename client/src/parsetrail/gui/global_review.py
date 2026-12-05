@@ -921,7 +921,7 @@ class GlobalReview(QWidget):
         self.stage_status.setAccessibleName("Stage availability")
         layout.addWidget(self.stage_status)
         footer = QHBoxLayout()
-        self.summary = QLabel("0 staged · not saved")
+        self.summary = QLabel("Profile review set: empty · no unsaved changes")
         footer.addWidget(self.summary, 1)
         self.remove_button = QPushButton("Unstage selected")
         self.remove_button.clicked.connect(self._unstage)
@@ -2138,6 +2138,12 @@ class GlobalReview(QWidget):
             plan=plan,
             removal_count=len(removals),
         )
+        if busy and self._saved_notice:
+            guidance = "Changes saved. Updating the remaining transactions before staging resumes."
+        elif busy and self.jobs.writing:
+            guidance = "Saving the confirmed review set. Staging resumes after the outcome is checked."
+        elif busy:
+            guidance = "Loading or checking review data. Staged choices are retained."
         self.stage_status.setText(guidance)
         self.stage_button.setToolTip(guidance)
         set_field_state(
@@ -2150,7 +2156,11 @@ class GlobalReview(QWidget):
         self.preview_button.setEnabled(bool(self.staged and self._staged_reason and not busy and current))
         set_field_state(self.preview_button, "ready" if self.preview_button.isEnabled() else "neutral")
         hidden = len(self.staged.keys() - {item.row_id for item in self._visible_items()}) if self.staged else 0
-        self.summary.setText(f"Profile review set: {len(self.staged)} staged · {hidden} hidden by filters · not saved")
+        self.summary.setText(
+            f"Profile review set: {len(self.staged)} staged · {hidden} hidden by filters · not saved"
+            if self.staged
+            else "Profile review set: empty · no unsaved changes"
+        )
         self.clear_button.setEnabled(bool(self.staged) and not busy)
         self.remove_button.setEnabled(not busy and any(item.row_id in self.staged for item in selected))
         self.original_button.setEnabled(len(selected) == 1 and not busy)

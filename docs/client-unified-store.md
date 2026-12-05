@@ -749,6 +749,30 @@ and all service confirmation guards remain independent of this presentation.
 Worker cancellation, stale-result rejection or exact fallback cannot remove
 source rows or alter accounting. No cluster membership is persisted in the store.
 
+Matching options expose seven named breadth steps and two independent switches:
+ignore recognized booking/reference codes (default on) and match supported
+merchant wording variants (default off). Supported complete Airbnb booking/contact
+descriptors can ignore changing booking tokens, contact/website wrappers and
+qualified reference suffixes, with their originals and ignored parts retained.
+Phone formatting can be canonicalized without discarding unknown digits. Wider
+matching still protects financial qualifiers, numeric identity, intermediary
+recipients, compatible actions and cohorts; it is not a confidence percentage.
+All options form part of the immutable fit key. Workers receive validated frozen
+scalar configuration and no GUI objects; search and sorting do not refit.
+
+Profile and ordinary statement review offer Copy description from the captured
+clicked/focused row, without reading the database or opening its original. A
+profile group offers its visible distinct original variants. Clipboard text is
+captured before menu display, so a refresh cannot silently change the target;
+copy does not change the transaction selection. Blank originals cannot replace
+the clipboard with a generated placeholder.
+
+A fixed-height indeterminate operation strip follows actual loading, grouping,
+checking, saving and saved-refresh lifetimes. Confirmed saving and subsequent
+reading are separate phases; cancellation/uncertainty cannot imply an unsaved or
+saved outcome prematurely. Group cancellation waits for its producer to stop,
+with current/exact rows retained. Short staging remains an in-memory operation.
+
 `preview_profile_review_batch` captures per-source/kind child selections, each
 row's own date/effects, a shared note, full selection identity, profile identity,
 preferences and review basis. The 2,000-row limit applies to the complete set.

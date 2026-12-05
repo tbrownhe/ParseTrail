@@ -5,8 +5,9 @@ task. Use the owner's Airbnb screenshot to reproduce booking/contact/reference
 variation with synthetic identifiers. No financial policy, schema or live-profile
 mutation is planned. Stop the source-running owner app before runtime edits.
 
-Implementation: complete; final fresh discovery pending. Design: UI/UX criteria
-established and initial native review passed. Focused verification below.
+Implementation: complete (`35cf42e`), verified December 5. Design: UI/UX criteria
+established and final native review passed. Fresh interactive discovery is blocked
+by unavailable Computer Use infrastructure, as qualified below.
 Owner acceptance, other platforms and release remain separate.
 
 ## Journey and decisions
@@ -98,6 +99,45 @@ was set; the final strip refresh now reflects that state. Subsequent combined/na
 raw exits are 0. Native pytest still records the previously documented Windows COM
 0x8001010d input-synchronous diagnostic; this is not a diagnostic-free claim.
 
-Final independent widened-options inspection and fresh discovery remain. Owner
-acceptance, other platforms/full assistive-technology verification and release are
-separate. Raw logs/screenshots stay in ignored scratch/review-description-*.
+Independent final inspection accepted the 520px dialog and accessible named
+breadth at both native sizes, with no significant remaining visual finding.
+The captured keyboard Copy description menu passed an additional native test
+(0.83s), raw exit 0; actual clicked text/selection assertions still pass.
+
+Fresh discovery was attempted through normal stock pythonw on a 505-row synthetic
+profile with explicit isolated settings, UI state, Originals and catalog. Initial
+fixture setup exposed a sandbox-owned private temporary catalog directory that
+the interactive user could not read; preparing the fixture in the normal user
+context resolved startup without changing ACLs, application policy or installed
+trust. The resulting app started with empty stderr.
+
+The fresh reviewer could not observe any window: @oai/sky reported native pipe
+unavailable (system cannot find the file, os error 2), including prescribed retry
+and kernel reset/reinitialization. No UI, clipboard, settings or draft actions
+occurred. The untouched synthetic app was stopped by scoped CLI cleanup because
+the helper could not close it, raw exit 4294967295; this is not a normal-shutdown
+pass. A full reopened audit verified every synthetic database record unchanged.
+No owner profile or settings were accessed or changed. Fresh interactive task
+completion remains unverified; no owner unlock/acceptance is inferred.
+
+The unfamiliar reviewer separately inspected only actual native screenshots,
+without implementation/source/work-record knowledge. They understood the 1-of-4
+selection, three matching controls, copy-menu action and distinct save/read phases.
+They could not verify clipboard content, animation or task discovery from static
+images. Their one ambiguity was the legacy empty-set footer saying not saved
+beside a verified Saved message. The footer now says empty/no unsaved changes,
+and busy staging guidance names the actual saving or saved-refresh phase.
+The final static recheck found that distinction clear. This remains comprehension
+evidence, not interactive task completion or human acceptance.
+
+After that final wording fix, all 26 native general-review/new-feature checks
+passed (19.22s), raw exit 0. Meaningful assertions still cover captured full-text
+clipboard values, explicit selection preservation, actual worker heartbeat and
+atomic one-row save followed by a held refresh. Changed-file Ruff/format and 287
+existing local-documentation link checks pass. The selected TODO entry is cleared;
+ML work remains outside this task.
+
+The implemented outcome is complete and agent functional/visual verified; fresh
+interactive discovery remains unavailable with the stated impact. Owner acceptance,
+other platforms/full assistive-technology verification and release remain separate.
+Raw logs/screenshots stay in ignored scratch/review-description-*.

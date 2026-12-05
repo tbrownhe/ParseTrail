@@ -44,7 +44,7 @@ def opened_review(qtbot, tmp_path, monkeypatch):
     assert not isValid(view)
 
 
-def test_copy_captures_full_clicked_text_before_refresh_and_preserves_selection(qtbot):
+def test_copy_captures_full_clicked_text_before_refresh_and_preserves_selection(qtbot, qapp, journey_artifacts):
     owner = QDialog()
     qtbot.addWidget(owner)
     table = QTableView(owner)
@@ -77,6 +77,7 @@ def test_copy_captures_full_clicked_text_before_refresh_and_preserves_selection(
     qtbot.wait(50)
     table.setCurrentIndex(model.index(0, 0))
     QTest.keyClick(table, Qt.Key_Menu)
+    JourneyArtifacts(journey_artifacts, qapp, (900, 672)).capture("keyboard-copy-description-menu", helper._menu)
     next(a for a in helper._menu.actions() if a.text() == "Copy description").trigger()
     assert QApplication.clipboard().text() == "Selected other row"
     helper._menu.close()
@@ -253,6 +254,8 @@ def test_real_preview_save_and_followup_read_have_continuous_truthful_activity(
         qtbot.waitUntil(read_started.is_set)
         assert "Saved. Updating remaining" in view.activity.label.text()
         assert not view.staged and view.activity.bar.isVisible()
+        assert "no unsaved changes" in view.summary.text() and "not saved" not in view.summary.text()
+        assert "Changes saved. Updating" in view.stage_status.text()
         artifacts.capture("saved-updating-remaining-working", view)
         read_release.set()
         wait_for_jobs(view)

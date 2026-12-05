@@ -108,6 +108,23 @@ all completed imports saved. Use Review → Loan setup to return later.
 
 Open **Review** to decide what pending transactions mean across all documents.
 Search descriptions, filter accounts/dates, and optionally group equal descriptions.
+Choose **Similar descriptions** to gather wording variants. **Matching options…**
+has three controls: seven-step **Match breadth**, **Ignore recognized
+booking/reference codes**, and **Match merchant wording variants**. Recognized
+booking references are ignored by default; merchant wording variants are opt-in.
+For example, supported Airbnb booking codes and contact formats can group while
+the original descriptions remain available through expansion and **Group details…**.
+Broader matching suggests more variants; it never verifies a payee or category.
+
+Right-click a transaction and choose **Copy description** to copy its full original
+text. A description group can **Copy description variants** as separate lines.
+The keyboard context menu (Menu or Shift+F10) offers the same action. Copying does
+not change your selected transactions.
+
+The animated operation strip shows when Review is loading, grouping, checking or
+saving. **Saved. Updating remaining transactions…** means the confirmed write has
+finished and the remaining list is being refreshed. Reads and grouping can be
+canceled; a confirmed save waits for its actual outcome.
 **Outlays & reductions** and **Receipts & credits** keep batch choices compatible;
 both share one staged set. **Needs attention** shows blockers and recovery actions.
 Select compatible rows, choose Type/Category, **Stage selected**, then **Review set**
