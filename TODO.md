@@ -6,6 +6,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Review description tools and activity](docs/work/2026-12-04-review-description-tools.md)
+implements the approved copy, operation feedback and stronger/finer matching
+changes. ML assistance remains outside this task.
+
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily
 migration awaits explicit authorization; no notices will be acknowledged for the
