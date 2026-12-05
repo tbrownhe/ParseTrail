@@ -25,6 +25,7 @@ from PySide6.QtGui import QAction, QColor, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSlider,
     QTabBar,
     QTreeView,
     QVBoxLayout,
@@ -42,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.builtin_categories import category_labels
+from parsetrail.core.description_clustering import MATCH_BREADTH_PRESETS, ClusterConfig
 from parsetrail.core.ordinary_batch import OrdinaryTransferSelection
 from parsetrail.core.original_navigation import OriginalRowRequest
 from parsetrail.core.profile_commands import StoreCommand
@@ -84,6 +87,7 @@ from parsetrail.gui.ordinary_change_presentation import (
 )
 from parsetrail.gui.original_navigation import install_original_navigation
 from parsetrail.gui.profile_jobs import ProfileJobs, window_write_pending
+from parsetrail.gui.review_activity import ReviewActivity
 from parsetrail.gui.review_columns import ReviewColumnsController, ReviewTagCells
 from parsetrail.gui.review_navigation import review_state, review_status_label
 from parsetrail.gui.transaction_tags import TagReviewBar
@@ -602,7 +606,10 @@ class GlobalReview(QWidget):
         self._outcome_notice = ""
         self._initial_queue = True
         self._description_presentation = workspace.presentation_path("review-descriptions.json")
-        self._description_mode, self._matching_preset = self._read_description_presentation()
+        self._description_mode, self._matching_preset, self._ignore_references, self._merchant_variants = (
+            self._read_description_presentation()
+        )
+        self._activity_phase = "Loading review data…"
         self._cluster_key = self._cluster_result = self._cluster_blocked = None
         self._cluster_scope_ids = frozenset()
         self._cluster_message = ""
@@ -627,6 +634,8 @@ class GlobalReview(QWidget):
         )
         scope.setWordWrap(True)
         layout.addWidget(scope)
+        self.activity = ReviewActivity(self)
+        layout.addWidget(self.activity)
         self.queue_tabs = QTabBar()
         self.queue_tabs.setAccessibleName("Transaction review queues")
         install_review_tabs(self.queue_tabs)
@@ -825,6 +834,7 @@ class GlobalReview(QWidget):
             self._original_requests,
             profile=workspace.profile_path,
             extra_actions=self._original_context_actions,
+            descriptions_for_index=self._original_descriptions,
         )
         layout.addWidget(self.table, 1)
         details = QHBoxLayout()
@@ -979,6 +989,9 @@ class GlobalReview(QWidget):
             self._loaded_revision = None
         self._active_read = key
 
+        self._activity_phase = (
+            "Saved. Updating remaining transactions…" if self._saved_notice else "Loading review data…"
+        )
         self.jobs.submit(key, StoreCommand("ordinary_change_snapshot", kwargs={"preferences": preferences}))
 
     def set_active(self, active):
@@ -991,6 +1004,7 @@ class GlobalReview(QWidget):
             self.refresh(force=False)
         elif active:
             self._filter()
+        self._update_activity()
 
     def invalidate(self, *, read=False):
         if self._loaded_revision == (profile_revision(self.jobs.profile), self.workspace.preferences()):
@@ -1127,18 +1141,25 @@ class GlobalReview(QWidget):
         try:
             path = self._description_presentation
             if path.is_symlink() or path.stat().st_size > 4096:
-                return "ungrouped", "standard"
+                return "ungrouped", "standard", True, False
             value = json.loads(path.read_bytes())
             if (
                 type(value) is dict
-                and set(value) == {"mode", "preset"}
+                and {"mode", "preset"} <= set(value) <= {"mode", "preset", "ignore_references", "merchant_variants"}
                 and value["mode"] in {"ungrouped", "exact", "similar"}
-                and value["preset"] in {"stricter", "standard", "broader"}
+                and value["preset"] in {key for key, _label in MATCH_BREADTH_PRESETS}
+                and type(value.get("ignore_references", True)) is bool
+                and type(value.get("merchant_variants", False)) is bool
             ):
-                return value["mode"], value["preset"]
+                return (
+                    value["mode"],
+                    value["preset"],
+                    value.get("ignore_references", True),
+                    value.get("merchant_variants", False),
+                )
         except (OSError, ValueError, TypeError):
             pass
-        return "ungrouped", "standard"
+        return "ungrouped", "standard", True, False
 
     def _save_description_presentation(self):
         path, temporary = self._description_presentation, None
@@ -1148,7 +1169,15 @@ class GlobalReview(QWidget):
             path.parent.mkdir(parents=True, exist_ok=True)
             descriptor, temporary = tempfile.mkstemp(prefix="description-view-", suffix=".tmp", dir=path.parent)
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump({"mode": self._description_mode, "preset": self._matching_preset}, stream)
+                json.dump(
+                    {
+                        "mode": self._description_mode,
+                        "preset": self._matching_preset,
+                        "ignore_references": self._ignore_references,
+                        "merchant_variants": self._merchant_variants,
+                    },
+                    stream,
+                )
             os.replace(temporary, path)
         except OSError:
             self._cluster_message = "The description view could not be remembered; your financial choices are retained."
@@ -1170,15 +1199,45 @@ class GlobalReview(QWidget):
     def _matching_options(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("Description matching options")
+        dialog.resize(520, 235)
         layout = QFormLayout(dialog)
-        preset = QComboBox(dialog)
-        for text, value in (("Standard", "standard"), ("Stricter", "stricter"), ("Broader", "broader")):
-            preset.addItem(text, value)
-        preset.setCurrentIndex(preset.findData(self._matching_preset))
-        preset.setAccessibleName("Description matching strength")
-        layout.addRow("Matching strength", preset)
+        preset = QSlider(Qt.Horizontal, dialog)
+        preset.setRange(0, len(MATCH_BREADTH_PRESETS) - 1)
+        preset.setSingleStep(1)
+        preset.setPageStep(1)
+        preset.setTickPosition(QSlider.TicksBelow)
+        preset.setTickInterval(1)
+        preset.setValue(
+            next(i for i, (key, _label) in enumerate(MATCH_BREADTH_PRESETS) if key == self._matching_preset)
+        )
+        preset.setAccessibleName("Match breadth")
+        breadth = QLabel(MATCH_BREADTH_PRESETS[preset.value()][1], dialog)
+
+        def show_breadth(index):
+            name = MATCH_BREADTH_PRESETS[index][1]
+            breadth.setText(name)
+            preset.setAccessibleDescription(
+                f"{name}, step {index + 1} of {len(MATCH_BREADTH_PRESETS)}. Not a confidence percentage."
+            )
+
+        preset.valueChanged.connect(show_breadth)
+        show_breadth(preset.value())
+        layout.addRow("Match breadth", preset)
+        layout.addRow("", breadth)
+        references = QCheckBox("Ignore recognized booking/reference codes", dialog)
+        references.setChecked(self._ignore_references)
+        references.setToolTip(
+            "Recognized references and supported booking/contact wrappers are ignored for wording matches. Unrecognized numbers stay protected; originals remain in Group details."
+        )
+        layout.addRow(references)
+        variants = QCheckBox("Match merchant wording variants", dialog)
+        variants.setChecked(self._merchant_variants)
+        variants.setToolTip(
+            "Allow supported reordered or extra merchant wording. Account/product numbers, financial qualifiers and transaction compatibility remain protected."
+        )
+        layout.addRow(variants)
         note = QLabel(
-            "Suggested wording groups only. Stricter splits more groups; Broader may include more variants. "
+            "Suggested wording groups only. Wider breadth may include more variants. "
             "Every transaction still needs your review. Amounts do not determine these groups."
         )
         note.setWordWrap(True)
@@ -1191,8 +1250,11 @@ class GlobalReview(QWidget):
         try:
             if dialog.exec() != QDialog.Accepted:
                 return
-            self._matching_preset = preset.currentData()
+            self._matching_preset = MATCH_BREADTH_PRESETS[preset.value()][0]
+            self._ignore_references = references.isChecked()
+            self._merchant_variants = variants.isChecked()
         finally:
+            preset.valueChanged.disconnect(show_breadth)
             dialog.deleteLater()
         self._grouping_changed()
 
@@ -1211,6 +1273,8 @@ class GlobalReview(QWidget):
             self.start.text().strip(),
             self.end.text().strip(),
             self._matching_preset,
+            self._ignore_references,
+            self._merchant_variants,
             tuple(item.row_id for item in scope),
         )
         if key != self._cluster_key:
@@ -1236,7 +1300,15 @@ class GlobalReview(QWidget):
             self._cluster_result = None
             self._cluster_blocked = None
             self._cluster_message = "Preparing suggested groups… Exact matches are shown while you wait."
-            self.cluster_jobs.submit(key, tuple(records), self._matching_preset)
+            self.cluster_jobs.submit(
+                key,
+                tuple(records),
+                ClusterConfig(
+                    preset=self._matching_preset,
+                    ignore_references=self._ignore_references,
+                    merchant_variants=self._merchant_variants,
+                ),
+            )
         return self._cluster_result.groups if self._cluster_result is not None else None
 
     def _cluster_completed(self, key, result):
@@ -1266,6 +1338,7 @@ class GlobalReview(QWidget):
 
     def _cluster_busy(self, _busy):
         self._update_group_actions()
+        self._update_activity()
 
     def _grouping_action(self):
         if self.cluster_jobs.pending:
@@ -1280,6 +1353,7 @@ class GlobalReview(QWidget):
             self._cluster_blocked = None
             self._cluster_message = ""
         self._filter()
+        self._update_activity()
 
     def _focused_group(self):
         index = self.table.currentIndex()
@@ -1339,7 +1413,9 @@ class GlobalReview(QWidget):
         ]
         if definition is not None:
             lines += [
-                f"Matching strength: {self._matching_preset.title()}",
+                f"Match breadth: {dict(MATCH_BREADTH_PRESETS)[self._matching_preset]}",
+                f"Ignore recognized booking/reference codes: {'on' if self._ignore_references else 'off'}",
+                f"Match merchant wording variants: {'on' if self._merchant_variants else 'off'}",
                 definition.explanation,
                 "Shared words: " + (", ".join(definition.shared_words) or "None established"),
             ]
@@ -1403,6 +1479,11 @@ class GlobalReview(QWidget):
             OriginalRowRequest(item.row_id, item.source_sha256, f"{_date(item)}; {_description(item)}")
             for item in members
         )
+
+    def _original_descriptions(self, index):
+        node = index.internalPointer()
+        members = node.rows if isinstance(node, _Group) else (node,)
+        return tuple(item.description or "" for item in members)
 
     def _original_context_actions(self, menu, index):
         node = index.internalPointer()
@@ -2190,6 +2271,7 @@ class GlobalReview(QWidget):
         if any(row_id not in self._items for row_id in self.staged):
             self.status.setText("A staged transaction is unavailable. Reload and inspect the retained set.")
             return
+        self._activity_phase = f"Checking {len(self.staged)} staged transactions…"
         self.jobs.submit(
             "preview",
             StoreCommand(
@@ -2237,6 +2319,7 @@ class GlobalReview(QWidget):
             self.status.setText("Profile, preferences or staged choices changed. Review the exact set again.")
             return
         self._pending_save_rows = frozenset(preview_selections)
+        self._activity_phase = f"Saving {len(preview_selections)} reviewed transactions…"
         if not self.jobs.submit("save", StoreCommand("post_ordinary_changes", (preview,)), write=True):
             self._pending_save_rows = frozenset()
 
@@ -2347,6 +2430,21 @@ class GlobalReview(QWidget):
                 else "Preparing verified review data…"
             )
         self._update_actions()
+        self._update_activity()
+
+    def _update_activity(self):
+        if not hasattr(self, "activity"):
+            return
+        message = ""
+        if self._active and self.jobs.pending:
+            message = self._activity_phase
+        if self._active and self.cluster_jobs.pending:
+            message += (" · " if message else "") + (
+                "Finishing grouping cancellation…"
+                if self._cluster_blocked == self._cluster_key
+                else "Preparing similar-description groups…"
+            )
+        self.activity.set_message(message)
 
     def _cancel_read(self):
         if self.jobs.cancel_reads():

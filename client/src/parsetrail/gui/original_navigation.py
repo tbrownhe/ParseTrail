@@ -497,6 +497,7 @@ class _OriginalContextMenu(QObject):
         profile=None,
         preferences_paths=None,
         context_for_index=None,
+        descriptions_for_index=None,
         extra_actions=None,
         selected_path=None,
         expected_sha256=None,
@@ -508,6 +509,7 @@ class _OriginalContextMenu(QObject):
         self.request_for_index = request_for_index
         self.profile, self.preferences_paths = profile, preferences_paths
         self.context_for_index, self.extra_actions = context_for_index, extra_actions
+        self.descriptions_for_index = descriptions_for_index
         self.selected_path, self.expected_sha256 = selected_path, expected_sha256
         self.saved = saved
         self._pressed_index = None
@@ -562,7 +564,7 @@ class _OriginalContextMenu(QObject):
         if not index.isValid():
             return
         index = QModelIndex(index)
-        requests, context, selected_path, expected_sha256, saved = captured or self._capture(index)
+        requests, context, selected_path, expected_sha256, saved, descriptions = captured or self._capture(index)
         menu = QMenu(self.table)
         label = menu.addAction(context[:180].replace("&", "&&"))
         label.setEnabled(False)
@@ -580,6 +582,13 @@ class _OriginalContextMenu(QObject):
             manager.navigate(owner, requests, selected_path=selected_path, expected_sha256=expected_sha256, saved=saved)
 
         action.triggered.connect(activate)
+        if self.descriptions_for_index is not None:
+            copy = menu.addAction("Copy description variants" if len(descriptions) > 1 else "Copy description")
+            copy.setEnabled(bool(descriptions))
+            if not descriptions:
+                copy.setToolTip("This transaction has no original description to copy.")
+            text = "\n".join(descriptions)
+            copy.triggered.connect(lambda _checked=False, text=text: QApplication.clipboard().setText(text))
         if self.extra_actions is not None:
             menu.addSeparator()
             self.extra_actions(menu, index)
@@ -607,7 +616,11 @@ class _OriginalContextMenu(QObject):
         selected_path = self.selected_path() if callable(self.selected_path) else self.selected_path
         expected_sha256 = self.expected_sha256() if callable(self.expected_sha256) else self.expected_sha256
         saved = self.saved() if callable(self.saved) else self.saved
-        return requests, context, selected_path, expected_sha256, saved
+        descriptions = self.descriptions_for_index(index) if self.descriptions_for_index is not None else ()
+        if isinstance(descriptions, str):
+            descriptions = (descriptions,)
+        descriptions = tuple(dict.fromkeys(value for value in descriptions if isinstance(value, str) and value.strip()))
+        return requests, context, selected_path, expected_sha256, saved, descriptions
 
 
 def install_original_navigation(table, owner, request_for_index, **kwargs):

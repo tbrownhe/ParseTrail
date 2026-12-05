@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from parsetrail.core.description_clustering import DescriptionClusterInput
+from parsetrail.core.description_clustering import ClusterConfig, DescriptionClusterInput
 from parsetrail.gui import description_cluster_jobs as jobs_module
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QWidget
@@ -33,6 +33,22 @@ def rows(identifier):
             identifier, "Orchard Market ref 100001", "outlays|pending|ready", frozenset({"expense"})
         ),
     )
+
+
+def test_config_rejects_gui_objects_and_invalid_limits_before_thread_handoff(qtbot):
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    controller = jobs_module.DescriptionClusterJobs(owner)
+    for config in (
+        ClusterConfig(max_rows=owner),
+        ClusterConfig(max_rows=True),
+        ClusterConfig(max_features=0),
+        ClusterConfig(ignore_references=1),
+    ):
+        with pytest.raises(TypeError, match="immutable_data"):
+            controller.submit("bad", rows("one"), config)
+        assert not controller.pending and not jobs_module._TASKS
+    controller.close()
 
 
 def test_latest_scope_coalesces_without_parallel_producers_or_late_delivery(qtbot, monkeypatch):

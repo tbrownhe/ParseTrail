@@ -5,7 +5,8 @@ task. Use the owner's Airbnb screenshot to reproduce booking/contact/reference
 variation with synthetic identifiers. No financial policy, schema or live-profile
 mutation is planned. Stop the source-running owner app before runtime edits.
 
-Implementation/verification: planned. Design: UI/UX criteria established below.
+Implementation: complete; final fresh discovery pending. Design: UI/UX criteria
+established and initial native review passed. Focused verification below.
 Owner acceptance, other platforms and release remain separate.
 
 ## Journey and decisions
@@ -52,4 +53,51 @@ Commit cohesive hunks gated by focused checks.
 
 ## Result and remaining work
 
-Implementation and verification pending.
+Core normalizes only complete supported Airbnb booking descriptors, including
+HM/TA tokens, recognized phone/domain/state wrappers and bounded suffix references.
+Originals and ignored-detail explanations remain available. General unknown
+numbers, card/product identity and financial qualifiers remain protected; widest
+matching additionally protects complete processor/recipient identity. Seven
+breadths and two booleans are frozen data-only worker inputs, all validated before
+thread handoff. Current settings retain Standard and conservative merchant defaults.
+
+Copy actions capture clicked/focused full original text before the menu opens;
+group variants copy as distinct lines. Both profile and ordinary statement review
+use the shared action. A fixed-height indeterminate strip uses real request and
+grouping lifetimes and distinguishes checking, saving and saved-then-refresh.
+Reads/grouping can cancel; confirmed writes retain existing atomic/outcome guards.
+No schema, source evidence or financial policy changes were made.
+
+- 102 core clustering checks pass; 2,500 synthetic booking variants form one group
+  with one normalized variant, no fallback (0.966s cold / 0.033s warm in the measured
+  process). Earlier 5.177s cold baseline used a different import/cache state and is
+  not a comparable speedup claim. Warm four-format baseline failed to group.
+- A measured 2,000-row staging batch took 0.0101s, selection 0.0456s. A 3,000-row
+  attempt correctly refused the existing 2,000-row review-set limit. No asynchronous
+  staging machinery was added for this fast path; actual longer workers are visible.
+- 171 clustering/controller/navigation/new UI checks passed (16.09s), and 29
+  existing global/ordinary/package regressions passed (27.99s).
+- 60 native Windows combined copy/options/grouping/PDF/lifetime checks passed
+  (15.80s), raw exit 0. Final wider options, named accessible breadth and integrated
+  900/1050/1280 workspace/save checks passed 12 native cases (11.64s), raw exit 0.
+- Real actor-backed held-operation tests verify checking, saving and saved-refresh
+  phases, GUI heartbeat, exact one-row posting and no optimistic saved outcome.
+  Group cancellation retains exact rows and waits for producer completion.
+- Independent integrity ran 162 checks and found a malformed-config worker-boundary
+  gap (a QObject could occupy a limit field). All positive-exact-integer limits and
+  option types are now checked before queueing; independent targeted recheck passed.
+- UI/UX inspected native 900/1280 grouping and operation states: explicit 1-of-4
+  selection remains, originals remain visible, and no significant layout finding.
+  Options were widened to 520px and the slider announces its named breadth.
+
+Two test-harness failures were corrected rather than suppressed: popup test owners
+now explicitly drain/close/dispose on the GUI thread after native menu events; a
+held worker test always completes its Future/releases its gate, including assertion
+failure. The latter exposed a cancellation label updated before cancellation state
+was set; the final strip refresh now reflects that state. Subsequent combined/native
+raw exits are 0. Native pytest still records the previously documented Windows COM
+0x8001010d input-synchronous diagnostic; this is not a diagnostic-free claim.
+
+Final independent widened-options inspection and fresh discovery remain. Owner
+acceptance, other platforms/full assistive-technology verification and release are
+separate. Raw logs/screenshots stay in ignored scratch/review-description-*.

@@ -27,6 +27,7 @@ from parsetrail.gui.gui_lifetime import exec_disposable
 from parsetrail.gui.ordinary_change_presentation import OrdinaryBatchPanel, change_refusal_guidance
 from parsetrail.gui.original_navigation import install_original_navigation
 from parsetrail.gui.profile_jobs import ProfileJobs, window_write_pending
+from parsetrail.gui.review_activity import ReviewActivity
 from parsetrail.gui.review_columns import ReviewColumnsController, column_index
 from parsetrail.gui.review_navigation import reviewed_elsewhere
 from parsetrail.gui.review_notes import user_review_note
@@ -105,7 +106,12 @@ class OrdinaryReviewMixin:
         self.setTabOrder(getattr(self, "accounting_date", self.manage_categories_button), self.saved_review_note)
         self.setTabOrder(self.saved_review_note, self.reason)
         install_original_navigation(
-            self.table, self, self._original_request, profile=profile, preferences_paths=preferences_paths
+            self.table,
+            self,
+            self._original_request,
+            profile=profile,
+            preferences_paths=preferences_paths,
+            descriptions_for_index=self._original_descriptions,
         )
         self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.jobs.completed.connect(self._job_completed)
@@ -115,6 +121,8 @@ class OrdinaryReviewMixin:
         self.operation_status.setWordWrap(True)
         self.operation_status.setAccessibleName("Review operation status")
         self.layout().insertWidget(1, self.operation_status)
+        self.activity = ReviewActivity(self)
+        self.layout().insertWidget(1, self.activity)
         self.cancel_read_button = QPushButton("Cancel loading")
         self.cancel_read_button.clicked.connect(self._cancel_loading)
         self.layout().insertWidget(2, self.cancel_read_button, alignment=Qt.AlignLeft)
@@ -260,6 +268,10 @@ class OrdinaryReviewMixin:
             return None
         row = self.model.rows[source.row()]
         return OriginalRowRequest(row.row_id, self.source_sha256, str(row.description or "Source transaction"))
+
+    def _original_descriptions(self, index):
+        source = self.navigation.proxy.mapToSource(index)
+        return (self.model.rows[source.row()].description or "",) if source.isValid() else ()
 
     def _selection_membership_changed(self, *_args):
         if self.jobs.pending and not self.jobs.writing and self._change_restore is not None:
@@ -1354,6 +1366,13 @@ class OrdinaryReviewMixin:
         self.jobs.submit(("snapshot", source, kind), read)
 
     def _job_busy(self, busy):
+        self.activity.set_message(
+            "Saving confirmed transaction reviews…"
+            if busy and self.jobs.writing
+            else "Loading or checking review data…"
+            if busy
+            else ""
+        )
         cancellable_read = bool(busy and not self.jobs.writing)
         if self.embedded and cancellable_read:
             # Next cannot operate while this read runs. Swap its toolbar space

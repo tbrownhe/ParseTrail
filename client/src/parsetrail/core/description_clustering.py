@@ -18,7 +18,24 @@ from typing import Literal
 from parsetrail.core.analysis import AnalysisInputError, CancellationCheck, check_cancelled
 from parsetrail.core.english_stopwords import ENGLISH_STOP_WORDS
 
-_DISTANCES = {"stricter": 0.2, "standard": 0.3, "broader": 0.5}
+MATCH_BREADTH_PRESETS = (
+    ("very_narrow", "Very narrow"),
+    ("stricter", "Narrow"),
+    ("standard", "Standard"),
+    ("moderate", "Moderately broad"),
+    ("broader", "Broad"),
+    ("broad", "Very broad"),
+    ("very_broad", "Widest"),
+)
+_DISTANCES = {
+    "very_narrow": 0.1,
+    "stricter": 0.2,
+    "standard": 0.3,
+    "moderate": 0.4,
+    "broader": 0.5,
+    "broad": 0.65,
+    "very_broad": 0.8,
+}
 _QUALIFIERS = frozenset(
     "refund refunded refunds reversal reversed reversals fee fees interest transfer transfers "
     "chargeback chargebacks no nor not never without cannot isnt wasnt didnt dont wont "
@@ -49,6 +66,16 @@ _ADDRESS_CONTEXT = frozenset(
     "street st avenue ave road rd drive dr lane ln suite unit route building apartment apt "
     "branch location outlet account card".split()
 )
+_RECIPIENT_CONTEXT = frozenset({"paypal", "pp", "square", "sq", "stripe", "tst", "venmo", "zelle", "cashapp"})
+_PHONE = re.compile(r"(?<![\w\d])\(?(\d{3})\)?[-. ]+(\d{3})[-. ]+(\d{4})(?![\w\d])")
+_AIRBNB_BOOKING = re.compile(
+    r"^\s*airbnb(?:\s*\*\s*|\s+)(?P<booking>(?:hm|ta)[a-z0-9]{6,12})\s+"
+    r"(?:(?P<phone>\d{10})\s*(?P<phone_region>[a-z]{2})"
+    r"|(?P<site>(?:www\.)?airbnb\.com)\s+(?P<site_region>[a-z]{2})(?:\s+(?P<reference>\d{6,12}))?)"
+    r"(?P<qualifiers>(?:\s+(?:"
+    + "|".join(re.escape(word) for word in sorted(_QUALIFIERS, key=lambda word: (-len(word), word)))
+    + r"))*)\s*$"
+)
 
 
 @dataclass(frozen=True)
@@ -61,7 +88,9 @@ class DescriptionClusterInput:
 
 @dataclass(frozen=True)
 class ClusterConfig:
-    preset: Literal["stricter", "standard", "broader"] = "standard"
+    preset: Literal["very_narrow", "stricter", "standard", "moderate", "broader", "broad", "very_broad"] = "standard"
+    ignore_references: bool = True
+    merchant_variants: bool = False
     max_rows: int = 100_000
     max_unique_texts: int = 20_000
     max_total_characters: int = 8_000_000
@@ -108,6 +137,8 @@ class _Normalized:
     anchor: str
     qualifiers: tuple[str, ...]
     references: tuple[str, ...]
+    merchant_words: frozenset[str]
+    recipient_context: bool
 
     @property
     def informative(self):
@@ -156,11 +187,26 @@ def _normalizer():
 
     tokenizer = RegexpTokenizer(r"[^\W_]+(?:['’][^\W_]+)*")
 
-    def normalize(original, *, varying_leading_reference=False):
+    def normalize(original, *, varying_leading_reference=False, ignore_references=True):
         text = unicodedata.normalize("NFKC", original).casefold().replace("\u2019", "'")
+        # Preserve every digit, merely giving phone-shaped contact formatting one
+        # representation. A compact unknown number is never discarded by this.
+        text = _PHONE.sub(lambda match: "".join(match.groups()), text)
         references = []
 
-        if varying_leading_reference:
+        booking = _AIRBNB_BOOKING.fullmatch(text) if ignore_references else None
+        if booking is not None and not any(word in booking["booking"] for word in _QUALIFIERS):
+            # A finite provider descriptor, not a rule that arbitrary mixed
+            # letters/numbers are references. Product models and bare Airbnb
+            # numbers outside this complete shape retain their meaning.
+            references.append("Booking reference: " + booking["booking"])
+            references.append("Booking contact: " + (booking["phone"] or booking["site"]))
+            if booking["reference"]:
+                references.append("Booking payment reference: " + booking["reference"])
+            region = booking["phone_region"] or booking["site_region"]
+            text = "airbnb " + region + booking["qualifiers"]
+
+        if ignore_references and varying_leading_reference:
             leading = _LEADING_CODE.fullmatch(text)
             if leading:
                 references.append("Varying leading reference (scope-based suggestion): " + leading["value"])
@@ -179,7 +225,8 @@ def _normalizer():
             # qualifiers. The wrapper is not a payee or an accounting decision.
             return match["kind"] + " " + match["merchant"] + " " + match["card"]
 
-        text = _CARD_PAYMENT.sub(card_payment, text)
+        if ignore_references:
+            text = _CARD_PAYMENT.sub(card_payment, text)
 
         def mask(match):
             value = match.group("value")
@@ -192,7 +239,8 @@ def _normalizer():
             references.append("Labelled reference: " + match.group())
             return " "
 
-        text = _TRACE.sub(mask, _REFERENCE.sub(mask, text))
+        if ignore_references:
+            text = _TRACE.sub(mask, _REFERENCE.sub(mask, text))
         tokens = tuple(token for token in tokenizer.tokenize(text) if token not in _STOPWORDS)
         anchors = tuple(token for token in tokens if token not in _CONTEXT and token not in _QUALIFIERS)
         return _Normalized(
@@ -205,6 +253,8 @@ def _normalizer():
                 )
             ),
             tuple(references),
+            frozenset(token for token in anchors if token.isalpha()),
+            bool(set(tokens) & _RECIPIENT_CONTEXT),
         )
 
     return normalize
@@ -236,7 +286,7 @@ def _group(rows, normalized, *, method, preset):
     shared = tuple(sorted(set.intersection(*token_sets))) if token_sets else ()
     actual_method = "singleton" if len(rows) == 1 else method
     explanation = {
-        "similar": f"Suggested by description similarity at {preset.title()} strength; originals are preserved.",
+        "similar": f"Suggested by description similarity at {dict(MATCH_BREADTH_PRESETS)[preset]} breadth; originals are preserved.",
         "exact": "Exact original descriptions; originals are preserved.",
         "singleton": "No compatible description group; original is preserved.",
     }[actual_method]
@@ -250,6 +300,8 @@ def _group(rows, normalized, *, method, preset):
             explanation += (
                 " Varying leading references were ignored using repeated wording in this scope; inspect originals."
             )
+        if any(reference.startswith("Booking reference:") for reference in ignored):
+            explanation += " Booking references and contact details in a recognized provider descriptor were ignored."
     identity = json.dumps([rows[0].cohort, [row.row_id for row in rows]], ensure_ascii=False, separators=(",", ":"))
     return DescriptionGroup(
         hashlib.sha256(identity.encode()).hexdigest(),
@@ -323,6 +375,26 @@ def _neighbors(features, config, cancelled):
     return sort_graph_by_row_values(graph, copy=False, warn_when_not_sorted=False)
 
 
+def _merchant_compatible(left, right, *, variants):
+    if left.recipient_context or right.recipient_context:
+        # A wider cosine radius must not turn a shared first/last name into a
+        # shared recipient. Matching intermediary and full informative wording
+        # remain required even when the generic merchant anchor happens to agree.
+        return bool(
+            left.recipient_context
+            and right.recipient_context
+            and set(left.tokens) & _RECIPIENT_CONTEXT == set(right.tokens) & _RECIPIENT_CONTEXT
+            and left.merchant_words == right.merchant_words
+            and (left.anchor == right.anchor or variants)
+        )
+    if left.anchor == right.anchor:
+        return True
+    # An explicit wording option permits a shared multiword merchant identity,
+    # never a shared processor or one common surname. Unknown numbers and
+    # financial qualifiers are checked independently before this comparison.
+    return bool(variants and len(left.merchant_words & right.merchant_words) >= 2)
+
+
 def _cluster_cohort(rows, normalized, config, cancelled, comparisons):
     import numpy as np
     from sklearn.cluster import DBSCAN
@@ -381,14 +453,21 @@ def _cluster_cohort(rows, normalized, config, cancelled, comparisons):
             check_cancelled(cancelled)
             value = normalized[members[0].cohort, members[0].description]
             for units, common, anchor, qualifiers in refined:
-                if not common & actions or anchor != value.anchor or qualifiers != value.qualifiers:
+                if (
+                    not common & actions
+                    or qualifiers != value.qualifiers
+                    or (not config.merchant_variants and anchor != value.anchor)
+                ):
                     continue
                 coherent = True
-                for other_index, _ in units:
+                for other_index, other_members in units:
                     comparisons[0] += 1
                     if comparisons[0] > config.max_refinement_comparisons:
                         raise _Limit("refinement_comparison_limit")
-                    if other_index not in neighborhoods[index]:
+                    other = normalized[other_members[0].cohort, other_members[0].description]
+                    if other_index not in neighborhoods[index] or not _merchant_compatible(
+                        value, other, variants=config.merchant_variants
+                    ):
                         coherent = False
                         break
                 if coherent:
@@ -425,8 +504,10 @@ def cluster_descriptions(
     check_cancelled(cancelled)
     if config.preset not in _DISTANCES:
         raise AnalysisInputError("Unknown description matching strength.")
+    if type(config.ignore_references) is not bool or type(config.merchant_variants) is not bool:
+        raise AnalysisInputError("Description reference and merchant options must be booleans.")
     for name, value in vars(config).items():
-        if name != "preset" and (type(value) is not int or value < 1):
+        if name not in {"preset", "ignore_references", "merchant_variants"} and (type(value) is not int or value < 1):
             raise AnalysisInputError("Description grouping limits must be positive integers.")
     if not isinstance(rows, tuple):
         raise AnalysisInputError("Description grouping needs a frozen tuple of rows.")
@@ -459,7 +540,7 @@ def cluster_descriptions(
     normalized = {}
     try:
         normalize = _normalizer()
-        varying_leading = _varying_leading_references(rows, cancelled)
+        varying_leading = _varying_leading_references(rows, cancelled) if config.ignore_references else set()
         for row in rows:
             check_cancelled(cancelled)
             key = row.cohort, row.description
@@ -467,6 +548,7 @@ def cluster_descriptions(
                 normalized[key] = normalize(
                     row.description,
                     varying_leading_reference=key in varying_leading,
+                    ignore_references=config.ignore_references,
                 )
                 if len(normalized) > config.max_unique_texts:
                     raise _Limit("unique_text_limit")

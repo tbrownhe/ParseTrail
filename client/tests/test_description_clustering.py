@@ -84,6 +84,130 @@ def test_card_payment_wrapper_dates_references_and_originals():
     assert_coverage(result, inputs)
 
 
+def test_contextual_booking_variants_group_without_erasing_originals():
+    inputs = rows(
+        "AIRBNB *HMAB12CD34 415-800-5959 CA",
+        "AIRBNB *TA9CRF3M 415-800-5959 CA",
+        "AIRBNB HMIJ90KL12 4158005959 CA",
+        "AIRBNB HMQWERZXCV 4158005959 CA",
+        "AIRBNB HMRSTU78VW 4158005959CA",
+        "AIRBNB HMMN34PQ56 AIRBNB.COM CA 63714988",
+    )
+    result = cluster_descriptions(inputs)
+    assert memberships(result) == {frozenset(row.row_id for row in inputs)}
+    assert {variant.normalized_text for variant in result.groups[0].variants} == {"airbnb ca"}
+    assert {variant.description for variant in result.groups[0].variants} == {row.description for row in inputs}
+    assert all(len(variant.ignored_references) >= 2 for variant in result.groups[0].variants)
+    assert "recognized provider descriptor" in result.groups[0].explanation
+    assert_coverage(result, inputs)
+
+
+@pytest.mark.parametrize("qualifier", ["refund", "fee", "interest", "not", "no", "without"])
+def test_booking_normalization_keeps_financial_qualifiers(qualifier):
+    inputs = rows(
+        "AIRBNB *HMAB12CD34 415-800-5959 CA",
+        f"AIRBNB HMIJ90KL12 AIRBNB.COM CA 63714988 {qualifier}",
+    )
+    result = cluster_descriptions(inputs, ClusterConfig(preset="very_broad", merchant_variants=True))
+    assert len(result.groups) == 2
+    assert qualifier in {
+        word for group in result.groups for variant in group.variants for word in variant.normalized_text.split()
+    }
+    assert_coverage(result, inputs)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "AIRBNB HMUNKNOWN product 123",
+        "AIRBNB HMAB12CD34 card 4321 CA",
+        "AIRBNB product HMAB12CD34 4158005959 CA",
+        "AIRBNB HMAB12CD34 1234 CA",
+        "AIRBNB HMAB12CD34 AIRBNB.ORG CA 63714988",
+        "AIRBNB HMAB12CD34 AIRBNB.COM CA 123",
+        "AIRBNB HMREFUND12 4158005959 CA",
+        "AIRBNB HMAB12CD34 4158005959 CA product 123",
+        "OTHER HMAB12CD34 4158005959 CA",
+        "Acme item IPHONE15PRO model 1234",
+    ],
+)
+def test_booking_normalization_requires_complete_finite_descriptor(description):
+    result = cluster_descriptions(rows(description, description))
+    assert all(not variant.ignored_references for group in result.groups for variant in group.variants)
+    assert_coverage(result, rows(description, description))
+
+
+def test_reference_option_preserves_codes_dates_and_all_opaque_numbers_when_disabled():
+    inputs = rows(
+        "AIRBNB *HMAB12CD34 415-800-5959 CA",
+        "AIRBNB HMIJ90KL12 4158005959 CA",
+        "Acme REF 123456789",
+        "Acme REF 987654321",
+        "Purchase authorized on 01/03 Acme Cafe S123456789012345 Card 4321",
+        "Purchase authorized on 02/15 Acme Cafe S987654321098765 Card 4321",
+        *(f"{4000 + index} TST Acme Cafe Seattle WA" for index in range(8)),
+    )
+    result = cluster_descriptions(
+        inputs, ClusterConfig(preset="very_broad", ignore_references=False, merchant_variants=True)
+    )
+    assert len(result.groups) == len(inputs)
+    assert not any(variant.ignored_references for group in result.groups for variant in group.variants)
+    assert_coverage(result, inputs)
+
+
+def test_phone_format_canonicalization_retains_numeric_identity_without_reference_masking():
+    inputs = rows("Acme 415-800-5959", "Acme 4158005959", "Acme 4158001234")
+    result = cluster_descriptions(inputs, ClusterConfig(preset="very_broad", ignore_references=False))
+    assert memberships(result) == {frozenset({"0", "1"}), frozenset({"2"})}
+    assert not any(variant.ignored_references for group in result.groups for variant in group.variants)
+    assert_coverage(result, inputs)
+
+
+def test_merchant_wording_option_is_explicit_and_preserves_protected_tokens():
+    inputs = rows("Acme North Market Seattle", "North Acme Market Seattle")
+    assert len(cluster_descriptions(inputs, ClusterConfig(preset="very_broad")).groups) == 2
+    result = cluster_descriptions(inputs, ClusterConfig(preset="very_broad", merchant_variants=True))
+    assert len(result.groups) == 1
+    assert_coverage(result, inputs)
+    for left, right in (
+        ("PayPal Alice Jane Smith", "Smith Jane Bob PayPal"),
+        ("PayPal Alice Smith", "PayPal Alice Jones"),
+        ("PayPal Alice Smith", "Square Alice Smith"),
+        ("TST Alice Cafe", "TST Alice Market"),
+        ("Acme North Market 76", "North Acme Market 99"),
+        ("Acme North Market refund", "North Acme Market fee"),
+        ("Alice Smith", "Smith Bob"),
+    ):
+        assert (
+            len(
+                cluster_descriptions(
+                    rows(left, right), ClusterConfig(preset="very_broad", merchant_variants=True)
+                ).groups
+            )
+            == 2
+        )
+
+
+def test_every_breadth_level_is_usable_and_preserves_existing_thresholds():
+    inputs = rows("Acme alpha beta", "Acme alpha beta gamma")
+    distances = []
+    for preset, label in clustering.MATCH_BREADTH_PRESETS:
+        result = cluster_descriptions(inputs, ClusterConfig(preset=preset))
+        distances.append(result.similarity_distance)
+        assert result.fallback_reason is None and label
+        assert_coverage(result, inputs)
+    assert distances == sorted(set(distances)) and len(distances) == 7
+    assert cluster_descriptions(inputs, ClusterConfig(preset="stricter")).similarity_distance == 0.2
+    assert cluster_descriptions(inputs, ClusterConfig(preset="standard")).similarity_distance == 0.3
+    assert cluster_descriptions(inputs, ClusterConfig(preset="broader")).similarity_distance == 0.5
+
+
+@pytest.mark.parametrize("override", [{"ignore_references": 1}, {"merchant_variants": "yes"}])
+def test_matching_options_require_typed_booleans(override):
+    with pytest.raises(AnalysisInputError):
+        cluster_descriptions(rows("Acme"), ClusterConfig(**override))
+
+
 @pytest.mark.parametrize(
     "left,right",
     [

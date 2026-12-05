@@ -24,7 +24,8 @@ def _calculate(future, inputs, preset, cancellation):
     try:
         from parsetrail.core.description_clustering import ClusterConfig, cluster_descriptions
 
-        future.set_result(cluster_descriptions(inputs, ClusterConfig(preset=preset), cancelled=cancellation.is_set))
+        config = preset if type(preset) is ClusterConfig else ClusterConfig(preset=preset)
+        future.set_result(cluster_descriptions(inputs, config, cancelled=cancellation.is_set))
     except Exception as error:
         future.set_exception(error)
 
@@ -117,10 +118,22 @@ class DescriptionClusterJobs(QObject):
     def submit(self, key, inputs, preset):
         if self._closed or _EXITING:
             return False
-        from parsetrail.core.description_clustering import DescriptionClusterInput
+        from parsetrail.core.description_clustering import MATCH_BREADTH_PRESETS, ClusterConfig, DescriptionClusterInput
 
         inputs = tuple(inputs)
-        if preset not in {"stricter", "standard", "broader"} or any(
+        config = ClusterConfig(preset=preset) if type(preset) is str else preset
+        if (
+            type(config) is not ClusterConfig
+            or type(config.preset) is not str
+            or config.preset not in {key for key, _label in MATCH_BREADTH_PRESETS}
+            or type(config.ignore_references) is not bool
+            or type(config.merchant_variants) is not bool
+            or any(
+                type(value) is not int or value < 1
+                for name, value in vars(config).items()
+                if name not in {"preset", "ignore_references", "merchant_variants"}
+            )
+        ) or any(
             type(item) is not DescriptionClusterInput
             or type(item.row_id) is not str
             or type(item.description) is not str
