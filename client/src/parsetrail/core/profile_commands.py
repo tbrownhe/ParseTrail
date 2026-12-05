@@ -101,6 +101,7 @@ READ_METHODS = frozenset(
     financial_accounts active_financial_accounts effective_account_name
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
     loan_notice_history
+    asset_events_snapshot asset_receipt_candidates preview_asset_event estimated_net_worth_snapshot
     loan_resolution_snapshot preview_loan_resolution loan_resolution_history loan_resolution_request_status
     preview_withdraw_loan_resolution preview_keep_loan_resolution
     loan_resolution_attention
@@ -140,6 +141,7 @@ WRITE_METHODS = frozenset(
     correct_reviewed_register_category withdraw_reviewed_interpretation repair_posted_repeat
     review_zero_amount withdraw_zero_amount_review set_pending_transfer withdraw_pending_transfer
     write_loan_notice_reviews
+    confirm_asset_event withdraw_asset_event
     post_reviewed_loan_payment replace_reviewed_loan withdraw_reviewed_loan
     post_loan_resolution keep_loan_resolution withdraw_loan_resolution
     post_loan_origination withdraw_loan_origination post_loan_setup_funding withdraw_loan_setup_funding
@@ -564,6 +566,8 @@ def confirmed_receipt_id(command, value):
     """Identify only writes whose exact effects have an audited durable receipt."""
     if type(command) is not StoreCommand:
         return None
+    if command.method in {"confirm_asset_event", "withdraw_asset_event"}:
+        return "asset-event:" + value.request_digest
     if command.method in {"post_loan_resolution", "keep_loan_resolution", "withdraw_loan_resolution"}:
         from parsetrail.core.loan_resolution_types import LoanResolutionResult
 
@@ -606,6 +610,8 @@ TAG_WRITE_METHODS = frozenset(
 
 
 def confirmed_receipt_table(command):
+    if type(command) is StoreCommand and command.method in {"confirm_asset_event", "withdraw_asset_event"}:
+        return "AssetEventMutationReceipts"
     if type(command) is StoreCommand and command.method in {
         "post_loan_resolution",
         "keep_loan_resolution",
@@ -640,6 +646,7 @@ def profile_operations():
 EXTERNAL_METHODS = frozenset(
     {
         "export_journal",
+        "export_estimated_net_worth",
         "export_tagged_category_report",
         "scan_folder",
         "discover_imports",
@@ -682,6 +689,11 @@ def execute_external(command, cancelled):
 
         report, destination = command.args
         return write_reviewed_journal_workbook(report, destination), len(report.entries)
+    if command.name == "export_estimated_net_worth":
+        from parsetrail.core.report_export import write_estimated_net_worth_workbook
+
+        report, destination = command.args
+        return write_estimated_net_worth_workbook(report, destination), len(report.rows)
     if command.name == "scan_folder":
         from parsetrail.core.workspace import folder_source_files
 

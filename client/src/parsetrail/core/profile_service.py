@@ -323,6 +323,20 @@ def _file_instance(path):
 
 def _confirmed_receipt_proof(connection, table, request_id):
     """Resolve one durable domain receipt across explicit historical formats."""
+    if table == "AssetEventMutationReceipts":
+        if not isinstance(request_id, str) or not request_id.startswith("asset-event:"):
+            raise ProfileServiceError("profile_receipt_identity_invalid")
+        try:
+            digest = bytes.fromhex(request_id.removeprefix("asset-event:"))
+        except ValueError:
+            raise ProfileServiceError("profile_receipt_identity_invalid") from None
+        row = connection.execute(
+            "SELECT m.request_sha256,r.record_sha256,m.authorization_generation,r.revision_id "
+            "FROM AssetEventMutationReceipts m JOIN AssetEventRevisions r ON r.revision_id=m.revision_id "
+            "WHERE m.request_sha256=?",
+            (digest,),
+        ).fetchone()
+        return (table, row) if row else None
     if table == "LoanResolutionReviews":
         rows = connection.execute(
             "SELECT request_sha256,preview_sha256,authorization_generation,record_sha256 "

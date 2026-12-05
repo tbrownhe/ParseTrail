@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 42 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 43 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -45,7 +45,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 39; check `SCHEMA_VERSION`
+The current development profile schema is revision 43; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -57,6 +57,31 @@ Pre-34 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
 reset. Current migrations do not import or depend on the retired 1.x migration
 environment.
+
+Revision 43 adds normalized `AssetEvents`, `AssetEventRevisions`, `AssetEventAssets`,
+`AssetEventReceipts`, `AssetEventAttributions`, `AssetEventJournalLinks` and
+`AssetEventMutationReceipts`. Integer references distinguish gift ownership,
+sale/loss disposition, actual bank or lender receipts, optional allocations and
+exact journal membership. Revision digests and mutation receipts bind confirmed
+requests without retaining JSON snapshots. Prior financial/source/review rows are
+preserved; no gift origins or sales are inferred during migration.
+
+The finite services own atomic confirmation/correction, dependent journal/source
+guards and routine indexed SQL snapshots. Dedicated nonordinary loss/sale-cost and
+proceeds/recovery accounts are initialized only in an explicit confirmed asset
+operation; reads never create accounts. Claim metadata changes add no financial
+entries. Existing lender payment journals are reused when insurer funding claims
+their complete available clearing endpoint. Current transfer preparation excludes
+externally funded endpoints without claiming an owned bank match.
+
+Tangible holdings and the separate estimated-net-worth snapshot honor explicit gift
+starts and sale/loss ends. Independent values remain nonposting; each owned tangible
+estimate replaces its book contribution in that projection rather than being added
+to it. Existing account-position reports remain journal based. Unknown values/rates
+and incomplete account positions qualify the known subtotal. The
+[ledger contract](client-ledger-contract.md#tangible-ownership-sales-losses-and-insurance)
+defines the finite financial semantics and excluded scope. Retained original
+statements remain the only document store; supporting attachments are not added.
 
 Revision 35 adds `AccountMatchingIdentities`, `AssetAcquisitions`,
 `AssetPurchaseBudgetRates` and `AssetValueAcknowledgements`. Existing financed

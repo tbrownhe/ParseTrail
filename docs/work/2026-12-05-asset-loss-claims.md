@@ -4,19 +4,33 @@ Date: 2026-12-05. Roadmap scope: client asset accounting, review and reports.
 Branch: `feature/client-financial-insights`. Components: desktop and local core only.
 Authorization: owner requested this implementation plan after approving the bounded
 loss/claim/payout shape, then explicitly added whole-asset sales using the same
-ownership-ending machinery and optional cash-receipt links. Implementation and
-daily-profile migration are not performed by this planning task. Supporting-document
-attachments are explicitly deferred.
+ownership-ending machinery and optional cash-receipt links. The owner subsequently
+authorized implementation. Daily-profile migration/activation is not included in
+that implementation scope. Supporting-document attachments are explicitly deferred.
 The owner also specified uninsured losses and gifted assets without payment evidence;
 both belong to the finite ownership workflow, with independently authored valuations.
 
-Implementation: planned; no runtime or schema changes.
-Automated verification: documentation checks only; implementation checks below pending.
-Design verification: code-level UI/UX planning review; actual UI inspection pending.
-Independent review: financial/persistence planning review completed; partial-capacity
-and reverse-dependency clarifications incorporated. Implementation review pending.
+Implementation: core and desktop implemented; final integration and fresh discovery active.
+Automated verification: focused core/migration/service/report and native checks pass;
+final combined checks and walkthrough still pending.
+Design verification: planning review and actual native 900/1280 screenshot inspection;
+fresh task discovery remains separate below.
+Independent review: actual financial/persistence review and counterexamples completed;
+verified findings and performance recheck recorded below.
 Owner acceptance: agreed feature scope; no implemented workflow to accept yet.
 Release authorization: not authorized by this task.
+
+The owner confirmed that reporting screens are an early replaceable foundation;
+preserving their layout/navigation is not a requirement. Preserve current saved
+data and financial guarantees while designing the new views coherently.
+
+Implementation ownership: `asset_events_core` owns core domain/schema/store/command
+integration and headless/migration tests, including the estimated-net-worth snapshot;
+`asset_events_desktop` owns GUI integration and GUI tests. Root owns docs, workbook
+serialization/drilldown/cash-movement integration and report tests. Source-process inspection
+confirmed no normal ParseTrail app running before runtime edits (editor formatter
+processes were present). Independent integrity/native/fresh reviews follow the
+integrated implementation; no specialist commits or recursive delegation.
 
 ## Scope and controlling decisions
 
@@ -94,8 +108,8 @@ Stop any source-running owner app before runtime edits as required by README.
    kind. Its source amount/date remain exact. Neither is an owned transfer nor an
    expense refund. Both are separately identified in accounting/cashflow and excluded
    from baseline earned-income totals. Linking a later receipt does not repeat the
-   disposition. Sale without a receipt creates no bank movement or receivable; any
-   authored sale price is metadata, distinct from accounted proceeds. A net sale
+   disposition. Sale without a receipt creates no bank movement or receivable;
+   sale proceeds remain unknown until linked evidence is available. A net sale
    result is unavailable until complete cost and complete proceeds scope are known.
 4. **Lender payment is counted once.** A saved lender-only payment already debits
    principal and evidenced interest/fees against transfer clearing. Explicit insurer
@@ -260,8 +274,8 @@ revisions and dispositions/payouts separately versioned: changing a claim note m
 not retire financial entries. Use integer PK/FKs, integer minor units, typed dates,
 compact digests, FK/check/unique constraints and append-only retirement history.
 Claim metadata/state is optional for losses and inapplicable to sales; a sale must
-not acquire an implicit Open insurance claim. Optional authored sale price remains
-distinct from linked, accounted proceeds.
+not acquire an implicit Open insurance claim. Sale proceeds require linked evidence;
+there is no separate sale-price metadata field in this first workflow.
 Add typed nonposting gift ownership-start rows/revisions with asset FK, authored
 date/reason and optional valuation-revision link. Keep ownership facts separate from
 the dated valuation stream and from monetary `AssetAcquisitions`; do not fake a
@@ -335,7 +349,7 @@ Changes to underlying loan review/binding or transfer ownership must discover an
 either explicitly correct or block these dependencies. A later import/match cannot
 silently replace insurer attribution or consume the same payment.
 
-Gate: sale with absent/known price and absent/linked/later-linked receipt; receipt
+Gate: sale with absent/linked/later-linked receipt; receipt
 reassignment between sales and loss claims; bank-only, lender-only and combined recovery; principal/interest components;
 previously categorized income, unposted loan proof, already owned match, partially
 allocated clearing, repeated confirmation, withdrawal/reassignment and later
@@ -347,8 +361,8 @@ invented split or payer evidence. Verify all corrections atomically roll back.
 Add metadata revisions and bounded exact receipt/payout-attribution operations.
 Attribution uses available actual proceeds/recovery, with multiple assets, insurance
 other-purpose labels and valid unassigned remainder. Claim state is authored
-independently of financial completion; changing authored sale price or expected/agreed
-compensation creates no receivable.
+independently of financial completion; changing expected/agreed compensation creates
+no receivable.
 
 Provide coherent event-list/detail/preview snapshots from indexed SQL joins,
 explicit projections and owned revision-scoped caches. Materialize needed dates,
@@ -361,7 +375,7 @@ transaction requiring categorization or invented funding.
 
 Gate: incomplete/overlapping/over-capacity attributions, claim reopen/dispute,
 metadata-only no-posting assertions, external mutation/stale completion and query
-counts. Include sale-price metadata and disposition/proceeds completeness separately.
+counts. Include disposition/proceeds completeness separately.
 Measure cold/warm list, detail, preview, confirm and refresh separately on
 a representative populated disposable profile; record SQL/decode/paint costs.
 Do not add profile-wide reconstruction or per-row queries.
@@ -447,27 +461,87 @@ migrate the daily profile or infer owner/release acceptance from passing checks.
 
 ## Result and remaining work
 
-This record is the implementation roadmap, not an implemented capability. Current
-code supports acquisition/whole purchase return but has no sale/loss-event operation;
-its tangible-journal validator and indefinite estimate projection require the
-explicit extensions above. Existing lender-only payment accounting supplies the
-reuse seam; no second loan journal is needed merely to identify insurer funding.
-Existing standalone tangible creation/estimates provide the gift-value seam but
-do not retain gift origin/ownership starts or compose estimated net worth with
-journal positions. Those additions are part of this plan; valuations stay nonposting.
+The implemented domain is `core/asset_dispositions.py` with frozen request/result
+types, normalized schema and migration 0043. Related store/command/service, loan,
+allocation, acquisition, binding and consolidation seams enforce shared ownership.
+Per-lender receipt `funding_entry_id` explicitly owns its insurer journal; it is
+never inferred by similar dates/amounts or generated key text. The migration adds
+empty typed tables and preserves all existing rows; dedicated nonordinary accounts
+are created only in explicit confirmed commands.
 
-Planning review is code-level only. All C1–C7 implementation, migration, performance,
-native UI and fresh discovery evidence remains pending. No private profile was
-opened or changed during planning. Supporting-document attachments remain deferred
-without quota design, schema hooks or placeholder UI in this work.
+Desktop `gui/asset_disposition.py` provides Asset history, gift/sale/loss editors,
+optional claims/attributions and estimated net worth. Accounts, both ordinary review
+scopes and saved lender review offer contextual handoffs. Saved owned receipts show
+their named purpose and reopen their event. Current journal and estimate exports
+are frozen data-only formatting with exact minor-unit text and no overwrite. Cash
+movement classifies sale proceeds/recovery explicitly instead of ordinary income.
 
-Documentation verification: 273 local Markdown link targets across the four affected
-documents exist; whitespace checks pass. Code-level independent design and integrity
-review completed; event rediscovery, receipt-first entry, whole-payment capacity and
-reverse-dependency findings are incorporated. The owner-added sale scope also received
-code-level design/integrity review: separate purposes, optional/later proceeds,
-single disposition ownership and unchanged purchase budgets are included. No implementation tests were run for
-this documentation-only planning task.
-Gift/no-claim additions received a subsequent independent design/integrity recheck
-with no material findings. Estimated-net-worth composition is explicitly new work;
-current account-position reports retain their journal-book meaning.
+The lender picker supports already-reviewed, complete unowned payment endpoints.
+For unreviewed lender evidence, first use the existing loan-payment review; the
+claim workflow then reuses that saved entry. It does not guess loan components,
+support partial endpoints or offer direct lender settlement for sales. Candidate
+lists are bounded and searchable. Supporting-document attachments, full reporting
+charts/dashboard work, other deferred cases above and daily-profile migration are
+outside this implementation. No private profile or original was opened or changed.
+
+### Verification checkpoints
+
+- Root's current combined report/regression selection: 71 passed in 33.48 seconds,
+  covering asset ownership/reporting/exports, ordinary reports/drilldown, tags,
+  cash movement, guided consumers and account consolidation. Formatting/whitespace
+  checks pass. The specific command is the corresponding ten `client/tests/test_*`
+  modules with `client/.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider`
+  and isolated test settings (`PYTHONPATH=.;client`).
+- Core/service/migration independent checkpoint: 21 passed in 7.82 seconds. Lost
+  acknowledgment versus actual rollback for confirmation and withdrawal is verified
+  through the actual actor and normalized receipt, without replaying money.
+  Frozen public schema-42 SQL verifies complete prior-row preservation, exact target
+  shape, append-only history, read-only audit/reopen and atomic failed migration.
+- Desktop's actual native final set: nine journeys passed in 7.43 seconds, raw exit
+  zero. Gift/no-value/uninsured loss, receipt-first/later sale, saved ownership labels,
+  direct insurer payment and multiple assets with partial compensation are covered.
+  Earlier related acquisition/navigation checks pass. Screenshots are retained in
+  ignored `scratch/asset-events-native-final`; 900×672 and 1280×800 were inspected.
+  Runtime: Windows AMD64, Python 3.13.15, Qt 6.11.2, Segoe UI 9pt, 96 DPI/scale 1.
+  Known Windows COM `0x8001010d` diagnostics appeared during Qt test input; the
+  native process continued and exited zero. Other-platform/high-DPI checks pending.
+
+Independent integrity review reproduced and verified fixes for cross-workflow
+insurer/guided-loan double allocation; an unrelated purchase-return correction
+changing an existing loss basis; post-loss openings restoring a disposed balance;
+selective removal of multiple lender payouts; historical financed acquisition
+validation being blocked after disposal; and invalid gift/type/date corrections.
+Complete and partial financed losses survive full audit/read-only reopen. Scoped
+own-event mutation authority replaces a blanket bypass; all ordinary dependency
+guards and historical proofs keep their independent roles.
+
+### Populated performance
+
+Final synthetic format-43 profile: 16,000 imported source rows, 25 gift events.
+Times below are first access after profile admission and warm access; they are not
+cold-disk or full startup measurements. Seeding/parsing is outside the timed UI-read
+operations. Routine operations made zero SELECTs from original BLOB storage.
+
+| Operation | Time | SQL statements |
+| --- | --- | --- |
+| Event list, first / warm | 1.389 / 0.717 ms | 21 / 21 |
+| Net worth, first / warm | 390.843 / 368.763 ms | 151 / 151 |
+| Description-scoped bank candidate | 114.065 ms | 47 |
+| Uninsured loss preview | 0.994 ms | 23 |
+| Loss confirmation | 14.840 ms | 62 |
+| Saved event refresh | 0.843 ms | 21 |
+
+Initial review caught repeated per-event hash reads and profile-wide source-reference
+enumeration; these now use batched SQL/owned revision snapshots. A second independent
+measurement caught six extra queries per lender endpoint. After set-based ownership
+and journal prefetch, one versus twenty endpoints both take 30 SELECTs, retaining
+all candidates (cold 0.9/1.8 ms; warm 0.4/1.2 ms). Selected writes still recheck
+`require_unmatched`; cached presentation supplies no posting authority. Synthetic
+helpers/JSON under `scratch/asset-events-benchmark` retain measurements, not private data.
+
+### Remaining verification
+
+Final broad core regression, combined native lifetime/order checks and fresh
+uncoached stock-app discovery are in progress. Do not treat these checkpoints as
+completed fresh discovery, owner acceptance, daily-profile migration or release.
+The latter live/profile/platform boundaries remain explicit even after tests pass.

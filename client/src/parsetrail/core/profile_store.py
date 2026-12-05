@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 43
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -987,6 +987,7 @@ class JournalExportAccount:
     id: str
     name: str
     kind: str
+    role: str = "category"
 
 
 @dataclass(frozen=True)
@@ -1047,6 +1048,7 @@ class ReviewedJournalExport:
     loan_resolution_reviews: tuple = ()
     loan_clearing_allocations: tuple = ()
     loan_direct_school_uses: tuple = ()
+    asset_event_history: tuple = ()
 
 
 BANK_CASH_STATEMENT_PARSERS = frozenset(
@@ -2352,6 +2354,40 @@ class ProfileStore:
             reason=reason,
         )
 
+    def asset_events_snapshot(self, *, event_id=None):
+        from parsetrail.core.asset_dispositions import snapshot
+
+        return snapshot(self, event_id=event_id)
+
+    def asset_receipt_candidates(
+        self, *, kind="bank", event_id=None, text="", limit=200, identity=None, source_row_id=None
+    ):
+        from parsetrail.core.asset_dispositions import receipt_candidates
+
+        return receipt_candidates(
+            self, kind=kind, event_id=event_id, text=text, limit=limit, identity=identity, source_row_id=source_row_id
+        )
+
+    def preview_asset_event(self, request):
+        from parsetrail.core.asset_dispositions import preview
+
+        return preview(self, request)
+
+    def confirm_asset_event(self, preview):
+        from parsetrail.core.asset_dispositions import confirm
+
+        return confirm(self, preview)
+
+    def withdraw_asset_event(self, event_id, expected_version, reason):
+        from parsetrail.core.asset_dispositions import withdraw
+
+        return withdraw(self, event_id, expected_version, reason)
+
+    def estimated_net_worth_snapshot(self, *, as_of, account_ids=None):
+        from parsetrail.core.asset_dispositions import estimated_net_worth
+
+        return estimated_net_worth(self, as_of=as_of, account_ids=account_ids)
+
     @_store_transaction(write=False)
     def origination_snapshot(self, source_sha256=None, *, include_bank=True):
         from parsetrail.core.origination import snapshot
@@ -2881,6 +2917,9 @@ class ProfileStore:
 
     def _insert_source_journal(self, entry: JournalEntry) -> int:
         """Persist a caller-validated entry and all source claims in its transaction."""
+        from parsetrail.core.asset_dispositions import require_account_change
+
+        require_account_change(self, tuple(p.account_id for p in entry.postings), day=entry.posting_date)
         allocations = tuple(allocation for posting in entry.postings for allocation in posting.allocations)
         references = tuple(decode_source_allocation(allocation.observation_id) for allocation in allocations)
         observations = observation_ids(self.connection, references)
@@ -4040,6 +4079,9 @@ class ProfileStore:
         from parsetrail.core.loan_notice_reviews import history as loan_notice_history
 
         loan_notice_history(self)
+        from parsetrail.core.asset_dispositions import validate as validate_asset_events
+
+        validate_asset_events(self)
         from parsetrail.core.origination import history as origination_history
 
         if not self._origination_mutating:
@@ -4209,6 +4251,10 @@ class ProfileStore:
 
         validate_records(self)
         self._validate_guided_loan_records()
+        from parsetrail.core.asset_dispositions import validate as validate_asset_events
+
+        if not getattr(self, "_asset_event_mutating", False):
+            validate_asset_events(self)
 
     def _validate_guided_loan_records(self, *, deep=False):
         from parsetrail.core.clearing_allocations import validate_allocation_history
@@ -8097,7 +8143,7 @@ class ProfileStore:
         )
         accounts = tuple(
             JournalExportAccount(*row)
-            for row in self.connection.execute("SELECT key,name,kind FROM Accounts ORDER BY key")
+            for row in self.connection.execute("SELECT key,name,kind,role FROM Accounts ORDER BY key")
         )
         account_ids = {account.id for account in accounts}
         if any(posting.account_id not in account_ids for entry in entries for posting in entry.postings):
@@ -8121,6 +8167,7 @@ class ProfileStore:
         ):
             raise ProfileFormatError("journal_export_source_row_missing")
         unresolved_rows, unresolved_sources = self._unallocated_activity_counts()
+        from parsetrail.core.asset_dispositions import history as asset_event_history
         from parsetrail.core.origination import history as origination_history
         from parsetrail.core.origination import value_history
         from parsetrail.core.resolution import validate_history as resolution_history
@@ -8183,6 +8230,7 @@ class ProfileStore:
             loan_resolution_history(self),
             allocation_details(self, active_only=False),
             direct_school_uses(self, active_only=False),
+            asset_event_history(self),
         )
 
     def _insert_reviewed_category(
@@ -9195,6 +9243,10 @@ class ProfileStore:
         reason: str,
         refusal_prefix: str,
     ) -> str:
+        from parsetrail.core.asset_dispositions import require_account_change, require_entry_change
+
+        require_entry_change(self, original.key)
+        require_account_change(self, tuple(p.account_id for p in original.postings), day=original.posting_date)
         expected_revision = self.profile_revision()
         if original.key in self._inactive_journal_keys():
             raise ProfileFormatError(f"{refusal_prefix}_original_inactive")
@@ -13221,6 +13273,9 @@ class ProfileStore:
     def _append_opening_decision(
         self, account_id, *, current, origin, state, amount, cutoff, basis, reference, reason, request_basis
     ):
+        from parsetrail.core.asset_dispositions import require_account_change
+
+        require_account_change(self, (account_id,), day=cutoff)
         if current is None:
             self._require_active_account_identity(account_id)
         if state == "active":
@@ -13413,6 +13468,10 @@ class ProfileStore:
         """Transaction-owned inverse plus link; callers admit the specific workflow."""
         if not self.connection.in_transaction:
             raise ProfileFormatError("journal_retirement_requires_transaction")
+        from parsetrail.core.asset_dispositions import require_account_change, require_entry_change
+
+        require_entry_change(self, original.key)
+        require_account_change(self, tuple(p.account_id for p in original.postings), day=original.posting_date)
         if original.key in self._inactive_journal_keys():
             raise ProfileFormatError("journal_retirement_original_inactive")
         saved = self._journal_entry(original.key)

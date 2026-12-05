@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from parsetrail.core.asset_disposition_schema import SQL as ASSET_DISPOSITION_SQL
 from parsetrail.core.compact_receipt_schema import COMPACT_RECEIPTS_SQL
 from parsetrail.core.loan_notice_schema import SQL as LOAN_NOTICE_SQL
 from parsetrail.core.loan_resolution_schema import SQL as LOAN_RESOLUTION_SQL
@@ -641,6 +642,7 @@ SQL = (
     + RESOLUTION_CHANGES_SQL
     + LOAN_RESOLUTION_SQL
     + LOAN_NOTICE_SQL
+    + ASSET_DISPOSITION_SQL
 )
 TABLES, FOREIGN_KEYS, OBJECTS = metadata(SQL)
 MUTABLE_TABLES = frozenset(

@@ -491,6 +491,16 @@ def _prepare(store, selections, *, reason, basis, profile, preferences, cancelle
             store, preferences=preferences, selected_ids=selected_ids, cancelled=cancelled, context=context
         )
         items = {item.row_id: item for item in rows}
+        from parsetrail.core.asset_dispositions import require_account_change, require_entry_change
+
+        for original in originals.values():
+            require_entry_change(store, original.key)
+            require_account_change(
+                store, tuple(part.account_id for part in original.postings), day=original.posting_date
+            )
+        for selection in selections:
+            if selection.asset_account_id is not None:
+                require_account_change(store, (selection.asset_account_id,))
         caps = {capability.row_id: capability for capability in capabilities}
         if reason.casefold() == "initial review" and any(capability.state != "pending" for capability in capabilities):
             raise ProfileFormatError("ordinary_change_new_reason_required")

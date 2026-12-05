@@ -173,6 +173,16 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             "(SELECT 1 FROM UnresolvedTransferActions a WHERE a.event_id=e.event_id)"
         )
     }
+    asset_events = {
+        key: (kind, name)
+        for key, kind, name in connection.execute(
+            "SELECT DISTINCT ev.key,v.kind,v.name FROM AssetEventRevisions v "
+            "JOIN AssetEventJournalLinks l ON l.revision_id=v.revision_id "
+            "JOIN JournalEntryFacts f ON f.entry_id=l.entry_id JOIN JournalEvents ev ON ev.event_id=f.event_id "
+            "WHERE v.status='active' AND NOT EXISTS(SELECT 1 FROM AssetEventRevisions n WHERE n.prior_revision_id=v.revision_id) "
+            "AND l.purpose IN ('sale_proceeds','insurance_recovery','reused_loan')"
+        )
+    }
     matched = {
         identity
         for pair in connection.execute(
@@ -339,7 +349,13 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         if entry_key is None and entries:
             entry = entries[0]
             owner_kind, owner_event, label = "other", entry.event_id, "Reviewed in another activity workflow"
-            if owner_event in origination_events:
+            if owner_event in asset_events:
+                kind, name = asset_events[owner_event]
+                purpose = "sale_proceeds" if kind == "sale" else "insurance_recovery"
+                owner_kind = "asset_event"
+                label = ("Sale proceeds" if kind == "sale" else "Insurance recovery") + " · " + name
+                status = label
+            elif owner_event in origination_events:
                 owner_kind, label = "origination", "Reviewed loan origination"
                 if owner_event in origination_expenses:
                     category_id, purpose = origination_expenses[owner_event], "expense"
@@ -426,6 +442,8 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             if uses
             else ""
         )
+        if owner is not None and owner.owner_kind == "asset_event":
+            summary = owner.label
         notice = notices.get(row_id)
         if notice is not None:
             summary = "Zero activity acknowledged · no posting"

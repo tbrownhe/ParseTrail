@@ -124,6 +124,14 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
                 )
                 for key in keys:
                     adjacency.setdefault(key, set()).update(keys)
+        asset_event_keys = {}
+        for event in report.asset_event_history:
+            asset_event_keys.setdefault(event.event_id, set()).update(event.entry_keys)
+        for keys in asset_event_keys.values():
+            # Retained revisions and reused lender payments are supporting context.
+            # Only the selected active rows above contribute to the period total.
+            for key in keys:
+                adjacency.setdefault(key, set()).update(keys)
         for row in all_corrections:
             keys = {row.original_key, row.reversal_key, row.replacement_key}
             for key in keys:

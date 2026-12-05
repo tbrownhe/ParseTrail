@@ -489,6 +489,9 @@ def unmatched_items(store, *, start=None, end=None, as_of=None):
     matched = {
         identity for link in history if link.status == "active" for identity in (link.outgoing_id, link.incoming_id)
     }
+    from parsetrail.core.asset_dispositions import insurer_funded_endpoints
+
+    matched.update(insurer_funded_endpoints(store))
 
     def in_period(item):
         dates = item.source_dates or ((item.posting_date, item.date_provenance),)
@@ -515,6 +518,10 @@ def unmatched_items(store, *, start=None, end=None, as_of=None):
 
 
 def require_unmatched(store, event_id):
+    from parsetrail.core.asset_dispositions import insurer_funded_endpoints
+
+    if event_id in insurer_funded_endpoints(store):
+        raise error("asset_event_requires_reconsideration")
     from parsetrail.core.clearing_allocations import require_unallocated
 
     require_unallocated(store, event_id)
@@ -576,6 +583,9 @@ def snapshot(store, *, preferences, max_day_gap=7, cancelled=None):
     budget.check()
     items, history = validate_history(store)
     matched = {i for link in history if link.status == "active" for i in (link.outgoing_id, link.incoming_id)}
+    from parsetrail.core.asset_dispositions import insurer_funded_endpoints
+
+    matched.update(insurer_funded_endpoints(store))
     items = tuple(replace(item, status="matched") if item.id in matched else item for item in items)
     from parsetrail.core.clearing_allocations import allocation_details, capacity_map, direct_school_uses
 

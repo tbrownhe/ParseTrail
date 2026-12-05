@@ -33,6 +33,8 @@ MOVEMENT_LABELS = {
     "loan_proceeds": "Reviewed loan proceeds",
     "unsettled_transfer": "Owned transfer with unresolved clearing",
     "mixed_settlement": "Owned settlement with reviewed fee",
+    "sale_proceeds": "Tangible asset sale proceeds",
+    "insurance_recovery": "Insurance recovery",
     "unclassified": "Unclassified reviewed movement",
 }
 
@@ -160,6 +162,17 @@ def cash_movement_from_store(store, selected_account_ids, *, start, end, cancell
                 for key in item.entry_keys
             }
             proofs = {proof.row_id: proof for event in loans.values() for proof in event.manifest.components}
+            asset_movements = {
+                key: (purpose, name)
+                for key, purpose, name in store.connection.execute(
+                    "SELECT j.key,l.purpose,r.name FROM AssetEventJournalLinks l "
+                    "JOIN AssetEventRevisions r ON r.revision_id=l.revision_id "
+                    "JOIN JournalEntries j ON j.entry_id=l.entry_id "
+                    "WHERE r.status='active' AND l.purpose IN ('sale_proceeds','insurance_recovery') "
+                    "AND NOT EXISTS (SELECT 1 FROM AssetEventRevisions later "
+                    "WHERE later.prior_revision_id=r.revision_id)"
+                )
+            }
             accounts = {account.id: account for account in journal.accounts}
             category_names = category_labels((account.id, account.name, account.kind) for account in journal.accounts)
             rows = []
@@ -175,7 +188,12 @@ def cash_movement_from_store(store, selected_account_ids, *, start, end, cancell
                 amount = sum(value for _account, value in effects)
                 classification, note = "unclassified", "No admitted movement classification for this reviewed entry."
                 components = ()
-                if entry.key in guided_entries:
+                if entry.key in asset_movements:
+                    classification, name = asset_movements[entry.key]
+                    if amount <= 0:
+                        raise ProfileFormatError("cash_asset_receipt_integrity")
+                    note = f"{MOVEMENT_LABELS[classification]}: {name}. Receipt counted once; outside ordinary earned income."
+                elif entry.key in guided_entries:
                     allocated = by_bank[guided_entries[entry.key]]
                     parts = []
                     attributed = sum(allocated.values())

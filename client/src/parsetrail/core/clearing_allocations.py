@@ -126,6 +126,16 @@ def _read(store, *, excluding_review_ids=(), validate_school=True):
         if link.status == "active":
             for key in (link.outgoing_id, link.incoming_id):
                 used[key] = used.get(key, 0) + by_key[key].gross_minor
+    for endpoint, amount in store.connection.execute(
+        "SELECT r.endpoint_id,r.amount_minor FROM AssetEventReceipts r "
+        "JOIN AssetEventRevisions v ON v.revision_id=r.revision_id WHERE r.kind='loan' AND v.status='active' "
+        "AND NOT EXISTS(SELECT 1 FROM AssetEventRevisions n WHERE n.prior_revision_id=v.revision_id)"
+    ):
+        key = keys.get(endpoint)
+        item = by_key.get(key)
+        if item is None or item.kind != "loan" or item.status == "withdrawn" or amount != item.gross_minor:
+            raise _error("asset_insurer_payment_integrity")
+        used[key] = used.get(key, 0) + amount
     excluded = set(excluding_review_ids)
     retired = dict(store.connection.execute("SELECT review_id,by_review_id FROM LoanResolutionRetirements"))
     set_owners = dict(store.connection.execute("SELECT set_id,review_id FROM ClearingAllocationSets"))
@@ -347,7 +357,10 @@ def has_amount_relationships(store):
         "guided_loan_has_amount_relationships",
         lambda: (
             store.connection.execute(
-                "SELECT 1 FROM ClearingAllocationSets UNION ALL SELECT 1 FROM LoanDirectSchoolUses LIMIT 1"
+                "SELECT 1 FROM ClearingAllocationSets UNION ALL SELECT 1 FROM LoanDirectSchoolUses "
+                "UNION ALL SELECT 1 FROM AssetEventReceipts r JOIN AssetEventRevisions v ON v.revision_id=r.revision_id "
+                "WHERE r.kind='loan' AND v.status='active' AND NOT EXISTS "
+                "(SELECT 1 FROM AssetEventRevisions n WHERE n.prior_revision_id=v.revision_id) LIMIT 1"
             ).fetchone()
             is not None
         ),
@@ -381,8 +394,11 @@ def require_unallocated_ids(store, endpoints):
         "OR a.incoming_id IN (SELECT value FROM json_each(?))) "
         "AND NOT EXISTS(SELECT 1 FROM ClearingAllocationSetActions z WHERE z.set_id=a.set_id) "
         "UNION ALL SELECT 1 FROM LoanDirectSchoolUses d WHERE d.endpoint_id IN (SELECT value FROM json_each(?)) "
-        "AND NOT EXISTS(SELECT 1 FROM LoanResolutionRetirements z WHERE z.review_id=d.review_id) LIMIT 1",
-        (selected, selected, selected),
+        "AND NOT EXISTS(SELECT 1 FROM LoanResolutionRetirements z WHERE z.review_id=d.review_id) "
+        "UNION ALL SELECT 1 FROM AssetEventReceipts r JOIN AssetEventRevisions v ON v.revision_id=r.revision_id "
+        "WHERE r.endpoint_id IN (SELECT value FROM json_each(?)) AND v.status='active' AND NOT EXISTS "
+        "(SELECT 1 FROM AssetEventRevisions n WHERE n.prior_revision_id=v.revision_id) LIMIT 1",
+        (selected, selected, selected, selected),
     ).fetchone()
     if found:
         raise _error("loan_resolution_withdraw_allocation_before_correction")

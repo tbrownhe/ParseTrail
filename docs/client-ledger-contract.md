@@ -255,7 +255,8 @@ with partial known cost qualified and unknown remainder left unknown.
 **Asset purchase return** links an eligible credited row to one active original
 purchase for its exact full cost, currency and permitted date. It reduces recorded
 cost and Asset purchases budget usage on the return date, without income. Partial
-returns, sales/disposals, split outlays and multi-source assembly remain unsupported.
+returns, split outlays and multi-source assembly remain unsupported. Whole-asset
+sales and losses use the separate finite ownership/disposition workflow below.
 An acquisition cannot be withdrawn while its active return depends on it.
 Returned holdings require explicit value review; an immutable acknowledgment can
 reconfirm an unchanged estimate, including zero. A new/backdated return invalidates
@@ -273,6 +274,67 @@ zero permits a flat projection. Positive rates appreciate and negative rates dec
 The protected Loan interest category is present from fresh initialization.
 PDF-import-created account institution/product metadata is locked independently
 of editable account names.
+
+### Tangible ownership, sales, losses and insurance
+
+Gift received is an explicit nonposting ownership assertion with a calendar start
+date and reason. It can create the named tangible asset and an optional independent
+dated value/rate atomically; no payment evidence is required. A valuation establishes
+neither purchase cost nor a book opening. A gift creates no cash movement, earned
+income or purchase-budget usage. Missing purchase records never imply Gift received.
+
+Whole-asset Sale, Theft and Total loss end holding at the selected asset's explicit
+date. One event may cover several tangible assets with their own dates. Remove only
+the exact supported active carrying balance through a finite noncash sale-cost or
+asset-loss journal; retain original purchases, financing and value history. Unknown
+complete cost remains unknown. With no recorded nonzero carrying amount, retain a
+qualified nonposting disposition rather than manufacture a zero or estimated-cost
+entry. Disposal does not repay a loan, reverse purchase-budget usage or count as
+ordinary spending. A second active disposition requires explicit correction.
+
+A loss needs no insurance claim or expected payout to be complete. A claim may be
+added later without repeating disposal. Open/Settled/Disputed claim state, optional
+expected compensation and references are authored metadata, independent of posting
+and allocation completeness. They create no receivable. Ordinary sales have no
+insurance claim state.
+
+Whole eligible incoming bank rows can supply Sale proceeds or Insurance recovery,
+each on its evidence date. Link an existing classification only through explicit
+atomic correction; never add a second bank movement. Receipt-first and later-receipt
+review are supported separately from the ownership decision. Unlinked sale proceeds
+stay unknown, not zero. A sale price or compensation expectation alone posts no money.
+Sale proceeds/recovery are distinct nonordinary income purposes, separate from
+baseline earned income. Actual bank receipts remain in cashflow.
+
+Direct insurer funding may resolve one supported, already reviewed lender payment's
+complete unused gross clearing endpoint. Reuse the original principal/interest
+entry; debit its clearing and credit insurance recovery without another debt
+reduction. Partly owned or matched endpoints require an explicitly supported connected
+correction before use. Missing source components do not authorize an inferred payoff
+split or invented loan payment. Sale-funded lender settlement is outside this scope.
+
+Optional recovery/proceeds attributions consume actual receipt capacity once but
+post nothing. They need not equal recorded cost, estimated asset value or the total
+compensation. Insurance can retain other-compensation purposes or an unassigned
+remainder without inventing expenses. Deductibles and unexplained differences do
+not automatically create financial entries.
+
+Metadata-only edits reuse financial entries. Financial corrections retain exact
+dated inverses and replacement history and recheck current source, journal and
+capacity ownership atomically. Acquisition, opening, origination, binding and loan
+changes cannot bypass dependent disposition/receipt decisions. Unsupported connected
+changes are refused with the dependency explained. Shared source/journal links remain
+auditable, and withdrawal does not retire an independently reused lender payment.
+
+Estimated net worth is a separately labeled projection of selected account scope:
+use each eligible owned tangible estimate once instead of adding its book balance.
+Ordinary account positions retain their exact journal-book meaning and qualifications.
+Gift ownership bounds the start; disposition bounds the end. Missing value/rate,
+conflicting inputs and unknown ordinary-account positions produce explicit unknowns
+and a known subtotal, not a complete/certified total. A lost gifted asset may stop
+contributing estimated value without any monetary writeoff when no book balance
+exists. Valuation change and cost removal must never be added as two net-worth losses.
+The existing signed annual-rate/date rules still apply; no flat rate is invented.
 
 Reviewed settlements can retain one complete asset outflow and multiple owned
 receipts, including explicit fee allocations with an exact amount, expense

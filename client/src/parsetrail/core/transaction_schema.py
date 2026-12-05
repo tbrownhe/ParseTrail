@@ -6,6 +6,7 @@ import re
 import sqlite3
 
 from parsetrail.core import storage_schema as storage
+from parsetrail.core.asset_disposition_schema import TABLES as ASSET_EVENT_TABLES
 from parsetrail.core.loan_resolution_schema import FINANCIAL_INPUT_TABLES
 from parsetrail.core.storage_draft_history import DRAFT_SQL, claim_trigger_sql
 from parsetrail.core.storage_journals import JOURNAL_SQL
@@ -64,6 +65,7 @@ RECONCILIATION_INPUT_TABLES = (
         }
     )
     | FINANCIAL_INPUT_TABLES
+    | ASSET_EVENT_TABLES
 )
 
 

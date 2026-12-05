@@ -358,7 +358,14 @@ def _validate_records(store):
             "WHERE a.product_type='tangible_asset' AND f.origin NOT IN ('opening','reversal')"
         )
     }
-    if set(by_entry) != expected | set(expected_financed) or monetary_assets != set(by_entry):
+    disposition_entries = {
+        key
+        for (key,) in connection.execute(
+            "SELECT DISTINCT j.key FROM AssetEventJournalLinks l JOIN JournalEntries j ON j.entry_id=l.entry_id "
+            "WHERE l.purpose IN ('sale_cost','asset_loss')"
+        )
+    }
+    if set(by_entry) != expected | set(expected_financed) or monetary_assets != set(by_entry) | disposition_entries:
         raise _error("asset_acquisition_projection_missing")
     if connection.execute(
         "SELECT 1 FROM AssetAcquisitions q JOIN JournalEntries j ON j.entry_id=q.entry_id "

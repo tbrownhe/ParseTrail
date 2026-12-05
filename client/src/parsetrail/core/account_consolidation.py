@@ -254,6 +254,10 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
         )
     if any(len(identities) > 1 for identities in event_accounts.values()):
         blockers.append("A journal moves money between these accounts; resolve that interpretation first")
+    from parsetrail.core.asset_dispositions import current_events
+
+    if any(any(receipt.account_id in member_set for receipt in event.receipts) for event in current_events(store)):
+        blockers.append("A saved asset sale or insurance claim uses these accounts; reconsider that event first")
     for event in store._read_transfer_history()[0]:
         if event.status == "active" and event.settlement is not None:
             settlement = event.settlement

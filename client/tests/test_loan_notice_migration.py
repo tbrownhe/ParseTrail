@@ -36,7 +36,7 @@ def test_preserving_41_to_42_notice_schema_and_rollback(tmp_path, monkeypatch, f
             migrations.upgrade_profile(path)
         assert path.read_bytes() == before
         return
-    assert migrations.upgrade_profile(path) == "v2_0042"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     with ProfileStore.open(path, read_only=True) as store:
         migrations._verify_protected_rows(store.connection, protected)
         assert not store.loan_notice_history()

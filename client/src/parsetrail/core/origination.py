@@ -283,9 +283,14 @@ def values(store, *, as_of=None):
     target = date.today() if as_of is None else as_of
     if type(target) is not date:
         raise error("tangible_asset_value_date_invalid")
+    from parsetrail.core.asset_dispositions import eligible_value_revisions, holding_allowed
+
+    excluded = eligible_value_revisions(store)
     latest = {}
     for saved in value_history(store):
         number, account, day, amount, rate, reason, version, created = saved
+        if number in excluded or not holding_allowed(store, account, target):
+            continue
         if day <= target.isoformat() and (
             account not in latest or (day, number) > (latest[account][2], latest[account][0])
         ):
@@ -313,6 +318,12 @@ def values(store, *, as_of=None):
 def set_value(
     store, account_id, *, value_date, amount_minor, annual_rate_basis_points=None, reason, expected_basis_sha256=None
 ):
+    from parsetrail.core.asset_dispositions import dispositions
+
+    if not getattr(store, "_asset_event_mutating", False):
+        disposition = dispositions(store).get(account_id)
+        if disposition is not None and value_date >= disposition.effective_date:
+            raise error("asset_disposition_requires_reconsideration")
     reason = _value_request(store, account_id, value_date, amount_minor, annual_rate_basis_points, reason)
     store._require_writable()
     with store._atomic_write("tangible_asset_value"):
@@ -992,6 +1003,10 @@ def build_funding_preview(
         raise error("origination_tangible_confirmation_required")
     store._require_source_interpretation_basis(expected_basis_sha256, required=True)
     proof, row = _source_proof(store, row_id)
+    from parsetrail.core.asset_dispositions import require_account_change
+
+    if destination_account_id is not None:
+        require_account_change(store, (destination_account_id,))
     destination = _destination(store, destination_account_id, proof["account_id"])
     if proof["parser_id"] in MOHELA_PARSERS:
         destination = _bank_destination(store, destination_account_id, proof["account_id"])

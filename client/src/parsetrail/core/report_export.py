@@ -38,6 +38,151 @@ def _sheet(workbook: Workbook, name: str, headers: tuple[str, ...], rows: list[t
         sheet.column_dimensions[letter].width = min(max(width + 2, 12), 64)
 
 
+def _asset_event_metadata(workbook: Workbook, report: ReviewedJournalExport) -> list[str]:
+    """Retained authored history is context, never a second monetary total."""
+    history = report.asset_event_history
+    if not history:
+        return []
+    workbook["Scope"].append(
+        (
+            "Asset ownership and disposition history",
+            "Full-profile revision history, independently of the journal period. These sheets are non-additive: "
+            "money is included once in active Posting Lines. Gifts and valuations do not create purchases or income. "
+            "Unknown cost or proceeds is not zero; a loss needs no insurance claim. "
+            "Source receipts retain their own dates. Existing lender payments are reused, not paid twice.",
+        )
+    )
+    _sheet(
+        workbook,
+        "Asset Events",
+        (
+            "Event",
+            "Revision",
+            "Kind",
+            "Name",
+            "Authored event date",
+            "Revision status",
+            "Reason",
+            "Claim status",
+            "Insurer",
+            "Claim reference",
+            "Expected compensation minor units",
+            "Version",
+            "Gift value revision",
+            "Journal references",
+        ),
+        [
+            (
+                event.event_id,
+                event.revision_id,
+                event.kind,
+                event.name,
+                event.event_date.isoformat(),
+                event.status,
+                event.reason,
+                event.claim_status,
+                event.insurer,
+                event.claim_reference,
+                str(event.expected_compensation_minor) if event.expected_compensation_minor is not None else None,
+                event.version,
+                event.gift_value_revision_id,
+                "\n".join(event.entry_keys),
+            )
+            for event in history
+        ],
+    )
+    _sheet(
+        workbook,
+        "Asset Event Holdings",
+        (
+            "Event",
+            "Revision",
+            "Kind",
+            "Asset account",
+            "Asset name",
+            "Ownership or disposition date",
+            "Recorded carrying amount minor units",
+            "Complete purchase cost",
+            "Disposition entry",
+        ),
+        [
+            (
+                event.event_id,
+                event.revision_id,
+                event.kind,
+                asset.account_id,
+                asset.account_name,
+                asset.effective_date.isoformat(),
+                str(asset.carrying_minor),
+                asset.cost_complete,
+                asset.entry_key,
+            )
+            for event in history
+            for asset in event.assets
+        ],
+    )
+    _sheet(
+        workbook,
+        "Asset Event Receipts",
+        (
+            "Event",
+            "Revision",
+            "Kind",
+            "Receipt kind",
+            "Receipt identity",
+            "Account",
+            "Account name",
+            "Accounting date",
+            "Observed gross minor units",
+            "Description",
+            "Source row",
+            "Journal entry",
+            "Evidenced principal minor units",
+            "Evidenced interest minor units",
+            "External insurer funding entry",
+        ),
+        [
+            (
+                event.event_id,
+                event.revision_id,
+                event.kind,
+                receipt.kind,
+                receipt.identity,
+                receipt.account_id,
+                receipt.account_name,
+                receipt.accounting_date.isoformat(),
+                str(receipt.amount_minor),
+                receipt.description,
+                receipt.source_row_id,
+                receipt.entry_key,
+                str(receipt.principal_minor) if receipt.principal_minor is not None else None,
+                str(receipt.interest_minor) if receipt.interest_minor is not None else None,
+                receipt.funding_entry_key,
+            )
+            for event in history
+            for receipt in event.receipts
+        ],
+    )
+    _sheet(
+        workbook,
+        "Asset Event Attributions",
+        ("Event", "Revision", "Receipt identity", "Asset account", "Other compensation purpose", "USD minor units"),
+        [
+            (
+                event.event_id,
+                event.revision_id,
+                part.receipt_identity,
+                part.asset_account_id,
+                part.purpose,
+                str(part.amount_minor),
+            )
+            for event in history
+            for part in event.attributions
+        ],
+    )
+    return ["Asset Events", "Asset Event Holdings", "Asset Event Receipts", "Asset Event Attributions"]
+
+
 def _consolidation_metadata(workbook: Workbook, report: ReviewedJournalExport) -> list[str]:
     if not report.account_consolidations:
         return []
@@ -769,8 +914,7 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
     return names
 
 
-def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_path: Path) -> Path:
-    """Write active reviewed entry rows, exact posting lines, provenance and scope."""
+def _destination(destination_path: Path) -> Path:
     destination = destination_path.expanduser()
     if destination.suffix.lower() != ".xlsx":
         raise ReportExportError("report_destination_requires_xlsx")
@@ -781,6 +925,88 @@ def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_p
         raise ReportExportError("report_destination_exists")
     if not destination.parent.is_dir():
         raise ReportExportError("report_destination_parent_missing")
+    return destination
+
+
+def _publish(workbook: Workbook, destination: Path, expected_sheets: list[str]) -> Path:
+    descriptor, partial_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.partial.", suffix=".xlsx", dir=destination.parent
+    )
+    os.close(descriptor)
+    partial = Path(partial_name)
+    try:
+        workbook.save(partial)
+        verified = load_workbook(partial, read_only=True, data_only=False)
+        try:
+            if verified.sheetnames != expected_sheets:
+                raise ReportExportError("report_workbook_integrity")
+        finally:
+            verified.close()
+        try:
+            os.link(partial, destination)
+        except FileExistsError:
+            raise ReportExportError("report_destination_exists") from None
+        return destination
+    finally:
+        workbook.close()
+        partial.unlink(missing_ok=True)
+
+
+def write_estimated_net_worth_workbook(report, destination_path: Path) -> Path:
+    """Format a frozen estimate snapshot without reading a profile or inventing values."""
+    destination = _destination(destination_path)
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    _sheet(
+        workbook,
+        "Scope",
+        ("Field", "Value"),
+        [
+            ("Report", "ParseTrail estimated net worth"),
+            ("As of inclusive", report.as_of.isoformat()),
+            ("Accounts in selected scope", len(report.rows)),
+            ("Accounts without usable amounts", len(report.unknown_account_ids)),
+            ("Estimate complete for selected scope", report.complete),
+            ("Known subtotal minor units", str(report.known_total_minor)),
+            ("Estimated tangible subtotal minor units", str(report.tangible_total_minor)),
+            (
+                "Basis",
+                "Each owned tangible estimate substitutes for its book balance; they are never added together. "
+                "Gifts and estimates create no purchase, income or cash movement. Disposed holdings contribute zero "
+                "from their effective date without asserting a zero former valuation.",
+            ),
+            (
+                "Unknowns and coverage",
+                "Blank amounts are unknown, not zero. Known subtotal is incomplete when any selected account lacks "
+                "a usable amount. Pending activity and coverage may also make the estimate incomplete. "
+                "Estimates and reviewed book positions retain row qualifications; this is not "
+                "certified complete net worth or bank reconciliation.",
+            ),
+            ("Precision", "Signed integer minor-unit text preserves exact USD contributions."),
+        ],
+    )
+    _sheet(
+        workbook,
+        "Estimated Positions",
+        ("Account", "Name", "Kind", "Signed contribution minor units", "Basis", "Qualification"),
+        [
+            (
+                row.account_id,
+                row.account_name,
+                row.kind,
+                str(row.amount_minor) if row.amount_minor is not None else None,
+                row.basis,
+                row.qualification,
+            )
+            for row in report.rows
+        ],
+    )
+    return _publish(workbook, destination, ["Scope", "Estimated Positions"])
+
+
+def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_path: Path) -> Path:
+    """Write active reviewed entry rows, exact posting lines, provenance and scope."""
+    destination = _destination(destination_path)
     accounts = {account.id: account for account in report.accounts}
     source_rows = dict(report.source_rows)
     derived_sources = {
@@ -794,10 +1020,14 @@ def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_p
     derived_allocations = []
     for entry in report.entries:
         expense_minor = sum(
-            posting.amount_minor for posting in entry.postings if accounts[posting.account_id].kind == "expense"
+            posting.amount_minor
+            for posting in entry.postings
+            if accounts[posting.account_id].kind == "expense" and accounts[posting.account_id].role == "category"
         )
         income_minor = -sum(
-            posting.amount_minor for posting in entry.postings if accounts[posting.account_id].kind == "income"
+            posting.amount_minor
+            for posting in entry.postings
+            if accounts[posting.account_id].kind == "income" and accounts[posting.account_id].role == "category"
         )
         entries.append(
             (
@@ -890,6 +1120,11 @@ def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_p
             ("Coverage", "Source rows can overlap; these rows do not prove complete transaction coverage."),
             ("Balances", "This export does not establish reconciled balances or certified cash flow."),
             ("Openings", "Opening positions are not transaction rows and are excluded from this workbook."),
+            (
+                "Ordinary expense and income columns",
+                "Category accounts only. Noncash disposition costs, sale proceeds and insurance recovery remain "
+                "in full Posting Lines and asset history, separately from ordinary spending and earned income.",
+            ),
         ],
     )
     _sheet(
@@ -902,10 +1137,10 @@ def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_p
             "Description",
             "Origin",
             "Review reason",
-            "Net expense USD",
-            "Net expense minor units",
-            "Net income USD",
-            "Net income minor units",
+            "Ordinary expense USD",
+            "Ordinary expense minor units",
+            "Ordinary income USD",
+            "Ordinary income minor units",
         ),
         entries,
     )
@@ -1164,23 +1399,5 @@ def write_reviewed_journal_workbook(report: ReviewedJournalExport, destination_p
     expected_sheets.extend(_resolution_metadata(workbook, report))
     expected_sheets.extend(_consolidation_metadata(workbook, report))
     expected_sheets.extend(_guided_loan_metadata(workbook, report))
-    descriptor, partial_name = tempfile.mkstemp(
-        prefix=f".{destination.name}.partial.", suffix=".xlsx", dir=destination.parent
-    )
-    os.close(descriptor)
-    partial = Path(partial_name)
-    try:
-        workbook.save(partial)
-        verified = load_workbook(partial, read_only=True, data_only=False)
-        try:
-            if verified.sheetnames != expected_sheets:
-                raise ReportExportError("report_workbook_integrity")
-        finally:
-            verified.close()
-        try:
-            os.link(partial, destination)
-        except FileExistsError:
-            raise ReportExportError("report_destination_exists") from None
-        return destination
-    finally:
-        partial.unlink(missing_ok=True)
+    expected_sheets.extend(_asset_event_metadata(workbook, report))
+    return _publish(workbook, destination, expected_sheets)
