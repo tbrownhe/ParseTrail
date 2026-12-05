@@ -6,6 +6,13 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Tangible asset losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
+is planned in seven dependent chunks: typed preserving schema, loss/holding cutoff,
+bank and insurer-funded loan recovery, claim/read models, desktop journey, reports
+and independent verification. The owner requested a plan; implementation is not
+started. Supporting-document attachments are explicitly deferred. No live migration
+or release action is authorized by the planning task.
+
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily
 migration awaits explicit authorization; no notices will be acknowledged for the

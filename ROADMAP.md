@@ -40,6 +40,14 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
+[Tangible asset losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
+are planned at the owner's request: whole-asset theft/total loss, multiple assets
+and actual bank/lender payouts, explicit corrections and a preserving migration.
+Claim status and optional recovery attribution remain separate from exact postings.
+Replacement acquisition stays independent. Supporting-document attachments and a
+general evidence store are deferred; this adds no new document-ingestion scope.
+Implementation and daily-profile migration have not been performed by planning.
+
 The owner-selected [sole-client cutover plan](docs/work/2026-11-30-sole-client-cutover.md)
 defines checkout/terminal launch, V1 retirement and neutral Python module/API
 names while retaining current data and stored format identities. Source retirement,
