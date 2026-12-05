@@ -4,7 +4,13 @@ from datetime import date
 
 import pytest
 from parsetrail.core.profile_store import ProfileStore
-from parsetrail.gui.asset_disposition import AssetAttributionDialog, AssetEventEditor, AssetHistory, EstimatedNetWorth
+from parsetrail.gui.asset_disposition import (
+    AssetAttributionDialog,
+    AssetEventEditor,
+    AssetHistory,
+    AssetReceiptPicker,
+    EstimatedNetWorth,
+)
 from PySide6.QtCore import QDate, QPoint, Qt
 
 from .job_wait import wait_for_jobs
@@ -421,3 +427,189 @@ def test_saved_receipt_has_named_review_choice_and_opens_its_asset_workflow(qtbo
     )
     qtbot.mouseClick(source.action_button, Qt.LeftButton)
     assert opened[-1]["source_row_id"] == row_id
+
+
+def test_scope_switch_replaces_details_even_when_selected_row_index_is_unchanged(
+    qtbot, tmp_path, own_views, monkeypatch
+):
+    from parsetrail.core.asset_disposition_types import AssetEventRequest
+    from parsetrail.core.profile_store import FinancialAccount
+
+    current, _evidence = workspace(tmp_path)
+    with ProfileStore.open(current.profile_path) as store:
+        for key, day, amount in (("watch", date(2026, 10, 1), 200000), ("tools", date(2026, 9, 1), 35000)):
+            store.confirm_asset_event(
+                store.preview_asset_event(
+                    AssetEventRequest(
+                        kind="gift",
+                        name=key.title() + " gift",
+                        event_date=day,
+                        reason="Gift received",
+                        new_asset=FinancialAccount(key, key.title(), "asset", None, product_type="tangible_asset"),
+                        gift_value_minor=amount,
+                        gift_annual_rate_basis_points=0,
+                    )
+                )
+            )
+        store.add_financial_account(
+            FinancialAccount("unused", "No recorded history", "asset", None, product_type="tangible_asset")
+        )
+    opened = []
+    monkeypatch.setattr(AssetHistory, "_gift", lambda _self: opened.append("gift"))
+    monkeypatch.setattr(AssetHistory, "_sale", lambda _self: opened.append("sale"))
+    monkeypatch.setattr(AssetHistory, "_loss", lambda _self: opened.append("loss"))
+    view = own_views(AssetHistory(current.profile_path, preferences_paths=current.preferences_paths))
+    view.show()
+    wait_for_jobs(view)
+    view.scope.setCurrentIndex(view.scope.findData("watch"))
+    assert view.table.currentRow() == 0 and "$2,000.00" in view.details.text()
+    view.scope.setCurrentIndex(view.scope.findData("tools"))
+    assert view.table.currentRow() == 0
+    assert "2026-09-01" in view.details.text() and "$350.00" in view.details.text()
+    assert "2026-10-01" not in view.details.text() and "$2,000.00" not in view.details.text()
+    view.scope.setFocus()
+    qtbot.keyClick(view.scope, Qt.Key_Up)
+    qtbot.keyClick(view.scope, Qt.Key_Return)
+    assert not opened and view.isVisible()
+    view.scope.setCurrentIndex(view.scope.findData("unused"))
+    assert view.table.rowCount() == 0 and not view.details.text() and not view.open.isEnabled()
+
+
+def test_saved_kind_choices_keep_gift_separate_and_allow_reviewed_sale_to_loss_correction(qtbot, tmp_path, own_views):
+    from parsetrail.core.asset_disposition_types import AssetEventRequest, AssetReceiptSelection
+    from parsetrail.core.extraction_canonical import source_observation_reference
+    from parsetrail.core.profile_store import FinancialAccount
+
+    current, evidence = workspace(tmp_path)
+    row_id = source_observation_reference(evidence, evidence.payload.rows[1].row_id)
+    with ProfileStore.open(current.profile_path) as store:
+        gift = store.confirm_asset_event(
+            store.preview_asset_event(
+                AssetEventRequest(
+                    kind="gift",
+                    name="Family watch",
+                    event_date=date(2026, 10, 1),
+                    reason="Gift received",
+                    new_asset=FinancialAccount("gift", "Family watch", "asset", None, product_type="tangible_asset"),
+                )
+            )
+        )
+        sale = store.confirm_asset_event(
+            store.preview_asset_event(
+                AssetEventRequest(
+                    kind="sale",
+                    name="Receipt awaiting asset details",
+                    event_date=date(2026, 10, 3),
+                    reason="Earlier review",
+                    receipts=(AssetReceiptSelection("bank", row_id),),
+                )
+            )
+        )
+    gift_view = own_views(
+        AssetEventEditor(
+            current.profile_path, preferences_paths=current.preferences_paths, event_id=gift.event_id, kind="gift"
+        )
+    )
+    gift_view.show()
+    wait_for_jobs(gift_view)
+    assert not gift_view.kind.isEnabled() and gift_view.kind.count() == 1
+    assert "Gift ownership" in gift_view.kind.toolTip()
+    view = own_views(
+        AssetEventEditor(
+            current.profile_path, preferences_paths=current.preferences_paths, event_id=sale.event_id, kind="sale"
+        )
+    )
+    view.show()
+    wait_for_jobs(view)
+    assert view.kind.isEnabled() and view.kind.findData("gift") == -1
+    view.kind.setCurrentIndex(view.kind.findData("theft"))
+    assert "Unsaved correction" in view.context.text()
+    _review_and_save(qtbot, view)
+    with ProfileStore.open(current.profile_path, read_only=True) as store:
+        updated = next(event for event in store.asset_events_snapshot().events if event.event_id == sale.event_id)
+        assert updated.kind == "theft" and updated.proceeds_minor == 401
+        assert store._active_consumed()[row_id] == 401
+
+
+def test_unsaved_wrong_receipt_removal_and_reopened_picker_preserve_explicit_choices(
+    qtbot, qapp, tmp_path, own_views, journey_artifacts
+):
+    from parsetrail.core.extraction_canonical import source_observation_reference
+    from parsetrail.core.source_pipeline import build_source_evidence
+
+    from .qt_journey_helpers import ModalSteps
+    from .test_ordinary_batch import DEFINITION
+
+    current, _evidence = workspace(tmp_path)
+    raw = (
+        b"Date,Account,Description,Amount,ReportedBalance\n"
+        b"10/20/2026,Checking A,Car insurer settlement balance,$8000.00,Unavailable\n"
+        b"10/21/2026,Checking A,Tool sale receipt,$350.00,Unavailable\n"
+    )
+    source = build_source_evidence(raw, DEFINITION, suffix=".csv")
+    wrong, right = tuple(source_observation_reference(source, row.row_id) for row in source.payload.rows)
+    with ProfileStore.open(current.profile_path) as store:
+        store.import_source(raw, DEFINITION, source, suffix=".csv")
+        store.bind_source_account(source.source_sha256, "Checking A", "opaque", "cash")
+    view = own_views(
+        AssetEventEditor(
+            current.profile_path, preferences_paths=current.preferences_paths, kind="sale", source_row_id=wrong
+        )
+    )
+    view.resize(900, 672)
+    view.show()
+    wait_for_jobs(view)
+    view.tabs.setCurrentIndex(0)
+    enter_text(qtbot, view.name, "Workshop tools sale")
+    event_id = _review_and_save(qtbot, view)
+    assert "saved" in view.status.text().lower()
+    view.tabs.setCurrentIndex(1)
+    view.receipt_table.selectRow(0)
+    qtbot.mouseClick(view.remove_receipt, Qt.LeftButton)
+    assert "Unsaved correction" in view.context.text()
+    assert "Unsaved correction" in view.status.text() and "Changes saved" not in view.status.text()
+    assert not view.confirm.isEnabled() and view.effects.rowCount() == 0
+    modal = ModalSteps(qtbot)
+
+    def choose_receipt(dialog):
+        wait_for_jobs(dialog)
+        assert any(candidate.source_row_id == right for candidate in dialog.candidates), dialog.status.text()
+        assert not dialog.use.isEnabled() and not dialog.table.selectionModel().selectedRows()
+        position = next(i for i, candidate in enumerate(dialog.candidates) if candidate.source_row_id == right)
+        qtbot.mouseClick(
+            dialog.table.viewport(),
+            Qt.LeftButton,
+            pos=dialog.table.visualItemRect(dialog.table.item(position, 0)).center(),
+        )
+        assert dialog.use.isEnabled()
+        enter_text(qtbot, dialog.search, "Tool")
+        assert not dialog.use.isEnabled()
+        wait_for_jobs(dialog)
+        assert len(dialog.candidates) == 1 and dialog.candidates[0].source_row_id == right
+        assert not dialog.use.isEnabled() and not dialog.table.selectionModel().selectedRows()
+        assert dialog.table.currentRow() == -1
+        qtbot.mouseClick(
+            dialog.table.viewport(), Qt.LeftButton, pos=dialog.table.visualItemRect(dialog.table.item(0, 0)).center()
+        )
+        assert dialog.use.isEnabled()
+        qtbot.mouseClick(dialog.use, Qt.LeftButton)
+
+    modal.arm((AssetReceiptPicker, choose_receipt))
+    qtbot.mouseClick(view.bank_button, Qt.LeftButton)
+    modal.finish()
+    assert len(view._receipts) == 1 and view._receipts[0].source_row_id == right
+    assert "Unsaved correction" in view.context.text()
+    qtbot.mouseClick(view.review, Qt.LeftButton)
+    wait_for_jobs(view)
+    assert any(effect.action == "unlink_receipt" for effect in view.preview.effects)
+    assert any(effect.action == "reverse_prior" and effect.amount_minor == -800000 for effect in view.preview.effects)
+    assert any(effect.action == "receipt" and effect.amount_minor == 35000 for effect in view.preview.effects)
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, (900, 672))
+    artifacts.capture("07-explicit-wrong-receipt-correction-effects", view)
+    qtbot.mouseClick(view.confirm, Qt.LeftButton)
+    wait_for_jobs(view)
+    assert view.saved and "saved" in view.status.text().lower()
+    with ProfileStore.open(current.profile_path, read_only=True) as store:
+        event = next(event for event in store.asset_events_snapshot().events if event.event_id == event_id)
+        assert event.proceeds_minor == 35000
+        assert wrong not in store._active_consumed() and store._active_consumed()[right] == 35000

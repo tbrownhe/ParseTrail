@@ -488,6 +488,7 @@ def _prepare(store, request):
                     effective,
                     request.gift_value_minor,
                     "Record gift ownership; no payment or income journal",
+                    assets[account].name,
                 )
             )
         else:
@@ -498,6 +499,7 @@ def _prepare(store, request):
                     effective,
                     amount,
                     "End holding; loan unchanged" + ("; complete cost unknown" if not complete else ""),
+                    assets[account].name,
                 )
             )
     planned_receipts = []
@@ -527,7 +529,7 @@ def _prepare(store, request):
         planned_receipts.append(candidate)
         effects.append(
             AssetEventEffect(
-                "reuse" if old else "receipt",
+                "reuse" if old is not None and candidate.entry_key == old.entry_key else "receipt",
                 candidate.account_id,
                 candidate.accounting_date,
                 candidate.amount_minor,
@@ -538,6 +540,7 @@ def _prepare(store, request):
                     if request.kind == "sale"
                     else "Record insurance recovery"
                 ),
+                candidate.account_name,
             )
         )
     receipt_map = {part.identity: part for part in planned_receipts}
@@ -554,7 +557,129 @@ def _prepare(store, request):
             raise error("asset_attribution_overallocated")
     if not selected and not planned_receipts:
         raise error("asset_event_asset_or_receipt_required")
-    return existing, tuple(planned_assets), tuple(planned_receipts), tuple(effects)
+    prior_effects = _prior_effects(store, existing, tuple(planned_assets), tuple(planned_receipts))
+    return existing, tuple(planned_assets), tuple(planned_receipts), prior_effects + tuple(effects)
+
+
+def _existing_journal_plan(store, existing, assets, receipts):
+    """One exact retention rule for both the visible preview and actual write."""
+    retained = frozenset(
+        {part.entry_key for part in assets if part.entry_key}
+        | {part.entry_key for part in receipts if part.entry_key}
+        | {part.funding_entry_key for part in receipts if part.funding_entry_key}
+    )
+    links = (
+        dict(
+            store.connection.execute(
+                "SELECT j.key,l.purpose FROM AssetEventJournalLinks l JOIN JournalEntries j ON j.entry_id=l.entry_id "
+                "WHERE l.revision_id=? ORDER BY l.entry_id",
+                (existing.revision_id,),
+            )
+        )
+        if existing is not None
+        else {}
+    )
+    retired = tuple(key for key, purpose in links.items() if purpose != "reused_loan" and key not in retained)
+    return links, retained, retired
+
+
+def _prior_effects(store, existing, assets, receipts):
+    """Explain inverse bookkeeping and released ownership before new effects.
+
+    An inverse financial posting is a correction of earlier accounting. It is
+    never presented as a newly observed cash payment or a second lender payment.
+    """
+    from parsetrail.core.journal_reads import selected_journal_entries
+
+    links, _retained, retired = _existing_journal_plan(store, existing, assets, receipts)
+    proposed_receipts = {(part.kind, part.identity) for part in receipts}
+    old_receipts = {(part.kind, part.identity): part for part in existing.receipts} if existing else {}
+    ordinary = {
+        part.entry_key
+        for part in receipts
+        if part.kind == "bank" and part.entry_key is not None and (part.kind, part.identity) not in old_receipts
+    }
+    keys = tuple(dict.fromkeys((*retired, *sorted(ordinary))))
+    journals = selected_journal_entries(store, keys) if keys else {}
+    account_ids = tuple(dict.fromkeys(part.account_id for entry in journals.values() for part in entry.postings))
+    names = (
+        dict(
+            store.connection.execute(
+                "SELECT key,name FROM Accounts WHERE key IN (SELECT value FROM json_each(?))",
+                (json.dumps(account_ids),),
+            )
+        )
+        if account_ids
+        else {}
+    )
+    result = []
+    for identity, part in old_receipts.items():
+        if identity in proposed_receipts:
+            continue
+        result.append(
+            AssetEventEffect(
+                "unlink_receipt" if part.kind == "bank" else "unlink_insurer",
+                part.account_id,
+                part.accounting_date,
+                None,
+                (
+                    "Remove this event's receipt link. The original transaction returns to Review after its "
+                    "prior accounting is undone below; no new real-world cash payment."
+                    if part.kind == "bank"
+                    else "Remove insurer funding. The existing lender payment, principal and interest remain "
+                    "posted; its payer becomes unresolved. No second loan reduction."
+                ),
+                part.account_name,
+            )
+        )
+    if existing is not None:
+        proposed_assets = {part.account_id: part for part in assets}
+        for part in existing.assets:
+            replacement = proposed_assets.get(part.account_id)
+            if existing.kind != "gift" and (replacement is None or replacement.effective_date != part.effective_date):
+                result.append(
+                    AssetEventEffect(
+                        "restore_holding",
+                        part.account_id,
+                        part.effective_date,
+                        None,
+                        "Undo the earlier ownership end. Any new disposition below supplies the replacement "
+                        "date; this is not a new purchase or payment.",
+                        part.account_name,
+                    )
+                )
+    for key in keys:
+        entry = journals[key]
+        purpose = links.get(key)
+        description = (
+            "Replace the prior transaction classification; retain the original source amount/date once. "
+            "Accounting reversal only, not a new real-world cash payment."
+            if key in ordinary
+            or purpose in {"sale_proceeds", "insurance_recovery"}
+            and any(
+                part.entry_key == key and (part.kind, part.identity) in proposed_receipts
+                for part in old_receipts.values()
+            )
+            else "Undo this event's prior receipt accounting at its original date. The source returns to Review. "
+            "Accounting reversal only, not a new real-world cash payment."
+            if purpose in {"sale_proceeds", "insurance_recovery"}
+            else "Undo insurer-funding accounting at its original date. The existing lender payment remains "
+            "posted; no new real-world payment or second loan reduction."
+            if purpose == "insurer_funding"
+            else "Undo the prior disposition accounting at its original date. No new purchase or cash payment."
+        )
+        for posting in entry.postings:
+            result.append(
+                AssetEventEffect(
+                    "reverse_prior",
+                    posting.account_id,
+                    entry.posting_date,
+                    -posting.amount_minor,
+                    description,
+                    names.get(posting.account_id),
+                )
+            )
+    return tuple(result)
 
 
 def preview(store, request):
@@ -613,26 +738,9 @@ def _record_revision(store, request, *, existing, assets, receipts, request_hash
     revision = store.connection.execute("SELECT COALESCE(max(revision_id),0)+1 FROM AssetEventRevisions").fetchone()[0]
     prefix = f"asset-event:{event_id}:{revision}"
     _ensure_accounts(store)
-    reused = (
-        {part.entry_key for part in assets if part.entry_key}
-        | {part.entry_key for part in receipts if part.entry_key}
-        | {part.funding_entry_key for part in receipts if part.funding_entry_key}
-    )
-    old_links = (
-        dict(
-            store.connection.execute(
-                "SELECT j.key,l.purpose FROM AssetEventJournalLinks l JOIN JournalEntries j ON j.entry_id=l.entry_id WHERE l.revision_id=?",
-                (existing.revision_id,),
-            )
-        )
-        if existing
-        else {}
-    )
-    if existing:
-        for key, purpose in old_links.items():
-            if purpose == "reused_loan" or key in reused:
-                continue
-            store._retire_journal_entry(store._journal_entry(key), reason=request.reason)
+    old_links, reused, retired = _existing_journal_plan(store, existing, assets, receipts)
+    for key in retired:
+        store._retire_journal_entry(store._journal_entry(key), reason=request.reason)
     ordinary_releases = []
     for part in receipts:
         old = (

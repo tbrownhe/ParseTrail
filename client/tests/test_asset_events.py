@@ -146,7 +146,9 @@ def test_disposition_preserves_metadata_only_journals_and_blocks_cost_correction
         event = current(store, result.event_id)
         assert event.assets[0].carrying_minor == 401 and event.assets[0].cost_complete
         keys = event.entry_keys
-        save(store, replace(request_from(event), name="Updated label"))
+        metadata_preview = store.preview_asset_event(replace(request_from(event), name="Updated label"))
+        assert not any(effect.action == "reverse_prior" for effect in metadata_preview.effects)
+        store.confirm_asset_event(metadata_preview)
         assert current(store, result.event_id).entry_keys == keys
         from parsetrail.core.ordinary_changes import OrdinaryChangeSelection
 
@@ -173,7 +175,15 @@ def test_sale_to_loss_corrects_receipt_account_without_duplicate_bank(tmp_path):
             ),
         )
         first = current(store, result.event_id)
-        save(store, replace(request_from(first), kind="theft", claim_status="settled"))
+        correction = store.preview_asset_event(replace(request_from(first), kind="theft", claim_status="settled"))
+        assert [(e.account_id, e.amount_minor) for e in correction.effects if e.action == "reverse_prior"] == [
+            ("cash", -401),
+            ("internal:asset-sale-proceeds:USD", 401),
+        ]
+        assert not any(e.action == "unlink_receipt" for e in correction.effects)
+        assert correction.effects[-1].action == "receipt"
+        assert not any(e.action == "reuse" for e in correction.effects)
+        store.confirm_asset_event(correction)
         second = current(store, result.event_id)
         entry = next(e for e in store._active_journal_entries() if e.key == second.receipts[0].entry_key)
         assert entry.postings[1].account_id == "internal:insurance-recovery:USD"
@@ -418,7 +428,20 @@ def test_two_lender_payments_retain_only_explicit_receipt_funding_on_correction(
         event = current(store, saved.event_id)
         assert len({r.funding_entry_key for r in event.receipts}) == 2
         keep = event.receipts[1]
-        save(store, replace(request_from(event), receipts=(AssetReceiptSelection("loan", keep.identity),)))
+        proposed = store.preview_asset_event(
+            replace(request_from(event), receipts=(AssetReceiptSelection("loan", keep.identity),))
+        )
+        assert any(
+            effect.action == "unlink_insurer" and "remain posted" in effect.description for effect in proposed.effects
+        )
+        reversed_effects = [effect for effect in proposed.effects if effect.action == "reverse_prior"]
+        assert [(e.account_id, e.amount_minor) for e in reversed_effects] == [
+            ("internal:transfer-clearing:USD", -50000),
+            ("internal:insurance-recovery:USD", 50000),
+        ]
+        assert all(effect.account_id != "loan" for effect in reversed_effects)
+        assert all(effect.account_name for effect in reversed_effects)
+        store.confirm_asset_event(proposed)
         corrected = current(store, saved.event_id)
         assert corrected.receipts[0].funding_entry_key == keep.funding_entry_key
         assert corrected.proceeds_minor == 50000
@@ -436,6 +459,123 @@ def test_two_lender_payments_retain_only_explicit_receipt_funding_on_correction(
             == 90000
         )
         store.audit_profile()
+
+
+def test_receipt_replacement_preview_shows_old_inverse_new_source_and_rejects_removed_effects(tmp_path):
+    from parsetrail.core import asset_dispositions as domain
+
+    path = tmp_path / "replace.db"
+    evidence = _profile(path)
+    wrong, correct = tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows[1:3])
+    with ProfileStore.open(path) as store:
+        result = save(
+            store,
+            AssetEventRequest(
+                "sale",
+                "Tool sale",
+                date(2026, 10, 2),
+                "Selected wrong receipt",
+                receipts=(AssetReceiptSelection("bank", wrong),),
+            ),
+        )
+        event = current(store, result.event_id)
+        preview = store.preview_asset_event(
+            replace(request_from(event), receipts=(AssetReceiptSelection("bank", correct),))
+        )
+        assert [(e.action, e.account_id, e.accounting_date, e.amount_minor) for e in preview.effects] == [
+            ("unlink_receipt", "cash", date(2026, 10, 3), None),
+            ("reverse_prior", "cash", date(2026, 10, 3), -401),
+            ("reverse_prior", "internal:asset-sale-proceeds:USD", date(2026, 10, 3), 401),
+            ("receipt", "cash", date(2026, 10, 5), 999),
+        ]
+        assert all(effect.account_name for effect in preview.effects)
+        assert all(
+            "not a new real-world cash payment" in effect.description
+            for effect in preview.effects
+            if effect.action == "reverse_prior"
+        )
+        stripped = replace(preview, effects=tuple(e for e in preview.effects if e.action != "reverse_prior"))
+        before = store.profile_revision()
+        with pytest.raises(ProfileFormatError, match="preview_invalid"):
+            store.confirm_asset_event(stripped)
+        forged = replace(
+            stripped, request_digest=domain._hash(["asset-event-1", stripped.request, stripped.basis, stripped.effects])
+        )
+        with pytest.raises(ProfileFormatError, match="changed_since_preview"):
+            store.confirm_asset_event(forged)
+        assert store.profile_revision() == before
+        store.confirm_asset_event(preview)
+        assert store._active_consumed().get(wrong, 0) == 0
+        assert store._active_consumed().get(correct) == 999
+        store.audit_profile()
+
+
+def test_ordinary_income_reclassification_preview_is_accounting_replacement(tmp_path):
+    path = tmp_path / "income.db"
+    evidence = _profile(path)
+    receipt = source_observation_reference(evidence, evidence.payload.rows[1].row_id)
+    with ProfileStore.open(path) as store:
+        store.post_reviewed_cash_category(receipt, "income:pay", reason="Earlier classification")
+        preview = store.preview_asset_event(
+            AssetEventRequest(
+                "sale",
+                "Sale receipt",
+                date(2026, 10, 2),
+                "Correct earlier income",
+                receipts=(AssetReceiptSelection("bank", receipt),),
+            )
+        )
+        inverse = [effect for effect in preview.effects if effect.action == "reverse_prior"]
+        assert [(e.account_id, e.amount_minor) for e in inverse] == [("cash", -401), ("income:pay", 401)]
+        assert all("Replace the prior transaction classification" in e.description for e in inverse)
+        assert not any(e.action == "unlink_receipt" for e in preview.effects)
+        store.confirm_asset_event(preview)
+        assert store._active_consumed()[receipt] == 401
+        store.audit_profile()
+
+
+@pytest.mark.parametrize("event_kind", ["sale", "theft", "total_loss"])
+def test_asset_owned_row_never_changes_profile_statement_or_candidate_scope_for_unowned_siblings(tmp_path, event_kind):
+    from parsetrail.core.preferences import Preferences
+    from parsetrail.core.transaction_reads import ordinary_review_rows
+    from parsetrail.core.transactions import transaction_scope
+
+    path = tmp_path / "siblings.db"
+    evidence = _profile(path)
+    ids = tuple(source_observation_reference(evidence, row.row_id) for row in evidence.payload.rows)
+    wrong, right = ids[1:3]
+    with ProfileStore.open(path) as store:
+        result = save(
+            store,
+            AssetEventRequest(
+                event_kind,
+                "Reviewed receipt",
+                date(2026, 10, 3),
+                "Explicit receipt review",
+                receipts=(AssetReceiptSelection("bank", wrong),),
+            ),
+        )
+        profile = store.profile_review_snapshot(preferences=Preferences())
+        statement = store.ordinary_change_snapshot(preferences=Preferences(), source_sha256=evidence.source_sha256)
+        assert {row.row_id for row in profile.rows} == set(ids)
+        assert {row.row_id for row in statement.rows} == set(ids)
+        assert {row.row_id for row in profile.rows if row.pending} == {ids[0], right}
+        assert {row.row_id for row in statement.rows if row.pending} == {ids[0], right}
+        assert next(row for row in profile.rows if row.row_id == wrong).owner.owner_kind == "asset_event"
+        assert not next(cap for cap in statement.capabilities if cap.row_id == wrong).can_classify
+        assert next(cap for cap in statement.capabilities if cap.row_id == right).can_classify
+        with transaction_scope(store):
+            scoped, _ = ordinary_review_rows(
+                store, preferences=Preferences(), source_sha256=evidence.source_sha256, kind="cash"
+            )
+            assert {record[2].row_id for record in scoped} == set(ids)
+        broad = store.asset_receipt_candidates(event_id=result.event_id)
+        filtered = store.asset_receipt_candidates(event_id=result.event_id, text="Income")
+        exact = store.asset_receipt_candidates(event_id=result.event_id, identity=right)
+        assert tuple(row.identity for row in broad) == (right,)
+        assert tuple(row.identity for row in filtered) == (right,)
+        assert tuple(row.identity for row in exact) == (right,)
+        assert wrong not in {row.identity for row in broad}
 
 
 def test_loan_candidate_query_count_does_not_grow_per_endpoint(tmp_path):

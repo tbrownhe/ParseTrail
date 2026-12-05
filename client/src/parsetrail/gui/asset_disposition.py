@@ -181,6 +181,12 @@ class AssetReceiptPicker(_AssetDialog):
 
     def refresh(self, *_args):
         self.use.setEnabled(False)
+        self.selected = None
+        self.candidates = ()
+        self.table.clearSelection()
+        self.table.setCurrentCell(-1, -1)
+        _fill(self.table, ())
+        self.status.setText("Searching current available evidence…")
         self.jobs.submit(
             "candidates",
             StoreCommand(
@@ -206,9 +212,15 @@ class AssetReceiptPicker(_AssetDialog):
             if self.kind == "loan"
             else "No available receipt matches. Already used or unsupported transactions are not offered."
         )
+        self.table.clearSelection()
+        self.table.setCurrentCell(-1, -1)
+        self._selected()
 
     def _selected(self):
-        self.use.setEnabled(self.table.currentRow() >= 0 and not self.jobs.pending)
+        selected = self.table.selectionModel().selectedRows()
+        self.use.setEnabled(
+            len(selected) == 1 and 0 <= selected[0].row() < len(self.candidates) and not self.jobs.pending
+        )
         set_field_state(self.use, "ready" if self.use.isEnabled() else "neutral")
 
     def _original(self, index):
@@ -218,8 +230,9 @@ class AssetReceiptPicker(_AssetDialog):
         return OriginalJournalRequest(item.entry_key, item.description) if item.entry_key else None
 
     def _accept(self):
-        position = self.table.currentRow()
-        if position >= 0 and not self.jobs.pending:
+        selected = self.table.selectionModel().selectedRows()
+        if len(selected) == 1 and 0 <= selected[0].row() < len(self.candidates) and not self.jobs.pending:
+            position = selected[0].row()
             self.selected = self.candidates[position]
             if self.jobs.close():
                 self.accept()
@@ -393,8 +406,10 @@ class AssetEventEditor(_AssetDialog):
         self.withdraw.setVisible(event_id is not None)
         self.withdraw.clicked.connect(self._withdraw)
         self.close_button = QPushButton("Close", self)
+        self.close_button.setAutoDefault(False)
         self.close_button.clicked.connect(self.reject)
         for button in (self.review, self.confirm, self.withdraw):
+            button.setAutoDefault(False)
             actions.addWidget(button)
         actions.addStretch()
         actions.addWidget(self.close_button)
@@ -560,8 +575,17 @@ class AssetEventEditor(_AssetDialog):
                 self.effects,
                 tuple(
                     (
-                        effect.action.replace("_", " "),
-                        names.get(effect.account_id, effect.account_id or "—"),
+                        {
+                            "reverse_prior": "Undo prior review entry",
+                            "unlink_receipt": "Remove receipt link",
+                            "unlink_insurer": "Remove insurer funding",
+                            "restore_holding": "Restore ownership",
+                            "receipt": "Record receipt",
+                            "reuse": "Keep existing entry",
+                            "ownership": "Record gift ownership",
+                            "disposition": "End ownership",
+                        }.get(effect.action, effect.action.replace("_", " ")),
+                        getattr(effect, "account_name", None) or names.get(effect.account_id, effect.account_id or "—"),
                         str(effect.accounting_date),
                         _money(effect.amount_minor) if effect.amount_minor not in (None, 0) else "No monetary entry",
                         effect.description,
@@ -570,7 +594,11 @@ class AssetEventEditor(_AssetDialog):
                 ),
             )
             self.preview_note.setText(
-                "Review these changes. Existing payments shown as reused are not posted a second time. Saved history is retained when correcting an event."
+                "Accounting corrections undo prior review entries; they do not record new real-world payments. Existing lender payments marked as reused stay unchanged."
+                if any(
+                    effect.action in {"reverse_prior", "unlink_receipt", "unlink_insurer"} for effect in result.effects
+                )
+                else "Review these exact changes. Existing payments shown as reused are not posted a second time."
             )
             self.confirm.setEnabled(True)
             set_field_state(self.confirm, "ready")
@@ -624,6 +652,26 @@ class AssetEventEditor(_AssetDialog):
                 self.event_id = owner.event_id
         self._saved_event = next((event for event in self.snapshot.events if event.event_id == self.event_id), None)
         event = self._saved_event
+        wanted_kind = event.kind if event is not None else self.kind.currentData()
+        allowed_kinds = (
+            ("gift",)
+            if event is not None and event.kind == "gift"
+            else ("sale", "theft", "total_loss")
+            if event is not None or self._initial_source is not None
+            else tuple(KIND_LABELS)
+        )
+        previous = self.kind.blockSignals(True)
+        self.kind.clear()
+        for key in allowed_kinds:
+            self.kind.addItem(KIND_LABELS[key], key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(wanted_kind)))
+        self.kind.blockSignals(previous)
+        self.kind.setEnabled(not (event is not None and event.kind == "gift"))
+        self.kind.setToolTip(
+            "Gift ownership stays distinct from a sale or loss. Withdraw this gift record to correct its origin."
+            if event is not None and event.kind == "gift"
+            else "Sale, theft and total loss changes are checked and confirmed as explicit corrections."
+        )
         accounts = self.snapshot.assets
         with_signals = self.event_target.blockSignals(True)
         self.event_target.clear()
@@ -810,8 +858,24 @@ class AssetEventEditor(_AssetDialog):
         if self._loading:
             return
         self._dirty = True
+        self._saved_notice = None
         self.preview = None
         self.confirm.setEnabled(False)
+        self.context.setText(
+            KIND_LABELS.get(self.kind.currentData(), self.kind.currentText())
+            + (" · Unsaved correction" if self._saved_event is not None else " · Unsaved draft")
+        )
+        set_status(
+            self.status,
+            "ready",
+            "Unsaved correction. Review the changes before confirming; saved history has not changed."
+            if self._saved_event is not None
+            else "Unsaved draft. Review the changes before confirming.",
+        )
+        self.preview_note.setText("Choices changed. Review changes will prepare the current exact effects.")
+        _fill(self.effects, ())
+        set_field_state(self.close_button, "neutral")
+        set_field_state(self.review, "ready")
         self._asset_form.setRowVisible(
             self.new_asset_name, self.kind.currentData() == "gift" and self.asset.currentData() is None
         )
@@ -1139,6 +1203,7 @@ class AssetHistory(_AssetDialog):
         self.reload = QPushButton("Refresh", self)
         self.reload.clicked.connect(self.refresh)
         for button in (self.gift, self.sale, self.loss, self.reload):
+            button.setAutoDefault(False)
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)
@@ -1158,7 +1223,9 @@ class AssetHistory(_AssetDialog):
         self.open = buttons.addButton("View / edit selected event…", QDialogButtonBox.ActionRole)
         self.open.clicked.connect(self._open)
         self.open.setEnabled(False)
+        self.open.setAutoDefault(False)
         buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.Close).setAutoDefault(False)
         layout.addWidget(buttons)
         self.refresh()
 
@@ -1214,6 +1281,7 @@ class AssetHistory(_AssetDialog):
         )
         if self.events:
             self.table.selectRow(0)
+        self._selected()
 
     def _selected(self):
         position = self.table.currentRow()

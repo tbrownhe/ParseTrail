@@ -10,7 +10,7 @@ that implementation scope. Supporting-document attachments are explicitly deferr
 The owner also specified uninsured losses and gifted assets without payment evidence;
 both belong to the finite ownership workflow, with independently authored valuations.
 
-Implementation: core and desktop implemented; final integration and fresh discovery active.
+Implementation: core/desktop implemented; fresh-discovery refinements verified, recheck pending.
 Automated verification: focused core/migration/service/report and native checks pass;
 final combined checks and walkthrough still pending.
 Design verification: planning review and actual native 900/1280 screenshot inspection;
@@ -561,6 +561,62 @@ concurrent with native tests hit the existing five-second held-clustering timeou
 the isolated case passed in 2.75 seconds and the complete selection then passed.
 No assertion/GC suppression or production grouping changes were used.
 
-Fresh uncoached stock-app discovery remains pending. Do not treat these checkpoints
-as completed discovery, owner acceptance, daily-profile migration or release.
-The latter live/profile/platform boundaries remain explicit even after tests pass.
+### Fresh native discovery and refinements
+
+A new acceptance agent used actual native CUA screenshots/interaction against the
+stock `pythonw.exe -B -m parsetrail` entry point, with a synthetic profile, signed
+test catalog, public trust and all settings/home scopes isolated. No implementation,
+plans, scripted walkthrough or control-level coaching was provided. The agent found
+Accounts/Asset history unaided and completed gift, uninsured theft, receipt-later
+sale, deliberate wrong-receipt correction, bicycle insurance and car bank/direct-
+lender insurance tasks. It understood the separate incomplete net-worth subtotal,
+valid unassigned compensation and unchanged original lender payment. Native loan
+history showed one $200 principal reduction; read-only root audit confirmed exactly
+that reduction, full profile validity and unchanged immutable source facts.
+
+The agent exported the October 10 estimate through the native UI. Root independently
+verified the workbook's date, six-account scope, zero known subtotal, two unknown
+positions, disposed-watch contribution and incomplete qualification. First stock
+app exit was normal/raw zero, stderr empty. Initial native AX modal clicks sometimes
+failed; screenshot coordinates worked. One capture lost its monitor, then native
+window rebinding recovered. Date entry required calendar correction; an Enter-key
+scope action opened an unwanted gift draft, cancelled without saving. The isolated
+fixture initially lacked its home/Desktop directory; absolute-path export succeeded,
+and the next fixture creates normal home subdirectories. These are qualified tool/
+fixture observations, not installed-platform or owner acceptance.
+
+Fresh discovery exposed four significant findings, addressed before handoff:
+
+1. Scope changed while a row remained index zero: stale lower details named the old
+   asset. Render/selection reset now updates details explicitly and clears empty scope.
+2. Editing/removing a saved receipt still showed Saved history/Changes saved. Any edit
+   now shows **Unsaved correction**, clears the saved notice and stale effect table,
+   and requires the new exact preview before confirmation.
+3. Correction preview omitted retired entries. A shared retained/retired-journal
+   planner now drives both preview and writing. Explicit unlink, signed inverse
+   postings at original dates, friendly account names and subsequent new effects
+   explain the whole change. Accounting undo is labeled as no new real-world payment;
+   removing insurer funding leaves the lender payment intact. Stripped or rehashed
+   forged previews cannot confirm; metadata-only edits show no monetary inverse.
+4. After one receipt was assigned, broad lookup hid an unconsumed sibling while a
+   narrow search found it. The new asset-owner label branch had overwritten the
+   transaction `kind` scope parameter. Renaming its local variables fixes the actual
+   projection defect without cache/eligibility workarounds. Broad/filtered/exact
+   candidates and profile/statement/cash scopes now retain the same pending siblings.
+
+Picker refreshes also clear selection/current index and require an explicit new
+selection; Enter in history scope cannot invoke a new-event default button. Existing
+gift-origin conversion is not offered, while supported reviewed sale/loss correction
+remains available.
+
+Correction checks: core's combined domain/report/profile-review set passed 41 in
+22.51 seconds. Independent integrity rechecked seven C cases and three D cases,
+plus a date-correction/asset-only-removal probe through audit/read-only reopen.
+Desktop's 12 updated GUI cases passed in 8.21 seconds, native 12 passed in 10.15
+seconds/raw zero, and final correction wording passed one native case/raw zero.
+Actual correction screenshots were inspected under ignored
+`scratch/asset-events-native-correction-wording`; known COM diagnostics remain
+qualified. No schema or journal arithmetic changes were needed for these findings.
+
+The informed native recheck of A/B/C/D is pending. Owner acceptance, daily-profile
+migration and release remain separate and unperformed by this task.

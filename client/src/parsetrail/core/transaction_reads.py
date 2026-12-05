@@ -350,10 +350,12 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             entry = entries[0]
             owner_kind, owner_event, label = "other", entry.event_id, "Reviewed in another activity workflow"
             if owner_event in asset_events:
-                kind, name = asset_events[owner_event]
-                purpose = "sale_proceeds" if kind == "sale" else "insurance_recovery"
+                asset_event_kind, asset_event_name = asset_events[owner_event]
+                purpose = "sale_proceeds" if asset_event_kind == "sale" else "insurance_recovery"
                 owner_kind = "asset_event"
-                label = ("Sale proceeds" if kind == "sale" else "Insurance recovery") + " · " + name
+                label = (
+                    ("Sale proceeds" if asset_event_kind == "sale" else "Insurance recovery") + " · " + asset_event_name
+                )
                 status = label
             elif owner_event in origination_events:
                 owner_kind, label = "origination", "Reviewed loan origination"

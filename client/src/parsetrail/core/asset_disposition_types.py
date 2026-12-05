@@ -114,6 +114,7 @@ class AssetEventEffect:
     accounting_date: date
     amount_minor: int | None
     description: str
+    account_name: str | None = None
 
 
 @dataclass(frozen=True)
