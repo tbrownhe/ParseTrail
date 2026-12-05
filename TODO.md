@@ -6,12 +6,14 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Tangible asset sales, losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
-is planned in seven dependent chunks: typed preserving schema, sale/loss holding cutoff,
+[Tangible asset gifts, sales, losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
+is planned in seven dependent chunks: typed preserving schema, gift ownership/sale/loss cutoff,
 optional sale receipts and insurer-funded recovery, claim/read models, desktop journey, reports
 and independent verification. The owner requested a plan; implementation is not
 started. Supporting-document attachments are explicitly deferred. No live migration
 or release action is authorized by the planning task.
+Uninsured loss is complete without a claim. Gift estimates affect a separate qualified
+net-worth projection without inventing purchase/payment evidence or book income.
 
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily

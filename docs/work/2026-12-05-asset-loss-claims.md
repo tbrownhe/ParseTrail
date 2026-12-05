@@ -1,4 +1,4 @@
-# Tangible asset sales, losses and insurance claims
+# Tangible asset gifts, sales, losses and insurance claims
 
 Date: 2026-12-05. Roadmap scope: client asset accounting, review and reports.
 Branch: `feature/client-financial-insights`. Components: desktop and local core only.
@@ -7,6 +7,8 @@ loss/claim/payout shape, then explicitly added whole-asset sales using the same
 ownership-ending machinery and optional cash-receipt links. Implementation and
 daily-profile migration are not performed by this planning task. Supporting-document
 attachments are explicitly deferred.
+The owner also specified uninsured losses and gifted assets without payment evidence;
+both belong to the finite ownership workflow, with independently authored valuations.
 
 Implementation: planned; no runtime or schema changes.
 Automated verification: documentation checks only; implementation checks below pending.
@@ -24,10 +26,18 @@ Losses may have insurance compensation received in bank accounts or paid directl
 to lenders. One event can cover several assets and several receipts/payouts.
 Disposition, actual money and the user's insurance claim status are distinct;
 ending ownership requires neither a receipt nor a claim.
+Also record receiving a tangible asset as a gift, with an explicit ownership-start
+date/reason and optional independent value estimate. It requires no supporting
+payment. Uninsured loss is a complete ownership-ending action; a claim is optional,
+not unfinished work. Neither case requires a general manual-journal capability.
 
 Core scope:
 
 - Whole-asset sale/theft/total loss, known recorded balance removal and a holding cutoff.
+- Gift received: durable ownership start and optional dated value/annual change,
+  with no purchase, payment, borrowing or inferred acquisition cost.
+- Uninsured loss with no claim/payout; end its owned-value contribution even when
+  there is no supported carrying balance to write off.
 - Optional sale receipts, including linkage after a sale has already been recorded.
   Missing receipt/proceeds amount stays unknown; recording a sale never invents cash.
 - For losses: optional insurer/reference, agreed compensation and
@@ -39,6 +49,9 @@ Core scope:
   recovery need not equal acquisition cost, estimated value or total compensation.
 - Exact confirmation, appended correction history, account/report integration and
   visible unknowns. Existing source-original navigation remains available.
+- A qualified estimated-net-worth read model and concise summary using owned tangible
+  estimates once, separately from the existing journal-position reports. This is
+  required for gifts and uninsured losses, not a new charts/dashboard project.
 
 Non-goals: supporting-document uploads or a general evidence/event store; parsing,
 OCR or indexing new document types; partial damage/repairs; recovered-property or
@@ -114,6 +127,25 @@ Stop any source-running owner app before runtime edits as required by README.
    transaction. Retire only entries owned by the corrected decision, at their original
    dates, then post replacements. Reused lender payments remain unless their own
    explicit correction is included. Metadata-only changes create no journals.
+9. **Gift ownership and value are separate facts.** Confirm the gift's ownership date
+   and reason without requiring a source payment. Optionally create its named asset
+   and dated estimate/rate atomically. Reuse current valuation rules; an estimate
+   supplies neither purchase cost, a book opening nor income. No gift journal or
+   purchase-budget usage is created. Unknown original cost is not a zero-cost
+   acquisition; label the origin Gift rather than imply a missing bank payment.
+   Gift dates are not inferred from valuation dates, and existing assets lacking
+   purchase records must not be automatically reclassified as gifts. Duplicate or
+   conflicting ownership starts require explicit correction, not another asset value.
+10. **Estimated net worth follows ownership.** Compose a separate dated read model
+    from qualified non-tangible account positions and eligible owned tangible values.
+    Substitute each tangible estimate for its book balance; never add both. A gift
+    contributes only from its explicit ownership start and a disposition ends that
+    contribution from its effective date. Keep actual books unchanged by valuations.
+    Use no assumed flat rate: a missing rate can make later value unknown under the
+    current rules. Missing/conflicting values or incomplete account positions yield
+    a qualified known subtotal plus explicit unknowns, not a certified complete total.
+    A gifted asset with no carrying balance can be lost through a nonposting
+    disposition; removal of its estimated value is not an invented expense journal.
 
 Illustrative journal acceptance cases (USD; debit positive):
 
@@ -132,12 +164,25 @@ writeoff produce a $5,000 cost-based loss. Evidenced payoff interest/fees remain
 separate financing costs. Recoveries allocated to individual assets can remain
 partial without blocking any of these balanced entries.
 
+Nonposting acceptance case: a watch received as a gift, independently valued at
+$2,000 with an explicitly flat annual rate, adds $2,000 to estimated holdings from
+its ownership/value date. It creates no purchase, cash, income or opening entry.
+If subsequently lost with no insurance, its held contribution becomes zero at the
+loss date; with no recorded carrying balance, the loss creates no monetary journal.
+Prior history remains available. Without a usable valuation, the change amount is
+unknown; ownership and loss can still be recorded.
+
 ## Journey and observable usability criteria
 
-Use one **Asset sales & losses** workspace; no new general-purpose sidebar area.
+Use one finite **Asset history** list with gift, sale and loss editors; no new
+general-purpose sidebar area. The list includes claim and receipt-first records.
+Add **Record gift received...** within Tangible assets: create/select the asset,
+confirm ownership date/reason, optionally use the existing value/rate form. Explain:
+**Records ownership without a purchase or payment. Value does not establish cost.**
+Show **Owned since [date] · Value unknown** when no usable estimate is supplied.
 
 Entry from Accounts/Tangible assets: visible contextual **Record sale or loss...** or
-**View sale / loss...** with the asset selected. A visible **View sales, losses & claims...**
+**View asset history...** with the asset selected. A visible **View asset history...**
 route in Tangible assets also lists settled and payout-only events without requiring
 an asset selection. Keep existing value/acquisition editing available and link
 acquisition history to the saved disposition. Entry from one incoming row in both
@@ -155,7 +200,10 @@ The workspace has three concise steps:
 2. **Sale proceeds** for sales: optional **Link sale receipt...** and actual receipt
    table; no insurer or claim controls. Without a receipt show **Sold · proceeds not
    recorded (Unknown)**. For losses, show **Claim & payouts**: optional claim metadata
-   and separate actual-payout table.
+   and separate actual-payout table. Make **Add insurance claim...** optional;
+   **Loss recorded · No insurance claim recorded** is a valid completed result.
+   Do not require claim status, compensation or a No insurance declaration to save
+   an uninsured loss. A later claim can be added without repeating the disposition.
    **Link bank receipt...** and **Link direct loan payment...** sit below that table.
    Show reused versus new payments, evidence dates and supported component splits.
    Optional asset/other-purpose allocations show the remaining unassigned amount.
@@ -183,6 +231,10 @@ correct a wrong receipt; reopen a claim for later evidence; and find the next ac
 Changing an already-saved Sale into Theft/Total loss, or the reverse, requires an
 explicit correction preview; a kind control cannot silently reclassify journals.
 No control-by-control coaching in the discovery attempt.
+Also test a gifted watch with/without a value, its later uninsured loss, and the
+estimated-net-worth summary. A reviewer must understand why an unvalued gift is not
+$0, why a no-claim loss is complete, and why the gift's estimate does not create a
+cash transaction, purchase cost or duplicate book balance.
 
 Inspect native 900px and 1280px windows, long labels, keyboard/focus order, empty,
 unknown, partial, stale and failed-save states. Preserve pale validation/action
@@ -210,6 +262,10 @@ compact digests, FK/check/unique constraints and append-only retirement history.
 Claim metadata/state is optional for losses and inapplicable to sales; a sale must
 not acquire an implicit Open insurance claim. Optional authored sale price remains
 distinct from linked, accounted proceeds.
+Add typed nonposting gift ownership-start rows/revisions with asset FK, authored
+date/reason and optional valuation-revision link. Keep ownership facts separate from
+the dated valuation stream and from monetary `AssetAcquisitions`; do not fake a
+purchase, opening or source observation. No generic evidence/event abstraction.
 Persist finite nonordinary sale carrying cost, asset loss, sale proceeds and insurance
 recovery classification for reporting; do not rely
 on account names, ordinary category labels or journal-description matching.
@@ -225,7 +281,7 @@ Gate: fresh initialization equals migrated schema; format-42 migration preserves
 every existing row/journal/value/review/tag; empty new tables, immutable/relational
 constraint tests, unsupported/newer format refusal, backup/restore and reopen audit.
 
-### C2 — Headless sale/loss recording and historical holdings
+### C2 — Headless gift/sale/loss recording and historical holdings
 
 Implement narrow preview/confirm/correct operations in `core/asset_dispositions.py` with
 store/command adapters. Derive known carrying balance at the loss date; inspect
@@ -237,6 +293,10 @@ Acquisition/return/origination and qualifying-opening correction paths must chec
 reverse dependencies on saved sales/losses. A later-entered change dated at/before
 a disposition cannot silently change its carrying basis: block with a reconsideration
 route, or include that dependent disposition in an explicitly supported atomic correction.
+Add narrow gift preview/confirm/correct operations using existing account/value
+creation services. Persist the explicit ownership start, preserve unknown cost and
+allow no-value gifts. Ownership-date corrections must recheck later dispositions
+and valuation eligibility; refuse incompatible chronology rather than erase history.
 
 Integrate `origination.values`, account positions, acquisition inventory/history
 and lifecycle reads using the same dated disposition rule. Do not treat generic
@@ -247,6 +307,10 @@ Gate: cash-funded and financed-only assets, multiple assets/dates, known partial
 cost, no known balance, prior return, pre/post-sale/loss values, backdating conflicts,
 duplicate disposition, stale preview, rollback and correction. Exact totals and
 all original acquisitions/financing remain intact.
+Include gift creation with/without estimates, historical dates, repeated confirmation,
+unknown cost, conflicting starts, date correction and later uninsured disposition.
+Assert no gift purchase/cash/income journals or budget usage; no loss journal is
+manufactured from its estimate when no recorded carrying balance exists.
 
 ### C3 — Sale receipts, bank recovery and external lender funding
 
@@ -291,6 +355,9 @@ explicit projections and owned revision-scoped caches. Materialize needed dates,
 amounts, provenance links and qualifications when confirming; routine reads must
 not decode source objects, originals or old journal JSON. Candidate lookup uses
 existing source facts, finite scope/limits and explicit unavailable results.
+Include ownership starts, valuation eligibility and disposed/no-claim state in these
+projections. A missing gift valuation or absent insurance claim is not an unresolved
+transaction requiring categorization or invented funding.
 
 Gate: incomplete/overlapping/over-capacity attributions, claim reopen/dispute,
 metadata-only no-posting assertions, external mutation/stale completion and query
@@ -307,6 +374,9 @@ global/statement ordinary review adapters, loan/transfer handoffs and acquisitio
 history to one writer per file. Use current ProfileJobs/owned service protocol;
 database work stays off the GUI thread, with scoped cancellation, stale rejection,
 confirmed-write cleanup and accurate saved-then-refresh feedback.
+Reuse `asset_value_form.py` for optional gift estimates/rates. Gift entry has no
+payment/category/claim fields; uninsured loss does not force a claim wizard. Shared
+history shows distinct Gift received, Sold and Lost states with appropriate actions.
 
 Gate: sale with/without/later receipt, conditional claim controls, explicit event-kind
 correction, initial loss with no payout, receipt-first entry, later payout, reuse of lender
@@ -314,6 +384,8 @@ payment, independent claim status, incomplete allocation, wrong-receipt correcti
 failed/uncertain write recovery and restart persistence. Inspect actual native UI
 against the journey criteria above; verify repeated open/close/cancel, GUI-thread
 destruction and raw process shutdown. Resolve significant design findings.
+Exercise gift entry with/without value, uninsured loss, optional later claim and
+ownership-history rediscovery as fresh tasks, not merely constructed dialogs.
 
 ### C6 — Reports, exports and regression integration
 
@@ -332,12 +404,30 @@ Do not label a partial attribution as a complete asset net outcome. Preserve sou
 scope/date/coverage qualifications in filtered reports and exports. Query backing
 facts directly; do not reconstruct events from text descriptions.
 
+Add a finite estimated-net-worth snapshot/summary using current qualified account
+positions plus the separately owned tangible estimates. Existing `account_positions`
+remains an exact journal-book projection: it currently does not incorporate
+`TangibleAssetValues`, so the new estimate composition must be explicit. Show as-of
+date, account scope, estimated tangible subtotal, known overall subtotal and missing
+or conflicting inputs. A tangible asset contributes once on the estimate basis,
+not again through recorded cost. Respect explicit gift ownership dates and dated
+disposition cutoffs. Preserve current rate/unknown rules and original value history;
+do not silently reuse an old point indefinitely. Export gift origins, ownership
+dates, estimates, qualifications and nonposting losses alongside financial history.
+
 Gate: sale $3,000/$3,500 plus no-receipt/unknown-proceeds sale, bike $3,000/$2,500,
 car $25,000/$12,000/$8,000, lender interest, several assets
 with excess compensation, different loss/payment periods, unknown full cost,
 corrections and date/account filters. Assert journal sums, position/net-worth
 cutoffs, cashflow, expense/income exclusions, unchanged purchase budgets and export
 parity together, including restore/reopen.
+Add the $2,000 gift/flat-rate/uninsured-loss case and no-value/no-rate variants;
+assert before-start exclusion, after-loss exclusion, zero invented journals,
+unchanged budget/earned-income/cashflow, exact one-time valuation contribution and
+qualified incomplete totals. Also use a purchased asset with differing recorded
+cost/value: its uninsured loss removes the supported book balance and estimated
+holding on their separate bases, never adding both reductions to estimated net worth.
+This does not add net-worth plots or forecasting.
 
 ### C7 — Independent verification and closeout
 
@@ -362,6 +452,9 @@ code supports acquisition/whole purchase return but has no sale/loss-event opera
 its tangible-journal validator and indefinite estimate projection require the
 explicit extensions above. Existing lender-only payment accounting supplies the
 reuse seam; no second loan journal is needed merely to identify insurer funding.
+Existing standalone tangible creation/estimates provide the gift-value seam but
+do not retain gift origin/ownership starts or compose estimated net worth with
+journal positions. Those additions are part of this plan; valuations stay nonposting.
 
 Planning review is code-level only. All C1–C7 implementation, migration, performance,
 native UI and fresh discovery evidence remains pending. No private profile was
@@ -375,3 +468,6 @@ reverse-dependency findings are incorporated. The owner-added sale scope also re
 code-level design/integrity review: separate purposes, optional/later proceeds,
 single disposition ownership and unchanged purchase budgets are included. No implementation tests were run for
 this documentation-only planning task.
+Gift/no-claim additions received a subsequent independent design/integrity recheck
+with no material findings. Estimated-net-worth composition is explicitly new work;
+current account-position reports retain their journal-book meaning.

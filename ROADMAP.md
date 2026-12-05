@@ -40,11 +40,13 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
-[Tangible asset sales, losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
-are planned at the owner's request: whole-asset sale/theft/total loss, multiple assets
+[Tangible asset gifts, sales, losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
+are planned at the owner's request: gift ownership, whole-asset sale/theft/total loss, multiple assets
 and actual bank/lender payouts, explicit corrections and a preserving migration.
 Sales end ownership independently of optional cash-receipt links; missing proceeds
 remain unknown. Sale proceeds and insurance recovery retain separate accounting.
+Gifts need no payment; uninsured losses need no claim. A qualified estimated-net-worth
+summary uses independently valued owned tangible holdings once, separately from books.
 Claim status and optional recovery attribution remain separate from exact postings.
 Replacement acquisition stays independent. Supporting-document attachments and a
 general evidence store are deferred; this adds no new document-ingestion scope.
