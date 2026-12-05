@@ -41,7 +41,7 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 ## V2 review stability and migration baseline
 
 [Tangible asset gifts, sales, losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
-are planned at the owner's request: gift ownership, whole-asset sale/theft/total loss, multiple assets
+are implemented and agent-verified: gift ownership, whole-asset sale/theft/total loss, multiple assets
 and actual bank/lender payouts, explicit corrections and a preserving migration.
 Sales end ownership independently of optional cash-receipt links; missing proceeds
 remain unknown. Sale proceeds and insurance recovery retain separate accounting.
@@ -50,7 +50,9 @@ summary uses independently valued owned tangible holdings once, separately from 
 Claim status and optional recovery attribution remain separate from exact postings.
 Replacement acquisition stays independent. Supporting-document attachments and a
 general evidence store are deferred; this adds no new document-ingestion scope.
-Implementation and daily-profile migration have not been performed by planning.
+Financial/migration/report and native checks pass. Fresh native discovery exposed
+scope, saved-state, correction-preview and sibling-search findings; fixes and the
+informed recheck pass. No daily-profile migration or release activation was performed.
 
 The owner-selected [sole-client cutover plan](docs/work/2026-11-30-sole-client-cutover.md)
 defines checkout/terminal launch, V1 retirement and neutral Python module/API

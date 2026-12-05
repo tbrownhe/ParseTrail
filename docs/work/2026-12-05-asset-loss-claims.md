@@ -10,11 +10,11 @@ that implementation scope. Supporting-document attachments are explicitly deferr
 The owner also specified uninsured losses and gifted assets without payment evidence;
 both belong to the finite ownership workflow, with independently authored valuations.
 
-Implementation: core/desktop implemented; fresh-discovery refinements verified, recheck pending.
+Implementation: complete; core, desktop and fresh-discovery refinements committed.
 Automated verification: focused core/migration/service/report and native checks pass;
-final combined checks and walkthrough still pending.
+combined native and stock-client discovery/rechecks pass as recorded below.
 Design verification: planning review and actual native 900/1280 screenshot inspection;
-fresh task discovery remains separate below.
+fresh task discovery and informed corrective recheck passed separately below.
 Independent review: actual financial/persistence review and counterexamples completed;
 verified findings and performance recheck recorded below.
 Owner acceptance: agreed feature scope; no implemented workflow to accept yet.
@@ -618,5 +618,31 @@ Actual correction screenshots were inspected under ignored
 `scratch/asset-events-native-correction-wording`; known COM diagnostics remain
 qualified. No schema or journal arithmetic changes were needed for these findings.
 
-The informed native recheck of A/B/C/D is pending. Owner acceptance, daily-profile
-migration and release remain separate and unperformed by this task.
+The informed native recheck of `fc33e67` passed A/B/C/D on a new isolated profile.
+Watch/tools scope immediately updated details; empty scope cleared details/disabled
+editing, and Enter did not open a gift draft. Pending receipt changes were labeled
+Unsaved correction with unchanged saved history. Blank/narrowed receipt searches
+agreed and reset selection. The reviewer inspected all old $8,000 unlink/inverse
+effects, retained ownership end and new $350 receipt before confirming. The corrected
+sale redisplayed $350; the released car receipt became available again. Essential
+amounts/dates/actions and accounting-undo explanation were visible; long supporting
+effect strings were ellipsized with full tooltips/accessibility text available.
+
+The second stock client closed normally/raw zero with empty stderr. Root's separate
+read-only full audit/source-preservation check passed. Final profile held the
+corrected tools receipt once and the baseline lender principal movement remained
+$200; the initial complete scenario profile separately retains the car's $8,220
+bank-plus-lender recovery. No test judgments were copied to a daily profile.
+
+Implementation commits: `e08724c` financial/schema/report foundation, `4298f23`
+desktop integration, and `fc33e67` discovery-driven projection/confirmation fixes.
+Documentation planning and closeout remain separate commits. Markdown targets,
+Ruff/format/whitespace and commit hooks pass. No unresolved significant task
+discovery/completion/comprehension finding remains in the tested Windows journeys.
+
+Owner acceptance, daily-profile migration, installed/other-platform/high-DPI checks
+and release remain separate and unperformed by this task. Ordinary writable profile
+opening uses the existing automatic preserving migration; no new per-feature
+approval screen, database reset, copied runtime or legacy compatibility layer was
+introduced. Supporting-document attachments and full reporting plots/dashboard
+remain outside this completed task.

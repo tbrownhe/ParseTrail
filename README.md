@@ -59,6 +59,10 @@ organization. Budget and Reports provide existing monthly tables, reviewed
 spending/income, account positions and supporting detail, with pending activity,
 coverage and unknown values qualified beside the results.
 
+Asset history records gifts, sales and losses with optional insurance claims and
+bank/lender payouts. Estimated net worth uses owned tangible estimates separately
+from qualified journal positions; missing values stay explicit and assets count once.
+
 Spending-by-category plots, account/net-worth history plots and a budgeting
 dashboard are the next reporting phase in [ROADMAP](ROADMAP.md). Model training,
 a recurring-charge detector and desktop server login/contribution are deferred
