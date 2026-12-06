@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 43 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 44 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -45,7 +45,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 43; check `SCHEMA_VERSION`
+The current development profile schema is revision 44; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -66,6 +66,13 @@ exact journal membership. Revision digests and mutation receipts bind confirmed
 requests without retaining JSON snapshots. Prior financial/source/review rows are
 preserved; no gift origins or sales are inferred during migration.
 
+Revision 44 adds immutable `AssetEventClaimChoices` linked to the event revision.
+Explicit true/false is independent of claim status. Historical absence is unknown;
+the migration does not infer No or rewrite existing rows. A new optional typed child
+binds the choice in revision proof only when present, preserving historical four-child
+digests. New/corrected loss commands enforce the explicit answer; legacy withdrawal
+remains possible. Backups include the assertion without separate configuration files.
+
 The finite services own atomic confirmation/correction, dependent journal/source
 guards and routine indexed SQL snapshots. Dedicated nonordinary loss/sale-cost and
 proceeds/recovery accounts are initialized only in an explicit confirmed asset
@@ -82,6 +89,14 @@ and incomplete account positions qualify the known subtotal. The
 [ledger contract](client-ledger-contract.md#tangible-ownership-sales-losses-and-insurance)
 defines the finite financial semantics and excluded scope. Retained original
 statements remain the only document store; supporting attachments are not added.
+
+`asset_disposition_values` is a bulk read-only inspection of independently valued
+points at explicit asset/end-date pairs, sharing exact projection math and withdrawn
+point rules. Its pre-disposition view does not change ordinary holding cutoffs.
+`search_asset_receipts` separates contextual discovery/availability from exact chosen
+identity validation. SQL filters the complete date/account/description scope before
+bounded construction/ranking and paging; suggestions, limits and blocked ownership
+are data-only results, never permission to post or consume another workflow's rows.
 
 Revision 35 adds `AccountMatchingIdentities`, `AssetAcquisitions`,
 `AssetPurchaseBudgetRates` and `AssetValueAcknowledgements`. Existing financed

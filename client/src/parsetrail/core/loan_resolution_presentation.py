@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
-from fractions import Fraction
+
+from parsetrail.core.candidate_comparison import comparison_costs
 
 SORT_ORDERS = frozenset({"suggested", "closest_date", "closest_amount"})
 
@@ -64,17 +65,9 @@ def rank_candidates(candidates, *, activity_date, loan_amount_minor, loan_kind, 
     expected = "outgoing" if loan_kind == "payment" else "incoming" if loan_kind == "disbursement" else None
     prepared = []
     for row in candidates:
-        days = (row.source_date - activity_date).days if row.source_date is not None else None
-        gap = (
-            abs(abs(row.amount_minor) - abs(loan_amount_minor))
-            if row.amount_minor is not None and loan_amount_minor is not None
-            else None
+        days, gap, score = comparison_costs(
+            row.source_date, row.amount_minor, activity_date, loan_amount_minor, date_scale_days=7
         )
-        relative_gap = (
-            Fraction(gap, max(abs(row.amount_minor), abs(loan_amount_minor), 1)) if gap is not None else Fraction(1)
-        )
-        date_gap = Fraction(abs(days), abs(days) + 7) if days is not None else Fraction(1)
-        score = relative_gap + date_gap
         compatible = expected is not None and row.direction == expected
         enriched = replace(
             row,

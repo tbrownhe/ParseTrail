@@ -55,6 +55,7 @@ def request_from(event, **changes):
         event.gift_annual_rate_basis_points,
         event.gift_value_date,
         disposition_dates=tuple((a.account_id, a.effective_date) for a in event.assets),
+        has_claim=event.has_claim,
         **changes,
     )
 
@@ -88,7 +89,10 @@ def test_gift_unknown_rate_date_and_loss_do_not_create_money(tmp_path):
         gift(store, rate=None)
         assert store.estimated_net_worth_snapshot(as_of=date(2025, 12, 31)).known_total_minor == 0
         assert store.estimated_net_worth_snapshot(as_of=date(2026, 1, 2)).unknown_account_ids == ("watch",)
-        saved = save(store, AssetEventRequest("theft", "Stolen watch", date(2026, 1, 3), "No insurance", ("watch",)))
+        saved = save(
+            store,
+            AssetEventRequest("theft", "Stolen watch", date(2026, 1, 3), "No insurance", ("watch",), has_claim=False),
+        )
         event = current(store, saved.event_id)
         assert event.claim_status is None and event.proceeds_minor == 0
         assert not store._active_journal_entries()
@@ -141,7 +145,14 @@ def test_disposition_preserves_metadata_only_journals_and_blocks_cost_correction
         purchase = store.post_ordinary_changes(purchase_preview(store, [purchase_choice(row)]))
         result = save(
             store,
-            AssetEventRequest(kind, "Asset gone", date(2026, 10, 2), "Confirmed disposition", ("tangible:watch",)),
+            AssetEventRequest(
+                kind,
+                "Asset gone",
+                date(2026, 10, 2),
+                "Confirmed disposition",
+                ("tangible:watch",),
+                has_claim=False if kind != "sale" else None,
+            ),
         )
         event = current(store, result.event_id)
         assert event.assets[0].carrying_minor == 401 and event.assets[0].cost_complete
@@ -175,7 +186,9 @@ def test_sale_to_loss_corrects_receipt_account_without_duplicate_bank(tmp_path):
             ),
         )
         first = current(store, result.event_id)
-        correction = store.preview_asset_event(replace(request_from(first), kind="theft", claim_status="settled"))
+        correction = store.preview_asset_event(
+            replace(request_from(first), kind="theft", claim_status="settled", has_claim=True)
+        )
         assert [(e.account_id, e.amount_minor) for e in correction.effects if e.action == "reverse_prior"] == [
             ("cash", -401),
             ("internal:asset-sale-proceeds:USD", 401),
@@ -211,6 +224,7 @@ def test_attribution_exact_capacity_duplicate_ownership_and_independent_dates(tm
             receipts=(AssetReceiptSelection("bank", row),),
             attributions=(AssetAttribution(row, 200, "one"),),
             disposition_dates=(("two", date(2026, 10, 3)),),
+            has_claim=True,
         )
         with pytest.raises(ProfileFormatError, match="overallocated"):
             store.preview_asset_event(replace(request, attributions=(AssetAttribution(row, 402, "one"),)))
@@ -255,6 +269,7 @@ def test_insurer_reuses_lender_principal_interest_and_resolves_endpoint(tmp_path
                 date(2026, 1, 10),
                 "Insurer directly paid lender",
                 receipts=(AssetReceiptSelection("loan", payment.event_id),),
+                has_claim=True,
             ),
         )
         assert not any(
@@ -312,6 +327,7 @@ def test_insurer_and_guided_allocations_share_exclusive_capacity(tmp_path, insur
             date(2024, 1, 1),
             "Insurer directly paid lender",
             receipts=(AssetReceiptSelection("loan", payment.event_id),),
+            has_claim=True,
         )
         selection = LoanResolutionSelection((loan,), allocations=(LoanClearingSelection(loan, bank, 25000),))
         if insurer_first:
@@ -358,7 +374,12 @@ def test_receipt_correction_cannot_release_return_under_unrelated_loss(tmp_path)
         save(
             store,
             AssetEventRequest(
-                "theft", "Lost after return", date(2026, 10, 4), "Explicit ownership end", ("tangible:watch",)
+                "theft",
+                "Lost after return",
+                date(2026, 10, 4),
+                "Explicit ownership end",
+                ("tangible:watch",),
+                has_claim=False,
             ),
         )
         before = store.profile_revision()
@@ -383,7 +404,7 @@ def test_post_loss_opening_refused_but_gift_metadata_stays_editable(tmp_path):
     with ProfileStore.create(tmp_path / "ownership.db") as store:
         saved = gift(store)
         original = current(store, saved.event_id)
-        save(store, AssetEventRequest("theft", "Gone", date(2026, 2, 1), "No insurance", ("watch",)))
+        save(store, AssetEventRequest("theft", "Gone", date(2026, 2, 1), "No insurance", ("watch",), has_claim=False))
         before = store.connection.execute("SELECT count(*) FROM TangibleAssetValues").fetchone()[0]
         save(store, replace(request_from(original), name="Gold watch from family", reason="Clarified gift description"))
         assert store.connection.execute("SELECT count(*) FROM TangibleAssetValues").fetchone()[0] == before
@@ -423,6 +444,7 @@ def test_two_lender_payments_retain_only_explicit_receipt_funding_on_correction(
                 date(2026, 1, 10),
                 "Insurer paid two loans",
                 receipts=tuple(AssetReceiptSelection("loan", p.event_id) for p in payments),
+                has_claim=True,
             ),
         )
         event = current(store, saved.event_id)
@@ -553,6 +575,7 @@ def test_asset_owned_row_never_changes_profile_statement_or_candidate_scope_for_
                 date(2026, 10, 3),
                 "Explicit receipt review",
                 receipts=(AssetReceiptSelection("bank", wrong),),
+                has_claim=True if event_kind != "sale" else None,
             ),
         )
         profile = store.profile_review_snapshot(preferences=Preferences())

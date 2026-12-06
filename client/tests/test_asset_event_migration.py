@@ -34,7 +34,7 @@ def test_preserving_42_to_43_and_atomic_refusal(tmp_path, monkeypatch, failure):
             migrations.upgrade_profile(path)
         assert path.read_bytes() == original
         return
-    assert migrations.upgrade_profile(path) == "v2_0043"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     with ProfileStore.open(path, read_only=True) as store:
         migrations._verify_protected_rows(store.connection, protected)
         assert not store.asset_events_snapshot().events

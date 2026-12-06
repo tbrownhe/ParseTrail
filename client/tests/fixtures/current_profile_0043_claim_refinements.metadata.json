@@ -1,0 +1,6 @@
+{
+  "schema_version": 43,
+  "schema_sha256": "b754d99472696d4e98b203d994d6249810eb755b1e31796c1d0450d96b3e59bd",
+  "sql_sha256": "0c801cbd8532238a6385d71988d596dc395e031a831c947cc314e74ff1a46a7e",
+  "origin": "synthetic schema43 source, gift valuation, absent legacy claim choice and explicit claim receipt"
+}

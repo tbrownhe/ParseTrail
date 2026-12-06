@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 44
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -2367,6 +2367,16 @@ class ProfileStore:
         return receipt_candidates(
             self, kind=kind, event_id=event_id, text=text, limit=limit, identity=identity, source_row_id=source_row_id
         )
+
+    def asset_disposition_values(self, dates):
+        from parsetrail.core.asset_dispositions import disposition_values
+
+        return disposition_values(self, dates)
+
+    def search_asset_receipts(self, scope, *, event_id=None, page=0, page_size=100, cancelled=None):
+        from parsetrail.core.asset_receipt_search import search
+
+        return search(self, scope, event_id=event_id, page=page, page_size=page_size, cancelled=cancelled)
 
     def preview_asset_event(self, request):
         from parsetrail.core.asset_dispositions import preview

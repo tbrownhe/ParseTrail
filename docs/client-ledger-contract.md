@@ -298,6 +298,19 @@ expected compensation and references are authored metadata, independent of posti
 and allocation completeness. They create no receivable. Ordinary sales have no
 insurance claim state.
 
+New or corrected theft/total-loss reviews require an explicit Yes/No claim-existence
+answer before financial preview/confirmation. No is valid uninsured completion;
+unanswered is distinct from No. Legacy reviews without that assertion stay saved,
+but require an answer when reviewed again. Withdrawal remains available. No cannot
+silently discard existing claim details or insurance receipts: the conflict must be
+explicitly resolved before confirmation. Claim state and existence remain separate.
+
+The asset editor inspects the value at each selected disposition date using the last
+eligible dated point and existing exact annual-rate rule. The original point/date/rate
+and unknown qualifications remain available. Inspecting a saved loss at its cutoff
+does not restore holding or alter net-worth values. No day-minus-one approximation,
+future value, cost substitution or implied zero fills a missing estimate.
+
 Whole eligible incoming bank rows can supply Sale proceeds or Insurance recovery,
 each on its evidence date. Link an existing classification only through explicit
 atomic correction; never add a second bank movement. Receipt-first and later-receipt
@@ -305,6 +318,17 @@ review are supported separately from the ownership decision. Unlinked sale proce
 stay unknown, not zero. A sale price or compensation expectation alone posts no money.
 Sale proceeds/recovery are distinct nonordinary income purposes, separate from
 baseline earned income. Actual bank receipts remain in cashflow.
+
+Bank-receipt discovery uses an explicit date/account/description scope and comparison
+amount. Its default reference is the event date and default window is ±90 days;
+neither is an inferred claim-filing date. The amount is a sorting aid, defaulted from
+agreed compensation/known remaining compensation, not evidence or an allocation.
+Suggested order prioritizes exact amounts in scope before approximate amount/date
+closeness; named date/amount sorts retain their meanings. Date and amount gaps are
+visible. SQL scope filtering and complete ranking precede paging, not a newest-row
+sample. Owned matches remain visible with reasons and linking disabled. A fresh
+selection is required after any refresh, and existing source/capacity validation
+remains the sole posting authority. Search/resource limits cannot imply no activity.
 
 Direct insurer funding may resolve one supported, already reviewed lender payment's
 complete unused gross clearing endpoint. Reuse the original principal/interest

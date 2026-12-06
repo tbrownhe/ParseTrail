@@ -2,9 +2,10 @@
 
 Date: 2026-12-05. Branch: `feature/client-financial-insights`.
 Scope: owner's three follow-up observations after the initial asset workflow.
-Implementation: planned; commit this record before runtime edits.
-Design verification: independent code-level UI/UX review completed; native result pending.
-Independent integrity: implementation review pending.
+Implementation: implemented; integrated native/fresh closeout pending.
+Design verification: independent design review and actual native 900/1280 inspection pass;
+fresh stock-client discovery remains pending.
+Independent integrity: actual core/migration/search/GUI review and focused checks pass.
 Owner acceptance: initial owner feedback selects these refinements, not final acceptance.
 Live-profile migration/release: not performed or authorized by this task.
 
@@ -124,8 +125,60 @@ actual native discovery, owner acceptance and release separately.
 
 ## Result and verification
 
-Read-only investigation confirmed the editor loaded today's values, normal value
-reads suppress a saved disposition at its cutoff, and the picker used newest-first
-sampling before eligibility. MOHELA design review confirmed its date weight needs
-different tuning for insurance. No runtime/profile changes made in the planning phase.
-Implementation and actual verification will be recorded here through closeout.
+The core adds `asset_claim_schema.py`, schema44 migration, shared
+`candidate_comparison.py` and complete contextual `asset_receipt_search.py`.
+`asset_disposition_values` uses shared exact projection math. Request/event types
+retain explicit claim choice; optional fifth typed proof children preserve historical
+four-child digests. Frozen synthetic43 data contains earlier gift, uninsured loss
+and claimed receipt, preserving every prior row/proof through migration and rollback.
+New loss previews display the explicit answer as a nonposting effect; it is not
+inferred from metadata absence. Withdrawal and prior saved financial facts remain valid.
+
+The GUI uses each row's date, base details and Unknown explanations. Both Review
+paths route to an unanswered required claim field. Conflicting No keeps details and
+payouts until explicit clearing/removal. Legacy absence is labeled not specified.
+The picker exposes date/account/description scope, editable **Compare amount**, order,
+amount/day differences, availability and paging. Comparison edits explicitly leave
+the agreement unchanged. Owned matches remain inspectable but cannot link. New
+value-read workers reject stale dates and hold their owner until pending producers
+finish on close. No compatibility widgets or cached-presentation write authority.
+
+### Verification checkpoints
+
+- Core's 125 focused regressions passed in 48.77 seconds: new claim/value/search/
+  migration and existing event, acquisition, origination, schema and MOHELA ranking
+  behavior. Latest 18 refinements passed in 7.93 seconds. Frozen43 header/DDL/data
+  and all protected hashes are verified; current44 backup/reopen and failed upgrade
+  rollback pass. Historical answers stay unknown; explicit reaffirmation creates
+  no monetary journal.
+- Root's public-service scenario plus export/report integration: 12 passed in
+  5.12 seconds. With 700 newer positive rows in the window, the exact October 7
+  $1,234.56 ranks first for the September 9 event, ahead of a same-day one-cent
+  mismatch. Same-day saved-loss inspection gives $1,800.13 from a $2,000 September
+  9, 2024 point at -10%; net worth remains zero from loss. No with an existing
+  payout refuses without changing entries; owned exact match stays visible/blocked.
+- Independent integrity's combined current selection passed 27 in 16.11 seconds,
+  synthetic/offscreen/raw zero. Additional probes cover 802-row complete ranking,
+  blocked duplicate ownership, consolidated account filters, old43 unknown history
+  and withdrawal. Known liability rows are filtered before complete-search admission;
+  empty scopes and Unicode casefold matching are covered. No actionable finding.
+- Desktop 22 offscreen checks passed in 19.43 seconds; combined native 20 passed
+  18.26 seconds/raw zero; final native refinements10 passed 12.06 seconds/raw zero.
+  A final comparison/order wording native check passed in 2.78 seconds/raw zero.
+  Actual screenshots at 900×672 and 1280×800 were inspected under ignored
+  `scratch/asset-claim-refinements-native-closeout` and `scratch/asset-claim-compare-copy-native`.
+  Known Windows COM `0x8001010d` diagnostics remained visible; processes continued
+  to raw zero exits. Held value worker/date-change/close/reopen cleanup is verified.
+
+Populated current44 measurement: 16,000 admitted source rows and 25 gift events.
+Full contextual search ranks all 16,000 before its 100-row page in 0.568 seconds,
+113 SQL statements, zero original-BLOB SELECTs. Event list first/warm 1.754/0.738 ms;
+loss preview 1.221 ms, confirm 15.245 ms, refresh 0.837 ms. These are operations after
+profile admission, not cold-disk startup. Separate 2,002-row search cold/warm
+0.0674/0.0642 seconds, 42 SELECT/WITH queries; 1-versus-700 query-growth regression passes.
+No original object decoding is introduced.
+
+Current code, focused tests and native checks are complete. Logical commits and
+fresh screenshot-based stock-client discovery are next. Daily profile/source files
+remain untouched; owner acceptance, other-platform/high-DPI checks and release are
+separate. No new questions or per-feature owner approval gate is introduced.

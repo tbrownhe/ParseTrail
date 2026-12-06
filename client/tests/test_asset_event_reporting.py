@@ -50,6 +50,7 @@ def test_gift_then_uninsured_loss_changes_estimated_holdings_without_inventing_b
                 event_date=date(2026, 10, 10),
                 reason="No insurance claim",
                 asset_account_ids=("watch",),
+                has_claim=False,
             ),
         )
         after = store.estimated_net_worth_snapshot(as_of=date(2026, 10, 10), account_ids=("watch",))
@@ -160,6 +161,7 @@ def test_actual_receipt_cashflow_has_explicit_nonordinary_purpose_and_no_extra_m
                 event_date=date(2026, 10, 2),
                 reason="Reviewed purpose",
                 receipts=(AssetReceiptSelection("bank", receipt),),
+                has_claim=True if kind != "sale" else None,
             ),
         )
     report = read_cash_movement(path, ("cash",), start=date(2026, 10, 3), end=date(2026, 10, 4))

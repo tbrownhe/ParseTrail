@@ -49,7 +49,8 @@ def _asset_event_metadata(workbook: Workbook, report: ReviewedJournalExport) -> 
             "Full-profile revision history, independently of the journal period. These sheets are non-additive: "
             "money is included once in active Posting Lines. Gifts and valuations do not create purchases or income. "
             "Unknown cost or proceeds is not zero; a loss needs no insurance claim. "
-            "Source receipts retain their own dates. Existing lender payments are reused, not paid twice.",
+            "Source receipts retain their own dates. Existing lender payments are reused, not paid twice. "
+            "Claim existence is an explicit Yes/No assertion; Not recorded in older history does not mean No.",
         )
     )
     _sheet(
@@ -70,6 +71,7 @@ def _asset_event_metadata(workbook: Workbook, report: ReviewedJournalExport) -> 
             "Version",
             "Gift value revision",
             "Journal references",
+            "Explicit insurance claim choice",
         ),
         [
             (
@@ -87,6 +89,13 @@ def _asset_event_metadata(workbook: Workbook, report: ReviewedJournalExport) -> 
                 event.version,
                 event.gift_value_revision_id,
                 "\n".join(event.entry_keys),
+                "Not applicable"
+                if event.kind in {"gift", "sale"}
+                else "Yes"
+                if event.has_claim is True
+                else "No"
+                if event.has_claim is False
+                else "Not recorded",
             )
             for event in history
         ],

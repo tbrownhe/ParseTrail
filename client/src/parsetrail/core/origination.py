@@ -264,19 +264,45 @@ def _value_request_values(value_date, amount_minor, annual_rate_basis_points, re
 
 def value_history(store):
     result = []
+    tangible = {
+        key
+        for key, kind, role, scope, product in store.connection.execute(
+            "SELECT key,kind,role,tracking_scope,product_type FROM Accounts "
+            "WHERE id IN (SELECT account_id FROM TangibleAssetValues)"
+        )
+        if (kind, role, scope, product) == ("asset", "financial", "account_total", "tangible_asset")
+    }
     for saved in store.connection.execute(
         "SELECT v.revision_id,a.key,v.value_date,v.amount_minor,v.annual_rate_basis_points,v.reason,lower(hex(v.record_sha256)),v.created_at FROM TangibleAssetValues v JOIN Accounts a ON a.id=v.account_id ORDER BY v.revision_id"
     ):
         number, account, day, amount, rate, reason, checksum, created = saved
         try:
             point_date = date.fromisoformat(day)
-            _value_request(store, account, point_date, amount, rate, reason)
+            if type(account) is not str or account not in tangible:
+                raise ValueError
+            _value_request_values(point_date, amount, rate, reason)
             if type(number) is not int or number <= 0 or checksum != digest([*saved[:-2], created]):
                 raise ValueError
         except (ValueError, TypeError):
             raise error("tangible_asset_value_integrity") from None
         result.append(saved)
     return tuple(result)
+
+
+def project_tangible_value(amount_minor, annual_rate_basis_points, value_date, as_of):
+    """Project an admitted independent point; ownership is the caller's separate scope."""
+    if as_of < value_date:
+        return None
+    if as_of == value_date:
+        return amount_minor
+    if annual_rate_basis_points is None:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 40
+        fraction = Decimal(10000 + annual_rate_basis_points) / Decimal(10000)
+        elapsed = Decimal((as_of - value_date).days) / Decimal("365.2425")
+        estimate = Decimal(amount_minor) * (fraction**elapsed)
+        return int(estimate.quantize(Decimal(1), rounding=ROUND_HALF_UP)) if estimate < 2**63 else None
 
 
 def values(store, *, as_of=None):
@@ -299,14 +325,7 @@ def values(store, *, as_of=None):
     for saved in latest.values():
         number, account, day, amount, rate, reason, version, _created = saved
         point_date = date.fromisoformat(day)
-        projected = amount if target == point_date or rate is not None else None
-        if rate is not None and target > point_date:
-            with localcontext() as ctx:
-                ctx.prec = 40
-                fraction = Decimal(10000 + rate) / Decimal(10000)
-                elapsed = Decimal((target - point_date).days) / Decimal("365.2425")
-                estimate = Decimal(amount) * (fraction**elapsed)
-                projected = int(estimate.quantize(Decimal(1), rounding=ROUND_HALF_UP)) if estimate < 2**63 else None
+        projected = project_tangible_value(amount, rate, point_date, target)
         result.append(
             TangibleAssetValue(
                 number, account, _tangible(store, account), point_date, amount, projected, target, rate, reason, version

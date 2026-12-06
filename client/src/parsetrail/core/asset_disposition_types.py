@@ -39,6 +39,7 @@ class AssetEventRequest:
     new_asset: object | None = None
     disposition_dates: tuple[tuple[str, date], ...] = ()
     gift_value_reason: str = ""
+    has_claim: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class AssetEvent:
     gift_annual_rate_basis_points: int | None = None
     entry_keys: tuple[str, ...] = ()
     gift_value_reason: str = ""
+    has_claim: bool | None = None
 
     @property
     def proceeds_minor(self):
@@ -98,6 +100,55 @@ class AssetEvent:
     @property
     def unassigned_minor(self):
         return self.proceeds_minor - sum(item.amount_minor for item in self.attributions)
+
+
+@dataclass(frozen=True)
+class AssetDispositionValue:
+    account_id: str
+    as_of: date
+    value_revision_id: int | None
+    value_date: date | None
+    entered_minor: int | None
+    annual_rate_basis_points: int | None
+    estimated_minor: int | None
+    qualification: str
+
+
+@dataclass(frozen=True)
+class AssetReceiptSearchScope:
+    reference_date: date
+    start: date
+    end: date
+    target_amount_minor: int | None = None
+    account_ids: tuple[str, ...] = ()
+    description: str = ""
+    sort_order: str = "suggested"
+
+
+@dataclass(frozen=True)
+class AssetReceiptSearchRow:
+    candidate: AssetReceiptCandidate
+    can_link: bool
+    availability: str
+    owner_kind: str | None
+    owner_event_id: str | None
+    days_difference: int
+    amount_gap_minor: int | None
+    exact_amount: bool
+    suggestion_score_numerator: int
+    suggestion_score_denominator: int
+
+
+@dataclass(frozen=True)
+class AssetReceiptSearchResult:
+    scope: AssetReceiptSearchScope
+    rows: tuple[AssetReceiptSearchRow, ...]
+    total_count: int
+    page: int
+    page_size: int
+    complete: bool
+    limit_note: str
+    accounts: tuple
 
 
 @dataclass(frozen=True)

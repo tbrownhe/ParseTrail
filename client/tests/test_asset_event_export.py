@@ -137,3 +137,46 @@ def test_asset_history_is_nonadditive_and_internal_effects_do_not_become_ordinar
         assert "non-additive" in scope["Asset ownership and disposition history"]
     finally:
         workbook.close()
+
+
+@pytest.mark.parametrize("choice,label", [(None, "Not recorded"), (False, "No"), (True, "Yes")])
+def test_export_keeps_explicit_claim_choice_separate_from_missing_old_assertion(tmp_path, choice, label):
+    event = AssetEvent(
+        event_id=1,
+        revision_id=1,
+        kind="theft",
+        name="Watch theft",
+        event_date=DAY,
+        reason="Reviewed ownership end",
+        version="a" * 64,
+        status="active",
+        claim_status="open" if choice else None,
+        insurer="",
+        claim_reference="",
+        expected_compensation_minor=None,
+        assets=(AssetEventAsset("watch", "Gifted watch", DAY, 0, False, None),),
+        receipts=(),
+        attributions=(),
+        has_claim=choice,
+    )
+    report = ReviewedJournalExport(
+        start=DAY,
+        end=date(2026, 12, 6),
+        entries=(),
+        accounts=(),
+        source_rows=(),
+        corrections=(),
+        activity_rows_without_full_allocation=0,
+        sources_with_incomplete_activity=0,
+        excluded_unreviewed_entries=0,
+        excluded_opening_entries=0,
+        asset_event_history=(event,),
+    )
+    workbook = load_workbook(write_reviewed_journal_workbook(report, tmp_path / "claim-choice.xlsx"))
+    try:
+        rows = list(workbook["Asset Events"].values)
+        index = rows[0].index("Explicit insurance claim choice")
+        assert rows[1][index] == label
+        assert len(list(workbook["Reviewed Entries"].values)) == 1
+    finally:
+        workbook.close()

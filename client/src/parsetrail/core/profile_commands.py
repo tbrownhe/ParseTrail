@@ -101,7 +101,7 @@ READ_METHODS = frozenset(
     financial_accounts active_financial_accounts effective_account_name
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
     loan_notice_history
-    asset_events_snapshot asset_receipt_candidates preview_asset_event estimated_net_worth_snapshot
+    asset_events_snapshot asset_receipt_candidates asset_disposition_values search_asset_receipts preview_asset_event estimated_net_worth_snapshot
     loan_resolution_snapshot preview_loan_resolution loan_resolution_history loan_resolution_request_status
     preview_withdraw_loan_resolution preview_keep_loan_resolution
     loan_resolution_attention

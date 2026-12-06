@@ -13,6 +13,7 @@ from datetime import date
 
 from parsetrail.core.asset_disposition_types import (
     AssetAttribution,
+    AssetDispositionValue,
     AssetEvent,
     AssetEventAsset,
     AssetEventEffect,
@@ -94,6 +95,7 @@ def history(store):
             for raw in store.connection.execute(f"SELECT * FROM {table} ORDER BY revision_id,{order}"):
                 grouped.setdefault(raw[0], []).append(raw)
             raw_children.append(grouped)
+        claim_choices = dict(store.connection.execute("SELECT revision_id,has_claim FROM AssetEventClaimChoices"))
         assets, receipts, attributions, links = {}, {}, {}, {}
         for revision, account, name, day, amount, complete, key in store.connection.execute(
             "SELECT v.revision_id,a.key,a.name,v.effective_date,v.carrying_minor,v.cost_complete,j.key "
@@ -208,9 +210,10 @@ def history(store):
                 value_revision,
                 version,
             ) = row
-            if prior != latest.get(event) or version != _hash(
-                [raw_records[revision], [group.get(revision, []) for group in raw_children]]
-            ):
+            proof_children = [group.get(revision, []) for group in raw_children]
+            if revision in claim_choices:
+                proof_children.append([(revision, claim_choices[revision])])
+            if prior != latest.get(event) or version != _hash([raw_records[revision], proof_children]):
                 raise error("asset_event_history_integrity")
             latest[event] = revision
             value, value_day, rate, value_reason = gift_values.get(value_revision, (None, None, None, ""))
@@ -237,6 +240,7 @@ def history(store):
                     rate,
                     tuple(links.get(revision, ())),
                     value_reason,
+                    bool(claim_choices[revision]) if revision in claim_choices else None,
                 )
             )
         return tuple(
@@ -263,7 +267,7 @@ def snapshot(store, *, event_id=None):
         )
 
 
-def _valid_request(request):
+def _valid_request(request, *, require_claim_choice=True):
     from parsetrail.core.profile_store import FinancialAccount
 
     if (
@@ -297,6 +301,21 @@ def _valid_request(request):
         type(request.expected_compensation_minor) is not int or not 0 <= request.expected_compensation_minor < 2**63
     ):
         raise error("asset_claim_amount_invalid")
+    if request.has_claim is not None and type(request.has_claim) is not bool:
+        raise error("asset_claim_choice_invalid")
+    if request.kind in {"theft", "total_loss"}:
+        if require_claim_choice and request.has_claim is None:
+            raise error("asset_claim_choice_required")
+        if request.has_claim is False and (
+            request.claim_status is not None
+            or request.insurer
+            or request.claim_reference
+            or request.expected_compensation_minor is not None
+            or request.receipts
+        ):
+            raise error("asset_no_claim_conflicts_with_insurance")
+    elif request.has_claim is not None:
+        raise error("asset_claim_not_applicable")
     if request.kind in {"sale", "gift"} and (
         request.claim_status is not None
         or request.insurer
@@ -433,6 +452,16 @@ def _prepare(store, request):
             raise error("asset_gift_new_asset_exists")
         assets[request.new_asset.id] = request.new_asset
     effects, planned_assets = [], []
+    if request.kind in {"theft", "total_loss"}:
+        effects.append(
+            AssetEventEffect(
+                "claim_choice",
+                None,
+                request.event_date,
+                None,
+                "Insurance claim: " + ("Yes" if request.has_claim else "No"),
+            )
+        )
     for account in selected:
         if account not in assets:
             raise error("asset_tangible_account_required")
@@ -935,7 +964,10 @@ def _record_revision(store, request, *, existing, assets, receipts, request_hash
         bytes.fromhex(request_hash),
         now(store),
     )
-    checksum = _hash([record, [sorted(asset_rows, key=lambda r: r[1]), receipt_rows, attribution_rows, link_rows]])
+    children = [sorted(asset_rows, key=lambda r: r[1]), receipt_rows, attribution_rows, link_rows]
+    if request.has_claim is not None:
+        children.append([(revision, int(request.has_claim))])
+    checksum = _hash([record, children])
     store.connection.execute(
         "INSERT INTO AssetEventRevisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (*record[:-1], bytes.fromhex(checksum), record[-1]),
@@ -947,6 +979,8 @@ def _record_revision(store, request, *, existing, assets, receipts, request_hash
         ("AssetEventJournalLinks", link_rows, 3),
     ):
         store.connection.executemany(f"INSERT INTO {table} VALUES ({','.join('?' for _ in range(count))})", rows)
+    if request.has_claim is not None:
+        store.connection.execute("INSERT INTO AssetEventClaimChoices VALUES (?,?)", (revision, int(request.has_claim)))
     return revision, event_id, tuple(new_keys)
 
 
@@ -1032,8 +1066,9 @@ def withdraw(store, event_id, expected_version, reason):
             event.insurer,
             event.claim_reference,
             event.expected_compensation_minor,
+            has_claim=event.has_claim,
         )
-        _valid_request(request)
+        _valid_request(request, require_claim_choice=False)
         if event.kind == "gift" and any(
             any(a.account_id in request.asset_account_ids for a in e.assets) and e.kind != "gift"
             for e in current_events(store)
@@ -1243,6 +1278,75 @@ def dispositions(store):
     }
 
 
+def disposition_values(store, dates):
+    """Inspect value at each proposed end date without re-owning a disposed holding."""
+    if (
+        type(dates) is not tuple
+        or len(dates) > 2000
+        or any(
+            type(part) is not tuple
+            or len(part) != 2
+            or type(part[0]) is not str
+            or not part[0]
+            or type(part[1]) is not date
+            for part in dates
+        )
+        or len({part[0] for part in dates}) != len(dates)
+    ):
+        raise error("asset_value_inspection_scope_invalid")
+    from parsetrail.core.origination import project_tangible_value, value_history
+
+    with transaction_scope(store):
+        assets = {a.id for a in store.financial_accounts() if a.product_type == "tangible_asset"}
+        if {part[0] for part in dates} - assets:
+            raise error("asset_tangible_account_required")
+        excluded = eligible_value_revisions(store)
+        starts, ends, inactive = ownership_index(store)
+        indexed = {}
+        for saved in value_history(store):
+            if saved[0] not in excluded:
+                indexed.setdefault(saved[1], []).append(saved)
+        result = []
+        for account, target in dates:
+            points = [p for p in indexed.get(account, ()) if p[2] <= target.isoformat()]
+            point = max(points, key=lambda p: (p[2], p[0])) if points else None
+            if account in inactive or account in starts and target < starts[account]:
+                result.append(
+                    AssetDispositionValue(
+                        account, target, None, None, None, None, None, "Outside confirmed ownership; value unknown"
+                    )
+                )
+                continue
+            if point is None:
+                result.append(
+                    AssetDispositionValue(
+                        account,
+                        target,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        "No eligible value on or before the selected date",
+                    )
+                )
+                continue
+            number, _account, day, amount, rate, _reason, _version, _created = point
+            value_day = date.fromisoformat(day)
+            projected = project_tangible_value(amount, rate, value_day, target)
+            qualification = (
+                "Independent value at the selected end date; no money is posted"
+                if projected is not None
+                else "Value unknown at the selected date; annual change is missing or projection exceeds limits"
+            )
+            if account in ends and target >= ends[account]:
+                qualification += "; pre-disposition inspection only, holding remains ended"
+            result.append(
+                AssetDispositionValue(account, target, number, value_day, amount, rate, projected, qualification)
+            )
+        return tuple(result)
+
+
 def eligible_value_revisions(store):
     records = history(store)
     gift_points = {e.gift_value_revision_id for e in records if e.gift_value_revision_id is not None}
@@ -1353,6 +1457,16 @@ def validate(store):
         if actual_accounts != {key: (name, kind, "internal", "normal") for key, name, kind in ACCOUNTS.values()}:
             raise error("asset_internal_account_integrity")
     for event in records:
+        if event.has_claim is not None and event.kind not in {"theft", "total_loss"}:
+            raise error("asset_claim_choice_integrity")
+        if event.has_claim is False and (
+            event.claim_status is not None
+            or event.insurer
+            or event.claim_reference
+            or event.expected_compensation_minor is not None
+            or event.receipts
+        ):
+            raise error("asset_claim_choice_integrity")
         if event.kind not in KINDS or (
             event.kind in {"gift", "sale"}
             and (
