@@ -6,6 +6,10 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Asset event confirmation performance](docs/work/2026-12-05-asset-event-save-performance.md)
+is selected: measure and fix the reported minute-long save using disposable profile
+copies; preserve live data and financial/write authority.
+
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily
 migration awaits explicit authorization; no notices will be acknowledged for the

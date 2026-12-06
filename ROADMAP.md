@@ -40,6 +40,10 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
+[Asset event confirmation performance](docs/work/2026-12-05-asset-event-save-performance.md)
+is selected to measure and remove the dominant cost in populated loss/claim saves,
+including post-save refresh, while retaining exact atomicity and fresh proof.
+
 [Tangible valuation history](docs/work/2026-12-05-tangible-valuation-history.md)
 is implemented and agent-verified: separate observations, corrections and withdrawals
 with a preserving schema45 migration and backward-date correction. History remains

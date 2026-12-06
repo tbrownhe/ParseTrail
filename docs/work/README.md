@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Asset event confirmation performance](2026-12-05-asset-event-save-performance.md) | Client asset review performance | Investigation: profile the reported minute-long claim save on a disposable populated copy, then fix the largest measured cost without weakening accounting or freshness. |
 | [Tangible valuation history](2026-12-05-tangible-valuation-history.md) | Client tangible valuations | Complete: Add / Correct / Withdraw observations and explicit historical-rate comparison; preserving schema45, independent integrity/design, native/fresh discovery and final audit pass. Daily profile unchanged; owner/platform/release separate. |
 | [Asset claim review refinements](2026-12-05-asset-claim-review-refinements.md) | Client asset review | Complete: dated independent values, explicit claim choice and complete contextual payout search; preserving schema44, independent integrity, native/fresh discovery and read-only final audit pass. Daily profile unchanged; owner/platform/release separate. |
 | [Tangible asset gifts, sales, losses and insurance claims](2026-12-05-asset-loss-claims.md) | Client asset accounting, review and reports | Complete: preserving schema43, gift/sale/loss and optional insurance, qualified net worth. Independent financial/native and fresh discovery/rechecks pass; no live-profile changes, owner/platform/release separate. |
