@@ -81,6 +81,13 @@ entries. Existing lender payment journals are reused when insurer funding claims
 their complete available clearing endpoint. Current transfer preparation excludes
 externally funded endpoints without claiming an owned bank match.
 
+When an asset receipt replaces an ordinary review or pending-transfer choice, read
+the complete pending revision chains only for the exact selected receipt identities.
+Normal selected ordinary preview/post still verifies current source, ownership and
+capacity authority. Saving one asset event does not materialize unrelated pending
+movements. Admission, explicit audits and transfer-wide inventories retain their
+complete-history validation scope.
+
 Tangible holdings and the separate estimated-net-worth snapshot honor explicit gift
 starts and sale/loss ends. Independent values remain nonposting; each owned tangible
 estimate replaces its book contribution in that projection rather than being added

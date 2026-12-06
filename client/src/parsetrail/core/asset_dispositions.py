@@ -1100,7 +1100,8 @@ def _release_ordinary_receipts(store, candidates, reason):
     from parsetrail.core.preferences import Preferences
     from parsetrail.core.transfer_batch import profile_identity
 
-    pending = {r.row_id: r for r in read_history(store)}
+    selected_rows = frozenset(candidate.identity for candidate in candidates)
+    pending = {r.row_id: r for r in read_history(store, row_ids=selected_rows)}
     selections = tuple(
         ordinary_changes.OrdinaryChangeSelection(
             candidate.identity, "needs_review", expected_entry_key=candidate.entry_key

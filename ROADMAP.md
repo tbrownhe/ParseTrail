@@ -41,8 +41,10 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 ## V2 review stability and migration baseline
 
 [Asset event confirmation performance](docs/work/2026-12-05-asset-event-save-performance.md)
-is selected to measure and remove the dominant cost in populated loss/claim saves,
-including post-save refresh, while retaining exact atomicity and fresh proof.
+is implemented and independently verified: selected receipt-history validation
+reduces populated confirmation from 100.6 s to 2.6 s without weakening selected
+proof, atomicity or complete audits. Worker save/refresh is 2.33 s; focused/native
+checks pass. No schema change or live-profile mutation.
 
 [Tangible valuation history](docs/work/2026-12-05-tangible-valuation-history.md)
 is implemented and agent-verified: separate observations, corrections and withdrawals
