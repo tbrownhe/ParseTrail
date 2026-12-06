@@ -96,15 +96,15 @@ def test_accounts_context_action_uses_product_metadata_and_exact_selected_id(
         }
         assert items["cash"].data(Qt.UserRole + 1) != "tangible_asset"
         window.accounts_list.setCurrentItem(items["cash"])
-        assert not window.tangible_value_button.isVisible()
+        assert window.account_primary.text() == "Review openings / values…"
         window.accounts_list.setCurrentItem(items["tangible:second"])
-        assert window.tangible_value_button.isVisible() and window.tangible_value_button.isEnabled()
+        assert window.account_primary.isVisible() and window.account_primary.isEnabled()
         assert items["tangible:second"].data(Qt.UserRole + 1) == "tangible_asset"
         # Presentation text grants no identity or product authority.
         items["tangible:second"].setText("Ordinary account label")
-        assert window.tangible_value_button.isVisible()
+        assert window.account_primary.isVisible()
         artifacts.capture("01-selected-asset-context-action", window)
-        assert window.tangible_button in window._account_management_actions
+        assert window.tangible_assets_action in window.account_more_menu.actions()
         modals = ModalSteps(qtbot)
 
         def inspect_manager(dialog):
@@ -120,11 +120,11 @@ def test_accounts_context_action_uses_product_metadata_and_exact_selected_id(
             close_modal(qtbot, dialog)
 
         modals.arm((TangibleAssets, inspect_manager))
-        qtbot.mouseClick(window.tangible_value_button, Qt.LeftButton)
+        qtbot.mouseClick(window.account_primary, Qt.LeftButton)
         modals.finish()
         assert window.accounts_list.currentItem().data(Qt.UserRole) == "tangible:second"
         window.accounts_list.setCurrentItem(items["cash"])
-        assert not window.tangible_value_button.isVisible()
+        assert window.account_primary.text() == "Review openings / values…"
         assert current.profile_path.read_bytes() == before
     finally:
         close_window(qtbot, window)
@@ -148,8 +148,9 @@ def test_report_to_empty_observations_to_tangible_estimate_preserves_as_of_zero_
         if window.accounts_list.item(i).data(Qt.UserRole) == "tangible:second"
     )
     window.accounts_list.setCurrentItem(selected)
-    qtbot.mouseClick(window.account_details_toggle, Qt.LeftButton)
-    reports = window._positions_view
+    window.navigation.setCurrentRow(window.REPORTS)
+    reports = window._reports_view
+    reports.tabs.setCurrentIndex(4)
     wait_for_reports(reports)
     reports.as_of.setDate(QDate(2026, 10, 15))
     wait_for_reports(reports)

@@ -42,7 +42,7 @@ def test_accounts_menu_file_flow_imports_setup_then_exports_exact_local_json(
     try:
         wait_for_inventory(window)
         window.navigation.setCurrentRow(window.ACCOUNTS)
-        assert window.import_account_setup_button.isEnabled()
+        assert window.import_account_setup_action.isEnabled()
         artifacts.capture("01-empty-accounts-import-setup-discovery", window)
         modals.arm((AccountSetupImport, confirm))
         window.import_account_setup_action.trigger()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -127,6 +128,7 @@ class ReviewedEntryDrilldown(QDialog):
         expected_total_minor=None,
         parent=None,
         review_available=False,
+        focus_entry_key=None,
     ):
         super().__init__(parent)
         install_initial_focus(self)
@@ -135,10 +137,11 @@ class ReviewedEntryDrilldown(QDialog):
         self.jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
         self.start, self.end = start, end
         self.expected_total_minor = expected_total_minor
+        self.focus_entry_key = focus_entry_key
         self._source_labels = {}
         self._review_targets = {}
         self.drilldown: report_drilldown.ReviewedEntryDrilldown | None = None
-        self.setWindowTitle("Current reviewed journal entries")
+        self.setWindowTitle("Selected journal entry" if focus_entry_key else "Current reviewed journal entries")
         self.resize(1040, 700)
         layout = QVBoxLayout(self)
         self.scope = QLabel()
@@ -221,6 +224,10 @@ class ReviewedEntryDrilldown(QDialog):
         self.review_source_button.clicked.connect(self._review_source)
         self.review_source_button.setVisible(review_available)
         sources.addWidget(self.review_source_button)
+        self.focus_original = QPushButton("Open selected activity entry original…")
+        self.focus_original.setVisible(bool(focus_entry_key))
+        self.focus_original.clicked.connect(self._open_focus_original)
+        sources.addWidget(self.focus_original)
         layout.addLayout(sources)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         self.refresh_button = buttons.addButton("Refresh entries", QDialogButtonBox.ActionRole)
@@ -239,7 +246,15 @@ class ReviewedEntryDrilldown(QDialog):
             result, summaries = run_profile_request(
                 self,
                 self.profile,
-                CompoundCommand("reviewed_entry_drilldown", (self.account_id,), {"start": self.start, "end": self.end}),
+                CompoundCommand(
+                    "reviewed_entry_drilldown",
+                    (self.account_id,),
+                    {
+                        "start": self.start,
+                        "end": self.end,
+                        **({"focus_entry_key": self.focus_entry_key} if self.focus_entry_key else {}),
+                    },
+                ),
                 preferences_paths=self.preferences_paths,
             )
         except (ProfileFormatError, sqlite3.Error, OSError) as exc:
@@ -253,11 +268,16 @@ class ReviewedEntryDrilldown(QDialog):
             self.stale_note.clear()
             self._selected()
             return
-        self.drilldown = result
+        selected_entry = getattr(result, "selected_entry", None)
+        selected_inspection = getattr(result, "selected_inspection", False)
+        display_result = (
+            replace(result, entries=(selected_entry,)) if selected_inspection and selected_entry is not None else result
+        )
+        self.drilldown = display_result
         self._source_labels = {
             summary.source_sha256: f"{document_title(summary)} · {document_period(summary)}" for summary in summaries
         }
-        self.model.replace(result)
+        self.model.replace(display_result)
         report = result.report
         labels = self.model.labels
         self.scope.setToolTip(f"Account ID: {result.account.id}")
@@ -287,13 +307,58 @@ class ReviewedEntryDrilldown(QDialog):
             if self.expected_total_minor is not None and result.total_minor != self.expected_total_minor
             else ""
         )
-        if result.entries:
-            self.table.selectRow(0)
+        if selected_inspection:
+            included = selected_entry is not None and any(entry.key == selected_entry.key for entry in result.entries)
+            self.total.setText(
+                "Selected current reviewed entry · Included in this period's non-opening reviewed activity total"
+                if included
+                else "Selected entry · Excluded from this period's non-opening reviewed activity total"
+            )
+            exclusion = getattr(result, "selected_entry_exclusion", None)
+            reasons = {
+                "inactive": "This entry was corrected, reversed or withdrawn.",
+                "unreviewed": "This entry is not reviewed.",
+                "opening": "This is an opening entry; its position effect is separate from non-opening activity.",
+                "outside_period": "This entry is outside the selected accounting-date period.",
+            }
+            self.qualification.setText(
+                reasons.get(exclusion, "")
+                + " Selected entry and its correction history only. Pending activity, account balance and profile coverage are not measured here."
+            )
+            self.report_limits.setText(
+                "The entry's exact stored postings and related correction / withdrawal history are inspectable below. "
+                "Entry inspection does not establish an account position; opening effects and in-period activity have different scopes."
+            )
+            self.stale_note.clear()
+        if display_result.entries:
+            target = next(
+                (index for index, entry in enumerate(display_result.entries) if entry.key == self.focus_entry_key), None
+            )
+            self.table.selectRow(target if target is not None else 0)
+            if self.focus_entry_key and target is None:
+                self.stale_note.setText(
+                    "The selected activity entry is outside the current reviewed books in this period. These current rows do not replace it. Open its original or inspect its owning correction history."
+                )
         else:
             self._selected()
             self.entry_summary.setText("No reviewed entries in this period. Pending evidence is not zero activity.")
             self.details.setPlainText(
                 "No active reviewed entries in this account and period. Pending evidence is not zero activity."
+            )
+            if self.focus_entry_key:
+                self.entry_summary.setText(
+                    "The selected activity entry is historical or outside the current reviewed books in this period. Open its original or inspect its owning correction history."
+                )
+
+    def _open_focus_original(self):
+        from parsetrail.gui.original_navigation import navigate_to_original
+
+        if self.focus_entry_key:
+            navigate_to_original(
+                self,
+                (OriginalJournalRequest(self.focus_entry_key, "Selected account activity entry"),),
+                profile=self.profile,
+                preferences_paths=self.preferences_paths,
             )
 
     def _tag_selection(self, *_args):
@@ -301,6 +366,7 @@ class ReviewedEntryDrilldown(QDialog):
             self.tag_bar.selection(())
             return
         links = {link.derived_observation_id: link.row_id for link in self.drilldown.report.loan_source_links}
+        links.update(getattr(self.drilldown, "selected_source_parents", ()))
         row_ids = tuple(
             dict.fromkeys(
                 links.get(allocation.observation_id, allocation.observation_id)
@@ -357,6 +423,7 @@ class ReviewedEntryDrilldown(QDialog):
             for link in result.report.loan_source_links
             if link.derived_observation_id is not None
         }
+        selected_parents = dict(getattr(result, "selected_source_parents", ()))
         # A multi-account document may support both sides of one transfer. Keep
         # the selected financial account's row ahead of its counterpart.
         source_postings = sorted(entry.postings, key=lambda posting: posting.account_id != result.account.id)
@@ -376,7 +443,7 @@ class ReviewedEntryDrilldown(QDialog):
                     link = derived_sources[row_id]
                     self._review_targets.setdefault(link.source_sha256, link.row_id)
                 elif row_id in source_rows:
-                    self._review_targets.setdefault(source_rows[row_id], row_id)
+                    self._review_targets.setdefault(source_rows[row_id], selected_parents.get(row_id, row_id))
         loan_event = next((event for event in result.report.loan_events if event.event_id == entry.event_id), None)
         if loan_event is not None:
             if loan_event.manifest.bank is not None:

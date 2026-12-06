@@ -39,10 +39,8 @@ def test_fast_edit_has_one_panel_one_refresh_and_no_hidden_report_reads(
         wait_for_reports(window._reports_view)
     window.navigation.setCurrentRow(window.ACCOUNTS)
     select_account(window, "occu-checking")
-    if preload_reports:
-        window.account_details_toggle.click()
-        wait_for_reports(window._positions_view)
-        window.account_details_toggle.click()
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     loaded(qtbot, window.account_documents_browser)
     service = window.profile_jobs.service
     submitted, progress, editors, inventories, invalidations = [], [], [], [], []
@@ -61,7 +59,7 @@ def test_fast_edit_has_one_panel_one_refresh_and_no_hidden_report_reads(
         progress.append(dialog.windowTitle())
         QDialog.showEvent(dialog, event)
 
-    for view in (item for item in (window._positions_view, window._reports_view) if item is not None):
+    for view in (item for item in (window._reports_view,) if item is not None):
         invalidate = view.invalidate
 
         def tracked_invalidate(*, read=True, original=invalidate):
@@ -95,16 +93,17 @@ def test_fast_edit_has_one_panel_one_refresh_and_no_hidden_report_reads(
 
     timer.timeout.connect(edit_visible)
     timer.start()
-    window.edit_account_button.click()
+    window.edit_financial_account_action.trigger()
     wait_for_inventory(window)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     loaded(qtbot, window.account_documents_browser)
     QTest.qWait(100)
     assert len(editors) == 1 and progress == []
-    assert inventories == [True] and invalidations == ([False, False] if preload_reports else [])
+    assert inventories == [True] and invalidations == ([False] if preload_reports else [])
     assert window.accounts_list.currentItem().data(256) == "occu-checking"
     if preload_reports:
-        assert not window._positions_view._loaded and not window._reports_view._loaded
-        assert not window._positions_view.reports_pending and not window._reports_view.reports_pending
+        assert not window._reports_view._loaded
+        assert not window._reports_view.reports_pending
     reads = [command for operation, command in submitted if operation == "compound.read"]
     assert [tuple(item.method for item in command.args) for command in reads] == [
         ("active_financial_accounts", "institutions", "financial_account_scope_locked", "account_identity_lock"),
@@ -130,6 +129,7 @@ def test_slow_account_read_has_one_cancelable_surface_and_never_opens_editor(qtb
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.ACCOUNTS)
     select_account(window, "occu-checking")
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     loaded(qtbot, window.account_documents_browser)
     entered, release = Event(), Event()
     original = ProfileStore.financial_account_scope_locked
@@ -157,7 +157,7 @@ def test_slow_account_read_has_one_cancelable_surface_and_never_opens_editor(qtb
     timer.timeout.connect(cancel_visible)
     timer.start()
     try:
-        window.edit_account_button.click()
+        window.edit_financial_account_action.trigger()
         assert shown == ["Loading account details"] and warnings == []
         assert "canceled" in window.status.text() and "not changed" in window.status.text()
         assert not window.findChildren(FinancialAccountDialog)
@@ -278,6 +278,7 @@ def test_edit_never_shows_an_unintended_native_top_level_window(qtbot, qapp, tmp
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.ACCOUNTS)
     select_account(window, "occu-checking")
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     loaded(qtbot, window.account_documents_browser)
     # The GUI stack owns this native filter until explicit removal. Observe all
     # top-level HWNDs, including parentless controls with no QDialog Show event.
@@ -295,7 +296,7 @@ def test_edit_never_shows_an_unintended_native_top_level_window(qtbot, qapp, tmp
     timer.timeout.connect(close_editor)
     timer.start()
     try:
-        window.edit_account_button.click()
+        window.edit_financial_account_action.trigger()
         QTest.qWait(10)
         assert shown == ["Edit financial account"]
     finally:

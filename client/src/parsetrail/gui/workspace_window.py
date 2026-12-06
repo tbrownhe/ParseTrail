@@ -55,7 +55,7 @@ from parsetrail.core.statement_summary_review import SUMMARY_VALUE_PARSERS
 from parsetrail.core.workspace import ImportSkipped, Workspace, WorkspaceError, normalize_import_paths
 from parsetrail.gui.account_binding_review import AccountBindingReview
 from parsetrail.gui.account_consolidation import AccountConsolidation
-from parsetrail.gui.account_documents import AccountDocuments
+from parsetrail.gui.account_workspace import AccountWorkspace
 from parsetrail.gui.batch_account_assignment import BatchAccountAssignment
 from parsetrail.gui.batch_import import (
     BatchImportReport,
@@ -202,7 +202,6 @@ class WorkspaceWindow(QMainWindow):
         self._document_preferences = None
         self._initial_post_pending = None
         self._previous_completed_source = None
-        self._positions_view = None
         self._review_source_override = None
         self._account_browser_review = False
         self._account_browser_refreshing = False
@@ -642,7 +641,7 @@ class WorkspaceWindow(QMainWindow):
         self.next_document_button.clicked.connect(self._next_document)
         document_switch.addWidget(self.next_document_button)
         header_layout.addLayout(document_switch)
-        self.back_to_account_documents = QPushButton("Back to account statements")
+        self.back_to_account_documents = QPushButton("Back to account workspace")
         self.back_to_account_documents.clicked.connect(self._back_to_account_statements)
         self.back_to_account_documents.hide()
         header_layout.addWidget(self.back_to_account_documents)
@@ -780,12 +779,8 @@ class WorkspaceWindow(QMainWindow):
         accounts = QWidget()
         accounts_layout = QVBoxLayout(accounts)
         self.pages.addWidget(accounts)
-        accounts_note = QLabel("Your accounts")
-        accounts_note.setStyleSheet("font-size: 16px; font-weight: 600")
-        accounts_note.setWordWrap(True)
-        accounts_layout.addWidget(accounts_note)
         self.accounts_list = QListWidget()
-        self.accounts_list.setAccessibleName("Your financial accounts")
+        self.accounts_list.setAccessibleName("Your accounts")
         self.accounts_list.setWordWrap(True)
         self.account_documents_browser = StatementBrowser(
             workspace,
@@ -795,70 +790,36 @@ class WorkspaceWindow(QMainWindow):
         )
         self.account_documents_browser.review_requested.connect(self._review_account_browser_source)
         self.account_documents_browser.import_requested.connect(self._choose_import)
-        self.account_documents = AccountDocuments(self.accounts_list, self.account_documents_browser, self)
-        accounts_layout.addWidget(self.account_documents, 1)
+        self.account_workspace = AccountWorkspace(workspace, self.accounts_list, self.account_documents_browser, self)
+        self.account_workspace.routeRequested.connect(self._account_workspace_route)
+        accounts_layout.addWidget(self.account_workspace, 1)
         self.accounts_list.currentItemChanged.connect(self._account_document_selected)
-        self.accounts_list.itemDoubleClicked.connect(self._edit_account)
+        self.accounts_list.itemDoubleClicked.connect(self._edit_selected_account)
         self.accounts_status = QLabel("Loading accounts…")
         self.accounts_status.setWordWrap(True)
         accounts_layout.addWidget(self.accounts_status)
-        account_actions = QHBoxLayout()
-        self.account_button = QPushButton("Add account…")
-        self.account_button.clicked.connect(self._add_account)
-        account_actions.addWidget(self.account_button)
-        self.tangible_button = QPushButton("Tangible assets…")
-        self.tangible_button.clicked.connect(self._review_tangible_assets)
-        account_actions.addWidget(self.tangible_button)
-        self.asset_history_button = QPushButton("Asset history…")
-        self.asset_history_button.clicked.connect(self._open_asset_history)
-        account_actions.addWidget(self.asset_history_button)
-        self.edit_account_button = QPushButton("Edit account…")
-        self.edit_account_button.clicked.connect(self._edit_account)
-        account_actions.addWidget(self.edit_account_button)
-        self.tangible_value_button = QPushButton("Value / annual change…")
-        self.tangible_value_button.setAccessibleName("Selected tangible asset value and annual change")
-        self.tangible_value_button.clicked.connect(self._review_selected_tangible_asset)
-        self.tangible_value_button.hide()
-        account_actions.addWidget(self.tangible_value_button)
-        self.import_account_setup_button = QPushButton("Import account setup…")
-        self.import_account_setup_button.clicked.connect(self._import_account_setup)
-        account_actions.addWidget(self.import_account_setup_button)
-        self.consolidate_accounts_button = QPushButton("Consolidate accounts…")
-        self.consolidate_accounts_button.setObjectName("consolidateAccounts")
-        self.consolidate_accounts_button.clicked.connect(self._consolidate_accounts)
-        account_actions.addWidget(self.consolidate_accounts_button)
-        self.openings_button = QPushButton("Review source-backed openings…")
-        self.openings_button.clicked.connect(self._review_openings)
-        account_actions.addWidget(self.openings_button)
-        self.openings_button.hide()
-        self.categories_button = QPushButton("Manage categories…")
-        self.categories_button.clicked.connect(self._edit_categories)
-        account_actions.addWidget(self.categories_button)
-        self.account_more = QPushButton("More…")
+        self.account_primary = QPushButton("Review openings / values…", self.account_workspace)
+        self.account_primary.clicked.connect(self._review_selected_account_values)
+        self.account_workspace.header_actions.addWidget(self.account_primary)
+        self.account_more = QPushButton("More…", self.account_workspace)
         self.account_more_menu = QMenu(self.account_more)
         self.account_more.setMenu(self.account_more_menu)
+        self.account_more_menu.addAction(self.add_financial_account_action)
+        self.account_more_menu.addAction(self.edit_financial_account_action)
+        self.tangible_assets_action = self.account_more_menu.addAction(
+            "Manage tangible assets…", self._review_tangible_assets
+        )
+        self.asset_history_action = self.account_more_menu.addAction(
+            "Ownership event history…", self._open_asset_history
+        )
+        self.categories_action = self.account_more_menu.addAction("Manage categories…", self._edit_categories)
+        self.account_more_menu.addSeparator()
+        self.account_more_menu.addAction(self.source_opening_action)
+        self.account_more_menu.addAction(self.source_values_action)
+        self.account_more_menu.addAction(self.consolidate_accounts_action)
+        self.account_more_menu.addAction(self.import_account_setup_action)
         self.account_more_menu.addAction(self.export_account_setup_action)
-        self._account_management_actions = {}
-        for button in (
-            self.tangible_button,
-            self.consolidate_accounts_button,
-            self.categories_button,
-            self.openings_button,
-        ):
-            button.hide()
-            self._account_management_actions[button] = self.account_more_menu.addAction(button.text(), button.click)
-        account_actions.addWidget(self.account_more)
-        account_actions.addStretch()
-        accounts_layout.addLayout(account_actions)
-        self.account_details_toggle = QPushButton("Balances and history…")
-        self.account_details_toggle.setCheckable(True)
-        accounts_layout.addWidget(self.account_details_toggle)
-        self.positions_container = QWidget()
-        self.positions_host = QVBoxLayout(self.positions_container)
-        self.positions_host.setContentsMargins(0, 0, 0, 0)
-        self.positions_container.hide()
-        accounts_layout.addWidget(self.positions_container, 2)
-        self.account_details_toggle.toggled.connect(self._toggle_account_details)
+        self.account_workspace.header_actions.addWidget(self.account_more)
 
         reports = QWidget()
         report_layout = QVBoxLayout(reports)
@@ -943,7 +904,7 @@ class WorkspaceWindow(QMainWindow):
         if self._transfers_view is not None:
             self._transfers_view.set_active(page == self.TRANSFERS)
         self.documents_browser.set_active(page == self.DOCUMENTS)
-        self.account_documents_browser.set_active(page == self.ACCOUNTS and not self.account_details_toggle.isChecked())
+        self.account_workspace.set_active(page == self.ACCOUNTS)
         if page == self.REVIEW:
             self._review_tab_changed(self.review_tabs.currentIndex())
         elif page in (self.BUDGET, self.REPORTS):
@@ -959,8 +920,6 @@ class WorkspaceWindow(QMainWindow):
                     self._budget_context_notice = "Document dates unknown · Choose a budget month"
             view.tabs.setCurrentIndex(2 if page == self.BUDGET else self._last_report_tab)
             self._update_report_context()
-        elif page == self.ACCOUNTS and self.account_details_toggle.isChecked():
-            self._ensure_report_view(self.ACCOUNTS)
         elif page == self.TRANSFERS:
             self._ensure_transfers_view().set_active(True)
         if hasattr(self, "status"):
@@ -972,10 +931,7 @@ class WorkspaceWindow(QMainWindow):
         if self._account_browser_refreshing:
             return
         item = self.accounts_list.currentItem()
-        self.account_documents_browser.set_account(
-            item.data(Qt.UserRole) if item is not None else None,
-            item.text().split("\n", 1)[0] if item is not None else "",
-        )
+        self.account_workspace.select_account(item)
 
     def _review_tab_changed(self, index):
         if self._global_review is not None:
@@ -1058,28 +1014,17 @@ class WorkspaceWindow(QMainWindow):
         self.navigation.setCurrentRow(self.ACCOUNTS)
 
     def _ensure_report_view(self, page):
-        attribute = "_positions_view" if page == self.ACCOUNTS else "_reports_view"
-        view = getattr(self, attribute)
+        view = self._reports_view
         if view is None:
-            view = ReviewedReportsDialog(
-                self.workspace.profile_path,
-                self,
-                embedded=True,
-                initial_tab=4 if page == self.ACCOUNTS else 0,
-                positions_only=page == self.ACCOUNTS,
-            )
-            setattr(self, attribute, view)
-            view.review_requested.connect(lambda: self._open_pending_review(page))
+            view = self._reports_view = ReviewedReportsDialog(self.workspace.profile_path, self, embedded=True)
+            view.review_requested.connect(lambda: self._open_pending_review(self.REPORTS))
             view.source_review_requested.connect(self._review_report_source)
             view.tags_changed.connect(self._tags_changed)
-            if page != self.ACCOUNTS:
-                view.review_pending_button.hide()
-                view.tabs.currentChanged.connect(self._report_tab_changed)
-                view.budget_month.dateChanged.connect(self._update_report_context)
-                view.categories_changed.connect(self._categories_changed)
-            (self.positions_host if page == self.ACCOUNTS else self.reports_host).addWidget(view)
-            if page == self.ACCOUNTS:
-                view.positions_table.selectionModel().currentRowChanged.connect(self._position_selected)
+            view.review_pending_button.hide()
+            view.tabs.currentChanged.connect(self._report_tab_changed)
+            view.budget_month.dateChanged.connect(self._update_report_context)
+            view.categories_changed.connect(self._categories_changed)
+            self.reports_host.addWidget(view)
             view.export_jobs.busy_changed.connect(self._embedded_busy)
         elif view._loaded.get(view.tabs.currentIndex()) != view._key(view.tabs.currentIndex()):
             view._queue_selected_read(0)
@@ -1166,34 +1111,150 @@ class WorkspaceWindow(QMainWindow):
     def _update_tangible_value_action(self):
         item = self.accounts_list.currentItem()
         tangible = item is not None and item.data(Qt.UserRole + 1) == "tangible_asset"
-        self.tangible_value_button.setVisible(tangible)
-        self.tangible_value_button.setEnabled(tangible and not self.inventory_pending and not self._write_in_progress())
+        self.account_primary.setText("Value / annual change…" if tangible else "Review openings / values…")
+        self.account_primary.setEnabled(
+            item is not None and not self.inventory_pending and not self._write_in_progress()
+        )
+        self.asset_history_action.setVisible(tangible)
+
+    def _edit_selected_account(self, *_args):
+        item = self.accounts_list.currentItem()
+        if item is not None and item.data(Qt.UserRole + 1) == "tangible_asset":
+            self._review_selected_tangible_asset()
+        else:
+            self._edit_account()
+
+    def _review_selected_account_values(self):
+        item = self.accounts_list.currentItem()
+        if item is None:
+            return
+        if item.data(Qt.UserRole + 1) == "tangible_asset":
+            self._review_selected_tangible_asset()
+        else:
+            from parsetrail.gui.account_anchors import AccountAnchors
+
+            exec_disposable(
+                AccountAnchors(
+                    self.workspace.profile_path,
+                    account_id=item.data(Qt.UserRole),
+                    parent=self,
+                    as_of=self.account_workspace.as_of.date().toPython(),
+                )
+            )
+            self._refresh_changed_profile()
+
+    def _account_workspace_route(self, reference):
+        if reference is None or self._closing or self._write_in_progress():
+            return
+        route = reference.route
+        if route == "original":
+            from parsetrail.core.original_navigation import (
+                OriginalDocumentRequest,
+                OriginalJournalRequest,
+                OriginalRowRequest,
+            )
+            from parsetrail.gui.original_navigation import navigate_to_original
+
+            context = f"Account {self.account_workspace.identity.text()} · inspection {self.account_workspace.as_of.date().toString('yyyy-MM-dd')}"
+            if reference.row_id:
+                request = OriginalRowRequest(reference.row_id, reference.source_sha256, context)
+            elif reference.entry_key:
+                request = OriginalJournalRequest(reference.entry_key, context)
+            elif reference.source_sha256:
+                request = OriginalDocumentRequest(reference.source_sha256, context)
+            else:
+                return
+            navigate_to_original(
+                self,
+                (request,),
+                profile=self.workspace.profile_path,
+                preferences_paths=self.workspace.preferences_paths,
+            )
+        elif route == "review" and reference.source_sha256:
+            self._review_account_browser_source(reference.source_sha256)
+            if self._account_browser_review and self._review_source_id == reference.source_sha256 and reference.row_id:
+                view = self._review_widget
+                navigation = getattr(view, "navigation", None)
+                if navigation is not None:
+                    navigation.reveal_row(reference.row_id)
+                    if getattr(view, "review_pending", False):
+                        view._selected_after_read = reference.row_id
+        elif route == "review" and reference.entry_key:
+            from parsetrail.gui.report_drilldown import ReviewedEntryDrilldown
+
+            selected = next(
+                (
+                    row
+                    for row in self.account_workspace.activity.rows.values()
+                    if any(ref.entry_key == reference.entry_key for ref in row.references)
+                ),
+                None,
+            )
+            cutoff = self.account_workspace.as_of.date().toPython()
+            start = selected.date if selected is not None and selected.date is not None else date.min
+            end = start + timedelta(days=1) if start != date.min else cutoff + timedelta(days=1)
+            dialog = ReviewedEntryDrilldown(
+                self.workspace.profile_path,
+                reference.account_id,
+                start=start,
+                end=end,
+                parent=self,
+                preferences_paths=self.workspace.preferences_paths,
+                review_available=True,
+                focus_entry_key=reference.entry_key,
+            )
+            dialog.source_review_requested.connect(self._review_account_entry_source)
+            dialog.tags_changed.connect(self._tags_changed)
+            exec_disposable(dialog)
+        elif route in ("opening", "dated_value"):
+            from parsetrail.gui.account_anchors import AccountAnchors
+
+            exec_disposable(
+                AccountAnchors(
+                    self.workspace.profile_path,
+                    account_id=reference.account_id,
+                    parent=self,
+                    initial_tab="source_values" if route == "dated_value" and reference.source_sha256 else None,
+                    as_of=self.account_workspace.as_of.date().toPython(),
+                )
+            )
+            self._refresh_changed_profile()
+        elif route == "account_edit":
+            self._edit_selected_account()
+        elif route == "valuation":
+            self._open_tangible_assets(account_id=reference.account_id)
+        elif route == "asset_event":
+            from parsetrail.gui.asset_disposition import open_asset_event
+
+            open_asset_event(
+                self.workspace.profile_path,
+                self,
+                preferences_paths=self.workspace.preferences_paths,
+                event_id=reference.event_id,
+                asset_account_id=reference.account_id,
+            )
+            self._refresh_changed_profile()
+
+    def _review_account_entry_source(self, source_id, row_id):
+        from parsetrail.core.account_workspace import AccountWorkspaceReference
+
+        self._account_workspace_route(
+            AccountWorkspaceReference(
+                "review", self.account_workspace.account_id, source_sha256=source_id, row_id=row_id
+            )
+        )
 
     def _open_tangible_assets(self, *, account_id=None):
         if self._write_in_progress():
             return
         from parsetrail.gui.tangible_assets import TangibleAssets
 
-        dialog = TangibleAssets(self.workspace, self)
+        dialog = TangibleAssets(
+            self.workspace, self, as_of=self.account_workspace.as_of.date().toPython() if account_id else None
+        )
         dialog.selected_account_id = account_id
         exec_disposable(dialog)
         self._refresh_changed_profile()
-
-    def _toggle_account_details(self, checked):
-        self.account_documents.setVisible(not checked)
-        self.positions_container.setVisible(checked)
-        self.account_details_toggle.setText("Back to account statements" if checked else "Balances and history…")
-        self.account_documents_browser.set_active(not checked and self.navigation.currentRow() == self.ACCOUNTS)
-        if checked:
-            view = self._ensure_report_view(self.ACCOUNTS)
-            item = self.accounts_list.currentItem()
-            if item is not None:
-                account_id = item.data(Qt.UserRole)
-                view._selected_account_id = account_id
-                for index, row in enumerate(view.positions_model.rows):
-                    if row.account_id == account_id:
-                        view.positions_table.selectRow(index)
-                        break
 
     def _report_tab_changed(self, tab):
         if tab != 2:
@@ -1521,7 +1582,7 @@ class WorkspaceWindow(QMainWindow):
 
     def _open_pending_review(self, page):
         account_id = None
-        view = self._positions_view if page == self.ACCOUNTS else self._reports_view
+        view = self._reports_view
         if view is not None and view.tabs.currentIndex() in (1, 4):
             table = view.account_table if view.tabs.currentIndex() == 1 else view.positions_table
             model = view.account_model if view.tabs.currentIndex() == 1 else view.positions_model
@@ -1560,18 +1621,6 @@ class WorkspaceWindow(QMainWindow):
             self.status.setText("Import documents to start reviewing activity.")
             return
         self.navigation.setCurrentRow(self.REVIEW)
-
-    def _position_selected(self, *_args):
-        view = self._positions_view
-        index = view.positions_table.currentIndex()
-        if not index.isValid() or index.row() >= len(view.positions_model.rows):
-            return
-        account_id = view.positions_model.rows[index.row()].account_id
-        for position in range(self.accounts_list.count()):
-            item = self.accounts_list.item(position)
-            if item.data(Qt.UserRole) == account_id:
-                self.accounts_list.setCurrentItem(item)
-                break
 
     def _review_has_draft(self):
         draft = getattr(self._review_widget, "has_unsaved_draft", False)
@@ -1688,7 +1737,7 @@ class WorkspaceWindow(QMainWindow):
             bar = getattr(view, "tag_bar", None)
             if bar is not None:
                 bar.reload()
-        for view in (self._reports_view, self._positions_view):
+        for view in (self._reports_view,):
             if view is not None:
                 view.invalidate_tags()
 
@@ -1740,7 +1789,7 @@ class WorkspaceWindow(QMainWindow):
         )
 
     def _reports_writing(self):
-        return any(view is not None and view.export_jobs.writing for view in (self._positions_view, self._reports_view))
+        return any(view is not None and view.export_jobs.writing for view in (self._reports_view,))
 
     def _prepare_review_presentation_close(self, *, closing=False):
         for view in (self._review_widget, self._global_review):
@@ -1789,7 +1838,7 @@ class WorkspaceWindow(QMainWindow):
             self._transfers_view.hide()
             self._transfers_view.deleteLater()
             self._transfers_view = None
-        for attribute, host in (("_positions_view", self.positions_host), ("_reports_view", self.reports_host)):
+        for attribute, host in (("_reports_view", self.reports_host),):
             view = getattr(self, attribute)
             if view is not None:
                 if not view.shutdown():
@@ -1889,14 +1938,9 @@ class WorkspaceWindow(QMainWindow):
         self.documents_browser.set_active(False)
         self.account_documents_browser.set_active(False)
         self._inventory_revision = profile_revision(self.workspace.profile_path)
-        for page, view in ((self.ACCOUNTS, self._positions_view), (self.REPORTS, self._reports_view)):
-            if view is not None:
-                active = self.navigation.currentRow()
-                view.invalidate(
-                    read=active == page and self.account_details_toggle.isChecked()
-                    if page == self.ACCOUNTS
-                    else active in (self.BUDGET, self.REPORTS)
-                )
+        self.account_workspace.invalidate()
+        if self._reports_view is not None:
+            self._reports_view.invalidate(read=self.navigation.currentRow() in (self.BUDGET, self.REPORTS))
         if (force or revision_changed) and self._transfers_view is not None:
             self._transfers_view.invalidate(read=self.navigation.currentRow() == self.TRANSFERS)
         if (force or revision_changed) and self._review_widget is not None:
@@ -2005,7 +2049,7 @@ class WorkspaceWindow(QMainWindow):
                 self.accounts_status.setText("Account choices unavailable. Reload documents to retry.")
                 self.account_documents_browser.set_documents(())
                 self._account_browser_refreshing = False
-                self.account_documents.sync_accounts()
+                self.account_workspace.sync_accounts()
                 self._account_document_selected()
                 self.documents_browser.sync_selection()
             else:
@@ -2016,32 +2060,35 @@ class WorkspaceWindow(QMainWindow):
                 selected_id = self._inventory_account_selection
                 labels = cash_account_labels(worker.accounts)
                 names = Counter(account.name.casefold() for account in worker.accounts)
+                duplicates = Counter()
                 self.accounts_list.clear()
                 for account in worker.accounts:
-                    name = account.name if names[account.name.casefold()] == 1 else labels[account.id]
+                    duplicates[account.name.casefold()] += 1
+                    name = (
+                        account.name
+                        if names[account.name.casefold()] == 1
+                        else f"{account.name} ({duplicates[account.name.casefold()]})"
+                    )
                     product = account_product(account.product_type).label if account.product_type else "Account"
                     item = QListWidgetItem(f"{name}\n{product}")
                     item.setData(Qt.UserRole, account.id)
                     item.setData(Qt.UserRole + 1, account.product_type)
-                    item.setToolTip(labels[account.id])
+                    item.setData(Qt.UserRole + 2, account.kind)
+                    item.setToolTip(f"{labels[account.id]}\nAccount reference: {account.id}")
                     self.accounts_list.addItem(item)
                     if account.id == selected_id:
                         self.accounts_list.setCurrentItem(item)
                 self._account_browser_refreshing = False
-                self.account_documents.sync_accounts()
+                self.account_workspace.sync_accounts()
                 self._account_document_selected()
                 self.accounts_status.setText(
                     f"{len(worker.accounts)} account(s)"
                     if worker.accounts
                     else "No accounts yet. Add an account to connect your documents."
                 )
-                if self._positions_view is not None:
-                    self._position_selected()
             self._update_controls()
             self.documents_browser.set_active(self.navigation.currentRow() == self.DOCUMENTS)
-            self.account_documents_browser.set_active(
-                self.navigation.currentRow() == self.ACCOUNTS and not self.account_details_toggle.isChecked()
-            )
+            self.account_workspace.set_active(self.navigation.currentRow() == self.ACCOUNTS)
             if worker.error is None:
                 QTimer.singleShot(0, self, self._refresh_changed_profile)
                 if self._pending_loan_task_source is not None:
@@ -2202,22 +2249,23 @@ class WorkspaceWindow(QMainWindow):
         self.folder_action.setEnabled(self.import_folder_button.isEnabled())
         self.document_assign_action.setEnabled(batch_available)
         self.document_details_action.setEnabled(available)
-        for button in (self.account_button, self.edit_account_button, self.categories_button, self.openings_button):
-            button.setEnabled(batch_available)
+        for action in (
+            self.add_financial_account_action,
+            self.edit_financial_account_action,
+            self.categories_action,
+            self.source_opening_action,
+            self.tangible_assets_action,
+        ):
+            action.setEnabled(batch_available)
         self._update_tangible_value_action()
-        self.import_account_setup_button.setEnabled(batch_available and not self.profile_jobs.pending)
-        self.import_account_setup_action.setEnabled(self.import_account_setup_button.isEnabled())
+        self.import_account_setup_action.setEnabled(batch_available and not self.profile_jobs.pending)
         self.export_account_setup_action.setEnabled(batch_available and not self.profile_jobs.pending)
-        consolidation_available = (
+        self.consolidate_accounts_action.setEnabled(
             batch_available
             and not self.profile_jobs.pending
             and not self.inventory_pending
             and self.accounts_list.count() >= 2
         )
-        self.consolidate_accounts_action.setEnabled(consolidation_available)
-        self.consolidate_accounts_button.setEnabled(consolidation_available)
-        for button, action in self._account_management_actions.items():
-            action.setEnabled(button.isEnabled())
         self.batch_accounts_button.setEnabled(batch_available)
         self.batch_accounts_action.setEnabled(batch_available)
         self.review_document_button.setEnabled(available)
@@ -2478,7 +2526,7 @@ class WorkspaceWindow(QMainWindow):
 
     def _open_account_positions(self) -> None:
         self.navigation.setCurrentRow(self.ACCOUNTS)
-        self.account_details_toggle.setChecked(True)
+        self.account_workspace.tabs.setCurrentIndex(self.account_workspace.OVERVIEW)
 
     def _choose_import(self) -> None:
         sources, _filter = QFileDialog.getOpenFileNames(
@@ -2686,6 +2734,7 @@ class WorkspaceWindow(QMainWindow):
             self.profile_jobs.failed.connect(self._profile_job_failed)
             self.profile_jobs.busy_changed.connect(self._profile_job_busy)
             self.workspace = selected
+            self.account_workspace.set_workspace(selected)
             self.profile_label.setText(str(selected.profile_path))
             self.profile_label.setCursorPosition(0)
             self.profile_name.setText(profile_display_name(selected.profile_path))
@@ -3909,6 +3958,7 @@ class WorkspaceWindow(QMainWindow):
             self._close_after_job = True
             self.status.setText("Finishing the confirmed operation before closing…")
             return False
+        self.account_workspace.shutdown()
         self.import_settings_jobs.close()
         close_original_navigation(self)
         self._profile_job_handlers.clear()
@@ -3961,6 +4011,7 @@ class WorkspaceWindow(QMainWindow):
             self.status.setText("Finishing the confirmed operation before closing…")
             event.ignore()
             return
+        self.account_workspace.shutdown()
         self.import_settings_jobs.close()
         close_original_navigation(self)
         self._profile_job_handlers.clear()

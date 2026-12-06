@@ -57,7 +57,7 @@ def test_accounts_category_setup_refreshes_review_without_reload_and_cancel_keep
             close_dialog(qtbot, dialog)
 
         modals.arm((CategoryDialog, add_category))
-        qtbot.mouseClick(window.categories_button, Qt.LeftButton)
+        window.categories_action.trigger()
         modals.finish()
         qtbot.waitUntil(lambda: not window.inventory_pending and not window.profile_jobs.pending, timeout=15000)
         click_list_row(qtbot, window.navigation, window.DOCUMENTS)

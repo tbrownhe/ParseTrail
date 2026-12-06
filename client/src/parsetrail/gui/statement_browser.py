@@ -52,6 +52,8 @@ class StatementBrowser(QWidget):
         self._account_id = None
         self._account_name = ""
         self._documents = ()
+        self._account_contexts = {}
+        self._source_pages = {}
         self._preview_visible = True
         self._split_guard = False
         self._stacked_override = None
@@ -201,6 +203,8 @@ class StatementBrowser(QWidget):
         self._documents = ()
         self._account_id = None
         self._account_name = ""
+        self._account_contexts.clear()
+        self._source_pages.clear()
         self.search.clear()
         self.table.replace(())
         self.sync_selection()
@@ -218,10 +222,13 @@ class StatementBrowser(QWidget):
     def set_account(self, account_id, name=""):
         previous = self.table.selected_source()
         changed = account_id != self._account_id
+        if changed and self._account_id is not None:
+            self._account_contexts[self._account_id] = (previous, self.search.text())
         self._account_id, self._account_name = account_id, name
         if changed:
+            previous, query = self._account_contexts.get(account_id, (previous, ""))
             self.search.blockSignals(True)
-            self.search.clear()
+            self.search.setText(query)
             self.search.blockSignals(False)
             self.table.replace(self._documents if account_id is not None else (), previous)
         self._filter_account()
@@ -326,8 +333,10 @@ class StatementBrowser(QWidget):
             source_sha256=source,
             parent=self,
             embedded_target=self.target,
+            initial_page=self._source_pages.get(source),
         )
         self._operation.setProperty("browserGeneration", self._generation)
+        self._operation.setProperty("browserSource", source)
         self._operation.status_changed.connect(self._preview_status)
         self._operation.finished.connect(self._preview_finished)
         self.retry.setEnabled(False)
@@ -360,6 +369,10 @@ class StatementBrowser(QWidget):
         self._generation += 1
         operation, self._operation = self._operation, None
         if operation is not None and isValid(operation):
+            viewer = operation.viewer
+            pdf_view = getattr(viewer, "pdf_view", None) if viewer is not None and isValid(viewer) else None
+            if pdf_view is not None and isValid(pdf_view) and getattr(viewer, "ready", False):
+                self._source_pages[operation.property("browserSource")] = pdf_view.pageNavigator().currentPage() + 1
             try:
                 operation.status_changed.disconnect(self._preview_status)
                 operation.finished.disconnect(self._preview_finished)

@@ -30,9 +30,8 @@ def test_navigation_embeds_working_views_and_keeps_report_period(tmp_path):
         reports.end.setDate(QDate(2026, 11, 1))
         wait_for_reports(reports)
         window.navigation.setCurrentRow(window.ACCOUNTS)
-        window.account_details_toggle.setChecked(True)
-        wait_for_reports(window._positions_view)
-        assert window._positions_view.positions_model.rowCount() == 1
+        assert window.account_workspace.tabs.currentIndex() == window.account_workspace.OVERVIEW
+        assert window.accounts_list.count() == 1
         window.navigation.setCurrentRow(window.REPORTS)
         assert window._reports_view is reports
         assert reports.start.date() == QDate(2026, 10, 1)

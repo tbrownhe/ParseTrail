@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import date
-from threading import Event
+from threading import Event, get_ident
 
 import pytest
 from parsetrail.core.preferences import Preferences, save_preferences
@@ -34,13 +34,14 @@ def settled(qtbot, dialog):
 
 def dispose(qtbot, view):
     destroyed = []
-    gui = QThread.currentThread()
-    view.destroyed.connect(lambda: destroyed.append(QThread.currentThread() == gui))
+    gui_thread = get_ident()
+    assert view.thread() == QThread.currentThread()
+    view.destroyed.connect(lambda: destroyed.append(get_ident()), Qt.DirectConnection)
     view.close()
     view.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     qtbot.waitUntil(lambda: not isValid(view))
-    assert destroyed == [True]
+    assert destroyed == [gui_thread]
 
 
 @pytest.mark.parametrize("size", [(1050, 700), (1100, 650)])
@@ -64,7 +65,6 @@ def test_accounts_entrypoint_previews_confirms_and_selects_kept_record(qtbot, qa
         path, tmp_path / "catalog", trusted_keys={}, preferences_paths=isolated_preferences(_preferences(tmp_path))
     )
     window = WorkspaceWindow(workspace)
-    qtbot.addWidget(window)
     window.resize(*size)
     window.show()
     wait_for_inventory(window)
@@ -99,12 +99,12 @@ def test_accounts_entrypoint_previews_confirms_and_selects_kept_record(qtbot, qa
         qtbot.mouseClick(dialog.close_button, Qt.LeftButton)
 
     modals.arm((AccountConsolidation, confirm))
-    qtbot.mouseClick(window.consolidate_accounts_button, Qt.LeftButton)
+    window.consolidate_accounts_action.trigger()
     modals.finish()
     wait_for_inventory(window)
     assert window.accounts_list.count() == 1
     assert window.accounts_list.currentItem().data(Qt.UserRole) == "kept"
-    assert not window.consolidate_accounts_button.isEnabled()
+    assert not window.consolidate_accounts_action.isEnabled()
     assert all(summary.associated_account_ids == ("kept",) for summary in window._document_summaries.values())
     artifacts.capture("03-kept-account-selected", window)
     with ProfileStore.open(path, read_only=True) as store:

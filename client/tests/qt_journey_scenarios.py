@@ -630,7 +630,7 @@ def test_refused_import_can_retry_without_losing_source_or_creating_entries(
     ready(qtbot, window)
     assert window.sources.model().rowCount() == 0 and window.import_button.isEnabled()
     assert window.install_catalog_button.isEnabled()
-    assert window.account_button.isEnabled()
+    assert window.add_financial_account_action.isEnabled()
     assert "no new source saved" in window.status.text()
     assert unsupported.read_bytes() == b"Unsupported,Columns\nsynthetic,example\n"
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
@@ -715,7 +715,7 @@ def test_cancel_in_flight_import_restores_recovery_actions(
         ready(qtbot, window)
         assert "cancelled" in window.status.text()
         assert window.install_catalog_button.isEnabled()
-        assert window.account_button.isEnabled()
+        assert window.add_financial_account_action.isEnabled()
         assert window.import_button.isEnabled()
         assert source.read_bytes() == SOURCE
         with ProfileStore.open(workspace.profile_path, read_only=True) as store:

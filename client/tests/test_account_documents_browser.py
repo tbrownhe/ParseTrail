@@ -15,7 +15,6 @@ from .job_wait import wait_for_jobs
 from .qt_journey_helpers import JourneyArtifacts
 from .test_document_browser import wait_for_inventory
 from .test_documents_table import _multiple_workspace
-from .test_reports_responsiveness import wait_for_reports
 from .test_statement_browser import loaded, populated
 from .test_workspace_window import _workspace
 
@@ -85,13 +84,14 @@ def test_accounts_documents_original_and_review_return_preserve_independent_cont
     assert not window.sources.visible_sources()
     global_sort = window.sources.horizontalHeader().sortIndicatorSection()
     window.navigation.setCurrentRow(window.ACCOUNTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     assert not documents._active and documents._operation is None
     select_account(window, "occu-savings")
     loaded(qtbot, accounts)
     assert set(accounts.table.visible_sources()) == {item.source_sha256 for item in summaries}
     assert "Primary savings" in accounts.scope.text()
     assert "may include other accounts" in accounts.qualification.text()
-    assert window.account_documents.compact_row.isVisible() == (size[0] == 1050)
+    assert window.account_workspace.compact_row.isVisible() == (window.account_workspace.width() < 1000)
     assert accounts.splitter.orientation() == Qt.Horizontal
     assert accounts._operation.viewer.pdf_view.viewport().height() >= 160
     assert not accounts.table.horizontalScrollBar().maximum()
@@ -149,6 +149,7 @@ def test_canonical_consolidated_account_browses_all_member_sources_once(qtbot, t
     window.show()
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.ACCOUNTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     select_account(window, "cash")
     browser = window.account_documents_browser
     assert window.accounts_list.count() == 1
@@ -170,6 +171,7 @@ def test_account_review_draft_guard_keeps_source_then_allows_explicit_discard(qt
     window.show()
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.ACCOUNTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     select_account(window, "savings")
     browser = window.account_documents_browser
     first, second = browser.table.visible_sources()
@@ -195,6 +197,7 @@ def test_account_review_draft_guard_keeps_source_then_allows_explicit_discard(qt
     window.sources.select_source(second)
     assert not prompts and window._review_widget is view and view.has_unsaved_draft
     window.navigation.setCurrentRow(window.ACCOUNTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     browser.table.select_source(second)
     browser.review.click()
     assert prompts == ["Leave this review?"]
@@ -210,12 +213,13 @@ def test_account_review_draft_guard_keeps_source_then_allows_explicit_discard(qt
     close_window(window, qtbot)
 
 
-def test_management_controls_and_history_toggle_keep_account_browser_usable(qtbot, qapp, tmp_path):
+def test_management_menu_and_overview_keep_account_browser_usable(qtbot, qapp, tmp_path):
     window = WorkspaceWindow(_multiple_workspace(tmp_path))
     qtbot.addWidget(window)
     window.show()
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.ACCOUNTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     select_account(window, "cash")
     browser = window.account_documents_browser
     loaded(qtbot, browser)
@@ -232,29 +236,28 @@ def test_management_controls_and_history_toggle_keep_account_browser_usable(qtbo
         dialog.reject()
 
     QTimer.singleShot(0, inspect_and_cancel)
-    window.account_button.click()
+    window.add_financial_account_action.trigger()
     QTimer.singleShot(0, inspect_and_cancel)
-    window.edit_account_button.click()
+    window.edit_financial_account_action.trigger()
     assert seen == ["new", "cash"]
     assert window.account_more.isVisible() and window.account_more.isEnabled()
     # The actual menu retains the existing management entries and enabled actions.
     assert {item.text() for item in window.account_more_menu.actions()} >= {
-        window.tangible_button.text(),
-        window.consolidate_accounts_button.text(),
-        window.categories_button.text(),
+        window.tangible_assets_action.text(),
+        window.consolidate_accounts_action.text(),
+        window.categories_action.text(),
     }
     window.account_more_menu.popup(window.account_more.mapToGlobal(window.account_more.rect().bottomLeft()))
     qapp.processEvents()
     assert window.account_more_menu.isVisible()
     window.account_more_menu.hide()
     selected = browser.selected_source
-    window.account_details_toggle.click()
-    wait_for_reports(window._positions_view)
-    assert window.positions_container.isVisible() and not window.account_documents.isVisible()
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.OVERVIEW)
+    assert window.account_workspace.overview_scroll.isVisible()
     assert not browser._active and browser._operation is None
-    window.account_details_toggle.click()
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     loaded(qtbot, browser)
-    assert browser.selected_source == selected and window.account_documents.isVisible()
+    assert browser.selected_source == selected and browser.isVisible()
     close_window(window, qtbot)
 
 
@@ -264,6 +267,7 @@ def test_report_review_handoff_preserves_account_return_on_refusal_and_clears_on
     window.show()
     wait_for_inventory(window)
     window.navigation.setCurrentRow(window.ACCOUNTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     select_account(window, "savings")
     browser = window.account_documents_browser
     first = browser.selected_source
@@ -287,6 +291,7 @@ def test_report_review_handoff_preserves_account_return_on_refusal_and_clears_on
     assert not window.back_to_account_documents.isVisible()
     assert window._report_review_target == (report_source, row_id)
     window.navigation.setCurrentRow(window.ACCOUNTS)
+    window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
     browser.review.click()
     wait_for_jobs(window._review_widget)
     assert window._review_source_id == first and window._report_review_target is None
@@ -339,6 +344,7 @@ def test_rapid_selection_page_switch_profile_change_and_close_release_originals(
         first_view = documents._operation.viewer
         assert first_view._saved.source_sha256 == summaries[1].source_sha256
         window.navigation.setCurrentRow(window.ACCOUNTS)
+        window.account_workspace.tabs.setCurrentIndex(window.account_workspace.DOCUMENTS)
         select_account(window, "occu-checking")
         accounts.table.select_source(summaries[1].source_sha256)
         accounts.sync_selection()

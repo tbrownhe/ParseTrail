@@ -176,7 +176,7 @@ def test_window_imports_pending_evidence_and_reuses_exact_source(tmp_path: Path,
             return 0
 
         monkeypatch.setattr(CategoryDialog, "exec", inspect_categories)
-        window.categories_button.click()
+        window.categories_action.trigger()
         assert category_opens == [1]  # Fresh profiles already include Loan interest.
         window._open_reviewed_reports()
         assert window.navigation.currentRow() == window.REPORTS and window._reports_view.embedded
@@ -402,7 +402,7 @@ def test_window_cancel_reaches_worker_and_saves_nothing(tmp_path: Path, monkeypa
         assert "cancelled" in window.status.text()
         assert workspace.source_ids() == ()
         assert window.install_catalog_button.isEnabled()
-        assert window.account_button.isEnabled()
+        assert window.add_financial_account_action.isEnabled()
         assert window.import_button.isEnabled()
     finally:
         window.close()
@@ -497,11 +497,11 @@ def test_accountless_source_opens_review_and_account_creation(tmp_path: Path, mo
     )
     try:
         assert window.review_button.isEnabled()
-        window.account_button.click()
+        window.add_financial_account_action.trigger()
         wait_for_inventory(window)
         window.review_button.click()
         assert opened == [6]
-        window.edit_account_button.click()
+        window.edit_financial_account_action.trigger()
         with ProfileStore.open(workspace.profile_path, read_only=True) as store:
             assert [
                 (account.name, account.kind, account.institution_key, account.full_account_number)
