@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Asset claim review refinements](2026-12-05-asset-claim-review-refinements.md) | Client asset review | Planned: event-date projected values, explicit durable claim choice and contextual complete-scope payout search; synthetic September/October regression. |
 | [Tangible asset gifts, sales, losses and insurance claims](2026-12-05-asset-loss-claims.md) | Client asset accounting, review and reports | Complete: preserving schema43, gift/sale/loss and optional insurance, qualified net worth. Independent financial/native and fresh discovery/rechecks pass; no live-profile changes, owner/platform/release separate. |
 | [Review description tools and activity](2026-12-04-review-description-tools.md) | Client review usability | Implemented copying, real operation feedback and three matching controls; Airbnb regression, independent integrity/visual and native checks pass. Fresh interactive discovery blocked by unavailable Computer Use helper; limits recorded. |
 | [Zero capitalization notice review](2026-12-03-zero-capitalization-review.md) | Client loan review and profile persistence | Implemented reversible nonposting acknowledgment; preserving schema-42 migration, independent integrity/native/fresh discovery verified. Daily migration awaits explicit owner authorization. |

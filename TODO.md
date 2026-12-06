@@ -6,6 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Asset claim review refinements](docs/work/2026-12-05-asset-claim-review-refinements.md)
+are selected: event-date values, required Yes/No claim decision and contextual
+bank-receipt search using date/amount ranking. Preserving schema44 and isolated
+native/fresh verification are planned; no daily-profile mutation or reset.
+
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily
 migration awaits explicit authorization; no notices will be acknowledged for the
