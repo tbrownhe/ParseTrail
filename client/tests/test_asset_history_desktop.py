@@ -458,9 +458,7 @@ def test_scope_switch_replaces_details_even_when_selected_row_index_is_unchanged
             FinancialAccount("unused", "No recorded history", "asset", None, product_type="tangible_asset")
         )
     opened = []
-    monkeypatch.setattr(AssetHistory, "_gift", lambda _self: opened.append("gift"))
-    monkeypatch.setattr(AssetHistory, "_sale", lambda _self: opened.append("sale"))
-    monkeypatch.setattr(AssetHistory, "_loss", lambda _self: opened.append("loss"))
+    monkeypatch.setattr(AssetHistory, "_edit", lambda _self, kind, event_id=None: opened.append(kind))
     view = own_views(AssetHistory(current.profile_path, preferences_paths=current.preferences_paths))
     view.show()
     wait_for_jobs(view)

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSizePolicy,
@@ -54,7 +55,15 @@ from parsetrail.gui.original_navigation import install_original_navigation
 from parsetrail.gui.profile_jobs import ProfileJobs
 from parsetrail.gui.review_activity import ReviewActivity
 
-KIND_LABELS = {"gift": "Gift received", "sale": "Sale", "theft": "Theft", "total_loss": "Total loss"}
+KIND_LABELS = {
+    "gift": "Gift received",
+    "sale": "Sale",
+    "gift_given": "Gift given",
+    "retirement": "Discarded / retired",
+    "theft": "Theft",
+    "total_loss": "Total loss",
+}
+NONCASH_END_KINDS = {"gift_given", "retirement"}
 
 
 def _label(text="", parent=None):
@@ -660,13 +669,8 @@ class AssetEventEditor(_AssetDialog):
         self._attributions = ()
         self._new_asset_id = "tangible:" + uuid4().hex
         self._unconfirmed = False
-        self.setWindowTitle(
-            "Edit asset history"
-            if event_id is not None
-            else "Record gift received"
-            if kind == "gift"
-            else "Record sale or loss"
-        )
+        self._current_kind = kind
+        self.setWindowTitle("Edit asset history" if event_id is not None else "Record asset event")
         self.resize(1000, 760)
         layout = QVBoxLayout(self)
         self.context = _label("Loading current ownership and saved history…")
@@ -692,6 +696,9 @@ class AssetEventEditor(_AssetDialog):
         self.reason.setMaxLength(500)
         form.addRow("Review note", self.reason)
         layout.addLayout(form)
+        layout.addWidget(
+            _label("Use the review note for context such as Inherited, Donated, recipient or reason for retirement.")
+        )
         self.status = _label()
         layout.addWidget(self.status)
         actions = QHBoxLayout()
@@ -757,7 +764,7 @@ class AssetEventEditor(_AssetDialog):
         form.addRow("What happened", self.kind)
         self.name = QLineEdit(panel)
         self.name.setMaxLength(200)
-        self.name.setPlaceholderText("For example, Gold watch gift or Bicycle theft")
+        self.name.setPlaceholderText("For example, Watch donated or Bicycle retired")
         form.addRow("Name", self.name)
         self.event_date = _day(parent=panel)
         form.addRow("Ownership / event date", self.event_date)
@@ -781,7 +788,7 @@ class AssetEventEditor(_AssetDialog):
                 "Cost coverage",
                 "Estimated value at end date",
             ),
-            "Assets affected by this sale or loss",
+            "Assets affected by this ownership end",
             panel,
         )
         self.asset_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -862,12 +869,30 @@ class AssetEventEditor(_AssetDialog):
         layout = QVBoxLayout(panel)
         self.preview_note = _label("Open this step to check the exact changes before saving.")
         layout.addWidget(self.preview_note)
+        self.preview_cost_note = _label()
+        self.preview_cost_note.setAccessibleName("Asset event review cost coverage")
+        layout.addWidget(self.preview_cost_note)
         self.effects = _table(
             ("Change", "Account", "Date", "Amount", "Effect"), "Current to proposed asset history changes", panel
         )
         self.effects.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.effects.itemSelectionChanged.connect(self._selected_effect)
         layout.addWidget(self.effects, 1)
+        self.effect_details = _label("Select a change to read its full account, date, amount and effect.")
+        self.effect_details.setAccessibleName("Selected asset event change details")
+        layout.addWidget(self.effect_details)
         self.tabs.addTab(panel, "3  Review changes")
+
+    def _selected_effect(self):
+        row = self.effects.currentRow()
+        cells = (
+            tuple(self.effects.item(row, column) for column in range(self.effects.columnCount())) if row >= 0 else ()
+        )
+        self.effect_details.setText(
+            " · ".join(cell.text() for cell in cells)
+            if cells and all(cell is not None for cell in cells)
+            else "Select a change to read its full account, date, amount and effect."
+        )
 
     def _load(self):
         self._loading = True
@@ -899,6 +924,7 @@ class AssetEventEditor(_AssetDialog):
             except ValueError:
                 return
             self.preview = result
+            self.status.setToolTip("")
             names = {item.id: item.name for item in self.snapshot.assets}
             names.update({item.account_id: item.account_name for item in self._receipts})
             if result.request.new_asset is not None:
@@ -933,12 +959,41 @@ class AssetEventEditor(_AssetDialog):
                 )
                 else "Review these exact changes. Existing payments shown as reused are not posted a second time."
             )
+            if result.request.kind in NONCASH_END_KINDS:
+                self.preview_note.setText(
+                    KIND_LABELS[result.request.kind]
+                    + " · Proceeds: Not applicable. Loans remain unchanged; no extra purchase-budget expense is recorded. "
+                    + self.preview_note.text()
+                )
+            unknown_cost = tuple(
+                dict.fromkeys(
+                    effect.account_name or names.get(effect.account_id, effect.account_id)
+                    for effect in result.effects
+                    if "complete cost unknown" in effect.description
+                )
+            )
+            cost_note = "Recorded carrying amounts are separate from current value."
+            if unknown_cost:
+                cost_note += " Complete cost unknown: " + "; ".join(
+                    name if len(name) <= 64 else name[:61] + "…" for name in unknown_cost[:3]
+                )
+                if len(unknown_cost) > 3:
+                    cost_note += f"; and {len(unknown_cost) - 3} more (select changes below for full details)"
+                cost_note += "."
+            self.preview_cost_note.setText(cost_note if result.request.kind != "gift" else "")
+            self.preview_cost_note.setToolTip(
+                "Complete cost unknown: " + "; ".join(unknown_cost) if unknown_cost else ""
+            )
+            if self.effects.rowCount():
+                self.effects.selectRow(0)
+            self._selected_effect()
             self.confirm.setEnabled(True)
             set_field_state(self.confirm, "ready")
             set_status(self.status, "ready", "Ready to confirm this exact set of changes.")
         elif key in {"save", "withdraw"}:
             request = self.preview.request if self.preview is not None else None
             self.saved = True
+            self.status.setToolTip("")
             self._dirty = False
             self._unconfirmed = False
             self.event_id = result.event_id
@@ -946,10 +1001,12 @@ class AssetEventEditor(_AssetDialog):
             self.preview = None
             self.confirm.setEnabled(False)
             message = (
-                "Event withdrawn. Its history is retained; reused lender payments remain posted."
+                "Event withdrawn. Prior holding facts apply again; history is retained. Loans and reused lender payments remain unchanged."
                 if key == "withdraw"
                 else "Gift received saved. Its independent value remains separate from purchase cost and cash."
                 if request is not None and request.kind == "gift"
+                else f"{KIND_LABELS[request.kind]} saved. Ownership ended; proceeds are not applicable. Loans remain unchanged."
+                if request is not None and request.kind in NONCASH_END_KINDS
                 else "Sale saved · proceeds not recorded (Unknown). Link a receipt later whenever it is available."
                 if request is not None and request.kind == "sale" and not request.receipts
                 else "Loss saved · No insurance claim recorded. No payout is required."
@@ -992,7 +1049,9 @@ class AssetEventEditor(_AssetDialog):
             ("gift",)
             if event is not None and event.kind == "gift"
             else ("sale", "theft", "total_loss")
-            if event is not None or self._initial_source is not None
+            if self._initial_source is not None
+            else tuple(key for key in KIND_LABELS if key != "gift")
+            if event is not None
             else tuple(KIND_LABELS)
         )
         previous = self.kind.blockSignals(True)
@@ -1003,9 +1062,9 @@ class AssetEventEditor(_AssetDialog):
         self.kind.blockSignals(previous)
         self.kind.setEnabled(not (event is not None and event.kind == "gift"))
         self.kind.setToolTip(
-            "Gift ownership stays distinct from a sale or loss. Withdraw this gift record to correct its origin."
+            "Gift ownership stays distinct from an ownership end. Withdraw this gift record to correct its origin."
             if event is not None and event.kind == "gift"
-            else "Sale, theft and total loss changes are checked and confirmed as explicit corrections."
+            else "Ownership-end changes are checked and confirmed as explicit corrections."
         )
         accounts = self.snapshot.assets
         with_signals = self.event_target.blockSignals(True)
@@ -1040,7 +1099,9 @@ class AssetEventEditor(_AssetDialog):
             check.setCheckState(Qt.Checked if account.id in wanted else Qt.Unchecked)
             check.setData(Qt.UserRole, account.id)
             self.asset_table.setItem(row, 0, check)
-            self.asset_table.setItem(row, 1, QTableWidgetItem(account.name))
+            asset_name = QTableWidgetItem(account.name)
+            asset_name.setToolTip(account.name)
+            self.asset_table.setItem(row, 1, asset_name)
             effective = (
                 next((item.effective_date for item in event.assets if item.account_id == account.id), None)
                 if event
@@ -1115,6 +1176,7 @@ class AssetEventEditor(_AssetDialog):
                 self.status.setText(
                     "The selected transaction is unavailable for this event. It may already be used; choose another receipt or resolve its existing link."
                 )
+        self._current_kind = self.kind.currentData()
         self._kind_changed()
         self._loading = False
         self._claim_status_authored = False
@@ -1182,35 +1244,114 @@ class AssetEventEditor(_AssetDialog):
 
     def _kind_changed(self, *_args):
         kind = self.kind.currentData()
+        if not self._loading and kind != self._current_kind and not self._approve_kind_switch(kind):
+            with QSignalBlocker(self.kind):
+                self.kind.setCurrentIndex(self.kind.findData(self._current_kind))
+            return
+        self._current_kind = kind
         gift, sale = kind == "gift", kind == "sale"
+        noncash = kind in NONCASH_END_KINDS
+        two_steps = gift or noncash
+        loss = kind in {"theft", "total_loss"}
         self.asset_table.setVisible(not gift)
         self.value_details.setVisible(not gift)
         self._asset_form.setRowVisible(self.asset, gift)
         self._asset_form.setRowVisible(self.new_asset_name, gift and self.asset.currentData() is None)
         self.valuation.setVisible(gift)
-        self.tabs.setTabVisible(1, not gift)
-        self.tabs.setTabEnabled(1, not gift)
-        self.tabs.setTabText(0, "1  Gift received" if gift else "1  Sale or loss")
+        self.tabs.setTabVisible(1, not two_steps)
+        self.tabs.setTabEnabled(1, not two_steps)
+        self.tabs.setTabText(0, "1  Ownership" if gift else "1  Ownership end")
         self.tabs.setTabText(1, "2  Sale proceeds" if sale else "2  Claim & payouts")
-        self.tabs.setTabText(2, "2  Review changes" if gift else "3  Review changes")
-        self.claim_question.setVisible(not gift and not sale)
-        self.loan_button.setVisible(not gift and not sale)
+        self.tabs.setTabText(2, "2  Review changes" if two_steps else "3  Review changes")
+        self.claim_question.setVisible(loss)
+        self.loan_button.setVisible(loss)
         self._update_claim_fields()
         self.bank_button.setText("Link sale receipt…" if sale else "Link bank receipt…")
         self.ownership_note.setText(
             "Records ownership without a purchase or payment. The optional value estimate does not establish purchase cost."
             if gift
+            else "End ownership of the selected assets. Proceeds: Not applicable. No payment, insurance claim or extra purchase-budget expense is recorded. Loans remain unchanged. Review changes shows the recorded carrying amount removed; complete cost may remain unknown."
+            if noncash
             else "End ownership of the selected assets. Their loans remain unchanged. Recorded purchases below are context; Review changes shows the exact carrying amount removed."
         )
+        if not gift and self.snapshot is not None and not self.snapshot.assets:
+            self.ownership_note.setText(
+                "No tangible assets are recorded. Close this window and record an asset purchase or gift received first."
+            )
         self.proceeds_note.setText(
             "Link sale receipts now or later. No receipt means proceeds are unknown; it does not prevent recording the sale."
             if sale
+            else "Proceeds: Not applicable. This event has no payment or insurance claim."
+            if two_steps
             else "Choose Yes if there is an insurance claim, or No for an uninsured loss. No payout is required for an uninsured loss."
         )
         self.context.setText(
             KIND_LABELS.get(kind, kind) + (" · Saved history" if self._saved_event else " · New draft")
         )
         self._changed()
+
+    def _approve_kind_switch(self, kind):
+        """Retain every draft choice until incompatible details are explicitly cleared."""
+        no_money = kind == "gift" or kind in NONCASH_END_KINDS
+        clear_claim = kind not in {"theft", "total_loss"} and (
+            self.claim_choice.currentData() is not None or self._claim_has_details()
+        )
+        clear_receipts = tuple(row for row in self._receipts if no_money or kind == "sale" and row.kind == "loan")
+        clear_attributions = bool(self._attributions) and (no_money or kind == "sale" and self._current_kind != "sale")
+        clear_gift = (
+            self._current_kind == "gift"
+            and kind != "gift"
+            and (self.valuation.isChecked() or bool(self.new_asset_name.text().strip()))
+        )
+        details = []
+        if clear_receipts:
+            details.append(f"{len(clear_receipts)} linked receipt / direct lender payment(s)")
+        if clear_attributions:
+            details.append("amount attributions")
+        if clear_claim:
+            details.append("insurance claim answer and details")
+        if clear_gift:
+            details.append("gift value estimate and new asset nickname")
+        if not details:
+            return True
+        question = QMessageBox(self)
+        question.setWindowTitle("Clear incompatible draft details and switch?")
+        question.setText(
+            f"Switch to {KIND_LABELS[kind]}? Clear these incompatible details from this draft:\n\n"
+            + "\n".join("• " + detail for detail in details)
+            + "\n\nSaved history changes only after Review changes and Confirm and save. Existing loan balances and payments remain unchanged."
+        )
+        question.setIcon(QMessageBox.Question)
+        clear = question.addButton("Clear incompatible draft details and switch", QMessageBox.DestructiveRole)
+        cancel = question.addButton(QMessageBox.Cancel)
+        question.setDefaultButton(cancel)
+        question.setEscapeButton(cancel)
+        try:
+            question.exec()
+            accepted = question.clickedButton() is clear
+        finally:
+            question.deleteLater()
+        if not accepted:
+            return False
+        previous_loading = self._loading
+        self._loading = True
+        self._receipts = [row for row in self._receipts if row not in clear_receipts]
+        self._attributions = (
+            ()
+            if clear_attributions
+            else tuple(
+                row for row in self._attributions if all(row.receipt_identity != old.identity for old in clear_receipts)
+            )
+        )
+        if clear_claim:
+            self._clear_claim_details()
+            self.claim_choice.setCurrentIndex(0)
+        if clear_gift:
+            self.valuation.setChecked(False)
+            self.new_asset_name.clear()
+        self._loading = previous_loading
+        self._render_receipts()
+        return True
 
     def _claim_changed(self, *_args):
         self._update_claim_fields()
@@ -1357,11 +1498,15 @@ class AssetEventEditor(_AssetDialog):
         key = self.asset_table.item(row, 0).data(Qt.UserRole), self.asset_table.cellWidget(row, 2).date().toPython()
         point = self._dated_values.get(key) if hasattr(self, "_dated_values") else None
         self.value_details.setText(
-            self._value_description(point)
-            if point is not None
-            else f"Calculating the independent value at {key[1]}…"
-            if self.asset_table.item(row, 0).checkState() == Qt.Checked
-            else "Select Include for this asset; its estimate will be calculated at the selected end date."
+            self.asset_table.item(row, 1).text()
+            + " · "
+            + (
+                self._value_description(point)
+                if point is not None
+                else f"Calculating the independent value at {key[1]}…"
+                if self.asset_table.item(row, 0).checkState() == Qt.Checked
+                else "Select Include for this asset; its estimate will be calculated at the selected end date."
+            )
         )
 
     def _values_failed(self, scope, error):
@@ -1391,6 +1536,7 @@ class AssetEventEditor(_AssetDialog):
     def _changed(self, *_args):
         if self._loading:
             return
+        self.status.setToolTip("")
         self._dirty = True
         self._saved_notice = None
         self.preview = None
@@ -1407,7 +1553,9 @@ class AssetEventEditor(_AssetDialog):
             else "Unsaved draft. Review the changes before confirming.",
         )
         self.preview_note.setText("Choices changed. Review changes will prepare the current exact effects.")
+        self.preview_cost_note.clear()
         _fill(self.effects, ())
+        self._selected_effect()
         set_field_state(self.close_button, "neutral")
         set_field_state(self.review, "ready")
         self._asset_form.setRowVisible(
@@ -1429,9 +1577,18 @@ class AssetEventEditor(_AssetDialog):
         kind = self.kind.currentData()
         gift = kind == "gift"
         if not self.name.text().strip():
-            raise ValueError("Name this gift, sale or loss.")
+            raise ValueError("Name this asset event.")
         if not self.reason.text().strip():
             raise ValueError("Enter a review note explaining this change.")
+        if kind in NONCASH_END_KINDS and (
+            self._receipts
+            or self._attributions
+            or self.claim_choice.currentData() is not None
+            or self._claim_has_details()
+        ):
+            raise ValueError(
+                "Remove incompatible receipts, attributions and claim details before reviewing this ownership end."
+            )
         new_asset = None
         if gift:
             account_id = self.asset.currentData()
@@ -1452,6 +1609,8 @@ class AssetEventEditor(_AssetDialog):
                 if self.asset_table.item(row, 0).checkState() == Qt.Checked
             )
             point = None
+            if not account_ids and kind in NONCASH_END_KINDS:
+                raise ValueError("Choose an affected tangible asset to end ownership.")
             if not account_ids and not self._receipts:
                 raise ValueError("Choose an affected asset or link a receipt. A receipt alone does not end ownership.")
         has_claim = self.claim_choice.currentData() if kind in {"theft", "total_loss"} else None
@@ -1542,7 +1701,9 @@ class AssetEventEditor(_AssetDialog):
             QMessageBox.question(
                 self,
                 "Confirm withdrawal",
-                "Withdraw this event and reverse only its own financial entries? Reused lender payments stay posted. Review dependent links if this is refused.",
+                "Withdraw this event and reverse only its own financial entries? For an ownership end, this restores the prior holding, subject to its original facts and dependent links. Loans and reused lender payments stay unchanged.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             != QMessageBox.Yes
         ):
@@ -1685,6 +1846,7 @@ class AssetEventEditor(_AssetDialog):
     def _failed(self, key, error):
         self.preview = None
         self.confirm.setEnabled(False)
+        self.status.setToolTip(str(error))
         if isinstance(error, ProfileCommitUncertain):
             self._unconfirmed = True
             self.review.setEnabled(False)
@@ -1694,7 +1856,14 @@ class AssetEventEditor(_AssetDialog):
                 "The save outcome is unconfirmed. Close and reopen asset history to reconcile saved work before trying again.",
             )
         else:
-            set_status(self.status, "blocked", "Changes were not confirmed. Saved work is retained. " + str(error))
+            explanation = {
+                "profile_command_stale": "Saved profile data changed after this review. Close and reopen this event to load current history before reviewing again.",
+                "asset_event_changed_since_preview": "Saved asset history changed after this review. Close and reopen this event to load current history before reviewing again.",
+                "asset_event_changed_since_selection": "This saved event changed after it was opened. Close and reopen it to load current history before reviewing again.",
+                "asset_ownership_already_recorded": "Ownership is already recorded for this asset at these dates. Open asset history to correct or withdraw the existing event.",
+                "asset_disposition_has_later_postings": "Later financial entries depend on this holding. Review those entries before changing its ownership end.",
+            }.get(str(error), str(error))
+            set_status(self.status, "blocked", "Changes were not confirmed. Saved work is retained. " + explanation)
         if key == "preview":
             self.preview_note.setText(self.status.text())
 
@@ -1749,7 +1918,7 @@ class AssetHistory(_AssetDialog):
         self.resize(1000, 650)
         layout = QVBoxLayout(self)
         self.summary = _label(
-            "Read gift ownership, sales, losses and optional insurance claims. Purchases and financing remain in their original history."
+            "Read gifts received, ownership ends and optional insurance claims. Purchases and financing remain in their original history."
         )
         layout.addWidget(self.summary)
         self.scope = QComboBox(self)
@@ -1760,15 +1929,17 @@ class AssetHistory(_AssetDialog):
         self.activity = ReviewActivity(self)
         layout.addWidget(self.activity)
         actions = QHBoxLayout()
-        self.gift = QPushButton("Record gift received…", self)
-        self.gift.clicked.connect(self._gift)
-        self.sale = QPushButton("Record sale…", self)
-        self.sale.clicked.connect(self._sale)
-        self.loss = QPushButton("Record loss…", self)
-        self.loss.clicked.connect(self._loss)
+        self.record_event = QPushButton("Record event…", self)
+        self.record_event.setAccessibleName("Record asset event")
+        self.record_menu = QMenu(self.record_event)
+        for key, label in KIND_LABELS.items():
+            action = self.record_menu.addAction(label)
+            action.setData(key)
+            action.triggered.connect(self._record_event)
+        self.record_event.setMenu(self.record_menu)
         self.reload = QPushButton("Refresh", self)
         self.reload.clicked.connect(self.refresh)
-        for button in (self.gift, self.sale, self.loss, self.reload):
+        for button in (self.record_event, self.reload):
             button.setAutoDefault(False)
             actions.addWidget(button)
         actions.addStretch()
@@ -1829,8 +2000,8 @@ class AssetHistory(_AssetDialog):
                     ", ".join(asset.account_name for asset in event.assets) or "Not identified",
                     _money(event.proceeds_minor)
                     if event.receipts
-                    else "Not applicable · gift"
-                    if event.kind == "gift"
+                    else "Not applicable"
+                    if event.kind == "gift" or event.kind in NONCASH_END_KINDS
                     else "Unknown / none recorded",
                     "Unanswered"
                     if event.kind in {"theft", "total_loss"} and event.has_claim is None
@@ -1847,7 +2018,7 @@ class AssetHistory(_AssetDialog):
             ),
         )
         self.status.setText(
-            f"{len(self.events)} saved events · Gift values are independent estimates. A loss without an insurance claim is complete."
+            f"{len(self.events)} saved events · Gift values are independent estimates. Ownership ends leave loans unchanged."
         )
         if self.events:
             self.table.selectRow(0)
@@ -1874,6 +2045,12 @@ class AssetHistory(_AssetDialog):
             f"{asset.account_name}: {_money(asset.carrying_minor)} · {'complete recorded cost' if asset.cost_complete else 'complete cost unknown'}"
             for asset in event.assets
         )
+        if event.kind in NONCASH_END_KINDS:
+            self.details.setText(
+                f"{KIND_LABELS[event.kind]} · {recorded}\n{event.reason}\n"
+                "Proceeds: Not applicable. No payment, insurance claim or extra purchase-budget expense was recorded. Loans remain unchanged."
+            )
+            return
         self.details.setText(
             f"{recorded or 'No asset ownership change recorded.'}\n{event.reason}\n{len(event.receipts)} actual receipts / direct lender payments · {_money(event.unassigned_minor)} not assigned to an asset or compensation purpose."
         )
@@ -1896,14 +2073,8 @@ class AssetHistory(_AssetDialog):
             dialog.deleteLater()
         self.refresh()
 
-    def _gift(self):
-        self._edit("gift")
-
-    def _sale(self):
-        self._edit("sale")
-
-    def _loss(self):
-        self._edit("theft")
+    def _record_event(self):
+        self._edit(self.sender().data())
 
     def _open(self, *_args):
         position = self.table.currentRow()

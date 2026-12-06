@@ -114,7 +114,7 @@ class TangibleAssets(QDialog):
         self.asset_history_button.clicked.connect(self._asset_history)
         self.gift_button = QPushButton("Record gift received…", self)
         self.gift_button.clicked.connect(self._gift)
-        self.disposition_button = QPushButton("Record sale or loss…", self)
+        self.disposition_button = QPushButton("Record ownership end…", self)
         self.disposition_button.clicked.connect(self._disposition)
         for button in (self.asset_history_button, self.gift_button, self.disposition_button):
             ownership_actions.addWidget(button)

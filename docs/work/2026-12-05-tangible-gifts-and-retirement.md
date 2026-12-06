@@ -4,10 +4,10 @@ Date: 2026-12-05. Branch: `feature/client-financial-insights`. Client only.
 Authorization: owner approved Gift given and Discarded / retired after the tangible
 lifecycle discussion. Inheritance remains Gift received with an authored reason;
 donation remains Gift given. No supporting-document feature or tax calculation.
-Implementation: planned. Automated/native verification: pending.
+Implementation: active. Automated/native verification: focused checks underway.
 Design: independent preimplementation journey review complete.
 Independent integrity and fresh discovery: pending. Owner acceptance: not performed.
-Daily-profile mutation/release: outside this task. Normal-app closure pending.
+Daily-profile mutation/release: outside this task. Normal-app closure confirmed.
 
 ## Scope and financial decisions
 
@@ -77,7 +77,69 @@ roadmap and only this task's TODO at closeout.
 
 ## Result and verification
 
-Pending implementation. Current event/purpose CHECK constraints require a preserving
-forward migration; existing negative-ownership paths mostly generalize to new kinds,
-but request validation, purpose selection, reverse-dependency filters, history/export
-qualification and editor type switching need explicit updates.
+Implemented new kind/purpose request validation, exact writer/validator paths,
+reverse-dependency filters, ownership/history/export qualification and explicit
+non-destructive editor switching. Inherited/donation/recipient context uses notes.
+
+Schema46 rebuilds the seven referenced asset tables under FK=ON without broad runner
+exceptions; the AssetEvents header remains untouched. Original43 DDL is frozen so
+the historical migration cannot import expanded current constraints. Independent
+migration probes verify real45 fingerprint, exact protected rows/revisions/account
+count, foreign keys, audit/reopen/backup, byte-identical final-failure rollback and
+actual cancellation during the first DROP TABLE. No migration finding.
+
+Root public-service export/report selection passed 12 in 3.99 s: both new kinds remove
+401 minor units carrying rather than 100,000 independent estimate, leave the original
+401 purchase budget usage unchanged, create no ordinary expense/receipt and export
+claim applicability correctly. Serialization uses a frozen snapshot after profile
+closure; authored formula-like event names remain literal strings.
+
+### Integrated review and focused verification
+
+Core implementation: 118 focused checks passed in 39.06 s across new noncash cases,
+schema/current events/acquisitions/reporting/export, uncertain outcomes and existing
+read performance. Migration/valuation/claim/source-save selection passed 83 in 31.93 s.
+Independent integrity selection passed 57 in 15.63 s, plus 4 selected switching/
+performance checks in 4.67 s. Verified financed assets retain exact cash, debt,
+clearing and budget; acquisition withdrawal remains blocked while a new ownership
+end depends on it. Exact correction/withdrawal/retry and unknown carrying cases pass.
+
+Native Windows combined GUI suite passed 41 in 37.23 s, raw exit 0. Subsequent native
+13 checked long-name details/tooltips; native 35 checked shared preview additions.
+Visual review found complete-cost qualification clipped in the confirmation table,
+which prompted a persistent fresh-preview warning and full selected-effect detail.
+Withdrawal wording explicitly restores holding for outgoing events. Incompatible
+switch clearing names receipts/allocations/claim details and defaults to Cancel.
+Relevant stale/duplicate/dependency refusals now give next actions with diagnostic
+codes retained in tooltips. Uncertain-outcome presentation is separately exercised
+by injected `ProfileCommitUncertain`; stale refusal uses a real second writer.
+
+Review also found a material pre-existing qualification mismatch: disposition
+`_carrying` treated `recorded` cash acquisition rows as complete asset cost, unlike
+acquisition summaries. It now requires explicit `complete` evidence and matching
+sum. Exact amounts/journals are unchanged; old immutable saved qualifications stay
+admitted unchanged. Eight financing/mixed-coverage scenarios and independent 13
+targeted probes verify cash/partial/mixed unknown versus explicit full-financing
+complete. Updated frozen export assertions passed 12 in 3.72 s. New migration tests
+retain historical schema45 flags/hashes exactly.
+
+The qualification integration batch passed 119, with one unrelated stale funding
+test expecting a valuation before its unchanged ownership start. Baseline comparison
+confirmed no boundary implementation changed. A test-only correction now asserts no
+holding on January 15 and the actual dated January 16 estimate; isolated test and
+all 10 funding checks pass. No runtime widening or invented projection expectation.
+
+Final relevant native selection passed 16 in 14.53 s, raw exit 0, after authoritative
+cost qualification/refusal copy changes. UI/UX rechecked actual 900/1280 captures and
+closed all material findings: both unknown-cost asset names appear beside the exact
+review, long labels/details are accessible, correction inverses remain readable,
+the six-choice menu is legible and each new kind retains two steps. Windows Qt6.11.2,
+Python3.13.15, Segoe UI9pt, 96DPI/100% scaling; ignored evidence under
+`scratch/gift-given-retirement-native`, `-final`, `-review` and `-verified`.
+The ownership tests assert GUI-thread destruction and controller/service cleanup.
+
+Current schema46 fingerprint:
+`7b6ec734d4df742c640ff39e2a33f548ff51c75dbf0194de8065afb1bd148e28`.
+Source-save scoped validation remains covered. No private data, live-profile change,
+new dependency, general evidence store or release action. Fresh stock-client
+discovery and final read-only fixture audit remain pending.

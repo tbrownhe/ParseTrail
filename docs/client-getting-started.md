@@ -291,11 +291,18 @@ two explicitly chosen active observations. **Use in draft** only fills the annua
 change field; review and save remain separate. The comparison does not establish
 future growth, and unsupported values are explained rather than clamped.
 
-Use **Accounts → Asset history...** for tangible gifts, sales, theft and total loss.
-**Tangible assets...** also provides **Record gift received...** and **Record sale or
-loss...**. A gift needs its ownership date and note, with an optional independent
+Use **Accounts → Asset history... → Record event...** for tangible gifts received or
+given, sales, theft, total loss and **Discarded / retired**. **Tangible assets...**
+also provides **Record gift received...** and **Record ownership end...**.
+A gift received needs its ownership date and note, with an optional independent
 value/annual change; it needs no bank payment. A sale or loss ends ownership and
 removes the supported recorded balance. It does not automatically repay a loan.
+For an inherited asset, choose Gift received and explain “Inherited” in Review note.
+For a donation, choose Gift given and note the recipient or purpose. Gift given and
+Discarded / retired need selected assets, end dates and a review note; they have no
+payment or insurance step and create no extra budget spending. Loans remain owed.
+Existing linked receipts/claim details must be explicitly cleared before switching
+to a no-payment kind; cancelling the switch retains the original draft.
 The displayed independent value is projected to each selected sale/loss date; it
 does not replace recorded cost. Open its details for the original point/rate. Missing
 values/rates remain Unknown, including when inspecting an already saved loss.

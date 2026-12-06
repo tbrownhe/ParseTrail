@@ -66,7 +66,7 @@ class AssetAcquisitionHistory(QDialog):
         self.original_button = buttons.addButton("View original…", QDialogButtonBox.ActionRole)
         self.original_button.clicked.connect(self._original)
         self.original_button.setEnabled(False)
-        self.asset_history_button = buttons.addButton("View sale / loss / gift history…", QDialogButtonBox.ActionRole)
+        self.asset_history_button = buttons.addButton("View asset event history…", QDialogButtonBox.ActionRole)
         self.asset_history_button.clicked.connect(self._asset_history)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
