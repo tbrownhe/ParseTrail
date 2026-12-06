@@ -31,6 +31,11 @@ class ReviewedEntryDrilldown:
     related_keys: tuple[tuple[str, frozenset[str]], ...]
     audit_entries: tuple[JournalEntry, ...]
     member_account_ids: tuple[str, ...] = ()
+    selected_entry: JournalEntry | None = None
+    selected_entry_active: bool = False
+    selected_inspection: bool = False
+    selected_source_parents: tuple[tuple[str, str], ...] = ()
+    selected_entry_exclusion: str | None = None
 
     def effect_minor(self, entry: JournalEntry) -> int:
         natural = -1 if self.account.kind in {"income", "liability"} else 1
@@ -50,14 +55,20 @@ class ReviewedEntryDrilldown:
         return tuple(item for item in self.audit_entries if item.key != entry.key and item.key in related)
 
 
-def read_reviewed_entry_drilldown(profile: Path, account_id: str, *, start: date, end: date) -> ReviewedEntryDrilldown:
+def read_reviewed_entry_drilldown(
+    profile: Path, account_id: str, *, start: date, end: date, focus_entry_key: str | None = None
+) -> ReviewedEntryDrilldown:
     """Keep totals, posting/source references and out-of-period audit links coherent."""
     with ProfileStore.open(profile, read_only=True) as store:
-        return reviewed_entry_drilldown_from_store(store, account_id, start=start, end=end)
+        return reviewed_entry_drilldown_from_store(
+            store, account_id, start=start, end=end, focus_entry_key=focus_entry_key
+        )
 
 
-def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
+def reviewed_entry_drilldown_from_store(store, account_id, *, start, end, focus_entry_key=None):
     with transaction_scope(store):
+        if focus_entry_key is not None:
+            return _selected_entry_drilldown(store, account_id, focus_entry_key, start=start, end=end)
         allowed = {account.id for account in store.financial_accounts()} | {
             account.id for account in store.category_accounts()
         }
@@ -191,3 +202,160 @@ def reviewed_entry_drilldown_from_store(store, account_id, *, start, end):
         return ReviewedEntryDrilldown(
             report, account, entries, total, corrections, retirements, tuple(related_keys), audit_entries, members
         )
+
+
+def _selected_entry_drilldown(store, account_id, key, *, start, end):
+    """Exact selected journal and its correction chain, without a report graph.
+
+    The selected historical record is independent from current reviewed-period
+    entries/totals. No count of unknown profile-wide pending evidence is asserted
+    by this inspection DTO. Original/review handoffs retain exact source identity.
+    """
+    import json
+
+    if type(start) is not date or type(end) is not date or start >= end or type(key) is not str or not key:
+        raise ProfileFormatError("drilldown_selection_invalid")
+    canonical = store.canonical_account_id(account_id)
+    members = store.account_members(canonical) or (canonical,)
+    accounts = tuple(
+        JournalExportAccount(*row)
+        for row in store.connection.execute("SELECT key,name,kind,role FROM Accounts WHERE key=?", (canonical,))
+    )
+    if not accounts:
+        raise ProfileFormatError("drilldown_account_missing")
+    account = accounts[0]
+    selected = selected_journal_entries(store, (key,)).get(key)
+    if selected is None or not any(p.account_id in members for p in selected.postings):
+        raise ProfileFormatError("drilldown_selected_entry_missing")
+    related_cte = (
+        "WITH RECURSIVE related(id) AS (SELECT entry_id FROM JournalEntries WHERE key=? "
+        "UNION SELECT c.reversal_id FROM JournalCorrections c JOIN related r ON r.id=c.original_id "
+        "UNION SELECT c.replacement_id FROM JournalCorrections c JOIN related r ON r.id=c.original_id "
+        "UNION SELECT c.original_id FROM JournalCorrections c JOIN related r ON r.id=c.reversal_id "
+        "UNION SELECT c.original_id FROM JournalCorrections c JOIN related r ON r.id=c.replacement_id "
+        "UNION SELECT t.reversal_id FROM JournalRetirements t JOIN related r ON r.id=t.original_id "
+        "UNION SELECT t.original_id FROM JournalRetirements t JOIN related r ON r.id=t.reversal_id) "
+    )
+    related = frozenset(
+        row[0]
+        for row in store.connection.execute(
+            related_cte + "SELECT j.key FROM related r JOIN JournalEntries j ON j.entry_id=r.id", (key,)
+        )
+    )
+    keys = json.dumps(tuple(sorted(related)))
+    audit = tuple(
+        sorted(selected_journal_entries(store, tuple(related)).values(), key=lambda e: (e.posting_date, e.key))
+    )
+    corrections = tuple(
+        JournalExportCorrection(*row)
+        for row in store.connection.execute(
+            "SELECT o.key,r.key,p.key,c.reason,c.created_at FROM JournalCorrections c "
+            "JOIN JournalEntries o ON o.entry_id=c.original_id JOIN JournalEntries r ON r.entry_id=c.reversal_id "
+            "JOIN JournalEntries p ON p.entry_id=c.replacement_id "
+            "WHERE o.key IN (SELECT value FROM json_each(?)) ORDER BY c.created_at,o.key",
+            (keys,),
+        )
+    )
+    retirements = tuple(
+        JournalExportRetirement(*row)
+        for row in store.connection.execute(
+            "SELECT o.key,r.key,t.reason,t.created_at FROM JournalRetirements t "
+            "JOIN JournalEntries o ON o.entry_id=t.original_id JOIN JournalEntries r ON r.entry_id=t.reversal_id "
+            "WHERE o.key IN (SELECT value FROM json_each(?)) ORDER BY t.created_at,o.key",
+            (keys,),
+        )
+    )
+    posting_accounts = json.dumps(tuple({p.account_id for entry in audit for p in entry.postings} | {canonical}))
+    accounts = tuple(
+        JournalExportAccount(*row)
+        for row in store.connection.execute(
+            "SELECT key,name,kind,role FROM Accounts WHERE key IN (SELECT value FROM json_each(?)) ORDER BY key",
+            (posting_accounts,),
+        )
+    )
+    selected_support = (
+        "WITH selected_ids AS (SELECT entry_id FROM JournalEntries WHERE key IN (SELECT value FROM json_each(?))), "
+        "selected_events(event_key) AS (SELECT DISTINCT ev.key FROM JournalEntryFacts f "
+        "JOIN JournalEvents ev ON ev.event_id=f.event_id WHERE f.entry_id IN (SELECT entry_id FROM selected_ids)), "
+        "loan_ids(event_id) AS (SELECT e.event_id FROM LoanEvents e "
+        "JOIN selected_events s ON s.event_key=e.key), "
+        "origination_ids(event_id) AS (SELECT e.event_id FROM LoanOriginationEvents e "
+        "JOIN selected_events s ON s.event_key=e.key), "
+        "uses(row_id) AS (SELECT row_id FROM JournalAllocations WHERE entry_id IN (SELECT entry_id FROM selected_ids) "
+        "UNION ALL SELECT row_id FROM LoanSourceUses WHERE event_id IN (SELECT event_id FROM loan_ids) "
+        "AND entry_id IN (SELECT entry_id FROM selected_ids) "
+        "UNION ALL SELECT row_id FROM LoanOriginationSourceUses WHERE event_id IN (SELECT event_id FROM origination_ids) "
+        "AND entry_id IN (SELECT entry_id FROM selected_ids) "
+        "UNION ALL SELECT loan_row_id FROM LoanDirectSchoolUses WHERE entry_id IN (SELECT entry_id FROM selected_ids) "
+        "UNION ALL SELECT d.loan_row_id FROM JournalRetirements r JOIN LoanDirectSchoolUses d ON d.entry_id=r.original_id "
+        "WHERE r.reversal_id IN (SELECT entry_id FROM selected_ids)) "
+    )
+    source_rows = tuple(
+        store.connection.execute(
+            selected_support + "SELECT DISTINCT " + REFERENCE_SQL + ",lower(hex(s.sha256)) FROM uses u "
+            "JOIN SourceObservations o ON o.row_id=u.row_id "
+            "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceExtractions x ON x.id=o.extraction_id "
+            "JOIN Sources s ON s.id=x.source_id",
+            (keys,),
+        )
+    )
+    derived = tuple(
+        store.connection.execute(
+            "SELECT DISTINCT 'derived:v1:'||d.key," + REFERENCE_SQL + ",lower(hex(s.sha256)) "
+            "FROM JournalDerivedAllocations u JOIN JournalEntries j ON j.entry_id=u.entry_id "
+            "JOIN DerivedFinancialObservations d ON d.observation_id=u.observation_id "
+            "JOIN SourceObservations o ON o.row_id=d.row_id JOIN SourceFactNodes n ON n.node_id=o.row_id "
+            "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources s ON s.id=x.source_id "
+            "WHERE j.key IN (SELECT value FROM json_each(?))",
+            (keys,),
+        )
+    )
+    source_rows = tuple(
+        dict.fromkeys(
+            (
+                *source_rows,
+                *((d, source) for d, _raw, source in derived),
+                *((raw, source) for _d, raw, source in derived),
+            )
+        )
+    )
+    active = bool(
+        store.connection.execute(
+            "SELECT c.active FROM CurrentJournalEntries c JOIN JournalEntries j ON j.entry_id=c.entry_id WHERE j.key=?",
+            (key,),
+        ).fetchone()[0]
+    )
+    current = active and selected.reviewed and selected.origin != "opening" and start <= selected.posting_date < end
+    exclusion = (
+        "inactive"
+        if not active
+        else "unreviewed"
+        if not selected.reviewed
+        else "opening"
+        if selected.origin == "opening"
+        else "outside_period"
+        if not start <= selected.posting_date < end
+        else None
+    )
+    entries = (selected,) if current else ()
+    natural = -1 if account.kind in {"income", "liability"} else 1
+    total = natural * sum(p.amount_minor for entry in entries for p in entry.postings if p.account_id in members)
+    report = ReviewedJournalExport(
+        start, end, entries, accounts, source_rows, corrections, 0, 0, 0, 0, retirements=retirements
+    )
+    return ReviewedEntryDrilldown(
+        report,
+        account,
+        entries,
+        total,
+        corrections,
+        retirements,
+        ((key, related),),
+        audit,
+        members,
+        selected,
+        active,
+        True,
+        tuple((d, raw) for d, raw, _source in derived),
+        exclusion,
+    )

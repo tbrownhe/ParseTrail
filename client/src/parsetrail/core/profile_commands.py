@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from inspect import signature
 
-from parsetrail.core.profile_service import ProfileOperation, ProfileServiceError
+from parsetrail.core.profile_service import ProfileCommandCancelled, ProfileOperation, ProfileServiceError
 
 
 @dataclass(frozen=True)
@@ -121,7 +121,8 @@ READ_METHODS = frozenset(
     statement_source_reviews statement_source_review_history statement_source_review_snapshot
     opening_review_snapshot opening_review_basis earliest_source_openings
     opening_decision opening_decision_history account_anchor_snapshot source_dated_value_snapshot
-    account_positions financial_journal_summary reviewed_category_summary monthly_budget_summary
+    account_positions account_overview_snapshot account_history_snapshot account_activity_page
+    financial_journal_summary reviewed_category_summary monthly_budget_summary
     reviewed_journal_export tangible_asset_values tangible_asset_value_history preview_tangible_asset_value
     category_budget_history category_budget_targets
     document_summaries source_ids source_account_bindings account_bindings current_account_bindings
@@ -228,6 +229,26 @@ def write_compound(store, command, cancelled):
 def read_compound(store, command, cancelled):
     if type(command) is not CompoundCommand:
         raise ProfileServiceError("profile_compound_command_unavailable")
+    if command.name == "account_workspace_overview":
+        from parsetrail.core.transactions import transaction_scope
+
+        required = {"as_of", "start", "end"}
+        if (
+            len(command.args) != 1
+            or required - command.kwargs.keys()
+            or command.kwargs.keys() - required - {"point_budget"}
+        ):
+            raise ProfileServiceError("profile_compound_command_invalid")
+        if cancelled():
+            raise ProfileCommandCancelled("profile_account_workspace_cancelled")
+        with transaction_scope(store):
+            overview = store.account_overview_snapshot(command.args[0], as_of=command.kwargs["as_of"])
+            if cancelled():
+                raise ProfileCommandCancelled("profile_account_workspace_cancelled")
+            history = store.account_history_snapshot(command.args[0], **command.kwargs, cancelled=cancelled)
+            if cancelled():
+                raise ProfileCommandCancelled("profile_account_workspace_cancelled")
+            return overview, history
     if command.name == "account_setup_export":
         from parsetrail.core.account_setup import export_setup
 
@@ -346,7 +367,8 @@ def read_compound(store, command, cancelled):
     if command.name == "reviewed_entry_drilldown":
         from parsetrail.core.report_drilldown import reviewed_entry_drilldown_from_store
 
-        return reviewed_entry_drilldown_from_store(store, *command.args, **command.kwargs), store.document_summaries()
+        result = reviewed_entry_drilldown_from_store(store, *command.args, **command.kwargs)
+        return result, () if result.selected_inspection else store.document_summaries()
     if command.name == "source_suffix":
         from parsetrail.core.storage_ids import StorageIdentityError, digest_bytes
 

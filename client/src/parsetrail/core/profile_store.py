@@ -7977,6 +7977,58 @@ class ProfileStore:
             len(unmatched_items(self, start=start, end=end)),
         )
 
+    @_store_transaction(write=False, source_scope=False)
+    def account_overview_snapshot(self, account_id: str, *, as_of: date):
+        from parsetrail.core.account_workspace import overview
+
+        return self._read_snapshot_cached(
+            ("account_overview", account_id, as_of), lambda: overview(self, account_id, as_of=as_of)
+        )
+
+    @_store_transaction(write=False, source_scope=False)
+    def account_history_snapshot(
+        self,
+        account_id: str,
+        *,
+        start: date,
+        end: date,
+        as_of: date | None = None,
+        point_budget: int = 1000,
+        cancelled=None,
+    ):
+        from parsetrail.core.account_workspace import history
+
+        return history(
+            self, account_id, start=start, end=end, as_of=as_of, point_budget=point_budget, cancelled=cancelled
+        )
+
+    @_store_transaction(write=False, source_scope=False)
+    def account_activity_page(
+        self,
+        account_id: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        as_of: date | None = None,
+        offset: int = 0,
+        limit: int = 100,
+        kinds=(),
+        cancelled=None,
+    ):
+        from parsetrail.core.account_workspace import activity_page
+
+        return activity_page(
+            self,
+            account_id,
+            start=start,
+            end=end,
+            as_of=as_of,
+            offset=offset,
+            limit=limit,
+            kinds=kinds,
+            cancelled=cancelled,
+        )
+
     @_store_transaction(write=False)
     def account_positions(self, *, as_of: date) -> AccountPositionsSummary:
         """Read current reviewed books through an inclusive accounting-date cutoff.
@@ -13244,76 +13296,26 @@ class ProfileStore:
                     source_account,
                 )
             )
-        result = []
-        for financial in self.financial_accounts():
-            bound = sections.get(financial.id, [])
-            if not bound:
-                result.append(
-                    EarliestSourceOpening(
-                        financial.id, financial.name, financial.kind, 0, None, (), None, ("no_bound_statement",)
+        from parsetrail.core.opening_rules import earliest_source_opening
+
+        return tuple(
+            earliest_source_opening(
+                financial,
+                tuple(
+                    (
+                        source,
+                        start,
+                        section.balance_scope,
+                        saved[source].parser_id,
+                        section.opening.minor if section.opening is not None else None,
+                        section.opening.provenance if section.opening is not None else None,
                     )
-                )
-                continue
-            if any(start is None for _source_id, start, _account in bound):
-                result.append(
-                    EarliestSourceOpening(
-                        financial.id,
-                        financial.name,
-                        financial.kind,
-                        len(bound),
-                        None,
-                        tuple(sorted({source_id for source_id, _start, _account in bound})),
-                        None,
-                        ("unknown_source_period", "source_timing_unreviewed"),
-                    )
-                )
-                continue
-            earliest = min(start for _source_id, start, _account in bound if start is not None)
-            tied = [(source_id, account) for source_id, start, account in bound if start == earliest]
-            blockers = []
-            if any(
-                not admitted_statement_scope(
-                    saved[source_id].parser_id, account.balance_scope, financial.kind, financial.tracking_scope
-                )
-                for source_id, account in tied
-            ):
-                blockers.append("non_account_total_scope")
-            if any(
-                account.opening is None or account.opening.provenance != "observed" or account.opening.minor is None
-                for _source_id, account in tied
-            ):
-                blockers.append("printed_opening_unavailable")
-            amounts = {
-                account.opening.minor
-                for _source_id, account in tied
-                if account.opening is not None and account.opening.provenance == "observed"
-            }
-            if len(amounts) > 1:
-                blockers.append("conflicting_earliest_openings")
-            if len(tied) != len({source_id for source_id, _account in tied}):
-                blockers.append("duplicate_earliest_source_sections")
-            printed_opening = next(iter(amounts)) if not blockers and len(amounts) == 1 else None
-            reviews = {review.source_sha256: review for review in self.statement_source_reviews(financial.id)}
-            if any(
-                (review := reviews.get(source_id)) is None
-                or review.opening_origin != "reported"
-                or not review.timing_confirmed
-                for source_id, _account in tied
-            ):
-                blockers.append("source_timing_unreviewed")
-            result.append(
-                EarliestSourceOpening(
-                    financial.id,
-                    financial.name,
-                    financial.kind,
-                    len(bound),
-                    earliest,
-                    tuple(sorted({source_id for source_id, _account in tied})),
-                    printed_opening,
-                    tuple(blockers),
-                )
+                    for source, start, section in sections.get(financial.id, ())
+                ),
+                self.statement_source_reviews(financial.id),
             )
-        return tuple(result)
+            for financial in self.financial_accounts()
+        )
 
     def _account_activity_boundaries(self, account_id: str) -> tuple[AccountOpeningBoundary, ...]:
         from parsetrail.core.journal_reads import journal_index
