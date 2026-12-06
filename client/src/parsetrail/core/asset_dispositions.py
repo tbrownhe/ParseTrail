@@ -32,12 +32,22 @@ from parsetrail.core.resolution import error, now
 from parsetrail.core.storage_ids import entity_ids
 from parsetrail.core.transactions import transaction_scope
 
-KINDS = frozenset({"gift", "sale", "theft", "total_loss"})
+KINDS = frozenset({"gift", "sale", "theft", "total_loss", "gift_given", "retirement"})
+NONCASH_END_KINDS = frozenset({"gift_given", "retirement"})
+DISPOSITION_PURPOSES = {
+    "sale": "sale_cost",
+    "theft": "asset_loss",
+    "total_loss": "asset_loss",
+    "gift_given": "gift_disposition",
+    "retirement": "asset_retirement",
+}
 ACCOUNTS = {
     "sale_cost": ("internal:asset-sale-cost:USD", "Noncash sale carrying cost", "expense"),
     "asset_loss": ("internal:asset-loss:USD", "Noncash asset loss", "expense"),
     "sale_proceeds": ("internal:asset-sale-proceeds:USD", "Sale proceeds", "income"),
     "insurance_recovery": ("internal:insurance-recovery:USD", "Insurance recovery", "income"),
+    "gift_disposition": ("internal:asset-gift-disposition:USD", "Noncash gift carrying cost", "expense"),
+    "asset_retirement": ("internal:asset-retirement:USD", "Noncash asset retirement", "expense"),
 }
 MAX_ASSETS = 100
 MAX_RECEIPTS = 200
@@ -316,7 +326,7 @@ def _valid_request(request, *, require_claim_choice=True):
             raise error("asset_no_claim_conflicts_with_insurance")
     elif request.has_claim is not None:
         raise error("asset_claim_not_applicable")
-    if request.kind in {"sale", "gift"} and (
+    if request.kind not in {"theft", "total_loss"} and (
         request.claim_status is not None
         or request.insurer
         or request.claim_reference
@@ -349,6 +359,10 @@ def _valid_request(request, *, require_claim_choice=True):
         )
     ):
         raise error("asset_attributions_invalid")
+    if request.kind in NONCASH_END_KINDS and (
+        not request.asset_account_ids or request.receipts or request.attributions
+    ):
+        raise error("asset_noncash_ownership_end_requires_assets_no_receipts")
     if request.kind == "gift":
         if (
             request.receipts
@@ -385,6 +399,8 @@ def _valid_request(request, *, require_claim_choice=True):
         raise error("asset_gift_value_precedes_ownership")
     if type(request.gift_value_reason) is not str or len(request.gift_value_reason) > 500:
         raise error("asset_gift_value_reason_invalid")
+    if request.kind in NONCASH_END_KINDS and request.gift_value_reason:
+        raise error("asset_gift_fields_not_applicable")
     if (
         type(request.disposition_dates) is not tuple
         or any(
@@ -435,7 +451,7 @@ def _carrying(store, account, day, *, excluded_entries=()):
     ]
     complete = (
         bool(acquisitions)
-        and all(part.cost_qualification in {"complete", "recorded"} for part in acquisitions)
+        and all(part.cost_qualification == "complete" for part in acquisitions)
         and sum(part.amount_minor for part in acquisitions) == amount
     )
     return amount, complete
@@ -818,7 +834,7 @@ def _record_revision(store, request, *, existing, assets, receipts, request_hash
     for part in assets:
         key = part.entry_key
         if status == "active" and request.kind != "gift" and part.carrying_minor and key is None:
-            purpose = "sale_cost" if request.kind == "sale" else "asset_loss"
+            purpose = DISPOSITION_PURPOSES[request.kind]
             key = prefix + ":asset:" + part.account_id
             entry = JournalEntry(
                 key,
@@ -1458,7 +1474,15 @@ def validate(store):
                 (json.dumps(tuple(a[0] for a in ACCOUNTS.values())),),
             )
         }
-        if actual_accounts != {key: (name, kind, "internal", "normal") for key, name, kind in ACCOUNTS.values()}:
+        required = {"sale_cost", "asset_loss", "sale_proceeds", "insurance_recovery"} | {
+            purpose for purpose in link_purposes.values() if purpose in ACCOUNTS
+        }
+        expected_accounts = {
+            key: (name, kind, "internal", "normal")
+            for purpose, (key, name, kind) in ACCOUNTS.items()
+            if purpose in required or key in actual_accounts
+        }
+        if actual_accounts != expected_accounts:
             raise error("asset_internal_account_integrity")
     for event in records:
         if event.has_claim is not None and event.kind not in {"theft", "total_loss"}:
@@ -1472,7 +1496,7 @@ def validate(store):
         ):
             raise error("asset_claim_choice_integrity")
         if event.kind not in KINDS or (
-            event.kind in {"gift", "sale"}
+            event.kind not in {"theft", "total_loss"}
             and (
                 event.claim_status is not None
                 or event.insurer
@@ -1481,6 +1505,10 @@ def validate(store):
             )
         ):
             raise error("asset_event_kind_integrity")
+        if event.kind in NONCASH_END_KINDS and (
+            event.receipts or event.attributions or event.status == "active" and not event.assets
+        ):
+            raise error("asset_noncash_ownership_end_integrity")
         if event.gift_value_revision_id is not None:
             point = gift_accounts.get(event.gift_value_revision_id)
             if (
@@ -1497,7 +1525,7 @@ def validate(store):
                     raise error("asset_disposition_journal_integrity")
                 continue
             entry = journals[asset.entry_key]
-            purpose = "sale_cost" if event.kind == "sale" else "asset_loss"
+            purpose = DISPOSITION_PURPOSES.get(event.kind, "asset_loss")
             expected = (
                 Posting(ACCOUNTS[purpose][0], asset.carrying_minor),
                 Posting(asset.account_id, -asset.carrying_minor),

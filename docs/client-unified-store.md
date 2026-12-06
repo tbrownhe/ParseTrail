@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 45 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 46 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -80,6 +80,23 @@ operation; reads never create accounts. Claim metadata changes add no financial
 entries. Existing lender payment journals are reused when insurer funding claims
 their complete available clearing endpoint. Current transfer preparation excludes
 externally funded endpoints without claiming an owned bank match.
+
+Schema46 admits `gift_given` and `retirement` as no-payment ownership ends; existing
+`gift` retains its received direction. Per-asset dates and exact carrying amounts
+use distinct internal `gift_disposition` / `asset_retirement` purposes, excluded
+from ordinary spending and purchase-budget usage. Receipts, claim assertions and
+compensation allocations are refused for both new kinds. Debt is untouched. Notes
+hold inheritance, donation and recipient context without new entities. Corrections
+and withdrawals keep exact inverse/history/source dependency guards.
+
+The preserving migration rebuilds only the finite asset-event referenced subgraph,
+leaf-first then parent-first, with foreign keys enabled. Original rows, hashes,
+identity header, revision counters, indexes and immutable/revision triggers remain
+intact; no accounts are inserted by migration or reads. Historical43 DDL is frozen
+independently of the current expanded constraints. Existing required internal
+accounts remain checked; new purposes require their accounts only when used, while
+any present purpose account must retain correct metadata. Explicit mutations own
+account initialization. Frozen exports qualify non-claim kinds as Not applicable.
 
 When an asset receipt replaces an ordinary review or pending-transfer choice, read
 the complete pending revision chains only for the exact selected receipt identities.

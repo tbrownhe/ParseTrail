@@ -155,7 +155,7 @@ def test_disposition_preserves_metadata_only_journals_and_blocks_cost_correction
             ),
         )
         event = current(store, result.event_id)
-        assert event.assets[0].carrying_minor == 401 and event.assets[0].cost_complete
+        assert event.assets[0].carrying_minor == 401 and not event.assets[0].cost_complete
         keys = event.entry_keys
         metadata_preview = store.preview_asset_event(replace(request_from(event), name="Updated label"))
         assert not any(effect.action == "reverse_prior" for effect in metadata_preview.effects)

@@ -362,7 +362,7 @@ def _validate_records(store):
         key
         for (key,) in connection.execute(
             "SELECT DISTINCT j.key FROM AssetEventJournalLinks l JOIN JournalEntries j ON j.entry_id=l.entry_id "
-            "WHERE l.purpose IN ('sale_cost','asset_loss')"
+            "WHERE l.purpose IN ('sale_cost','asset_loss','gift_disposition','asset_retirement')"
         )
     }
     if set(by_entry) != expected | set(expected_financed) or monetary_assets != set(by_entry) | disposition_entries:

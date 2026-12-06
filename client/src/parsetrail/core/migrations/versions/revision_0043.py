@@ -11,7 +11,7 @@ def upgrade():
 
     from alembic import op
 
-    from parsetrail.core.asset_disposition_schema import SQL, TABLES
+    from parsetrail.core.migrations.frozen_0043_asset_events import SQL, TABLES
     from parsetrail.core.transaction_schema import revision_trigger_sql
 
     connection = op.get_bind().connection.driver_connection

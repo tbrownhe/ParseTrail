@@ -59,8 +59,9 @@ organization. Budget and Reports provide existing monthly tables, reviewed
 spending/income, account positions and supporting detail, with pending activity,
 coverage and unknown values qualified beside the results.
 
-Asset history records gifts, sales and losses with optional insurance claims and
-bank/lender payouts. Estimated net worth uses owned tangible estimates separately
+Asset history records gifts received/given, retirement, sales and losses with optional
+insurance claims and bank/lender payouts where applicable. Estimated net worth uses
+owned tangible estimates separately
 from qualified journal positions; missing values stay explicit and assets count once.
 
 Spending-by-category plots, account/net-worth history plots and a budgeting
@@ -126,7 +127,7 @@ Expensive operations use cancellable workers and reject stale completions.
 
 Money uses exact minor units, dates retain their meaning, and unknown stays
 unknown. Transfers and card repayments create no second expense. The profile
-has forward Alembic evolution from baseline 34; current format 45 carries forward
+has forward Alembic evolution from baseline 34; current format 46 carries forward
 without reset or reimport. See the [transaction architecture](docs/client-transaction-architecture.md),
 [single-store contract](docs/client-unified-store.md) and
 [profile lifecycle](docs/client-cutover.md).

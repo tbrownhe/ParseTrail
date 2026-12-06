@@ -50,7 +50,9 @@ def _asset_event_metadata(workbook: Workbook, report: ReviewedJournalExport) -> 
             "money is included once in active Posting Lines. Gifts and valuations do not create purchases or income. "
             "Unknown cost or proceeds is not zero; a loss needs no insurance claim. "
             "Source receipts retain their own dates. Existing lender payments are reused, not paid twice. "
-            "Claim existence is an explicit Yes/No assertion; Not recorded in older history does not mean No.",
+            "Claim existence is an explicit Yes/No assertion; Not recorded in older history does not mean No. "
+            "Gift given and retirement remove recorded carrying amounts without receipts or another ordinary spending charge; "
+            "loans, original purchase-budget usage and independent value history remain unchanged.",
         )
     )
     _sheet(
@@ -90,7 +92,7 @@ def _asset_event_metadata(workbook: Workbook, report: ReviewedJournalExport) -> 
                 event.gift_value_revision_id,
                 "\n".join(event.entry_keys),
                 "Not applicable"
-                if event.kind in {"gift", "sale"}
+                if event.kind not in {"theft", "total_loss"}
                 else "Yes"
                 if event.has_claim is True
                 else "No"

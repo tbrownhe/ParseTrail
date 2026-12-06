@@ -294,6 +294,8 @@ date and reason. It can create the named tangible asset and an optional independ
 dated value/rate atomically; no payment evidence is required. A valuation establishes
 neither purchase cost nor a book opening. A gift creates no cash movement, earned
 income or purchase-budget usage. Missing purchase records never imply Gift received.
+Inheritance uses Gift received with an authored note; donation uses Gift given.
+These reasons do not establish tax treatment or a separate financial workflow.
 
 Whole-asset Sale, Theft and Total loss end holding at the selected asset's explicit
 date. One event may cover several tangible assets with their own dates. Remove only
@@ -303,6 +305,21 @@ complete cost remains unknown. With no recorded nonzero carrying amount, retain 
 qualified nonposting disposition rather than manufacture a zero or estimated-cost
 entry. Disposal does not repay a loan, reverse purchase-budget usage or count as
 ordinary spending. A second active disposition requires explicit correction.
+
+Gift given and Discarded / retired also end ownership at each selected asset's
+explicit date. Their distinct internal noncash gift-disposition/retirement purposes
+remove only the supported carrying amount; an independent estimate is never its
+substitute. They accept no sale receipts, insurance claims, attributions or lender
+payments and create no extra budget spending or loan repayment. Missing complete
+cost remains qualified; zero carrying permits a nonposting ownership assertion.
+Complete source rows do not establish complete asset acquisition-cost coverage:
+`recorded` cash/card purchases and partial financing retain that qualification.
+Only explicit complete acquisition evidence with a matching carrying sum can claim
+complete cost. This qualifier never changes the exact supported amount removed.
+Review notes may identify a recipient or explain donation/retirement. Correction
+and withdrawal retain original purchases, valuations, debt and provenance and
+expose exact inverse effects before confirmation. Incompatible saved or draft
+receipt/claim details require explicit removal before a no-payment kind can save.
 
 A loss needs no insurance claim or expected payout to be complete. A claim may be
 added later without repeating disposal. Open/Settled/Disputed claim state, optional

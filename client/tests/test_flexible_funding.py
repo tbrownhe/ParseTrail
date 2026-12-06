@@ -146,7 +146,14 @@ def test_confirmed_tangible_allocation_is_exact_financed_portion_with_unknown_co
         assert not any(item.kind == "origination" for item in store.resolution_snapshot(preferences=PREFERENCES).items)
         assert store.account_positions(as_of=date(2026, 1, 16)).unresolved_transfer_count == 0
         assert not store.opening_decision_history("loan") and not store.opening_decision_history("vehicle")
-        assert store.tangible_asset_values(as_of=date(2026, 1, 15))[0].amount_minor == 2000000
+        # The confirmed Jan16 acquisition bounds holding independently of the
+        # earlier authored estimate. The Jan16 point remains the latest dated
+        # observation, rather than the later-authored Jan15 point.
+        assert store.tangible_asset_values(as_of=date(2026, 1, 15)) == ()
+        held_value = store.tangible_asset_values(as_of=date(2026, 1, 16))[0]
+        assert held_value.value_date == date(2026, 1, 16)
+        assert held_value.amount_minor == held_value.estimated_minor == 1500000
+        assert held_value.annual_rate_basis_points == -1000
         with pytest.raises(ProfileFormatError, match="preview_invalid"):
             store.post_loan_origination(replace(draft, acquisition_value_minor=2000000))
 

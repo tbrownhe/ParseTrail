@@ -386,7 +386,7 @@ def test_real_frozen44_migration_keeps_original_rows_hashes_and_verified_recover
             schema_migrations.upgrade_profile(path)
         assert path.read_bytes() == original
         return
-    assert schema_migrations.upgrade_profile(path) == "v2_0045"
+    assert schema_migrations.upgrade_profile(path) == schema_migrations.REVISIONS[-1].revision
     with ProfileStore.open(path) as store:
         schema_migrations._verify_protected_rows(store.connection, protected)
         assert not store.tangible_asset_value_history().actions

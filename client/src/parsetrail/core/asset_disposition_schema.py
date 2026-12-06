@@ -10,7 +10,7 @@ CREATE TABLE AssetEventRevisions (
     revision_id INTEGER PRIMARY KEY,
     event_id INTEGER NOT NULL REFERENCES AssetEvents(event_id),
     prior_revision_id INTEGER UNIQUE REFERENCES AssetEventRevisions(revision_id),
-    kind TEXT NOT NULL CHECK(kind IN ('gift','sale','theft','total_loss')),
+    kind TEXT NOT NULL CHECK(kind IN ('gift','sale','theft','total_loss','gift_given','retirement')),
     name TEXT NOT NULL CHECK(length(name)>0 AND length(name)<=200),
     event_date TEXT NOT NULL,
     reason TEXT NOT NULL CHECK(length(reason)>0 AND length(reason)<=500),
@@ -75,7 +75,7 @@ CREATE TABLE AssetEventAttributions (
 CREATE TABLE AssetEventJournalLinks (
     revision_id INTEGER NOT NULL REFERENCES AssetEventRevisions(revision_id),
     entry_id INTEGER NOT NULL REFERENCES JournalEntries(entry_id),
-    purpose TEXT NOT NULL CHECK(purpose IN ('sale_cost','asset_loss','sale_proceeds','insurance_recovery','insurer_funding','reused_loan')),
+    purpose TEXT NOT NULL CHECK(purpose IN ('sale_cost','asset_loss','sale_proceeds','insurance_recovery','insurer_funding','reused_loan','gift_disposition','asset_retirement')),
     PRIMARY KEY(revision_id,entry_id)
 ) WITHOUT ROWID;
 CREATE INDEX asset_event_journals_entry ON AssetEventJournalLinks(entry_id,revision_id);
