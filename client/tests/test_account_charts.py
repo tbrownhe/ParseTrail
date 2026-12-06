@@ -1,0 +1,323 @@
+"""Exact, accessible account-history presentation against synthetic DTOs."""
+
+from dataclasses import replace
+from datetime import date
+
+import pytest
+from parsetrail.core.account_workspace import (
+    AccountHistorySnapshot,
+    AccountWorkspaceInterval,
+    AccountWorkspacePoint,
+    AccountWorkspaceReference,
+    AccountWorkspaceSeries,
+)
+from parsetrail.gui.account_charts import AccountHistoryChart, CalendarAxis
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from shiboken6 import isValid
+
+
+def _point(key, day=1, amount=100, series="source_observed", **kwargs):
+    return AccountWorkspacePoint(
+        key, date(2026, 11, day), amount, series, kwargs.pop("basis", "Statement closing"), **kwargs
+    )
+
+
+def _series(series_id, points, **kwargs):
+    amounts = [p.debit_minor for p in points if p.debit_minor is not None]
+    return AccountWorkspaceSeries(
+        series_id,
+        series_id.replace("_", " ").capitalize(),
+        tuple(points),
+        len(points),
+        min(amounts, default=None),
+        max(amounts, default=None),
+        **kwargs,
+    )
+
+
+def _snapshot(*series, **kwargs):
+    count = sum(s.total_count for s in series)
+    return replace(
+        AccountHistorySnapshot(
+            "cash",
+            "Synthetic account",
+            "asset",
+            "cash",
+            "USD",
+            "account_total",
+            date(2026, 11, 1),
+            date(2026, 12, 1),
+            date(2026, 11, 30),
+            1,
+            tuple(series),
+            (),
+            count,
+            count,
+            False,
+        ),
+        **kwargs,
+    )
+
+
+@pytest.fixture
+def chart(qtbot):
+    widget = AccountHistoryChart()
+    widget.resize(900, 700)
+    qtbot.addWidget(widget)
+    yield widget
+    widget.close()
+    widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def test_exact_liability_details_sort_and_reference_handoff(chart, qtbot):
+    enormous = 2**53 + 1
+    reference = AccountWorkspaceReference("original", "card", source_sha256="a" * 64, row_id="closing")
+    chart.set_snapshot(
+        _snapshot(
+            _series(
+                "source_observed",
+                (
+                    _point("large", amount=-enormous, references=(reference,)),
+                    _point("small", day=2, amount=-900),
+                    _point("unknown", day=3, amount=None),
+                    _point("adjacent", day=4, amount=-(enormous + 1)),
+                ),
+            ),
+            account_kind="liability",
+        )
+    )
+    assert "amount owed" in chart.scope_label.text()
+    assert chart.model.data(chart.model.index(0, 1)) == "90,071,992,547,409.93 USD"
+    chart.table.sortByColumn(1, Qt.AscendingOrder)
+    ids = [chart.model.rows[chart.proxy.mapToSource(chart.proxy.index(i, 0)).row()].point.point_id for i in range(4)]
+    assert ids == ["unknown", "small", "large", "adjacent"]
+    chart.table.setCurrentIndex(chart.proxy.mapFromSource(chart.model.index(0, 0)))
+    assert "90,071,992,547,409.93 USD" in chart.details.toPlainText()
+    assert reference.source_sha256 in chart.details.toPlainText()
+    with qtbot.waitSignal(chart.routeRequested) as emitted:
+        chart.open_button.click()
+    assert emitted.args == [reference]
+    chart.show()
+    qtbot.wait(10)
+    chart.table.setFocus()
+    qtbot.keyClick(chart.table, Qt.Key_C, Qt.ControlModifier)
+    from PySide6.QtWidgets import QApplication
+
+    assert chart.details.toPlainText() == QApplication.clipboard().text()
+
+
+def test_observations_have_no_line_book_is_optional_and_unknown_splits(chart):
+    chart.set_snapshot(
+        _snapshot(
+            _series("source_observed", (_point("o1"), _point("o2", day=4, amount=500))),
+            _series(
+                "book",
+                (
+                    _point("b1", series="book"),
+                    _point("b2", day=2, amount=None, series="book", status="unknown"),
+                    _point("b3", day=3, amount=600, series="book"),
+                ),
+                qualification="Opening-based reviewed position; recorded movements only.",
+            ),
+        )
+    )
+    assert chart.model.rowCount() == 2
+    assert len(chart.plot.listDataItems()) == 1
+    assert chart.plot.listDataItems()[0].opts["pen"] is None
+    chart.book_toggle.setChecked(True)
+    assert chart.model.rowCount() == 5
+    plotted = chart.plot.listDataItems()
+    assert len(plotted) == 3
+    assert all(len(item.xData) == 1 for item in plotted[1:])
+    assert "Opening-based" in chart.status_label.text()
+
+
+def test_tangible_segments_audit_and_ownership_never_fabricate_zero(chart):
+    estimates = (
+        _point("e1", amount=10000, segment_id="one"),
+        _point("e2", day=5, amount=10500, segment_id="one"),
+        _point("e3", day=9, amount=8000, segment_id="two"),
+        _point("e4", day=12, amount=8100, segment_id="two"),
+    )
+    chart.set_snapshot(
+        _snapshot(
+            _series(
+                "tangible_estimated", estimates, qualification="Entered annual rate; actual days / 365; cent rounded."
+            ),
+            _series("tangible_audit", (_point("old", amount=20000, status="corrected"),)),
+            _series("ownership", (_point("sold", day=13, amount=None, basis="Ownership ends (exclusive)"),)),
+        )
+    )
+    items = chart.plot.listDataItems()
+    assert len(items) == 2
+    assert [list(item.xData) for item in items] == [
+        [date(2026, 11, day).toordinal() for day in (1, 5)],
+        [date(2026, 11, day).toordinal() for day in (9, 12)],
+    ]
+    assert all(0 not in item.yData for item in items)
+    assert all(item.opts["pen"].style() == Qt.DashLine for item in items)
+    chart.audit_toggle.setChecked(True)
+    assert len(chart.plot.listDataItems()) == 3
+    assert chart.plot.listDataItems()[-1].opts["pen"] is None
+    assert chart.plot.listDataItems()[-1].opts["symbol"] == "x"
+
+
+def test_loading_failure_empty_unknown_limited_and_recovery(chart):
+    populated = _snapshot(_series("source_observed", (_point("value"),)))
+    chart.set_snapshot(populated)
+    chart.set_loading()
+    assert chart.snapshot is None and chart.model.rowCount() == 0
+    assert "Loading" in chart.status_label.text()
+    assert not chart.open_button.isEnabled()
+    chart.set_error("Synthetic failure")
+    assert "unavailable" in chart.status_label.text()
+    chart.set_snapshot(_snapshot())
+    assert "No eligible history" in chart.status_label.text()
+    chart.set_snapshot(_snapshot(_series("source_observed", (_point("unknown", amount=None),)), limited=True))
+    assert "Limited history" in chart.status_label.text()
+    assert "unknown" in chart.status_label.text()
+    assert chart.model.rowCount() == 1
+    chart.set_snapshot(populated)
+    assert chart.model.rowCount() == 1
+    assert "Limited history" not in chart.status_label.text()
+
+
+def test_calendar_axis_preserves_dates_and_no_intraday_labels(qapp):
+    assert qapp is not None
+    axis = CalendarAxis(orientation="bottom")
+    try:
+        ordinal = date(2026, 3, 8).toordinal()  # DST transition is still just a date.
+        assert axis.tickStrings([ordinal, ordinal + 0.5, ordinal + 1], 1, 1) == ["2026-03-08", "", "2026-03-09"]
+    finally:
+        axis.deleteLater()
+
+
+def test_unplottable_amount_remains_exact_and_scope_series_separate(chart):
+    chart.set_snapshot(
+        _snapshot(
+            _series(
+                "source_observed",
+                (
+                    _point("huge", amount=10**1000),
+                    _point("principal", day=2, amount=500, tracking_scope="principal"),
+                    _point("total", day=3, amount=1000),
+                ),
+            )
+        )
+    )
+    assert chart.model.rowCount() == 3
+    assert "coordinate limits" in chart.status_label.text()
+    assert len(chart.plot.listDataItems()) == 2
+    chart.table.setCurrentIndex(chart.proxy.mapFromSource(chart.model.index(0, 0)))
+    assert chart.model.data(chart.model.index(0, 1)) in chart.details.toPlainText()
+
+
+def test_reduced_snapshot_retains_full_exact_extents(chart):
+    series = replace(
+        _series("source_observed", (_point("returned", amount=500),)),
+        reduced=True,
+        total_count=10,
+        minimum_debit_minor=-10000,
+        maximum_debit_minor=1000000,
+    )
+    chart.set_snapshot(_snapshot(series, returned_point_count=1))
+    low, high = chart.plot.viewRange()[1]
+    assert low <= -100 and high >= 10000
+    assert "showing 1 of 10 points" in chart.status_label.text()
+
+
+def test_coverage_bands_scope_detail_and_unknown_ownership(chart, qtbot):
+    import pyqtgraph as pg
+
+    reference = AccountWorkspaceReference("coverage", "cash", source_sha256="b" * 64)
+    chart.set_snapshot(
+        _snapshot(
+            _series("source_observed", (_point("dot"),)),
+            intervals=(
+                AccountWorkspaceInterval(date(2026, 11, 2), date(2026, 11, 5), "gap", (reference,)),
+                AccountWorkspaceInterval(None, date(2026, 11, 2), "ownership"),
+                AccountWorkspaceInterval(None, date(2026, 11, 2), "unknown_coverage"),
+            ),
+        )
+    )
+    bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
+    assert len(bands) == 1  # Unknown ownership start does not assert all-time ownership.
+    assert "grey coverage gaps" in chart.status_label.text()
+    assert "boundaries are unknown" in chart.status_label.text()
+    chart.scope_details_button.click()
+    assert "2026-11-02 to 2026-11-05 (end exclusive)" in chart.details.toPlainText()
+    assert "Unknown start" in chart.details.toPlainText()
+    with qtbot.waitSignal(chart.routeRequested) as emitted:
+        chart.open_button.click()
+    assert emitted.args == [reference]
+
+
+def test_bounded_snapshot_render_and_replace_benchmark(chart, qtbot, journey_artifacts):
+    import json
+    from datetime import timedelta
+    from time import perf_counter
+
+    points = tuple(
+        replace(_point(str(i), amount=(i % 200) * 100 - 5000), date=date(2020, 1, 1) + timedelta(days=i))
+        for i in range(2000)
+    )
+    snapshot = _snapshot(
+        _series("source_observed", points),
+        start=points[0].date,
+        end=points[-1].date + timedelta(days=1),
+        as_of=points[-1].date,
+    )
+    chart.show()
+    timings = []
+    for _ in range(3):
+        start = perf_counter()
+        chart.set_snapshot(snapshot)
+        chart.repaint()
+        qtbot.wait(1)
+        timings.append(round((perf_counter() - start) * 1000, 2))
+        assert chart.model.rowCount() == 2000
+        assert len(chart.plot.listDataItems()) == 1
+        assert len(chart.plot.listDataItems()[0].xData) == 2000
+    (journey_artifacts / "chart-timing.json").write_text(
+        json.dumps({"points": 2000, "replace_and_paint_ms": timings}),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("width,height", [(900, 700), (1280, 800)])
+def test_chart_render_keyboard_and_parent_disposal(qtbot, journey_artifacts, width, height):
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    parent = QWidget()
+    layout = QVBoxLayout(parent)
+    chart = AccountHistoryChart(parent)
+    layout.addWidget(chart)
+    name = "Synthetic long account name with source institution and explicit principal-only scope"
+    chart.set_snapshot(
+        _snapshot(
+            _series(
+                "source_observed",
+                (
+                    _point("first", amount=100000),
+                    _point("second", day=12, amount=85000),
+                ),
+            ),
+            account_name=name,
+            tracking_scope="principal",
+        )
+    )
+    parent.resize(width, height)
+    parent.show()
+    qtbot.wait(80)
+    chart.table.setFocus()
+    qtbot.keyClick(chart.table, Qt.Key_Down)
+    assert chart.table.currentIndex().isValid()
+    assert chart.details.toPlainText().startswith("2026-")
+    assert chart.table.viewport().width() > 600
+    assert chart.plot.height() >= 170
+    assert parent.grab().save(str(journey_artifacts / f"chart-{width}.png"))
+    parent.close()
+    parent.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert not isValid(chart) and not isValid(parent)

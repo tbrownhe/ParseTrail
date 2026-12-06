@@ -1,0 +1,515 @@
+"""Data-only account history presentation; financial decisions stay in core.
+
+The owner supplies a bounded immutable snapshot on the GUI thread. Dates use
+calendar ordinals, never timestamps. Only plot coordinates use floating point;
+the table, sorting and detail text retain the original Python integers.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from itertools import groupby
+from math import isfinite
+
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QThread, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+)
+
+# Select the supported Qt binding before the renderer discovers an installed Qt.
+import pyqtgraph as pg  # isort: skip
+
+from parsetrail.core.account_workspace import AccountHistorySnapshot, AccountWorkspacePoint
+
+
+def _scope(value: str) -> str:
+    return value.replace("_", " ")
+
+
+def _amount(minor: int | None, currency: str, direction: int) -> str:
+    if minor is None:
+        return "Unknown"
+    value = minor * direction
+    sign = "-" if value < 0 else ""
+    return f"{sign}{abs(value) // 100:,}.{abs(value) % 100:02d} {currency}"
+
+
+class CalendarAxis(pg.AxisItem):
+    """Calendar days without local timezone conversion or invented clock times."""
+
+    def tickStrings(self, values, scale, spacing):  # noqa: N802 (Qt API)
+        labels = []
+        for value in values:
+            ordinal = round(value)
+            labels.append(
+                date.fromordinal(ordinal).isoformat()
+                if 1 <= ordinal <= date.max.toordinal() and abs(ordinal - value) < 0.001
+                else ""
+            )
+        return labels
+
+
+@dataclass(frozen=True)
+class _Row:
+    label: str
+    point: AccountWorkspacePoint
+    qualification: str
+
+
+class _PointsModel(QAbstractTableModel):
+    headers = ("Date", "Exact amount", "Series / basis", "Scope", "Status", "Source")
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows: tuple[_Row, ...] = ()
+        self.currency = "USD"
+        self.direction = 1
+
+    def replace(self, rows, currency, direction):
+        self.beginResetModel()
+        self.rows, self.currency, self.direction = tuple(rows), currency, direction
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):  # noqa: N802
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):  # noqa: N802
+        return len(self.headers)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):  # noqa: N802
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return self.headers[section]
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        row = self.rows[index.row()]
+        point = row.point
+        if role == Qt.TextAlignmentRole and index.column() == 1:
+            return int(Qt.AlignRight | Qt.AlignVCenter)
+        if role not in (Qt.DisplayRole, Qt.ToolTipRole):
+            return None
+        column = index.column()
+        if column == 0:
+            return point.date.isoformat()
+        if column == 1:
+            return _amount(point.debit_minor, self.currency, self.direction)
+        if column == 2:
+            return f"{row.label}: {point.basis}"
+        if column == 3:
+            return _scope(point.tracking_scope)
+        if column == 4:
+            return _scope(point.status)
+        return ", ".join(dict.fromkeys(_reference_label(ref) for ref in point.references)) or "No linked source"
+
+
+class _ExactSort(QSortFilterProxyModel):
+    def lessThan(self, left, right):  # noqa: N802
+        model = self.sourceModel()
+        a, b = model.rows[left.row()].point, model.rows[right.row()].point
+        if left.column() == 1:
+            # Do not send arbitrary precision integers through QVariant.
+            av = None if a.debit_minor is None else a.debit_minor * model.direction
+            bv = None if b.debit_minor is None else b.debit_minor * model.direction
+            return (av is not None, av or 0) < (bv is not None, bv or 0)
+        if left.column() == 0:
+            return (a.date, a.point_id) < (b.date, b.point_id)
+        return super().lessThan(left, right)
+
+
+def _reference_label(reference) -> str:
+    if reference.source_sha256:
+        return "Statement original"
+    return _scope(reference.route).capitalize()
+
+
+class AccountHistoryChart(QWidget):
+    """Reusable read-only chart, exact table and explicit reference handoff.
+
+    Embedded/reusable: its QWidget parent owns all Qt children. There are no
+    workers, database handles, plot timers or independent top-level windows.
+    The shell owns range/cutoff queries, cancellation and stale-result rejection.
+    """
+
+    routeRequested = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.snapshot: AccountHistorySnapshot | None = None
+        self._references = ()
+        self._extents = ()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.scope_label = QLabel(self)
+        self.scope_label.setWordWrap(True)
+        self.scope_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.scope_label)
+        controls = QHBoxLayout()
+        self.book_toggle = QCheckBox("Reviewed books (step line)", self)
+        self.book_toggle.setChecked(False)
+        self.audit_toggle = QCheckBox("Include valuation audit history (×)", self)
+        self.fit_button = QPushButton("Fit chart", self)
+        controls.addWidget(self.book_toggle)
+        controls.addWidget(self.audit_toggle)
+        controls.addStretch()
+        controls.addWidget(self.fit_button)
+        layout.addLayout(controls)
+        self.plot = pg.PlotWidget(
+            self,
+            background="w",
+            axisItems={"bottom": CalendarAxis(orientation="bottom")},
+            enableMenu=False,
+            useOpenGL=False,
+        )
+        self.plot.setAccessibleName("Account history plot; exact values available in the history table")
+        self.plot.setToolTip(
+            "Scroll to zoom the time axis; Fit chart restores the range. "
+            "In a scrolling page, use the page scrollbar to reach exact values below."
+        )
+        self.plot.setFocusPolicy(Qt.NoFocus)
+        self.plot.setMinimumHeight(170)
+        self.plot.setMouseEnabled(x=True, y=False)
+        self.plot.showGrid(x=True, y=True, alpha=0.15)
+        for axis in ("bottom", "left"):
+            self.plot.getAxis(axis).setTextPen("#202020")
+            self.plot.getAxis(axis).setPen("#606060")
+            self.plot.getAxis(axis).setStyle(tickFont=self.font())
+        layout.addWidget(self.plot, 2)
+        self.status_label = QLabel(self)
+        self.status_label.setWordWrap(True)
+        self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status_label, 1)
+        self.scope_details_button = QPushButton("Scope details", self)
+        status_row.addWidget(self.scope_details_button, 0, Qt.AlignTop)
+        layout.addLayout(status_row)
+        self.model = _PointsModel(self)
+        self.proxy = _ExactSort(self)
+        self.proxy.setSourceModel(self.model)
+        self.table = QTableView(self)
+        self.table.setAccessibleName("Exact history values; select a row to inspect details and linked evidence")
+        self.table.setModel(self.proxy)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(0, Qt.AscendingOrder)
+        self.table.setMinimumHeight(110)
+        self.table.verticalHeader().hide()
+        header = self.table.horizontalHeader()
+        for col in (0, 1, 3, 4):
+            header.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.setStretchLastSection(True)
+        header.setMinimumSectionSize(75)
+        # A bounded table can still contain thousands of points. Size visible
+        # amount/date columns from a representative prefix, not every row on
+        # each reset; exact long values retain horizontal scrolling/tooltips.
+        header.setResizeContentsPrecision(50)
+        layout.addWidget(self.table, 1)
+        self.details = QPlainTextEdit(self)
+        self.details.setReadOnly(True)
+        self.details.setTabChangesFocus(True)
+        self.details.setAccessibleName("Selected history point exact details; text can be selected and copied")
+        self.details.setMaximumHeight(100)
+        self.details.setMinimumHeight(65)
+        layout.addWidget(self.details)
+        actions = QHBoxLayout()
+        self.reference_choice = QComboBox(self)
+        self.reference_choice.setAccessibleName("Linked evidence or history action")
+        self.open_button = QPushButton("Open selected evidence / history", self)
+        actions.addWidget(self.reference_choice, 1)
+        actions.addWidget(self.open_button)
+        layout.addLayout(actions)
+        self.book_toggle.toggled.connect(self._render)
+        self.audit_toggle.toggled.connect(self._render)
+        self.fit_button.clicked.connect(self.fit_to_data)
+        self.table.selectionModel().currentRowChanged.connect(self._selected)
+        self.open_button.clicked.connect(self._open_reference)
+        self.scope_details_button.clicked.connect(self._show_scope_details)
+        self._copy_shortcut = QShortcut(QKeySequence.Copy, self.table)
+        self._copy_shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        self._copy_shortcut.activated.connect(self._copy_row)
+        self.clear()
+
+    def _gui_thread(self):
+        if QThread.currentThread() != self.thread():
+            raise RuntimeError("Account history presentation must run on its owning GUI thread")
+
+    def set_plot_height(self, height: int | None):
+        """Let an embedding viewport bound its plot without changing other charts."""
+        self._gui_thread()
+        if height is not None and (type(height) is not int or not 170 <= height <= 1000):
+            raise ValueError("Plot height must be between 170 and 1000 pixels, or None")
+        self.plot.setMinimumHeight(170 if height is None else height)
+        self.plot.setMaximumHeight(16777215 if height is None else height)
+
+    def clear(self):
+        self._gui_thread()
+        self.snapshot = None
+        self._extents = ()
+        self.plot.clear()
+        self.plot.hide()
+        self.scope_label.clear()
+        self.status_label.setText("Select an account to inspect its history.")
+        self.model.replace((), "USD", 1)
+        self._clear_details()
+        for control in (self.book_toggle, self.audit_toggle, self.fit_button, self.scope_details_button):
+            control.setEnabled(False)
+
+    def set_loading(self, message="Loading history…"):
+        self.clear()
+        self.status_label.setText(message)
+
+    def set_error(self, message):
+        self.clear()
+        self.status_label.setText(f"History unavailable: {message}. Account details remain available above.")
+
+    def set_snapshot(self, snapshot: AccountHistorySnapshot):
+        self._gui_thread()
+        self.snapshot = snapshot
+        self.scope_details_button.setEnabled(True)
+        self.book_toggle.setEnabled(any(s.series_id == "book" and s.points for s in snapshot.series))
+        self.audit_toggle.setEnabled(any(s.series_id == "tangible_audit" and s.points for s in snapshot.series))
+        self._render()
+
+    def _render(self):
+        self._gui_thread()
+        snapshot = self.snapshot
+        if snapshot is None:
+            return
+        selected = self._selected_id()
+        direction = -1 if snapshot.account_kind == "liability" else 1
+        meaning = "amount owed" if direction == -1 else "value / balance"
+        range_label = "All available dates" if snapshot.start == date.min else snapshot.start.isoformat()
+        self.scope_label.setText(
+            f"{snapshot.account_name} · {snapshot.currency} {meaning} · {_scope(snapshot.tracking_scope)}\n"
+            f"Chart: {range_label} to {snapshot.end.isoformat()} (end exclusive). "
+            f"Inspection through {snapshot.as_of.isoformat()} inclusive."
+        )
+        self.plot.clear()
+        self.plot.setLabel("left", f"{snapshot.currency} · {meaning}")
+        self.plot.setLabel("bottom", "Calendar date")
+        rows, notes, extents = [], list(snapshot.qualifications), []
+        bands = set()
+        for interval in snapshot.intervals:
+            # Core supplies interval meaning. Unknown boundaries are explained in
+            # scope details, never converted into an all-time ownership claim.
+            if interval.kind not in {"gap", "overlap", "ownership"} or interval.start is None:
+                continue
+            start = max(snapshot.start, interval.start)
+            end = min(snapshot.end, interval.end or snapshot.end)
+            if start >= end:
+                continue
+            color = {"gap": (90, 90, 90, 35), "overlap": (190, 125, 0, 35), "ownership": (45, 110, 180, 18)}[
+                interval.kind
+            ]
+            band = pg.LinearRegionItem(
+                (start.toordinal(), end.toordinal()),
+                movable=False,
+                brush=pg.mkBrush(color),
+                pen=pg.mkPen(None),
+            )
+            band.setZValue(-10)
+            self.plot.addItem(band, ignoreBounds=True)
+            bands.add(interval.kind)
+        if bands:
+            labels = {
+                "gap": "grey coverage gaps",
+                "overlap": "amber source overlaps",
+                "ownership": "blue ownership interval",
+            }
+            notes.append("Shading: " + "; ".join(labels[kind] for kind in sorted(bands)) + ". See Scope details.")
+        if any(interval.kind == "unknown_coverage" for interval in snapshot.intervals):
+            notes.append("Some source coverage boundaries are unknown; see Scope details.")
+        plotted, omitted = 0, 0
+        for series in snapshot.series:
+            if series.series_id == "book" and not self.book_toggle.isChecked():
+                continue
+            if series.series_id == "tangible_audit" and not self.audit_toggle.isChecked():
+                continue
+            rows.extend(_Row(series.label, point, series.qualification) for point in series.points)
+            for exact in (series.minimum_debit_minor, series.maximum_debit_minor):
+                if exact is not None:
+                    try:
+                        coordinate = float(exact * direction) / 100
+                    except OverflowError:
+                        continue
+                    if isfinite(coordinate):
+                        extents.append(coordinate)
+            if series.qualification:
+                notes.append(f"{series.label}: {series.qualification}")
+            if series.reduced or series.limited:
+                notes.append(f"{series.label}: showing {len(series.points):,} of {series.total_count:,} points.")
+            # Series and scopes are independent. A missing value splits a line;
+            # segment IDs are supplied by core and never inferred here.
+            groups = {}
+            for point in series.points:
+                groups.setdefault((point.tracking_scope, point.segment_id), []).append(point)
+            for points in groups.values():
+                coordinates = []
+                for point in points:
+                    if point.debit_minor is None:
+                        coordinates.append(None)
+                        if series.series_id == "ownership":
+                            self.plot.addItem(
+                                pg.InfiniteLine(
+                                    point.date.toordinal(),
+                                    angle=90,
+                                    pen=pg.mkPen("#555555", style=Qt.DotLine),
+                                    label=point.basis,
+                                    labelOpts={"position": 0.85, "color": "#333333"},
+                                )
+                            )
+                        continue
+                    try:
+                        value = float(point.debit_minor * direction) / 100
+                    except OverflowError:
+                        value = float("inf")
+                    if not isfinite(value):
+                        coordinates.append(None)
+                        omitted += 1
+                        continue
+                    coordinates.append((point.date.toordinal(), value))
+                    plotted += 1
+                for known, run in groupby(coordinates, key=lambda pair: pair is not None):
+                    if known:
+                        self._plot_run(series.series_id, tuple(run))
+        self.model.replace(rows, snapshot.currency, direction)
+        self._clear_details()
+        if selected:
+            for row_index, row in enumerate(self.model.rows):
+                if row.point.point_id == selected:
+                    index = self.proxy.mapFromSource(self.model.index(row_index, 0))
+                    self.table.setCurrentIndex(index)
+                    break
+        self.plot.setVisible(bool(plotted or any(s.series_id == "ownership" and s.points for s in snapshot.series)))
+        self.fit_button.setEnabled(self.plot.isVisibleTo(self))
+        if not rows:
+            notes.insert(
+                0, "No eligible history in this chart range. Change the range or inspect Documents / Activity."
+            )
+        elif not plotted:
+            notes.insert(0, "Values are unknown in this scope; inspect the exact rows below.")
+        else:
+            notes.insert(
+                0,
+                "Dots are dated observations, not a continuous balance. Dashed lines are estimates; × marks audit history.",
+            )
+        if snapshot.limited:
+            notes.insert(0, "Limited history: some requested points could not be returned; narrow the chart range.")
+        if omitted:
+            notes.append(f"{omitted:,} values exceed plot coordinate limits; exact amounts remain in the table.")
+        notes.append(
+            f"Snapshot contains {snapshot.returned_point_count:,} of {snapshot.total_point_count:,} points; "
+            f"{len(rows):,} rows in the current table. Select a row for exact details."
+        )
+        self.status_label.setText(" ".join(dict.fromkeys(notes)))
+        self._extents = tuple(extents)
+        self.fit_to_data()
+
+    def _plot_run(self, series_id, coordinates):
+        x, y = zip(*coordinates, strict=True)
+        if series_id == "book":
+            self.plot.plot(x, y, pen=pg.mkPen("#934c00", width=2), stepMode="left", symbol="s", symbolSize=5)
+        elif series_id == "tangible_estimated":
+            self.plot.plot(x, y, pen=pg.mkPen("#7643a0", width=2, style=Qt.DashLine))
+        else:
+            symbol, color = (
+                ("x", "#626262")
+                if series_id == "tangible_audit"
+                else (("d", "#a44115") if series_id == "reviewed_value" else ("o", "#17629b"))
+            )
+            self.plot.plot(
+                x, y, pen=None, symbol=symbol, symbolSize=9, symbolPen=pg.mkPen(color, width=1.5), symbolBrush=color
+            )
+
+    def fit_to_data(self):
+        self._gui_thread()
+        self.plot.autoRange(padding=0.08)
+        if self._extents:
+            self.plot.setYRange(min(self._extents), max(self._extents), padding=0.08)
+
+    def _selected_id(self):
+        index = self.proxy.mapToSource(self.table.currentIndex())
+        return self.model.rows[index.row()].point.point_id if index.isValid() else None
+
+    def _clear_details(self):
+        self.details.setPlainText("Select a history row to inspect its exact date, amount, basis and source.")
+        self._references = ()
+        self.reference_choice.clear()
+        self.reference_choice.setEnabled(False)
+        self.open_button.setEnabled(False)
+
+    def _show_scope_details(self):
+        snapshot = self.snapshot
+        if snapshot is None:
+            return
+        self._clear_details()
+        lines = list(snapshot.qualifications)
+        references = []
+        for interval in snapshot.intervals:
+            start = interval.start.isoformat() if interval.start else "Unknown start"
+            end = interval.end.isoformat() if interval.end else "Unknown / open end"
+            convention = "end exclusive" if interval.kind in {"gap", "ownership"} else "printed endpoints inclusive"
+            lines.append(f"{_scope(interval.kind).capitalize()}: {start} to {end} ({convention}).")
+            references.extend(interval.references)
+        for series in snapshot.series:
+            if series.qualification:
+                lines.append(f"{series.label}: {series.qualification}")
+        self.details.setPlainText("\n".join(lines) or "No additional coverage or ownership qualification supplied.")
+        self._set_references(tuple(dict.fromkeys(references)))
+
+    def _selected(self, current, previous):
+        index = self.proxy.mapToSource(current)
+        if not index.isValid():
+            self._clear_details()
+            return
+        row = self.model.rows[index.row()]
+        point = row.point
+        text = (
+            f"{point.date.isoformat()} · {_amount(point.debit_minor, self.model.currency, self.model.direction)}\n"
+            f"{row.label} · {point.basis} · {_scope(point.status)} · {_scope(point.tracking_scope)}"
+        )
+        if point.annual_rate_basis_points is not None:
+            rate = point.annual_rate_basis_points
+            text += f"\nAnnual rate: {'-' if rate < 0 else ''}{abs(rate) // 100}.{abs(rate) % 100:02d}%."
+        if row.qualification:
+            text += "\n" + row.qualification
+        text += f"\nPoint: {point.point_id}"
+        for reference in point.references:
+            identifiers = ", ".join(f"{key}: {value}" for key, value in vars(reference).items() if value is not None)
+            text += "\n" + identifiers
+        self.details.setPlainText(text)
+        self._set_references(point.references)
+
+    def _set_references(self, references):
+        self._references = references
+        self.reference_choice.clear()
+        for ref in self._references:
+            self.reference_choice.addItem(_reference_label(ref))
+        self.reference_choice.setEnabled(bool(self._references))
+        self.open_button.setEnabled(bool(self._references))
+
+    def _open_reference(self):
+        index = self.reference_choice.currentIndex()
+        if 0 <= index < len(self._references):
+            self.routeRequested.emit(self._references[index])
+
+    def _copy_row(self):
+        if self.table.currentIndex().isValid():
+            QApplication.clipboard().setText(self.details.toPlainText())
