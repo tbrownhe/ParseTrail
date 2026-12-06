@@ -6,10 +6,6 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Tangible gifts given and retirement](docs/work/2026-12-05-tangible-gifts-and-retirement.md)
-is selected: extend ownership events with exact noncash disposal, preserving migration
-and native/fresh verification. No daily-profile mutation.
-
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily
 migration awaits explicit authorization; no notices will be acknowledged for the

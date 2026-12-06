@@ -4,9 +4,10 @@ Date: 2026-12-05. Branch: `feature/client-financial-insights`. Client only.
 Authorization: owner approved Gift given and Discarded / retired after the tangible
 lifecycle discussion. Inheritance remains Gift received with an authored reason;
 donation remains Gift given. No supporting-document feature or tax calculation.
-Implementation: active. Automated/native verification: focused checks underway.
+Implementation: complete. Automated/native verification: focused checks pass.
 Design: independent preimplementation journey review complete.
-Independent integrity and fresh discovery: pending. Owner acceptance: not performed.
+Independent integrity, native visual recheck, fresh discovery and final audit: pass.
+Owner acceptance: not performed.
 Daily-profile mutation/release: outside this task. Normal-app closure confirmed.
 
 ## Scope and financial decisions
@@ -133,13 +134,75 @@ Final relevant native selection passed 16 in 14.53 s, raw exit 0, after authorit
 cost qualification/refusal copy changes. UI/UX rechecked actual 900/1280 captures and
 closed all material findings: both unknown-cost asset names appear beside the exact
 review, long labels/details are accessible, correction inverses remain readable,
-the six-choice menu is legible and each new kind retains two steps. Windows Qt6.11.2,
-Python3.13.15, Segoe UI9pt, 96DPI/100% scaling; ignored evidence under
+the six-choice menu is legible and each new kind retains two steps. Windows Qt 6.11.2,
+Python 3.13.15, Segoe UI 9 pt, 96 DPI/100% scaling; ignored evidence under
 `scratch/gift-given-retirement-native`, `-final`, `-review` and `-verified`.
 The ownership tests assert GUI-thread destruction and controller/service cleanup.
 
 Current schema46 fingerprint:
 `7b6ec734d4df742c640ff39e2a33f548ff51c75dbf0194de8065afb1bd148e28`.
 Source-save scoped validation remains covered. No private data, live-profile change,
-new dependency, general evidence store or release action. Fresh stock-client
-discovery and final read-only fixture audit remain pending.
+new dependency, general evidence store or release action.
+
+### Fresh native discovery and final saved-state audit
+
+A fresh acceptance agent used the stock `pythonw.exe -m parsetrail` client through
+supported native Computer Use, reading only skill/runtime instructions. No source,
+plan, tests or implementation walkthrough and no navigation coaching. The fixture
+under ignored `scratch/gift-retirement-usability/3d7724ccd4` explicitly isolates the
+profile, every preferences scope, home and ephemeral signed catalog/public trust.
+
+The reviewer initially checked Accounts/Review/Reports menus, then recovered unaided
+through Accounts navigation → Asset history → Record event. One later Escape closed
+history during a scope change; reopening recovered without assistance.
+
+- Recorded **Vehicle donation**, Gift given, event date May 1, 2025, note **Donated
+  to community workshop**. Preview removed $8,000 recorded carrying, qualified
+  complete cost unknown and separately displayed the $8,727.06 dated estimate.
+  No payment/insurance/extra budget charge and unchanged loans were explicit.
+  The supplied $2,000 debt was not quantified by this editor; saved-state audit
+  verifies it independently rather than inferring its value from the UI text.
+- Reopened and corrected the vehicle row's End ownership to May 2. Preview restored
+  the prior holding, reversed the prior $8,000 cost/asset postings on May 1 and
+  replaced the ownership end on May 2. Name/note survived save and reopening.
+  The event date stayed May 1; individual end date May 2 controls accounting and
+  holding. The guide now explicitly distinguishes event defaults from row dates.
+- Recorded **Monitor retired**, Discarded / retired, June 1, 2025, note **Broken,
+  discarded**. Preview removed $400 carrying, qualified complete cost unknown and
+  separately displayed $261.81 estimated value. Only Ownership end → Review changes
+  was visible; history showed proceeds Not applicable and no claim/payment step.
+- In an unsaved Sale draft for the **Inherited watch**, linked the exact synthetic
+  $500 receipt on June 10, 2024. Cancelling the Gift given switch warning retained
+  Sale and its receipt. Explicit clear/switch produced an unsaved two-step Gift given
+  with date/watch/name retained. Discarding left only the original inherited event
+  and note; no extra transaction or ownership event was saved.
+
+Native captures covered saved/reopened events, exact correction effects, dates,
+qualifications, linked receipt, cancelled/confirmed clearing and discarded draft;
+images remain tool-local. Workspace 1052×732, editor 1002×792. Fonts/focus, Tab, date
+entry, dropdown arrows and Escape worked. Title area extended above the workspace
+view, but all required fields/review/save/close controls remained reachable; no
+task-blocking size finding. Initial AX geometry/index limitation and occasional focus
+lag recovered with supported screenshot actions. No unperformed screen-reader,
+full keyboard-only or human comprehension acceptance is inferred.
+
+The app closed normally via Alt+F4; final inventory had no ParseTrail window. Collector
+raw exit 0 after 418.496 seconds, empty stderr. The primary then opened the fixture
+read-only: full audit passed; source, purchase, valuation, account and debt-opening
+facts matched original protected digests. Three current events and four retained
+revisions are correct. An initial audit-harness assertion assumed presentation
+snapshots include superseded revisions; corrected to check three snapshot heads
+and four retained SQL revisions, without app/data changes.
+
+Saved-state assertions verify exact $8,000 gift/$400 retirement carrying, no receipts
+or claims, unchanged -$8,400 cash and -$2,000 loan, unchanged original purchase-budget
+usage, zero new spending in disposition months, and zero current net-worth contribution
+from the ended holdings. Ignored `closeout-audit.json` and `process-result.json` retain
+local evidence. No private profile or originals were opened or mutated.
+
+Plan commit `fdfd4f7`, core `ad43cf0`, desktop `01e2641`. Focused checks gated logical
+hunks; commit hooks pass after formatting-only line-ending normalization. Current
+contracts/guide and planning status are updated. Ordinary next profile startup uses
+the preserving schema46 upgrade; no reset or copied runtime. Other platforms/scaling,
+installed/offline behavior, peak memory and full accessibility remain untested.
+Owner acceptance and release are separate; no new per-feature approval gate.

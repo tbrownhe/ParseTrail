@@ -41,9 +41,11 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 ## V2 review stability and migration baseline
 
 [Tangible gifts given and retirement](docs/work/2026-12-05-tangible-gifts-and-retirement.md)
-is selected: Gift given and Discarded / retired end tangible ownership without
-payment, extra budget spending or loan payoff. Inheritance/donation use existing
-gift directions and authored notes; preserving schema46 and integrated review planned.
+is implemented and agent-verified: Gift given and Discarded / retired end tangible
+ownership without payment, extra budget spending or loan payoff. Inheritance/donation
+use existing gift directions and authored notes. Preserving schema46, independent
+financial/design review, native/fresh discovery and final audit pass. Daily profile
+unchanged; owner/platform/release acceptance remains separate.
 
 [Asset event confirmation performance](docs/work/2026-12-05-asset-event-save-performance.md)
 is implemented and independently verified: selected receipt-history validation

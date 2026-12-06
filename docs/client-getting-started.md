@@ -301,6 +301,9 @@ For an inherited asset, choose Gift received and explain “Inherited” in Revi
 For a donation, choose Gift given and note the recipient or purpose. Gift given and
 Discarded / retired need selected assets, end dates and a review note; they have no
 payment or insurance step and create no extra budget spending. Loans remain owed.
+Check each selected row's **End ownership** date: it controls that asset's holding
+and accounting. The event date groups the event and supplies defaults; individual
+assets can have different end dates, shown in saved details.
 Existing linked receipts/claim details must be explicitly cleared before switching
 to a no-payment kind; cancelling the switch retains the original draft.
 The displayed independent value is projected to each selected sale/loss date; it
