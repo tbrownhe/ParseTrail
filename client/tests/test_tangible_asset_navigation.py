@@ -8,6 +8,7 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.gui.account_anchors import AccountAnchors
 from parsetrail.gui.profile_jobs import _SERVICES
 from parsetrail.gui.tangible_assets import TangibleAssets
+from parsetrail.gui.valuation_history import ValuationHistory
 from parsetrail.gui.workspace_window import WorkspaceWindow
 from PySide6.QtCore import QCoreApplication, QDate, QEvent, Qt
 from PySide6.QtWidgets import QDialogButtonBox
@@ -20,6 +21,7 @@ from .scoped_preferences_helpers import isolated_preferences
 from .test_asset_purchase_desktop import own_views as own_views
 from .test_document_browser import wait_for_inventory
 from .test_reports_responsiveness import wait_for_reports
+from .test_valuation_history_ui import select_revision
 from .test_workspace_window import _workspace
 
 
@@ -184,10 +186,22 @@ def test_report_to_empty_observations_to_tangible_estimate_preserves_as_of_zero_
             assert point.as_of == date(2026, 10, 15)
             assert "2026-10-15" in manager.table.horizontalHeaderItem(4).text()
             manager.resize(*size)
+            history_modals = ModalSteps(qtbot)
+
+            def inspect_history(history):
+                native_lifetimes(history)
+                wait_for_jobs(history)
+                assert history.table.rowCount() == 2
+                select_revision(history, day=date(2026, 10, 2))
+                qtbot.mouseClick(history.correct_button, Qt.LeftButton)
+                assert history.form.amount.text() == "0.00" and history.form.rate.text() == "5.25"
+                assert history.form.value_date.date().toPython() == date(2026, 10, 2)
+                artifacts.capture("04-original-zero-and-rate-through-report-as-of", history)
+                history.reject()
+
+            history_modals.arm((ValuationHistory, inspect_history))
             qtbot.mouseClick(manager.edit_value_button, Qt.LeftButton)
-            assert manager.amount.text() == "0.00" and manager.rate.text() == "5.25"
-            assert manager.value_date.date().toPython() == date(2026, 10, 2)
-            artifacts.capture("04-original-zero-and-rate-through-report-as-of", manager)
+            history_modals.finish()
             close_modal(qtbot, manager)
 
         nested.arm((TangibleAssets, inspect_estimate))
@@ -245,7 +259,7 @@ def test_historical_scope_before_saved_point_is_explicitly_unknown(tmp_path, own
     manager.show()
     wait_for_jobs(manager)
     assert manager.account.currentData() == manager.selected_account_id == "tangible:second"
-    assert manager._values == {} and not manager.edit_value_button.isEnabled()
+    assert manager._values == {} and manager.edit_value_button.isEnabled()
     row = next(
         row
         for row in range(manager.table.rowCount())

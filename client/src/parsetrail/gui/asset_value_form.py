@@ -69,7 +69,7 @@ class AssetValueForm(QGroupBox):
         form.addRow(hint)
 
     def proposal(self):
-        if not self.isChecked():
+        if self.isCheckable() and not self.isChecked():
             return None
         from parsetrail.gui.account_anchors import _typed_minor
 
@@ -84,7 +84,7 @@ class AssetValueForm(QGroupBox):
     def update_cues(self):
         from parsetrail.gui.account_anchors import _typed_minor
 
-        enabled = self.isChecked()
+        enabled = not self.isCheckable() or self.isChecked()
         try:
             amount_ready = 0 <= _typed_minor(self.amount.text()) < 2**63
         except ValueError:

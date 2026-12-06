@@ -131,8 +131,12 @@ class TangibleAssets(QDialog):
         self.name.setMaxLength(200)
         self.name.setPlaceholderText("For example, Family vehicle or Gold coins")
         form.addRow("New asset nickname", self.name)
+        self._identity_form = form
         layout.addLayout(form)
-        self.edit_value_button = QPushButton("Edit saved value / annual change…", self)
+        self.edit_value_button = QPushButton("Valuation history…", self)
+        self.edit_value_button.setToolTip(
+            "Add, correct or withdraw independent value observations, including future dates."
+        )
         self.edit_value_button.clicked.connect(self._edit_saved_value)
         layout.addWidget(self.edit_value_button)
         self.valuation = AssetValueForm(self, value_date=value_date)
@@ -173,7 +177,7 @@ class TangibleAssets(QDialog):
         read = CompoundCommand(
             "read_set",
             (
-                StoreCommand("active_financial_accounts"),
+                StoreCommand("financial_accounts"),
                 StoreCommand("tangible_asset_values", kwargs={"as_of": today}),
                 StoreCommand("acquisition_snapshot", kwargs={"as_of": today}),
             ),
@@ -304,7 +308,11 @@ class TangibleAssets(QDialog):
         creating = self.account.currentData() is None
         self.name.setEnabled(creating and not self.jobs.writing)
         self.history_button.setEnabled(not creating and not self.jobs.pending)
-        self.edit_value_button.setEnabled(self._view_account_id in self._values and not self.jobs.pending)
+        self.edit_value_button.setEnabled(not creating and not self.jobs.pending)
+        self.valuation.setVisible(creating)
+        self.save.setVisible(creating)
+        self.name.setVisible(creating)
+        self._identity_form.setRowVisible(self.name, creating)
         self._update()
 
     def _history(self):
@@ -344,11 +352,11 @@ class TangibleAssets(QDialog):
 
     def _inputs(self):
         creating = self.account.currentData() is None
+        if not creating:
+            raise ValueError("Open Valuation history to add, correct or withdraw an independent observation.")
         if creating and not self.name.text().strip():
             raise ValueError("Enter a nickname for the asset.")
         if not self.valuation.isChecked():
-            if not creating:
-                raise ValueError("Select the optional value estimate to add a new value.")
             return None, None
         point = self.valuation.proposal()
         return point.amount_minor, point.annual_rate_basis_points
@@ -357,11 +365,25 @@ class TangibleAssets(QDialog):
         return annual_rate(self.rate.text())
 
     def _edit_saved_value(self):
-        point = self._values.get(self._view_account_id)
-        if point is not None and not self.jobs.pending:
-            self.valuation.load(point)
-            self.rate.setFocus()
-            self.rate.selectAll()
+        account = self._accounts.get(self._view_account_id)
+        if account is not None and not self.jobs.pending:
+            from parsetrail.gui.valuation_history import ValuationHistory
+
+            dialog = ValuationHistory(
+                self.profile_path,
+                self,
+                account_id=account.id,
+                account_name=account.name,
+                preferences_paths=self.preferences_paths,
+                as_of=self._as_of,
+            )
+            try:
+                dialog.exec()
+                changed = dialog.changed
+            finally:
+                dialog.deleteLater()
+            if changed:
+                self.refresh()
 
     def _input_changed(self, *_args):
         self._failure_notice = None
@@ -496,7 +518,7 @@ class TangibleAssets(QDialog):
             button.setEnabled(not busy)
         for field in (self.account, self.table, self.name, self.valuation):
             field.setEnabled(not self.jobs.writing)
-        self.edit_value_button.setEnabled(not busy and self._view_account_id in self._values)
+        self.edit_value_button.setEnabled(not busy and self._view_account_id in self._accounts)
         self.name.setEnabled(self.account.currentData() is None and not self.jobs.writing)
         if busy:
             self.save.setEnabled(False)

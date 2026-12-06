@@ -277,6 +277,19 @@ unrelated new-name validation. **View spending** from a document also selects it
 first month for Budget; a multi-month document labels which month is shown.
 Ordinary Budget/Reports navigation preserves your chosen month and report dates.
 
+Use **Accounts → Value / annual change...** and **Valuation history...** to manage
+independent asset observations. **Add observation** records another dated estimate;
+**Correct selected...** replaces that observation, including a mistaken date moved
+backward. **Withdraw selected...** excludes it without a replacement. Review shows
+the selected old/new details and the resulting estimate before confirmation. Earlier
+revisions remain visible with their notes and corrected/withdrawn status. History
+also includes future-dated observations and disposed assets; their visibility does
+not restore ownership or include them in net worth. Purchase cost stays separate.
+**Compare observations (optional)...** shows historical annualized change between
+two explicitly chosen active observations. **Use in draft** only fills the annual
+change field; review and save remain separate. The comparison does not establish
+future growth, and unsupported values are explained rather than clamped.
+
 Use **Accounts → Asset history...** for tangible gifts, sales, theft and total loss.
 **Tangible assets...** also provides **Record gift received...** and **Record sale or
 loss...**. A gift needs its ownership date and note, with an optional independent

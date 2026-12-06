@@ -3,9 +3,9 @@
 Date: 2026-12-05. Branch: `feature/client-financial-insights`. Client only.
 Authorization: owner approved Add / Correct / Withdraw valuation history after a
 misdated November 30 observation could not be replaced by moving its date backward.
-Implementation: planned.
+Implementation: active.
 Automated/native verification: pending.
-Design review: independent journey review in progress before GUI implementation.
+Design review: independent preimplementation journey review complete; native inspection pending.
 Independent integrity and fresh discovery: pending.
 Owner acceptance: not yet performed. Release/live-profile mutation: not included.
 
@@ -66,7 +66,108 @@ checks. Record actual platform and owner/release limits separately.
 
 ## Result and verification
 
-Pending implementation. Existing bug confirmed from `TangibleAssets._edit_saved_value`
+Existing bug confirmed from `TangibleAssets._edit_saved_value`
 loading an old point without a correction identity, then `origination.set_value`
 inserting another dated point; latest-effective-date selection keeps the erroneous
 recent point authoritative. No private data was needed for diagnosis.
+
+Independent design selected an asset-specific history/editor from the existing
+Accounts value entry. History includes all effective dates, including future and
+disposed observations, with lifecycle separate from date eligibility. Add is blank;
+Correct names the exact point; Withdraw has a reason/preview. The confirmation shows
+old/new fields and the actual resulting as-of winner, rather than promising that an
+earlier correction overrides another later independent point. Dirty drafts require
+Keep editing/Discard, inactive rows stay inspectable, and stale targets require a
+new preview. Existing optional initial estimates stay in asset creation.
+
+Ledger design retains original eight-field raw history for immutable receipt proof.
+One normalized action table supplies stable root identity and append-only chains
+without backfilling legacy roots. Snapshot/preview and guarded Add/Correct/Withdraw
+APIs separate write authority from the displayed history; frozen exports carry both
+raw facts and typed lifecycle/actions. All valuation consumers share eligible heads.
+Independent integrity review runs alongside implementation; meaningful checks and
+final native/fresh results will be recorded below.
+
+### Verification checkpoints
+
+- Frozen export and existing report/asset-event export integration: 9 passed in
+  2.25 seconds, synthetic profiles, raw exit 0. Exact minor units above 2^53 remain
+  text, authored formula-like notes stay literal, old dates/amounts are retained,
+  and corrected/active/withdrawn statuses plus actions survive profile closure.
+- Independent synthetic probes verify identical same-date separate roots, another
+  later observation retaining precedence after correction, stale/concurrent proof
+  refusal, exact request retry after withdrawal, cancellation rollback, read-only
+  reopen/backup audit and gift-descendant exclusion after both gift withdrawal and
+  supersession. Original purchase points, acquisition facts, journals/postings/
+  allocations and compact receipt proof remain unchanged; original purchase retry
+  still reports already saved after correction. Final review remains pending.
+- Review found a presentation qualification gap: frozen valuation rows did not
+  expose outstanding purchase-return review beside the affected observation.
+  Export now includes an explicit row flag and qualification. A public purchase →
+  estimate → return regression plus frozen-history export passed 2 in 1.82 seconds.
+  GUI preview likewise retains before/after return-review flags; a backdated point
+  does not silently acknowledge a later return.
+
+Populated admitted-profile measurement on Windows: 1 asset/1 point/no source rows
+versus 25 assets/2,000 points/5 corrections/2,000 source rows.
+
+| Operation | Small profile | Populated profile | SELECTs |
+| --- | ---: | ---: | ---: |
+| Fresh history | 1.15 ms | 11.90 ms | 25 |
+| Warm separate history command | 0.40 ms | 10.25 ms | 25 |
+| Reuse in the same owned snapshot | 0.010 ms | 0.013 ms | 0 |
+| Preview | 0.37 ms | 10.60 ms | 29 |
+| Confirm | 13.43 ms | 32.62 ms | 45 |
+
+Zero `SourceOriginals` reads or source-object reconstruction. These measure
+operations after admission, not cold-disk startup. Read/lineage reuse is
+scoped to an owned verified snapshot; writes and rollback invalidate it. Schema45
+fingerprint `600b9c7a0430948e324377cb81f573683c8714fb479e508ff477c5b5f9efed5b`;
+the frozen44 fixture retains its actual header and known schema fingerprint.
+
+Core final gates: 63 schema/migration checks passed in 20.40 seconds; 10 new
+headless history checks and the populated read-cost check pass. Existing targeted
+financial regressions passed 57; stale tests asserting an older current schema
+were corrected to distinguish historical fingerprints from the current head.
+All 14 owned core/test Python files passed Ruff check and format checks. Independent
+integrity review found no outstanding financial/persistence issue after the
+gift-comparison, purchase-return preview and export qualifications were addressed.
+
+GUI adds `valuation_history.py`, routes the existing tangible manager's selected
+assets into it, and keeps optional initial estimates separate in creation. Required
+history forms use the shared value form without its optional checkbox. Correction/
+withdraw previews show the actual winner and both purchase-return flags. Refused
+or uncertain writes retain their exact request for explicit replay; draft edits
+stay blocked until replay/reload rather than issuing another Add. Optional comparison
+requires two active observations, labels the 365.2425-day convention, bounds display
+of extreme rates, and only populates a draft through explicit Use. Offscreen combined
+GUI checks passed 56 with raw exit 0; final native and fresh discovery remain pending.
+
+Native combined GUI checks then passed 56 in 33.07 seconds, raw exit 0. Informed
+design review inspected real Segoe UI screenshots at 900×700 and 1280×800: date
+correction, old/new confirmation and retained history are readable, with reachable
+bottom actions and a scrollable body at the smaller size. Review found misleading
+selected-asset instructions referring to a now-hidden optional form, a corrected
+row inheriting its observation's withdrawal qualification, ambiguous Unknown/
+excluded lead text and ungrammatical confirmation verbs. Desktop is resolving these
+before the final targeted native recheck and fresh uncoached task.
+
+A final core read-through found a gift-link deduplication edge: an active gift could
+reference its corrected point while the original point's historical link wrongly
+excluded the same observation root. Exclusions now subtract current gift roots
+from historical gift roots before expanding descendants. Both regression cases
+reproduced the old defect, then passed; direct withdrawal and supersession still
+exclude appropriate descendants. The 55 focused history/gift/acquisition/claim/
+event-migration checks passed in 24.50 seconds after the fix; schema/query structure
+and the populated measurements are unchanged. Independent warmed-cache probes
+within one write transaction verified active reuse, another correction, replacement
+and withdrawal; audit and both targeted regressions pass with no remaining finding.
+
+Final native combined GUI checks passed 56 in 33.27 seconds after the core fix.
+All visual wording findings were resolved and rechecked. A layout-timing observation
+also led to a parent/context-scoped queued editor reveal: Add and Use comparison
+now bring fields into view after Qt relayout. The final native history recheck
+passed 10 in 6.97 seconds, raw exit 0; informed UI/UX recheck finds no material
+remaining design issue. Evidence: ignored `scratch/valuation-history-native-final`
+and `scratch/valuation-history-native-recheck`. Windows Qt6.11.2, Segoe UI9pt,
+100% scaling. Fresh stock-client discovery and read-only final audit remain pending.

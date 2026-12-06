@@ -10,6 +10,7 @@ from parsetrail.gui.asset_value_form import AssetValueForm
 from parsetrail.gui.cash_activity_review import CashActivityReview
 from parsetrail.gui.global_review import GlobalReview
 from parsetrail.gui.tangible_assets import TangibleAssets
+from parsetrail.gui.valuation_history import ValuationHistory
 from PySide6.QtCore import QDate, QPoint, Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLineEdit, QPlainTextEdit
 from shiboken6 import isValid
@@ -20,6 +21,7 @@ from .scoped_preferences_helpers import isolated_preferences
 from .test_asset_purchase_desktop import own_views as own_views
 from .test_asset_purchase_desktop import select, workspace
 from .test_multirow_review import workspace_rows
+from .test_valuation_history_ui import confirm_draft, select_revision
 
 
 def use_button(dialog):
@@ -191,10 +193,20 @@ def test_shared_draft_edit_cancel_hidden_reference_exact_confirmation_and_reopen
     assets.show()
     wait_for_jobs(assets)
     assert assets.table.item(0, 3).text() == "0.00% (flat)"
+
+    def inspect_history(dialog):
+        watch_lifetime(dialog)
+        wait_for_jobs(dialog)
+        select_revision(dialog)
+        qtbot.mouseClick(dialog.correct_button, Qt.LeftButton)
+        assert dialog.form.amount.text() == "900.01" and dialog.form.rate.text() == "0"
+        assert dialog.form.value_date.date().toPython() == date(2026, 10, 2)
+        artifacts.capture("04-reopened-saved-rate-original-point", dialog)
+        dialog.reject()
+
+    modals.arm((ValuationHistory, inspect_history))
     qtbot.mouseClick(assets.edit_value_button, Qt.LeftButton)
-    assert assets.amount.text() == "900.01" and assets.rate.text() == "0"
-    assert assets.value_date.date().toPython() == date(2026, 10, 2)
-    artifacts.capture("04-reopened-saved-rate-original-point", assets)
+    modals.finish()
     qtbot.waitUntil(lambda: all(not isValid(dialog) for dialog, _destroyed in dialog_lifetimes))
     assert all(destroyed == [get_ident()] for _dialog, destroyed in dialog_lifetimes)
 
@@ -222,25 +234,42 @@ def test_saved_rate_display_edit_preserves_original_point_and_modal_identity(qtb
         "Unknown" if rate is None else "0.00% (flat)" if rate == 0 else "-12.34%" if rate < 0 else "+5.25%"
     )
     assert not view.valuation.isChecked()
+    modals = ModalSteps(qtbot)
+
+    def inspect_history(dialog):
+        wait_for_jobs(dialog)
+        select_revision(dialog)
+        qtbot.mouseClick(dialog.correct_button, Qt.LeftButton)
+        assert dialog.form.amount.text() == "123.45"
+        assert dialog.form.value_date.date().toPython() == date(2025, 1, 2)
+        assert dialog.form.rate.text() == ("" if rate is None else str(rate / 100).removesuffix(".0"))
+        assert dialog.form.reason.text() == "Original independent estimate"
+        dialog.reject()
+
+    modals.arm((ValuationHistory, inspect_history))
     qtbot.mouseClick(view.edit_value_button, Qt.LeftButton)
-    assert view.valuation.isChecked()
-    assert view.amount.text() == "123.45"
-    assert view.value_date.date().toPython() == date(2025, 1, 2)
-    assert view.rate.text() == ("" if rate is None else str(rate / 100).removesuffix(".0"))
-    assert view.reason.text() == "Original independent estimate"
+    modals.finish()
     view.account.setCurrentIndex(view.account.findData("tangible:unknown"))
     assert not view.valuation.isChecked() and view.amount.text() == view.rate.text() == ""
     assert not view.save.isEnabled() and view.selected_account_id == "tangible:watch"
     view.account.setCurrentIndex(view.account.findData("tangible:watch"))
     assert not view.valuation.isChecked()
+
+    def correct_history(dialog):
+        wait_for_jobs(dialog)
+        select_revision(dialog)
+        qtbot.mouseClick(dialog.correct_button, Qt.LeftButton)
+        enter_text(qtbot, dialog.form.rate, "-5.25")
+        confirm_draft(qtbot, dialog)
+        dialog.reject()
+
+    modals.arm((ValuationHistory, correct_history))
     qtbot.mouseClick(view.edit_value_button, Qt.LeftButton)
-    assert view.amount.text() == "123.45" and view.value_date.date().toPython() == date(2025, 1, 2)
-    enter_text(qtbot, view.rate, "-5.25")
-    qtbot.mouseClick(view.save, Qt.LeftButton)
+    modals.finish()
     wait_for_jobs(view)
     assert view.selected_account_id == "tangible:watch" and view.account.currentData() == "tangible:watch"
     with ProfileStore.open(current.profile_path, read_only=True) as store:
         (point,) = store.tangible_asset_values()
         assert (point.value_date, point.amount_minor, point.annual_rate_basis_points) == (date(2025, 1, 2), 12345, -525)
     view.account.setCurrentIndex(view.account.findData("tangible:unknown"))
-    assert view.selected_account_id == "tangible:watch" and not view.edit_value_button.isEnabled()
+    assert view.selected_account_id == "tangible:watch" and view.edit_value_button.isEnabled()

@@ -9,15 +9,17 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.gui.asset_acquisition_history import AssetAcquisitionHistory
 from parsetrail.gui.asset_purchase_budget import AssetPurchaseBudget
 from parsetrail.gui.tangible_assets import TangibleAssets
-from PySide6.QtCore import QDate, QPoint, Qt
+from parsetrail.gui.valuation_history import ValuationHistory
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QDialogButtonBox
 from shiboken6 import isValid
 
 from .job_wait import wait_for_jobs
-from .qt_journey_helpers import JourneyArtifacts, enter_text
+from .qt_journey_helpers import JourneyArtifacts, ModalSteps, enter_text
 from .scoped_preferences_helpers import isolated_preferences
 from .test_asset_purchase_desktop import own_views as own_views
 from .test_asset_purchase_desktop import workspace
+from .test_valuation_history_ui import confirm_draft
 
 
 def post(store, selections):
@@ -121,22 +123,28 @@ def test_asset_selection_follows_identity_through_sort_save_refresh_and_create(
     assert view.table.item(1, 0).text() == "Gold watch"
     assert_selected("tangible:watch")
     artifacts.capture("01-selected-asset-before-sorted-save", view)
-    qtbot.mouseClick(view.valuation, Qt.LeftButton, pos=QPoint(9, 9))
-    enter_text(qtbot, view.amount, "0.00")
-    enter_text(qtbot, view.rate, "0")
-    enter_text(qtbot, view.reason, "Independent zero value for Gold watch")
-    qtbot.mouseClick(view.save, Qt.LeftButton)
-    assert not view.table.isEnabled() and not view.account.isEnabled()
+    modals = ModalSteps(qtbot)
+
+    def add_value(history):
+        wait_for_jobs(history)
+        qtbot.mouseClick(history.add_button, Qt.LeftButton)
+        history.form.amount.setText("0.00")
+        history.form.rate.setText("0")
+        history.form.reason.setText("Independent zero value for Gold watch")
+        confirm_draft(qtbot, history)
+        history.reject()
+
+    modals.arm((ValuationHistory, add_value))
+    qtbot.mouseClick(view.edit_value_button, Qt.LeftButton)
+    modals.finish()
     wait_for_jobs(view)
     assert view.table.item(0, 0).text() == "Gold watch"
     assert view.table.item(1, 0).text() == "Camera"
     assert_selected("tangible:watch")
-    assert "Estimate saved" in view.status.text()
     artifacts.capture("02-saved-asset-remains-selected-after-moving-row", view)
     view.refresh()
     wait_for_jobs(view)
     assert_selected("tangible:watch")
-    assert "Estimate saved" in view.status.text()
 
     # A subsequent explicit table choice replaces the saved asset identity.
     qtbot.mouseClick(
@@ -283,13 +291,27 @@ def test_recorded_cost_current_value_return_warning_and_history_are_readable(
     qtbot.waitUntil(lambda: not isValid(original))
     assert history.original_button.isEnabled()
     view.account.setCurrentIndex(view.account.findData("tangible:watch"))
-    qtbot.mouseClick(view.valuation, Qt.LeftButton, pos=QPoint(9, 9))
-    assert view.valuation.isChecked()
-    view.value_date.setDate(QDate(2026, 10, 3))
-    enter_text(qtbot, view.amount, "0.00")
-    enter_text(qtbot, view.rate, "0")
-    enter_text(qtbot, view.reason, "Full return confirmed; no remaining holding")
-    qtbot.mouseClick(view.save, Qt.LeftButton)
+    modals = ModalSteps(qtbot)
+
+    def remaining_value(values):
+        wait_for_jobs(values)
+        qtbot.mouseClick(values.add_button, Qt.LeftButton)
+        values.form.value_date.setDate(QDate(2026, 10, 3))
+        values.form.amount.setText("0.00")
+        values.form.rate.setText("0")
+        values.form.reason.setText("Full return confirmed; no remaining holding")
+
+        def inspect(_dialog, text):
+            before, after = text.split("After, as of")
+            assert "Review after purchase return required" in before
+            assert "Review after purchase return required" not in after
+
+        confirm_draft(qtbot, values, inspect=inspect)
+        values.reject()
+
+    modals.arm((ValuationHistory, remaining_value))
+    qtbot.mouseClick(view.edit_value_button, Qt.LeftButton)
+    modals.finish()
     wait_for_jobs(view)
     assert view.table.item(0, 4).text() == "$0.00"
     assert view._acquisitions.valuation_review_required == ()

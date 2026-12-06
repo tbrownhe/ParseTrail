@@ -164,14 +164,28 @@ def test_named_only_asset_then_optional_signed_estimate_and_numeric_sort(qtbot, 
         assert not any(v.account_id == account_id for v in store.tangible_asset_values())
         assert store._active_journal_entries() == ()
     assert not view.save.isEnabled()
-    view.valuation.setChecked(True)
-    enter_text(qtbot, view.amount, "20000")
-    enter_text(qtbot, view.rate, "-10")
-    assert view.save.isEnabled()
-    artifacts.capture("04-generic-asset-optional-estimate", view)
-    qtbot.mouseClick(view.save, Qt.LeftButton)
+    from parsetrail.gui.valuation_history import ValuationHistory
+
+    from .qt_journey_helpers import ModalSteps
+    from .test_valuation_history_ui import confirm_draft
+
+    modals = ModalSteps(qtbot)
+
+    def add_value(history):
+        wait_for_jobs(history)
+        qtbot.mouseClick(history.add_button, Qt.LeftButton)
+        history.form.value_date.setDate(QDate(2026, 1, 16))
+        history.form.amount.setText("20000")
+        history.form.rate.setText("-10")
+        history.form.reason.setText("Independent estimate")
+        artifacts.capture("04-generic-asset-optional-estimate", history)
+        confirm_draft(qtbot, history)
+        history.reject()
+
+    modals.arm((ValuationHistory, add_value))
+    qtbot.mouseClick(view.edit_value_button, Qt.LeftButton)
+    modals.finish()
     wait_for_jobs(view)
-    assert "Estimate saved" in view.status.text()
     artifacts.capture("04b-estimate-saved", view)
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         value = next(v for v in store.tangible_asset_values(as_of=date(2027, 1, 16)) if v.account_id == account_id)
