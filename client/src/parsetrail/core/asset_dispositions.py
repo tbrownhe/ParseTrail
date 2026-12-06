@@ -1294,7 +1294,8 @@ def disposition_values(store, dates):
         or len({part[0] for part in dates}) != len(dates)
     ):
         raise error("asset_value_inspection_scope_invalid")
-    from parsetrail.core.origination import project_tangible_value, value_history
+    from parsetrail.core.asset_values import active_value_history
+    from parsetrail.core.origination import project_tangible_value
 
     with transaction_scope(store):
         assets = {a.id for a in store.financial_accounts() if a.product_type == "tangible_asset"}
@@ -1303,7 +1304,7 @@ def disposition_values(store, dates):
         excluded = eligible_value_revisions(store)
         starts, ends, inactive = ownership_index(store)
         indexed = {}
-        for saved in value_history(store):
+        for saved in active_value_history(store):
             if saved[0] not in excluded:
                 indexed.setdefault(saved[1], []).append(saved)
         result = []
@@ -1353,7 +1354,9 @@ def eligible_value_revisions(store):
     current_points = {
         e.gift_value_revision_id for e in records if e.status == "active" and e.gift_value_revision_id is not None
     }
-    return gift_points - current_points
+    from parsetrail.core.asset_values import excluded_value_revisions
+
+    return excluded_value_revisions(store, gift_points, current_points)
 
 
 def insurer_funded_endpoints(store):

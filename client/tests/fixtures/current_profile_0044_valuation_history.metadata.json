@@ -1,0 +1,6 @@
+{
+  "description": "Synthetic format44 profile derived from frozen43 through the exact44 claim-choice migration; includes genuine44 header and untouched original observations/journals.",
+  "schema_version": 44,
+  "schema_sha256": "6132193e03a9843bce17fc04399b2cc5e03d3a63deb29c267bb9eb0c1b0e8b17",
+  "sql_sha256": "e3cb7809be4b421622cc1d703779ecf51598eab4733fb8eb0161d20446b831ee"
+}

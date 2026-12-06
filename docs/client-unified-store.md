@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 44 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 45 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -1680,6 +1680,33 @@ dates. Origination-created estimates default to the source activity date, separa
 editable; standalone estimates default to today. Values do not establish acquisition
 cost or previously unknown book openings. Fresh profiles include the protected
 Loan interest category through explicit initialization, without writes on read.
+
+Schema45 adds normalized append-only `TangibleAssetValueActions`. Existing
+`TangibleAssetValues` rows/hashes and all purchase/gift references remain unchanged;
+untouched historical rows are independent observation roots without migration
+backfill. Add creates a root, correction appends a replacement point linked to the
+selected predecessor and root, and withdrawal records no replacement. Unique
+predecessor relationships prevent branching. Only current eligible heads contribute
+to projections; descendants inherit any exclusion of their gift-origin root.
+Original immutable value history remains authoritative for historical receipt proof.
+
+`tangible_asset_value_history` exposes typed observations/revisions, provenance,
+lifecycle, eligibility, effective dates and recorded times. Preview and explicit
+Add/Correct/Withdraw commands use current profile/history proof, exact selected
+revision/version and durable request identity. Stale or changed requests refuse
+atomically; retries cannot create extra observations. Correcting a point's date
+retires its predecessor regardless of chronological order. Separate observations
+retain deterministic value-date/revision ties. Normal values, pre-disposition
+inspection and purchase-return review use the same eligible observation heads;
+raw original proofs and acknowledgments stay retained. Reconsidering an older point
+does not silently acknowledge later purchase returns or restore disposed ownership.
+
+Frozen reviewed exports carry raw value revisions plus typed lifecycle and action
+history, independently of the selected journal period. Exporting does not query
+the profile. Corrected and withdrawn observations are labeled rather than presented
+as another current value. An observed annualized comparison uses explicit dated
+positive points and the existing day convention; it supplies no future policy or
+posting authority without a separate explicit saved choice.
 
 The sidebar order is Documents, Accounts, Review, Transfers, Budget, Reports. Loan
 posting never forces matching. Explicit Transfers handoff closes the payment modal,

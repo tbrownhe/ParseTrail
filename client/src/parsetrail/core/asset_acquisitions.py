@@ -444,6 +444,10 @@ def acknowledge_value(store, value_revision_id):
     if not store.connection.in_transaction:
         raise _error("asset_value_acknowledgement_transaction_required")
     validate_records(store)
+    from parsetrail.core.asset_values import active_value_history
+
+    if value_revision_id not in {point[0] for point in active_value_history(store)}:
+        raise _error("asset_value_acknowledgement_integrity")
     connection = store.connection
     point = connection.execute(
         "SELECT v.account_id,v.value_date,lower(hex(v.record_sha256)),a.key FROM TangibleAssetValues v "
@@ -495,14 +499,19 @@ def snapshot(store, *, asset_account_id=None, start=None, end=None, as_of=None):
             and (start is None or item.accounting_date >= start)
             and (end is None or item.accounting_date < end)
         )
-        values = {
-            asset: (revision, day)
-            for asset, revision, day in store.connection.execute(
-                "SELECT a.key,v.revision_id,v.value_date FROM TangibleAssetValues v JOIN Accounts a ON a.id=v.account_id "
-                "WHERE v.value_date<=? ORDER BY v.value_date,v.revision_id",
-                (as_of.isoformat(),),
-            )
-        }
+        from parsetrail.core.asset_dispositions import eligible_value_revisions
+        from parsetrail.core.asset_values import active_value_history
+
+        excluded = eligible_value_revisions(store)
+        values = {}
+        for point in active_value_history(store):
+            revision, asset, day = point[:3]
+            if (
+                revision not in excluded
+                and day <= as_of.isoformat()
+                and (asset not in values or (day, revision) > (values[asset][1], values[asset][0]))
+            ):
+                values[asset] = (revision, day)
         acknowledged = _value_acknowledgements(store)
         sequences = dict(
             store.connection.execute(

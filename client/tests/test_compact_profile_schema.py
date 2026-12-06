@@ -23,7 +23,7 @@ def schema():
 
 
 def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema):
-    assert SCHEMA_VERSION == 40
+    assert SCHEMA_VERSION == 45
     assert migrations.BASELINE_REVISION == "v2_0034"
     assert migrations.BASELINE.schema_sha256 == "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993"
     assert migrations.REVISIONS[1] == migrations.SchemaRevision(
@@ -41,16 +41,16 @@ def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema
     assert migrations.REVISIONS[5] == migrations.SchemaRevision(
         "v2_0039", 39, "39e64a1404f59ec6421b892a7617f42077a26a7a68ed8611faf631c45fb506b9"
     )
-    expected = "5697dc243f7a8da1eb55d11748cf386015be8c794d5026eefc76e549ee972ac1"
-    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0040", 40, expected)
+    expected = "600b9c7a0430948e324377cb81f573683c8714fb479e508ff477c5b5f9efed5b"
+    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0045", 45, expected)
     assert migrations.schema_fingerprint(schema) == expected
     # Unstamped current-shaped files are not admitted as the historical baseline.
     with pytest.raises(ProfileFormatError, match="unsupported_profile_format"):
         migrations.require_current(schema, allow_unstamped=True)
     schema.execute(migrations._VERSION_SQL)
-    schema.execute(f"INSERT INTO {migrations.VERSION_TABLE} VALUES (?)", ("v2_0040",))
-    assert migrations.inspect_revision(schema) == "v2_0040"
-    assert migrations.require_current(schema) == "v2_0040"
+    schema.execute(f"INSERT INTO {migrations.VERSION_TABLE} VALUES (?)", (migrations.REVISIONS[-1].revision,))
+    assert migrations.inspect_revision(schema) == migrations.REVISIONS[-1].revision
+    assert migrations.require_current(schema) == migrations.REVISIONS[-1].revision
     tables = {row[0] for row in schema.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     assert "EvidenceSnapshots" not in tables
     assert {"SourceOriginals", "SourceExtractions", "CurrentExtractions", "SourceAssessmentRuns"} <= tables
@@ -84,6 +84,11 @@ def test_historical_baseline_is_not_an_active_migration_branch():
         "revision_0038",
         "revision_0039",
         "revision_0040",
+        "revision_0041",
+        "revision_0042",
+        "revision_0043",
+        "revision_0044",
+        "revision_0045",
     ]
 
 

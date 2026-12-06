@@ -244,8 +244,12 @@ A new destination may carry an optional explicitly entered value/date, annual
 change and note. Its initial dated estimate is saved atomically with the account
 and confirmed purchase; a shared draft creates one estimate, not one per funding
 row. This never derives a value from purchase cost. A rate requires a dated base
-value, and a blank rate stays unknown. Later edits append dated estimates while
-retaining the exact original valuation and purchase proof.
+value, and a blank rate stays unknown. Later observations and explicit corrections
+retain the exact original valuation and purchase proof. Adding an observation is
+distinct from correcting or withdrawing an existing one: correction replaces that
+observation's eligible revision even when its effective date moves backward;
+withdrawal excludes it without inventing another value. Other observations remain
+independent. Historical revisions and their original source links remain inspectable.
 Expense-to-asset corrections retain the source effect and atomically retire the
 old interpretation before posting its replacement. Typed acquisition records link
 the source, interpretation and journal; tangible money without those records is
@@ -271,6 +275,14 @@ Dated values and optional signed annual value changes are nonposting estimates;
 they create no depreciation expense, cash movement, acquisition cost or previously
 unknown book opening. Missing annual rate leaves a later estimate unknown; explicit
 zero permits a flat projection. Positive rates appreciate and negative rates decline.
+The latest eligible active observation on or before the requested date supplies
+the projection base; corrected/withdrawn revisions never win by their old date.
+Correcting a date or amount can update historical estimates but creates no money,
+changes no acquisition cost and never restores ownership after disposition.
+Valuation history includes future-dated and disposed holdings for inspection;
+visibility does not make them eligible for net worth. A comparison of two dated
+observations describes observed annualized change, not a forecast or automatically
+adopted policy. Applying a comparison rate requires an explicit saved choice.
 The protected Loan interest category is present from fresh initialization.
 PDF-import-created account institution/product metadata is locked independently
 of editable account names.

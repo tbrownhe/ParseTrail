@@ -313,7 +313,9 @@ def values(store, *, as_of=None):
 
     excluded = eligible_value_revisions(store)
     latest = {}
-    for saved in value_history(store):
+    from parsetrail.core.asset_values import active_value_history
+
+    for saved in active_value_history(store):
         number, account, day, amount, rate, reason, version, created = saved
         if number in excluded or not holding_allowed(store, account, target):
             continue
@@ -346,7 +348,11 @@ def set_value(
     reason = _value_request(store, account_id, value_date, amount_minor, annual_rate_basis_points, reason)
     store._require_writable()
     with store._atomic_write("tangible_asset_value"):
-        history = value_history(store)
+        from parsetrail.core.asset_dispositions import eligible_value_revisions
+        from parsetrail.core.asset_values import active_value_history
+
+        excluded = eligible_value_revisions(store)
+        history = tuple(row for row in active_value_history(store) if row[0] not in excluded)
         if expected_basis_sha256 is not None:
             store._require_source_interpretation_basis(expected_basis_sha256, required=True)
         latest = next((r for r in reversed(history) if r[1:3] == (account_id, value_date.isoformat())), None)

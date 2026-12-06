@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -1049,6 +1049,8 @@ class ReviewedJournalExport:
     loan_clearing_allocations: tuple = ()
     loan_direct_school_uses: tuple = ()
     asset_event_history: tuple = ()
+    tangible_asset_observations: tuple = ()
+    tangible_asset_value_actions: tuple = ()
 
 
 BANK_CASH_STATEMENT_PARSERS = frozenset(
@@ -2546,6 +2548,131 @@ class ProfileStore:
         from parsetrail.core.origination import values
 
         return values(self, as_of=as_of)
+
+    @_store_transaction(write=False)
+    def tangible_asset_value_history(self, account_id=None, *, as_of=None):
+        from parsetrail.core.asset_values import history_snapshot
+
+        return history_snapshot(self, account_id, as_of=as_of)
+
+    @_store_transaction(write=False)
+    def preview_tangible_asset_value(
+        self,
+        account_id,
+        *,
+        action,
+        observation_id=None,
+        value_date=None,
+        amount_minor=None,
+        annual_rate_basis_points=None,
+        reason,
+        as_of=None,
+    ):
+        from parsetrail.core.asset_values import preview
+
+        return preview(
+            self,
+            account_id,
+            action=action,
+            observation_id=observation_id,
+            value_date=value_date,
+            amount_minor=amount_minor,
+            annual_rate_basis_points=annual_rate_basis_points,
+            reason=reason,
+            as_of=as_of,
+        )
+
+    @_store_transaction(write=True)
+    def add_tangible_asset_value(
+        self,
+        account_id,
+        *,
+        value_date,
+        amount_minor,
+        annual_rate_basis_points=None,
+        reason,
+        expected_profile_revision,
+        expected_history_sha256,
+        request_id,
+        cancelled=None,
+    ):
+        from parsetrail.core.asset_values import mutate
+
+        return mutate(
+            self,
+            account_id,
+            action="add",
+            value_date=value_date,
+            amount_minor=amount_minor,
+            annual_rate_basis_points=annual_rate_basis_points,
+            reason=reason,
+            expected_profile_revision=expected_profile_revision,
+            expected_history_sha256=expected_history_sha256,
+            request_id=request_id,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=True)
+    def correct_tangible_asset_value(
+        self,
+        observation_id,
+        *,
+        expected_revision_id,
+        expected_version,
+        value_date,
+        amount_minor,
+        annual_rate_basis_points=None,
+        reason,
+        expected_profile_revision,
+        expected_history_sha256,
+        request_id,
+        cancelled=None,
+    ):
+        from parsetrail.core.asset_values import mutate
+
+        return mutate(
+            self,
+            action="correct",
+            observation_id=observation_id,
+            expected_revision_id=expected_revision_id,
+            expected_version=expected_version,
+            value_date=value_date,
+            amount_minor=amount_minor,
+            annual_rate_basis_points=annual_rate_basis_points,
+            reason=reason,
+            expected_profile_revision=expected_profile_revision,
+            expected_history_sha256=expected_history_sha256,
+            request_id=request_id,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=True)
+    def withdraw_tangible_asset_value(
+        self,
+        observation_id,
+        *,
+        expected_revision_id,
+        expected_version,
+        reason,
+        expected_profile_revision,
+        expected_history_sha256,
+        request_id,
+        cancelled=None,
+    ):
+        from parsetrail.core.asset_values import mutate
+
+        return mutate(
+            self,
+            action="withdraw",
+            observation_id=observation_id,
+            expected_revision_id=expected_revision_id,
+            expected_version=expected_version,
+            reason=reason,
+            expected_profile_revision=expected_profile_revision,
+            expected_history_sha256=expected_history_sha256,
+            request_id=request_id,
+            cancelled=cancelled,
+        )
 
     @_store_transaction(write=True)
     def lock_pdf_import_account(self, account_id, source_sha256):
@@ -8209,6 +8336,7 @@ class ProfileStore:
             else item
             for item in resolution_items
         )
+        asset_values = self.tangible_asset_value_history()
         return ReviewedJournalExport(
             start,
             end,
@@ -8241,6 +8369,8 @@ class ProfileStore:
             allocation_details(self, active_only=False),
             direct_school_uses(self, active_only=False),
             asset_event_history(self),
+            asset_values.observations,
+            asset_values.actions,
         )
 
     def _insert_reviewed_category(
@@ -12489,6 +12619,9 @@ class ProfileStore:
         from parsetrail.core.origination import value_history
 
         value_history(self)
+        from parsetrail.core.asset_values import _state as asset_value_state
+
+        asset_value_state(self)
         from parsetrail.core.account_setup import validate_matching_identities
 
         validate_matching_identities(self)

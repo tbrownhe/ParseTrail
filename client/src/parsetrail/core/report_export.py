@@ -860,6 +860,29 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
         )
         names.append("Zero Amount Reviews")
     if report.tangible_asset_value_history:
+        value_revisions = {
+            revision.revision_id: (observation, revision)
+            for observation in report.tangible_asset_observations
+            for revision in observation.revisions
+        }
+
+        def value_status(number):
+            pair = value_revisions.get(number)
+            if pair is None:
+                return (None, "Not supplied in snapshot", None, None, None, None, None, None)
+            observation, revision = pair
+            return (
+                observation.observation_id,
+                revision.status,
+                revision.prior_revision_id,
+                observation.current_revision_id,
+                revision.provenance,
+                observation.eligible,
+                observation.qualification
+                + ("; Value review required after purchase return" if observation.valuation_review_required else ""),
+                observation.valuation_review_required,
+            )
+
         _sheet(
             workbook,
             "Asset Value History",
@@ -872,13 +895,61 @@ def _resolution_metadata(workbook: Workbook, report: ReviewedJournalExport) -> l
                 "Reason",
                 "Version",
                 "Created at",
+                "Observation",
+                "Revision status",
+                "Prior revision",
+                "Current observation revision",
+                "Provenance",
+                "Observation eligible for valuation",
+                "Observation qualification",
+                "Value review required after purchase return",
             ),
             [
-                (number, account, day, str(amount), rate, reason, version, created)
+                (number, account, day, str(amount), rate, reason, version, created, *value_status(number))
                 for number, account, day, amount, rate, reason, version, created in report.tangible_asset_value_history
             ],
         )
         names.append("Asset Value History")
+        workbook["Scope"].append(
+            (
+                "Tangible valuation history",
+                "All retained observations and revisions are included. Corrected and withdrawn revisions do not drive estimates. "
+                "Eligibility describes the observation, not each historical revision; the current eligible point on or before "
+                "an estimate date is selected by value date and revision. Ownership and purchase-return qualifications apply separately. "
+                "Valuation corrections create no journal entry and do not change purchase cost or ownership.",
+            )
+        )
+    if report.tangible_asset_value_actions:
+        _sheet(
+            workbook,
+            "Asset Value Actions",
+            (
+                "Action",
+                "Observation",
+                "Kind",
+                "Prior revision",
+                "Replacement revision",
+                "Reason",
+                "Version",
+                "Created at",
+                "Request",
+            ),
+            [
+                (
+                    action.action_id,
+                    action.observation_id,
+                    action.action,
+                    action.prior_revision_id,
+                    action.replacement_revision_id,
+                    action.reason,
+                    action.version,
+                    action.created_at,
+                    action.request_id,
+                )
+                for action in report.tangible_asset_value_actions
+            ],
+        )
+        names.append("Asset Value Actions")
     if report.asset_acquisitions:
         _sheet(
             workbook,

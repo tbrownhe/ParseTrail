@@ -35,7 +35,7 @@ def test_43_to_44_preserves_old_rows_hashes_and_unanswered_state(tmp_path, monke
             migrations.upgrade_profile(path)
         assert path.read_bytes() == original
         return
-    assert migrations.upgrade_profile(path) == "v2_0044"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     with ProfileStore.open(path) as store:
         migrations._verify_protected_rows(store.connection, protected)
         assert not store.connection.execute("SELECT * FROM AssetEventClaimChoices").fetchall()

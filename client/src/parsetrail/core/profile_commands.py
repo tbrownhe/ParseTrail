@@ -122,7 +122,8 @@ READ_METHODS = frozenset(
     opening_review_snapshot opening_review_basis earliest_source_openings
     opening_decision opening_decision_history account_anchor_snapshot source_dated_value_snapshot
     account_positions financial_journal_summary reviewed_category_summary monthly_budget_summary
-    reviewed_journal_export tangible_asset_values category_budget_history category_budget_targets
+    reviewed_journal_export tangible_asset_values tangible_asset_value_history preview_tangible_asset_value
+    category_budget_history category_budget_targets
     document_summaries source_ids source_account_bindings account_bindings current_account_bindings
     accountless_binding_review_snapshot binding_correction_snapshot binding_correction_history
     financial_account_scope_locked account_identity_lock institutions
@@ -149,7 +150,8 @@ WRITE_METHODS = frozenset(
     post_reviewed_transfer_selection post_reviewed_transfer record_transfer_pair_review
     withdraw_reviewed_transfer replace_reviewed_transfer post_unresolved_transfer
     record_source_overlap_review post_source_overlap_batch consolidate_accounts
-    create_tangible_asset set_tangible_asset_value save_reconciliation_decision
+    create_tangible_asset set_tangible_asset_value add_tangible_asset_value correct_tangible_asset_value
+    withdraw_tangible_asset_value save_reconciliation_decision
     record_statement_source_review record_opening_source_review record_reviewed_dated_value
     record_reviewed_source_value withdraw_reviewed_dated_value record_account_lifecycle
     post_reviewed_opening correct_reviewed_opening withdraw_reviewed_opening post_reviewed_manual_opening
