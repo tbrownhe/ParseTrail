@@ -28,6 +28,16 @@ Qt PDF additionally embeds PDFium and its third-party components. Its
 component notices; the corresponding versioned Qt source remains authoritative
 for distributed builds.
 
+## Account history charts
+
+PyQtGraph 0.14.0 is included for local two-dimensional account history charts.
+It uses the existing PySide6 and NumPy runtime; no additional Qt binding is bundled.
+PyQtGraph is distributed under the MIT License; its upstream copyright and terms
+are included in `licenses/pyqtgraph-LICENSE.txt`.
+The package's CET colour-map attribution/licence is retained in
+`licenses/pyqtgraph-colormaps-LICENSE.txt` for bundles collecting its optional data.
+Project source: <https://github.com/pyqtgraph/pyqtgraph/tree/pyqtgraph-0.14.0>.
+
 ## Offline description matching dependencies
 
 The following unmodified Python packages are included for local text processing.

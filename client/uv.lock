@@ -504,6 +504,7 @@ dependencies = [
     { name = "packaging" },
     { name = "pdfplumber" },
     { name = "pydantic" },
+    { name = "pyqtgraph" },
     { name = "pyside6-addons" },
     { name = "pyside6-essentials" },
     { name = "requests" },
@@ -541,6 +542,7 @@ requires-dist = [
     { name = "pydantic-settings", marker = "extra == 'dev'", specifier = ">=2.7,<3" },
     { name = "pyinstaller", marker = "extra == 'build'", specifier = ">=6.17,<7.0" },
     { name = "pyinstaller", marker = "extra == 'dev'", specifier = ">=6.17,<7.0" },
+    { name = "pyqtgraph", specifier = "==0.14.0" },
     { name = "pyside6-addons", specifier = "==6.11.2" },
     { name = "pyside6-essentials", specifier = "==6.11.2" },
     { name = "pytest", marker = "extra == 'dev'" },
@@ -767,6 +769,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f7/67/53c61d366222550220b42a9212131407f49d3dbcf050178c620bf80fa899/pypdfium2-5.12.1-py3-none-win32.whl", hash = "sha256:e5358d2ce4ebc5c899aab1df9ca5d215357244e9168aa443225d3c1e649c7eac", size = 3725466, upload-time = "2026-07-17T10:01:17.773Z" },
     { url = "https://files.pythonhosted.org/packages/a9/c3/08b62718faf2f6b6aa49207626e3113ff3ec1b3cd076c0ef8fd852f0e57c/pypdfium2-5.12.1-py3-none-win_amd64.whl", hash = "sha256:9609be73a6701a68f29dffe0335f7a2e4b3ba581542ed65d35d49f761a4600ca", size = 3859845, upload-time = "2026-07-17T10:01:19.417Z" },
     { url = "https://files.pythonhosted.org/packages/6c/d5/ad551e55790134c8bc87ea16e0866a3721def0620fbfa19112c8ad4a25a6/pypdfium2-5.12.1-py3-none-win_arm64.whl", hash = "sha256:afc0b7e0c975a429abc75875209ce17b66d749f6ac5cbe8ba72470e83901e304", size = 3674605, upload-time = "2026-07-17T10:01:21.008Z" },
+]
+
+[[package]]
+name = "pyqtgraph"
+version = "0.14.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorama" },
+    { name = "numpy" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/32/36/4c242f81fdcbfa4fb62a5645f6af79191f4097a0577bd5460c24f19cc4ef/pyqtgraph-0.14.0-py3-none-any.whl", hash = "sha256:7abb7c3e17362add64f8711b474dffac5e7b0e9245abdf992e9a44119b7aa4f5", size = 1924755, upload-time = "2025-11-16T19:43:22.251Z" },
 ]
 
 [[package]]
