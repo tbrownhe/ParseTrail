@@ -6,6 +6,11 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
+[Accounts workspace](docs/work/2026-12-06-accounts-workspace.md): implementation
+plan ready for the agreed Overview / Activity / Documents design. Scoped data,
+charts and existing workflow handoffs are split into cohesive chunks; payoff
+estimates are deferred. Runtime implementation has not started.
+
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily
 migration awaits explicit authorization; no notices will be acknowledged for the
@@ -29,8 +34,9 @@ is complete: portable profile folders, app/local configuration, explicit recent-
 startup and preserving configuration adoption, without database reset/reimport.
 
 The [sole-client cutover](docs/work/2026-11-30-sole-client-cutover.md)
-is complete, including same-profile terminal adoption. Reporting plots and the
-budgeting dashboard remain the next roadmap phase; they are not selected here.
+is complete, including same-profile terminal adoption. Cross-account Reports plots
+and the budgeting dashboard remain later scope; the Accounts plan above selects
+single-account overview/history work first.
 
 [Managed originals and recursive importing](docs/work/2026-11-27-managed-originals.md)
 is implemented on Windows: verified post-commit filing/duplicate cleanup,

@@ -64,8 +64,10 @@ insurance claims and bank/lender payouts where applicable. Estimated net worth u
 owned tangible estimates separately
 from qualified journal positions; missing values stay explicit and assets count once.
 
-Spending-by-category plots, account/net-worth history plots and a budgeting
-dashboard are the next reporting phase in [ROADMAP](ROADMAP.md). Model training,
+The [Accounts workspace plan](docs/work/2026-12-06-accounts-workspace.md) selects
+single-account overview/history charts first; implementation is not started.
+Cross-account spending/net-worth plots and a budgeting dashboard follow in
+[ROADMAP](ROADMAP.md). Payoff estimates are deferred. Model training,
 a recurring-charge detector and desktop server login/contribution are deferred
 product work. Their former implementation does not establish current capability.
 The [Getting started guide](docs/client-getting-started.md) describes the
