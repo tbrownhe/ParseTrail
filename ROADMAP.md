@@ -41,10 +41,11 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 ## V2 review stability and migration baseline
 
 [Asset claim review refinements](docs/work/2026-12-05-asset-claim-review-refinements.md)
-are selected from initial owner feedback: projected value at the disposition date,
-explicit Yes/No claim choice and contextual complete-scope bank payout search.
-The follow-up preserves existing schema43 data through a forward migration;
-daily-profile activation and owner acceptance remain separate.
+are implemented and agent-verified: projected value at the disposition date,
+explicit durable Yes/No claim choice and contextual complete-scope bank payout search.
+Preserving schema44 migration, independent integrity, populated/native checks and
+fresh uncoached discovery pass. Daily profile unchanged; owner acceptance and
+platform/release activation remain separate.
 
 [Tangible asset gifts, sales, losses and insurance claims](docs/work/2026-12-05-asset-loss-claims.md)
 are implemented and agent-verified: gift ownership, whole-asset sale/theft/total loss, multiple assets

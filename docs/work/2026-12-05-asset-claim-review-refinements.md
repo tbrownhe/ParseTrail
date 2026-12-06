@@ -2,9 +2,9 @@
 
 Date: 2026-12-05. Branch: `feature/client-financial-insights`.
 Scope: owner's three follow-up observations after the initial asset workflow.
-Implementation: implemented; integrated native/fresh closeout pending.
+Implementation: complete; focused/integrated checks and native/fresh closeout pass.
 Design verification: independent design review and actual native 900/1280 inspection pass;
-fresh stock-client discovery remains pending.
+fresh uncoached stock-client discovery and save/reopen pass.
 Independent integrity: actual core/migration/search/GUI review and focused checks pass.
 Owner acceptance: initial owner feedback selects these refinements, not final acceptance.
 Live-profile migration/release: not performed or authorized by this task.
@@ -178,7 +178,63 @@ profile admission, not cold-disk startup. Separate 2,002-row search cold/warm
 0.0674/0.0642 seconds, 42 SELECT/WITH queries; 1-versus-700 query-growth regression passes.
 No original object decoding is introduced.
 
-Current code, focused tests and native checks are complete. Logical commits and
-fresh screenshot-based stock-client discovery are next. Daily profile/source files
-remain untouched; owner acceptance, other-platform/high-DPI checks and release are
-separate. No new questions or per-feature owner approval gate is introduced.
+### Fresh native discovery and final audit
+
+A fresh acceptance specialist used the stock source client through native Computer
+Use screenshots, without reading implementation or receiving navigation coaching.
+The isolated signed synthetic catalog, profile and every preferences/home scope
+were prepared under ignored `scratch/claim-refinement-usability/5705fcf801`.
+No private profile or original was opened. Source stayed frozen throughout.
+
+- Discovered Accounts → Asset history → Record loss. Saved **Keepsake theft** on
+  September 9, 2025, with explicit insurance **No**. An attempted Review before
+  answering redirected to the red required choice, with Save disabled. Unknown
+  valuation stayed unknown; review explained no monetary entry and incomplete cost.
+- Saved and reopened **Touring bicycle theft**, September 9, 2025, insurance **Yes**,
+  claim **Settled**, agreed $1,234.56. Linked **Home Site Claim Payment** on October 7,
+  2025, for $1,234.56; summary difference $0.00. The estimate was $1,800.13 at the
+  selected loss date, with $2,000 base/date and -10% rate visible. Reopening retained
+  the estimate while explaining pre-disposition inspection and ended ownership.
+- Suggested search showed 1–100 of 703. The intended exact payout ranked first,
+  assigned exact transfer second, nearer one-cent mismatch third. Assigned receipt
+  inspection explained “Posted transfer · awaiting match,” disabled linking and
+  opened its existing review without changing it.
+- Changed reference date, comparison amount, order, description and account scope.
+  Selection cleared and linking disabled after refresh. A custom amount changed
+  ranking while the agreement remained unchanged. Empty 0-of-0 results recovered
+  to 1-of-1 with description “claim”; the receipt required deliberate reselection.
+
+No significant task discovery, comprehension, completion or recovery finding.
+Minor presentation observation: $1,800.13 on an anniversary can surprise someone
+expecting exactly $1,800. The existing 365.2425-day annual projection is intentionally
+shared with ordinary valuation; its financial correctness is checked headlessly.
+The UI shows the dated base/rate and independent-estimate qualification but does not
+explain that day-count convention. This did not block either journey.
+
+Capture titles include **Checking missing-decision validation**, **Reviewing uninsured
+event effects**, **Inspecting unavailable reviewed receipt**, **Reading receipt review
+ownership**, **Checking comparison amount effects**, **Checking empty receipt search**,
+**Reading saved event-date valuation**, and **Verifying saved claim decision and payout**.
+These are native CUA captures, not committed screenshot files. Windows main window
+approximately 1052×732; dialog approximately 1002×792. Fonts, tables, focus, loading,
+empty states, date editing, Tab and combo navigation were inspected. Initial AX
+geometry failure recovered through refreshed native screenshots/coordinate input;
+brief close-animation ghosts cleared in subsequent captures. No desktop lock issue.
+
+The synthetic stock `pythonw.exe` process closed normally, raw exit **0** after
+317.214 seconds, with empty stderr. The primary independently reopened read-only:
+full audit and immutable source-row preservation passed. Additional assertions
+verified explicit Yes/No, settled claim, receipt date/amount consumed once, $1,800.13
+saved-loss estimate, Unknown keepsake value, zero tangible net worth from loss and
+the independently assigned transfer still active. Ignored artifacts include
+`process-result.json` and `closeout-audit.json`.
+
+Commits: documentation plan `73addaa`; core/migration/search `46c3968`; guided desktop
+and integration `31d6d38`. Focused checks gated the implementation commits; changed
+Python lint/format and commit hooks passed. Planning and current contracts are updated.
+
+Daily profile files remain untouched. On ordinary next startup, the existing
+preserving profile-upgrade path applies schema44; this task did not activate or
+migrate the daily profile. Owner acceptance, full keyboard/accessibility audit,
+other-platform/high-DPI/installed/offline checks and release remain separate.
+No new questions or per-feature owner approval gate is introduced.
