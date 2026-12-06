@@ -44,6 +44,10 @@ def own_views(qtbot, qapp):
             qtbot.waitUntil(columns.prepare_close, timeout=15000)
             qtbot.waitUntil(lambda columns=columns: not columns.presentation.pending, timeout=15000)
         profiles.add(view.jobs.profile)
+        value_jobs = getattr(view, "value_jobs", None)
+        if value_jobs is not None:
+            qtbot.waitUntil(lambda value_jobs=value_jobs: not value_jobs.pending, timeout=15000)
+            assert value_jobs.close()
         if isinstance(view, GlobalReview):
             view.staged.clear()
             assert view.shutdown()

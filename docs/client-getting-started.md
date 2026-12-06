@@ -282,7 +282,15 @@ Use **Accounts → Asset history...** for tangible gifts, sales, theft and total
 loss...**. A gift needs its ownership date and note, with an optional independent
 value/annual change; it needs no bank payment. A sale or loss ends ownership and
 removes the supported recorded balance. It does not automatically repay a loan.
-An uninsured loss is complete without a claim; insurance can be added later.
+The displayed independent value is projected to each selected sale/loss date; it
+does not replace recorded cost. Open its details for the original point/rate. Missing
+values/rates remain Unknown, including when inspecting an already saved loss.
+
+For theft or total loss, choose **Yes** or **No** under **Is there an insurance
+claim?** before Review changes. No completes an uninsured loss; insurance can be
+added later. An older saved loss may ask for this answer because an old empty field
+did not record an explicit No. Choosing No never silently removes linked payments
+or entered claim details: resolve the highlighted conflict first.
 
 In transaction review, select one incoming row and use **Sale proceeds...** or
 **Insurance recovery...** to choose/create the relevant event. You can also link a
@@ -291,6 +299,17 @@ Insurance paid directly to a lender reuses the reviewed loan payment; it must no
 reduce principal a second time. Conflicting existing matches need correction first.
 Optional allocations to particular assets do not have to use all compensation.
 Claim status stays separate from accounting completion and unknown amounts.
+
+**Link bank receipt...** starts around the event date, with a visible editable date
+window and amount to compare. Agreed or remaining compensation supplies the initial
+comparison amount; edit/clear it to search without changing the agreement or bank
+transaction. **Suggested** puts exact amounts first, including payments several
+weeks later. **Closest date** and **Closest amount** provide other explicit orders.
+Amount difference and days before/after the reference date explain each result.
+Expand the date window or narrow account/description as needed. Already assigned
+matches show their reason and cannot be linked until their existing review is
+resolved. Changing scope/order clears selection; explicitly select the intended
+receipt again before linking. Counts and any search limit describe the actual scope.
 
 **Reports → Estimated net worth...** shows owned tangible estimates separately from
 reviewed books. Each asset counts once. A gift with no usable value is unknown,

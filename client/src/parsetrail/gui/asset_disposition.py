@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import QDate, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -36,13 +36,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parsetrail.core.asset_disposition_types import AssetAttribution, AssetEventRequest, AssetReceiptSelection
+from parsetrail.core.asset_disposition_types import (
+    AssetAttribution,
+    AssetEventRequest,
+    AssetReceiptSearchScope,
+    AssetReceiptSelection,
+)
 from parsetrail.core.original_navigation import OriginalJournalRequest, OriginalRowRequest
 from parsetrail.core.profile_commands import CompoundCommand, ExternalCommand, StoreCommand
 from parsetrail.core.profile_service import ProfileCommitUncertain
 from parsetrail.core.profile_store import FinancialAccount
 from parsetrail.gui.account_anchors import _typed_minor
-from parsetrail.gui.asset_value_form import AssetValueForm
+from parsetrail.gui.asset_value_form import AssetValueForm, rate_text
 from parsetrail.gui.evidence_preview import _money
 from parsetrail.gui.form_state import install_form_styles, install_review_tabs, set_field_state, set_status
 from parsetrail.gui.original_navigation import install_original_navigation
@@ -67,6 +72,10 @@ def _day(value=None, parent=None):
     result.setDisplayFormat("yyyy-MM-dd")
     result.setCalendarPopup(True)
     return result
+
+
+def _offset_day(value, days):
+    return date.fromordinal(min(date.max.toordinal(), max(date.min.toordinal(), value.toordinal() + days)))
 
 
 def _table(labels, name, parent=None):
@@ -133,14 +142,30 @@ class _AssetDialog(QDialog):
 class AssetReceiptPicker(_AssetDialog):
     """Lazy, bounded candidate search; financial eligibility remains in the core."""
 
-    def __init__(self, profile, parent=None, *, preferences_paths, kind="bank", event_id=None):
+    def __init__(
+        self,
+        profile,
+        parent=None,
+        *,
+        preferences_paths,
+        kind="bank",
+        event_id=None,
+        reference_date=None,
+        comparison_amount_minor=None,
+        comparison_label="Comparison amount",
+    ):
         super().__init__(parent)
         self._setup(profile, preferences_paths)
         self.kind, self.event_id = kind, event_id
         self.selected = None
         self.candidates = ()
+        self.search_result = None
+        self._page = 0
+        self._reference_event_date = reference_date or date.today()
+        self._comparison_initial = comparison_amount_minor
+        self._comparison_basis = comparison_label if comparison_label != "Comparison amount" else "Custom"
         self.setWindowTitle("Link direct insurance payment" if kind == "loan" else "Link bank receipt")
-        self.resize(900, 520)
+        self.resize(1000, 650 if kind == "bank" else 520)
         layout = QVBoxLayout(self)
         layout.addWidget(
             _label(
@@ -149,14 +174,89 @@ class AssetReceiptPicker(_AssetDialog):
                 else "Choose the incoming transaction for this sale or insurance recovery. Its original amount and date are retained."
             )
         )
+        self.search_scope = QWidget(self)
+        scope_layout = QVBoxLayout(self.search_scope)
+        scope_layout.setContentsMargins(0, 0, 0, 0)
+        scope_layout.setSpacing(4)
+        reference = QHBoxLayout()
+        reference.addWidget(QLabel("Reference date", self))
+        self.reference_date = _day(self._reference_event_date, self)
+        self.reference_date.setAccessibleName("Receipt search reference date; defaults to event date")
+        reference.addWidget(self.reference_date)
+        self.comparison_caption = QLabel("Compare amount (USD)", self)
+        reference.addWidget(self.comparison_caption)
+        self.comparison = QLineEdit(self)
+        self.comparison.setAccessibleName("Receipt comparison amount; ranking only")
+        self.comparison.setPlaceholderText("Unknown / optional")
+        self.comparison.setToolTip(
+            "Editing this field changes search ranking only. It does not change agreed compensation or create payment evidence."
+        )
+        if comparison_amount_minor is not None:
+            self.comparison.setText(_decimal(comparison_amount_minor))
+        reference.addWidget(self.comparison, 1)
+        scope_layout.addLayout(reference)
+        window = QHBoxLayout()
+        self.window_enabled = QCheckBox("Use date window", self)
+        self.window_enabled.setChecked(True)
+        window.addWidget(self.window_enabled)
+        self.start = _day(_offset_day(self._reference_event_date, -90), self)
+        self.start.setAccessibleName("First receipt search date")
+        self.end = _day(_offset_day(self._reference_event_date, 90), self)
+        self.end.setAccessibleName("Last receipt search date")
+        window.addWidget(self.start)
+        window.addWidget(QLabel("through", self))
+        window.addWidget(self.end)
+        self.reset_window = QPushButton("Reference ±90 days", self)
+        self.reset_window.setAutoDefault(False)
+        self.reset_window.clicked.connect(self._reset_window)
+        window.addWidget(self.reset_window)
+        window.addStretch()
+        scope_layout.addLayout(window)
+        self.reference_note = _label(
+            "Reference date defaults to the authored event date. Comparison amount only ranks results; it is not payment evidence."
+        )
+        scope_layout.addWidget(self.reference_note)
+        self.search_scope.setVisible(kind == "bank")
+        layout.addWidget(self.search_scope)
+        filters = QHBoxLayout()
+        self.account = QComboBox(self)
+        self.account.addItem("All eligible bank accounts", None)
+        self.account.setAccessibleName("Receipt search account scope")
+        self.account.setVisible(kind == "bank")
+        filters.addWidget(self.account, 1)
         self.search = QLineEdit(self)
         self.search.setPlaceholderText("Search payment descriptions")
         self.search.setAccessibleName("Find a receipt or direct lender payment")
-        layout.addWidget(self.search)
+        filters.addWidget(self.search, 2)
+        self.order = QComboBox(self)
+        for label, key in (
+            ("Suggested", "suggested"),
+            ("Closest date", "closest_date"),
+            ("Closest amount", "closest_amount"),
+        ):
+            self.order.addItem(label, key)
+        self.order.setAccessibleName("Receipt match ordering")
+        self.order.setToolTip(
+            "Suggested: exact amounts first, then available matches and date/amount proximity. Without a comparison amount, available matches and date proximity. Already assigned rows remain visible for inspection."
+        )
+        self.order.setVisible(kind == "bank")
+        filters.addWidget(self.order)
+        layout.addLayout(filters)
         self.activity = ReviewActivity(self)
         layout.addWidget(self.activity)
-        self.table = _table(("Date", "Account", "Amount", "Description"), "Available receipts", self)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table = _table(
+            ("Date", "Account", "Amount", "Difference", "Days", "Availability", "Description")
+            if kind == "bank"
+            else ("Date", "Account", "Amount", "Description"),
+            "Receipt search results and availability",
+            self,
+        )
+        self.table.horizontalHeader().setSectionResizeMode(6 if kind == "bank" else 3, QHeaderView.Stretch)
+        if kind == "bank":
+            self.table.horizontalHeaderItem(3).setToolTip(
+                "Absolute amount difference from the comparison amount; not a fee or adjustment"
+            )
+            self.table.horizontalHeaderItem(4).setToolTip("Days from the reference date")
         self.table.itemSelectionChanged.connect(self._selected)
         layout.addWidget(self.table, 1)
         install_original_navigation(
@@ -165,9 +265,28 @@ class AssetReceiptPicker(_AssetDialog):
             self._original,
             profile=profile,
             preferences_paths=preferences_paths,
+            descriptions_for_index=self._descriptions,
         )
         self.status = _label("Searching available evidence…")
         layout.addWidget(self.status)
+        self.candidate_details = _label("Select a row to inspect its differences and availability.")
+        layout.addWidget(self.candidate_details)
+        paging = QHBoxLayout()
+        self.previous_page = QPushButton("Previous results", self)
+        self.previous_page.setAutoDefault(False)
+        self.previous_page.clicked.connect(self._previous_page)
+        self.next_page = QPushButton("Next results", self)
+        self.next_page.setAutoDefault(False)
+        self.next_page.clicked.connect(self._next_page)
+        self.owner_review = QPushButton("Open owning review…", self)
+        self.owner_review.setAutoDefault(False)
+        self.owner_review.setEnabled(False)
+        self.owner_review.clicked.connect(self._open_owner)
+        for button in (self.previous_page, self.next_page, self.owner_review):
+            button.setVisible(kind == "bank")
+            paging.addWidget(button)
+        paging.addStretch()
+        layout.addLayout(paging)
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel, self)
         self.use = buttons.addButton(
             "Link selected payment" if kind == "loan" else "Link selected receipt", QDialogButtonBox.AcceptRole
@@ -177,41 +296,154 @@ class AssetReceiptPicker(_AssetDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.search.textChanged.connect(self.refresh)
+        for control in (self.reference_date, self.start, self.end):
+            control.dateChanged.connect(self.refresh)
+        self.comparison.textChanged.connect(self.refresh)
+        self.window_enabled.toggled.connect(self.refresh)
+        self.account.currentIndexChanged.connect(self.refresh)
+        self.order.currentIndexChanged.connect(self.refresh)
         self.refresh()
 
-    def refresh(self, *_args):
+    def refresh(self, *_args, reset_page=True):
+        if reset_page:
+            self._page = 0
         self.use.setEnabled(False)
+        self.owner_review.setEnabled(False)
+        self.previous_page.setEnabled(False)
+        self.next_page.setEnabled(False)
         self.selected = None
         self.candidates = ()
         self.table.clearSelection()
         self.table.setCurrentCell(-1, -1)
         _fill(self.table, ())
         self.status.setText("Searching current available evidence…")
-        self.jobs.submit(
-            "candidates",
-            StoreCommand(
+        self.candidate_details.setText("Select a result after the search finishes. No previous selection is retained.")
+        self.start.setEnabled(self.window_enabled.isChecked())
+        self.end.setEnabled(self.window_enabled.isChecked())
+        if self.kind == "bank":
+            try:
+                scope = self._scope()
+            except ValueError as error:
+                self.jobs.cancel_reads()
+                self.search_result = None
+                set_status(self.status, "required", str(error))
+                return
+            basis = self._comparison_basis if scope.target_amount_minor == self._comparison_initial else "Custom"
+            self.reference_note.setText(
+                f"Event date {self._reference_event_date} · Reference {scope.reference_date}. Compare {_money(scope.target_amount_minor)} · Basis: {basis.lower()}. Ranking only; agreed compensation is unchanged."
+                if scope.target_amount_minor is not None
+                else f"Event date {self._reference_event_date} · Reference {scope.reference_date}. Compare amount unknown; use date proximity. No payment evidence is inferred."
+            )
+            command = StoreCommand(
+                "search_asset_receipts", (scope,), {"event_id": self.event_id, "page": self._page, "page_size": 100}
+            )
+        else:
+            command = StoreCommand(
                 "asset_receipt_candidates",
                 kwargs={"kind": self.kind, "event_id": self.event_id, "text": self.search.text().strip(), "limit": 200},
-            ),
+            )
+        self.jobs.submit(
+            "candidates",
+            command,
             delay=180,
         )
 
+    def _scope(self):
+        target = _typed_minor(self.comparison.text()) if self.comparison.text().strip() else None
+        if target is not None and target <= 0:
+            raise ValueError("Enter a comparison amount above zero, or leave it blank for Unknown.")
+        start = self.start.date().toPython() if self.window_enabled.isChecked() else date.min
+        end = self.end.date().toPython() if self.window_enabled.isChecked() else date.max
+        if start > end:
+            raise ValueError("The first search date must be on or before the last search date.")
+        return AssetReceiptSearchScope(
+            self.reference_date.date().toPython(),
+            start,
+            end,
+            target,
+            (self.account.currentData(),) if self.account.currentData() else (),
+            self.search.text().strip(),
+            self.order.currentData(),
+        )
+
+    def _reset_window(self):
+        day = self.reference_date.date().toPython()
+        start, end = _offset_day(day, -90), _offset_day(day, 90)
+        with QSignalBlocker(self.start), QSignalBlocker(self.end), QSignalBlocker(self.window_enabled):
+            self.start.setDate(QDate(start.year, start.month, start.day))
+            self.end.setDate(QDate(end.year, end.month, end.day))
+            self.window_enabled.setChecked(True)
+        self.refresh()
+
+    def _previous_page(self):
+        if self._page > 0 and not self.jobs.pending:
+            self._page -= 1
+            self.refresh(reset_page=False)
+
+    def _next_page(self):
+        if self.search_result is not None and self.search_result.complete and not self.jobs.pending:
+            self._page += 1
+            self.refresh(reset_page=False)
+
     def _completed(self, _key, result):
-        self.candidates = result
-        _fill(
-            self.table,
-            tuple(
-                (str(row.accounting_date), row.account_name, _money(row.amount_minor), row.description)
-                for row in result
-            ),
-        )
-        self.status.setText(
-            f"{len(result)} available results · Showing at most 200; narrow the search if needed."
-            if result
-            else "No available saved lender payment matches. Review the lender payment first, then return. Matched or partly allocated payments require correction before insurer funding."
-            if self.kind == "loan"
-            else "No available receipt matches. Already used or unsupported transactions are not offered."
-        )
+        if self.kind == "bank":
+            if result.scope != self._scope() or result.page != self._page:
+                return
+            self.search_result = result
+            self.candidates = tuple(row.candidate for row in result.rows)
+            selected_account = self.account.currentData()
+            selected_account_label = self.account.currentText()
+            with QSignalBlocker(self.account):
+                self.account.clear()
+                self.account.addItem("All eligible bank accounts", None)
+                for account in result.accounts:
+                    self.account.addItem(account.name, account.id)
+                if selected_account is not None and self.account.findData(selected_account) < 0:
+                    self.account.addItem(selected_account_label, selected_account)
+                self.account.setCurrentIndex(max(0, self.account.findData(selected_account)))
+            _fill(
+                self.table,
+                tuple(
+                    (
+                        str(row.candidate.accounting_date),
+                        row.candidate.account_name,
+                        _money(row.candidate.amount_minor),
+                        _money(row.amount_gap_minor) if row.amount_gap_minor is not None else "Unknown",
+                        str(row.days_difference),
+                        "Available" if row.can_link else "Already assigned" if row.owner_kind else "Needs review",
+                        row.candidate.description,
+                    )
+                    for row in result.rows
+                ),
+            )
+            for position, row in enumerate(result.rows):
+                self.table.item(position, 5).setToolTip(row.availability)
+            first = result.page * result.page_size + 1 if result.rows else 0
+            last = result.page * result.page_size + len(result.rows)
+            window = (
+                f"{result.scope.start} through {result.scope.end}" if self.window_enabled.isChecked() else "All dates"
+            )
+            self.status.setText(
+                f"{first}–{last} of {result.total_count} matching rows · {self.order.currentText()} · {window}."
+                + (" " + result.limit_note if not result.complete else "")
+            )
+            self.previous_page.setEnabled(result.page > 0)
+            self.next_page.setEnabled(result.complete and last < result.total_count)
+        else:
+            self.candidates = result
+            self.search_result = None
+            _fill(
+                self.table,
+                tuple(
+                    (str(row.accounting_date), row.account_name, _money(row.amount_minor), row.description)
+                    for row in result
+                ),
+            )
+            self.status.setText(
+                f"{len(result)} available results · Showing at most 200; narrow the search if needed."
+                if result
+                else "No available saved lender payment matches. Review the lender payment first, then return. Matched or partly allocated payments require correction before insurer funding."
+            )
         self.table.clearSelection()
         self.table.setCurrentCell(-1, -1)
         self._selected()
@@ -219,8 +451,28 @@ class AssetReceiptPicker(_AssetDialog):
     def _selected(self):
         selected = self.table.selectionModel().selectedRows()
         self.use.setEnabled(
-            len(selected) == 1 and 0 <= selected[0].row() < len(self.candidates) and not self.jobs.pending
+            len(selected) == 1
+            and 0 <= selected[0].row() < len(self.candidates)
+            and not self.jobs.pending
+            and (
+                self.kind == "loan"
+                or self.search_result is not None
+                and self.search_result.complete
+                and self.search_result.rows[selected[0].row()].can_link
+            )
         )
+        inspectable = len(selected) == 1 and 0 <= selected[0].row() < len(self.candidates)
+        self.owner_review.setEnabled(
+            self.kind == "bank"
+            and inspectable
+            and not self.jobs.pending
+            and not self.search_result.rows[selected[0].row()].can_link
+        )
+        if inspectable and self.kind == "bank":
+            row = self.search_result.rows[selected[0].row()]
+            self.candidate_details.setText(
+                f"{row.candidate.description} · {row.days_difference} days from reference · Amount difference {_money(row.amount_gap_minor) if row.amount_gap_minor is not None else 'Unknown'}. {row.availability}"
+            )
         set_field_state(self.use, "ready" if self.use.isEnabled() else "neutral")
 
     def _original(self, index):
@@ -229,13 +481,59 @@ class AssetReceiptPicker(_AssetDialog):
             return OriginalRowRequest(item.source_row_id, None, item.description)
         return OriginalJournalRequest(item.entry_key, item.description) if item.entry_key else None
 
+    def _descriptions(self, index):
+        return (self.candidates[index.row()].description,)
+
     def _accept(self):
         selected = self.table.selectionModel().selectedRows()
-        if len(selected) == 1 and 0 <= selected[0].row() < len(self.candidates) and not self.jobs.pending:
+        if (
+            self.use.isEnabled()
+            and len(selected) == 1
+            and 0 <= selected[0].row() < len(self.candidates)
+            and not self.jobs.pending
+        ):
             position = selected[0].row()
             self.selected = self.candidates[position]
             if self.jobs.close():
                 self.accept()
+
+    def _open_owner(self):
+        selected = self.table.selectionModel().selectedRows()
+        if len(selected) != 1 or self.jobs.pending or self.search_result is None:
+            return
+        row = self.search_result.rows[selected[0].row()]
+        if row.can_link:
+            return
+        if row.owner_kind == "asset_event":
+            open_asset_event(
+                self.profile_path,
+                self,
+                preferences_paths=self.preferences_paths,
+                kind="theft",
+                source_row_id=row.candidate.source_row_id,
+            )
+        elif row.candidate.source_row_id:
+            from parsetrail.core.evidence_reference import decode_source_allocation
+            from parsetrail.gui.cash_activity_review import CashActivityReview
+
+            workspace = None
+            current = self.parent()
+            while current is not None:
+                if getattr(current, "workspace", None) is not None:
+                    workspace = current.workspace
+                    break
+                current = current.parent()
+            source = decode_source_allocation(row.candidate.source_row_id).source_sha256
+            dialog = CashActivityReview(
+                self.profile_path, source, self, workspace=workspace, preferences_paths=self.preferences_paths
+            )
+            dialog.navigation.status_filter.setCurrentIndex(dialog.navigation.status_filter.findData("all"))
+            dialog.refresh(selected_row_id=row.candidate.source_row_id)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
+        self.refresh()
 
 
 class AssetAttributionDialog(QDialog):
@@ -418,6 +716,18 @@ class AssetEventEditor(_AssetDialog):
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(160)
         self._preview_timer.timeout.connect(self._prepare)
+        self.value_jobs = ProfileJobs(self, profile, preferences_paths=preferences_paths)
+        self.value_jobs.completed.connect(self._values_completed)
+        self.value_jobs.failed.connect(self._values_failed)
+        self.value_jobs.busy_changed.connect(self._value_busy)
+        self._value_close_requested = False
+        self._discard_close_accepted = False
+        self._value_timer = QTimer(self)
+        self._value_timer.setSingleShot(True)
+        self._value_timer.setInterval(100)
+        self._value_timer.timeout.connect(self._read_values)
+        self._value_scope = None
+        self._dated_values = {}
         self.tabs.currentChanged.connect(self._tab_changed)
         for field in (self.name, self.new_asset_name, self.insurer, self.claim_reference, self.expected, self.reason):
             field.textChanged.connect(self._changed)
@@ -425,8 +735,8 @@ class AssetEventEditor(_AssetDialog):
         self.event_date.dateChanged.connect(self._date_changed)
         self.kind.currentIndexChanged.connect(self._kind_changed)
         self.asset.currentIndexChanged.connect(self._changed)
-        self.has_claim.toggled.connect(self._claim_changed)
-        self.claim_status.currentIndexChanged.connect(self._changed)
+        self.claim_choice.currentIndexChanged.connect(self._claim_changed)
+        self.claim_status.currentIndexChanged.connect(self._claim_status_changed)
         self.asset_table.itemChanged.connect(self._changed)
         self.valuation.toggled.connect(self._changed)
         for field in (self.valuation.amount, self.valuation.rate, self.valuation.reason):
@@ -463,12 +773,22 @@ class AssetEventEditor(_AssetDialog):
         self.ownership_note = _label()
         layout.addWidget(self.ownership_note)
         self.asset_table = _table(
-            ("Include", "Asset", "End ownership on", "Recorded purchases", "Cost coverage", "Value estimate"),
+            (
+                "Include",
+                "Asset",
+                "End ownership on",
+                "Recorded purchases",
+                "Cost coverage",
+                "Estimated value at end date",
+            ),
             "Assets affected by this sale or loss",
             panel,
         )
         self.asset_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.asset_table.itemSelectionChanged.connect(self._show_value_details)
         layout.addWidget(self.asset_table, 1)
+        self.value_details = _label("Select an asset to inspect its dated estimate and base value.")
+        layout.addWidget(self.value_details)
         self.valuation = AssetValueForm(panel)
         layout.addWidget(self.valuation)
         self.tabs.addTab(panel, "1  Ownership")
@@ -478,8 +798,21 @@ class AssetEventEditor(_AssetDialog):
         layout = QVBoxLayout(panel)
         self.proceeds_note = _label()
         layout.addWidget(self.proceeds_note)
-        self.has_claim = QCheckBox("Add insurance claim (optional)", panel)
-        layout.addWidget(self.has_claim)
+        self.claim_question = QWidget(panel)
+        question_layout = QHBoxLayout(self.claim_question)
+        question_layout.setContentsMargins(0, 0, 0, 0)
+        question_layout.addWidget(QLabel("Is there an insurance claim?", self.claim_question))
+        self.claim_choice = QComboBox(self.claim_question)
+        self.claim_choice.setAccessibleName("Is there an insurance claim? Required Yes or No")
+        self.claim_choice.addItem("Choose Yes or No", None)
+        self.claim_choice.addItem("Yes", True)
+        self.claim_choice.addItem("No", False)
+        question_layout.addWidget(self.claim_choice, 1)
+        self.clear_claim = QPushButton("Clear claim details", self.claim_question)
+        self.clear_claim.setAutoDefault(False)
+        self.clear_claim.clicked.connect(self._clear_claim_details)
+        question_layout.addWidget(self.clear_claim)
+        layout.addWidget(self.claim_question)
         self.claim_fields = QGroupBox("Insurance claim", panel)
         form = QFormLayout(self.claim_fields)
         self.claim_status = QComboBox(self.claim_fields)
@@ -541,7 +874,6 @@ class AssetEventEditor(_AssetDialog):
         commands = [
             StoreCommand("asset_events_snapshot"),
             StoreCommand("acquisition_snapshot"),
-            StoreCommand("tangible_asset_values"),
         ]
         if self._initial_source:
             commands.append(
@@ -584,6 +916,7 @@ class AssetEventEditor(_AssetDialog):
                             "reuse": "Keep existing entry",
                             "ownership": "Record gift ownership",
                             "disposition": "End ownership",
+                            "claim_choice": "Insurance claim answer",
                         }.get(effect.action, effect.action.replace("_", " ")),
                         getattr(effect, "account_name", None) or names.get(effect.account_id, effect.account_id or "—"),
                         str(effect.accounting_date),
@@ -622,7 +955,7 @@ class AssetEventEditor(_AssetDialog):
                 else "Loss saved · No insurance claim recorded. No payout is required."
                 if request is not None
                 and request.kind in {"theft", "total_loss"}
-                and request.claim_status is None
+                and request.has_claim is False
                 and not request.receipts
                 else "Changes saved. Link another receipt, return to asset history, or close this window."
             )
@@ -637,7 +970,9 @@ class AssetEventEditor(_AssetDialog):
 
     def _apply_snapshot(self, result):
         self._loading = True
-        self.snapshot, acquisitions, values = result[:3]
+        self.snapshot, acquisitions = result[:2]
+        self._value_scope = None
+        self._dated_values = {}
         if self.event_id is None and self._initial_source:
             owner = next(
                 (
@@ -690,7 +1025,13 @@ class AssetEventEditor(_AssetDialog):
         for account in accounts:
             self.asset.addItem(account.name, account.id)
         totals = {item.asset_account_id: item for item in acquisitions.totals}
-        estimates = {item.account_id: item for item in values}
+        recorded_assets = {item.asset_account_id for item in acquisitions.acquisitions if item.status == "active"}
+        gift_assets = {
+            asset.account_id
+            for item in self.snapshot.events
+            if item.kind == "gift" and item.status == "active"
+            for asset in item.assets
+        }
         wanted = {item.account_id for item in event.assets} if event else {self._initial_asset}
         self.asset_table.setRowCount(len(accounts))
         for row, account in enumerate(accounts):
@@ -713,20 +1054,29 @@ class AssetEventEditor(_AssetDialog):
             self.asset_table.setCellWidget(row, 2, day)
             total = totals.get(account.id)
             self.asset_table.setItem(
-                row, 3, QTableWidgetItem(_money(total.recorded_cost_minor) if total else "Unknown")
+                row,
+                3,
+                QTableWidgetItem(
+                    _money(total.recorded_cost_minor)
+                    if total is not None and account.id in recorded_assets
+                    else "Not a purchase · gift"
+                    if account.id in gift_assets
+                    else "Unknown"
+                ),
             )
             self.asset_table.setItem(
                 row,
                 4,
-                QTableWidgetItem("Partial / unknown" if total is None or total.partial_cost else "Recorded purchase"),
-            )
-            point = estimates.get(account.id)
-            self.asset_table.setItem(
-                row,
-                5,
                 QTableWidgetItem(
-                    _money(point.estimated_minor) if point and point.estimated_minor is not None else "Unknown"
+                    "Gift · cost unknown"
+                    if account.id in gift_assets and account.id not in recorded_assets
+                    else "Partial / unknown"
+                    if total is None or total.partial_cost or account.id not in recorded_assets
+                    else "Recorded purchase"
                 ),
+            )
+            self.asset_table.setItem(
+                row, 5, QTableWidgetItem("Checking dated value…" if account.id in wanted else "Not selected")
             )
         if event:
             self.kind.setCurrentIndex(self.kind.findData(event.kind))
@@ -734,7 +1084,7 @@ class AssetEventEditor(_AssetDialog):
             self.event_date.setDate(QDate(event.event_date.year, event.event_date.month, event.event_date.day))
             self._default_day = self.event_date.date()
             self.reason.setText(event.reason)
-            self.has_claim.setChecked(event.claim_status is not None)
+            self.claim_choice.setCurrentIndex(max(0, self.claim_choice.findData(event.has_claim)))
             self.claim_status.setCurrentIndex(max(0, self.claim_status.findData(event.claim_status)))
             self.insurer.setText(event.insurer)
             self.claim_reference.setText(event.claim_reference)
@@ -756,8 +1106,8 @@ class AssetEventEditor(_AssetDialog):
                 self.valuation.reason.setText(event.gift_value_reason or event.reason)
         elif self._initial_asset:
             self.asset.setCurrentIndex(max(0, self.asset.findData(self._initial_asset)))
-        if self._initial_source and len(result) > 3:
-            found = result[3]
+        if self._initial_source and len(result) > 2:
+            found = result[2]
             if found:
                 identities = {item.identity for item in self._receipts}
                 self._receipts.extend(item for item in found if item.identity not in identities)
@@ -767,6 +1117,10 @@ class AssetEventEditor(_AssetDialog):
                 )
         self._kind_changed()
         self._loading = False
+        self._claim_status_authored = False
+        self._claim_details_cleared = False
+        self._update_claim_fields()
+        self._queue_values()
         self._render_receipts()
         self._dirty = False
         self.confirm.setEnabled(False)
@@ -776,6 +1130,13 @@ class AssetEventEditor(_AssetDialog):
         self.review.setEnabled(active)
         if getattr(self, "_saved_notice", None):
             set_status(self.status, "saved", self._saved_notice)
+        elif event is not None and event.kind in {"theft", "total_loss"} and event.has_claim is None:
+            self.context.setText(KIND_LABELS[event.kind] + " · Saved history · Claim question unanswered")
+            set_status(
+                self.status,
+                "required",
+                "The saved loss is retained. Answer Yes or No about an insurance claim before reviewing further changes. Withdrawal remains available.",
+            )
         if self._initial_source and not event:
             self.tabs.setCurrentIndex(1)
 
@@ -802,7 +1163,7 @@ class AssetEventEditor(_AssetDialog):
             self._loading = True
             self.name.clear()
             self.reason.setText("Initial Review")
-            self.has_claim.setChecked(False)
+            self.claim_choice.setCurrentIndex(0)
             self.insurer.clear()
             self.claim_reference.clear()
             self.expected.clear()
@@ -823,6 +1184,7 @@ class AssetEventEditor(_AssetDialog):
         kind = self.kind.currentData()
         gift, sale = kind == "gift", kind == "sale"
         self.asset_table.setVisible(not gift)
+        self.value_details.setVisible(not gift)
         self._asset_form.setRowVisible(self.asset, gift)
         self._asset_form.setRowVisible(self.new_asset_name, gift and self.asset.currentData() is None)
         self.valuation.setVisible(gift)
@@ -831,9 +1193,9 @@ class AssetEventEditor(_AssetDialog):
         self.tabs.setTabText(0, "1  Gift received" if gift else "1  Sale or loss")
         self.tabs.setTabText(1, "2  Sale proceeds" if sale else "2  Claim & payouts")
         self.tabs.setTabText(2, "2  Review changes" if gift else "3  Review changes")
-        self.has_claim.setVisible(not gift and not sale)
+        self.claim_question.setVisible(not gift and not sale)
         self.loan_button.setVisible(not gift and not sale)
-        self.claim_fields.setVisible(not gift and not sale and self.has_claim.isChecked())
+        self._update_claim_fields()
         self.bank_button.setText("Link sale receipt…" if sale else "Link bank receipt…")
         self.ownership_note.setText(
             "Records ownership without a purchase or payment. The optional value estimate does not establish purchase cost."
@@ -843,7 +1205,7 @@ class AssetEventEditor(_AssetDialog):
         self.proceeds_note.setText(
             "Link sale receipts now or later. No receipt means proceeds are unknown; it does not prevent recording the sale."
             if sale
-            else "An uninsured loss is complete without a claim. Add insurance details or link actual payouts only when applicable."
+            else "Choose Yes if there is an insurance claim, or No for an uninsured loss. No payout is required for an uninsured loss."
         )
         self.context.setText(
             KIND_LABELS.get(kind, kind) + (" · Saved history" if self._saved_event else " · New draft")
@@ -851,8 +1213,180 @@ class AssetEventEditor(_AssetDialog):
         self._changed()
 
     def _claim_changed(self, *_args):
-        self.claim_fields.setVisible(self.kind.currentData() not in {"gift", "sale"} and self.has_claim.isChecked())
+        self._update_claim_fields()
         self._changed()
+
+    def _claim_status_changed(self, *_args):
+        if not self._loading:
+            self._claim_status_authored = True
+        self._changed()
+
+    def _claim_has_details(self):
+        return bool(
+            self.insurer.text().strip()
+            or self.claim_reference.text().strip()
+            or self.expected.text().strip()
+            or getattr(self, "_claim_status_authored", False)
+            or self._saved_event is not None
+            and self._saved_event.claim_status is not None
+            and not getattr(self, "_claim_details_cleared", False)
+        )
+
+    def _update_claim_fields(self):
+        loss = self.kind.currentData() in {"theft", "total_loss"}
+        choice = self.claim_choice.currentData()
+        details = self._claim_has_details()
+        self.claim_fields.setVisible(loss and (choice is True or details))
+        self.clear_claim.setVisible(loss and details)
+        set_field_state(
+            self.claim_choice,
+            "required" if choice is None else "invalid" if choice is False and (details or self._receipts) else "ready",
+        )
+
+    def _clear_claim_details(self):
+        if self.jobs.writing:
+            return
+        prior_loading = self._loading
+        self._loading = True
+        self.insurer.clear()
+        self.claim_reference.clear()
+        self.expected.clear()
+        self.claim_status.setCurrentIndex(0)
+        self._claim_status_authored = False
+        self._claim_details_cleared = True
+        self._loading = prior_loading
+        self._claim_changed()
+
+    def _claim_issue(self):
+        if self.kind.currentData() not in {"theft", "total_loss"}:
+            return None
+        choice = self.claim_choice.currentData()
+        if choice is None:
+            return "Choose Yes or No for ‘Is there an insurance claim?’ before reviewing the changes."
+        if choice is False and (self._claim_has_details() or self._receipts):
+            correction = (
+                "Remove the linked payouts and use Clear claim details"
+                if self._receipts and self._claim_has_details()
+                else "Remove the linked payouts"
+                if self._receipts
+                else "Use Clear claim details"
+            )
+            return f"No conflicts with retained insurance payouts or claim details. Choose Yes, or explicitly correct this draft: {correction}."
+        return None
+
+    def _value_dates(self):
+        if self.kind.currentData() == "gift":
+            return ()
+        return tuple(
+            (self.asset_table.item(row, 0).data(Qt.UserRole), self.asset_table.cellWidget(row, 2).date().toPython())
+            for row in range(self.asset_table.rowCount())
+            if self.asset_table.item(row, 0).checkState() == Qt.Checked
+        )
+
+    def _queue_values(self):
+        if self._loading or not hasattr(self, "_value_timer") or self.snapshot is None:
+            return
+        if self._value_close_requested:
+            return
+        with QSignalBlocker(self.asset_table):
+            for row in range(self.asset_table.rowCount()):
+                chosen = self.asset_table.item(row, 0).checkState() == Qt.Checked
+                key = (
+                    self.asset_table.item(row, 0).data(Qt.UserRole),
+                    self.asset_table.cellWidget(row, 2).date().toPython(),
+                )
+                if not chosen or key not in self._dated_values:
+                    self.asset_table.item(row, 5).setText("Checking dated value…" if chosen else "Not selected")
+                    self.asset_table.item(row, 5).setToolTip("")
+        self._show_value_details()
+        self._value_timer.start()
+
+    def _read_values(self):
+        if self._loading or self.snapshot is None or self.jobs.writing:
+            return
+        dates = self._value_dates()
+        scope = (self.snapshot.version, dates)
+        if scope == self._value_scope:
+            return
+        self._value_scope = scope
+        with QSignalBlocker(self.asset_table):
+            for row in range(self.asset_table.rowCount()):
+                chosen = self.asset_table.item(row, 0).checkState() == Qt.Checked
+                self.asset_table.item(row, 5).setText("Checking dated value…" if chosen else "Not selected")
+                self.asset_table.item(row, 5).setToolTip("")
+        self._dated_values = {}
+        self._show_value_details()
+        if not dates:
+            self.value_jobs.cancel_reads()
+            return
+        self.value_jobs.submit(scope, StoreCommand("asset_disposition_values", (dates,)))
+
+    def _values_completed(self, scope, points):
+        if self.snapshot is None or scope != (self.snapshot.version, self._value_dates()):
+            return
+        self._dated_values = {(point.account_id, point.as_of): point for point in points}
+        with QSignalBlocker(self.asset_table):
+            for row in range(self.asset_table.rowCount()):
+                key = (
+                    self.asset_table.item(row, 0).data(Qt.UserRole),
+                    self.asset_table.cellWidget(row, 2).date().toPython(),
+                )
+                point = self._dated_values.get(key)
+                if point is None:
+                    continue
+                item = self.asset_table.item(row, 5)
+                item.setText(_money(point.estimated_minor) if point.estimated_minor is not None else "Unknown")
+                item.setToolTip(self._value_description(point))
+        self._show_value_details()
+
+    @staticmethod
+    def _value_description(point):
+        value = _money(point.estimated_minor) if point.estimated_minor is not None else "Unknown"
+        base = (
+            f"Base value {_money(point.entered_minor)} on {point.value_date}; annual change {rate_text(point.annual_rate_basis_points)}."
+            if point.value_date is not None and point.entered_minor is not None
+            else "No eligible independent base value is available."
+        )
+        return f"Estimated at {point.as_of}: {value}. {base} {point.qualification.replace('_', ' ')}"
+
+    def _show_value_details(self):
+        row = self.asset_table.currentRow()
+        if row < 0 or self.asset_table.item(row, 0) is None:
+            self.value_details.setText("Select an asset to inspect its dated estimate and base value.")
+            return
+        key = self.asset_table.item(row, 0).data(Qt.UserRole), self.asset_table.cellWidget(row, 2).date().toPython()
+        point = self._dated_values.get(key) if hasattr(self, "_dated_values") else None
+        self.value_details.setText(
+            self._value_description(point)
+            if point is not None
+            else f"Calculating the independent value at {key[1]}…"
+            if self.asset_table.item(row, 0).checkState() == Qt.Checked
+            else "Select Include for this asset; its estimate will be calculated at the selected end date."
+        )
+
+    def _values_failed(self, scope, error):
+        if scope != self._value_scope:
+            return
+        self._value_scope = None
+        with QSignalBlocker(self.asset_table):
+            for row in range(self.asset_table.rowCount()):
+                if self.asset_table.item(row, 0).checkState() == Qt.Checked:
+                    self.asset_table.item(row, 5).setText("Unknown · unavailable")
+                    self.asset_table.item(row, 5).setToolTip(str(error))
+        self.value_details.setText(
+            "Dated estimates could not be loaded. Your choices remain; change a date or reopen the event to retry."
+        )
+
+    def _value_busy(self, pending):
+        if not pending and self._value_close_requested:
+            QTimer.singleShot(0, self, self._finish_value_close)
+
+    def _finish_value_close(self):
+        if self.value_jobs.pending:
+            return
+        self.value_jobs.close()
+        self._value_close_requested = False
+        super().reject()
 
     def _changed(self, *_args):
         if self._loading:
@@ -886,6 +1420,8 @@ class AssetEventEditor(_AssetDialog):
         set_field_state(self.name, "ready" if self.name.text().strip() else "required")
         set_field_state(self.reason, "ready" if self.reason.text().strip() else "required")
         self._update_totals()
+        self._update_claim_fields()
+        self._queue_values()
         if self.tabs.currentIndex() == 2 and not self.jobs.writing:
             self._preview_timer.start()
 
@@ -918,8 +1454,12 @@ class AssetEventEditor(_AssetDialog):
             point = None
             if not account_ids and not self._receipts:
                 raise ValueError("Choose an affected asset or link a receipt. A receipt alone does not end ownership.")
-        has_claim = kind not in {"gift", "sale"} and self.has_claim.isChecked()
-        expected = _typed_minor(self.expected.text()) if has_claim and self.expected.text().strip() else None
+        has_claim = self.claim_choice.currentData() if kind in {"theft", "total_loss"} else None
+        issue = self._claim_issue()
+        if issue:
+            raise ValueError(issue)
+        claim_details = kind in {"theft", "total_loss"} and (has_claim is True or self._claim_has_details())
+        expected = _typed_minor(self.expected.text()) if claim_details and self.expected.text().strip() else None
         return AssetEventRequest(
             kind=kind,
             name=self.name.text().strip(),
@@ -928,9 +1468,10 @@ class AssetEventEditor(_AssetDialog):
             asset_account_ids=account_ids,
             event_id=self.event_id,
             expected_version=self._saved_event.version if self._saved_event else None,
-            claim_status=self.claim_status.currentData() if has_claim else None,
-            insurer=self.insurer.text().strip() if has_claim else "",
-            claim_reference=self.claim_reference.text().strip() if has_claim else "",
+            has_claim=has_claim,
+            claim_status=self.claim_status.currentData() if claim_details else None,
+            insurer=self.insurer.text().strip() if claim_details else "",
+            claim_reference=self.claim_reference.text().strip() if claim_details else "",
             expected_compensation_minor=expected,
             receipts=tuple(AssetReceiptSelection(row.kind, row.identity) for row in self._receipts) if not gift else (),
             attributions=self._attributions if not gift else (),
@@ -963,6 +1504,15 @@ class AssetEventEditor(_AssetDialog):
         self._preview_timer.stop()
         self.preview = None
         self.confirm.setEnabled(False)
+        issue = self._claim_issue()
+        if issue:
+            self.tabs.setCurrentIndex(1)
+            self.claim_choice.setFocus()
+            self._update_claim_fields()
+            set_status(self.status, "required", issue)
+            self.preview_note.setText(issue)
+            _fill(self.effects, ())
+            return
         try:
             request = self._request()
         except ValueError as error:
@@ -1014,8 +1564,28 @@ class AssetEventEditor(_AssetDialog):
     def _link(self, kind):
         if self.jobs.pending:
             return
+        comparison, comparison_label = None, "Comparison amount"
+        if self.kind.currentData() in {"theft", "total_loss"} and self.expected.text().strip():
+            try:
+                agreed = _typed_minor(self.expected.text())
+            except ValueError:
+                pass
+            else:
+                linked = sum(item.amount_minor for item in self._receipts)
+                if agreed > 0:
+                    comparison = agreed - linked if linked and agreed > linked else agreed
+                    comparison_label = (
+                        "Remaining agreed compensation" if linked and agreed > linked else "Agreed compensation"
+                    )
         dialog = AssetReceiptPicker(
-            self.profile_path, self, preferences_paths=self.preferences_paths, kind=kind, event_id=self.event_id
+            self.profile_path,
+            self,
+            preferences_paths=self.preferences_paths,
+            kind=kind,
+            event_id=self.event_id,
+            reference_date=self.event_date.date().toPython(),
+            comparison_amount_minor=comparison,
+            comparison_label=comparison_label,
         )
         try:
             if dialog.exec() == QDialog.Accepted and dialog.selected is not None:
@@ -1049,7 +1619,7 @@ class AssetEventEditor(_AssetDialog):
         message = f"Accounted receipts / payments: {_money(total)} · Unassigned: {_money(unassigned)}. Unassigned amounts are valid."
         if (
             self.kind.currentData() not in {"gift", "sale"}
-            and self.has_claim.isChecked()
+            and self.claim_choice.currentData() is True
             and self.expected.text().strip()
         ):
             try:
@@ -1134,6 +1704,7 @@ class AssetEventEditor(_AssetDialog):
             return
         if (
             self._dirty
+            and not self._discard_close_accepted
             and QMessageBox.question(
                 self,
                 "Discard unsaved asset changes?",
@@ -1142,28 +1713,23 @@ class AssetEventEditor(_AssetDialog):
             != QMessageBox.Yes
         ):
             return
+        self._discard_close_accepted = True
         self._preview_timer.stop()
-        super().reject()
+        self._value_timer.stop()
+        if self.value_jobs.pending:
+            self._value_close_requested = True
+            self.value_jobs.cancel_reads()
+            self.tabs.setEnabled(False)
+            self.confirm.setEnabled(False)
+            self.review.setEnabled(False)
+            self.close_button.setEnabled(False)
+            self.status.setText("Finishing the dated value inspection before closing.")
+            return
+        self._finish_value_close()
 
     def closeEvent(self, event):
-        if self.jobs.writing:
-            self._close_requested = True
-            event.ignore()
-            self.status.setText("Finishing the confirmed save before closing.")
-            return
-        if (
-            self._dirty
-            and QMessageBox.question(
-                self,
-                "Discard unsaved asset changes?",
-                "Close without saving these changes? Existing saved history will remain.",
-            )
-            != QMessageBox.Yes
-        ):
-            event.ignore()
-            return
-        self._preview_timer.stop()
-        super().closeEvent(event)
+        event.ignore()
+        self.reject()
 
 
 def _decimal(minor):
@@ -1266,9 +1832,13 @@ class AssetHistory(_AssetDialog):
                     else "Not applicable · gift"
                     if event.kind == "gift"
                     else "Unknown / none recorded",
-                    event.claim_status.title()
-                    if event.claim_status
+                    "Unanswered"
+                    if event.kind in {"theft", "total_loss"} and event.has_claim is None
                     else "No claim"
+                    if event.kind in {"theft", "total_loss"} and event.has_claim is False
+                    else event.claim_status.title()
+                    if event.claim_status
+                    else "Yes · status unknown"
                     if event.kind in {"theft", "total_loss"}
                     else "—",
                     "Recorded" if event.status == "active" else event.status.title(),

@@ -80,9 +80,11 @@ def test_gift_and_uninsured_loss_end_estimated_holding_without_invented_money(
     wait_for_jobs(loss)
     enter_text(qtbot, loss.name, "Watch stolen, uninsured")
     loss.event_date.setDate(QDate(2026, 10, 3))
-    assert not loss.has_claim.isChecked()
+    assert loss.claim_choice.currentData() is None
     assert not loss.claim_fields.isVisible()
-    assert "uninsured loss is complete" in loss.proceeds_note.text().lower()
+    assert "No payout is required" in loss.proceeds_note.text()
+    loss.tabs.setCurrentIndex(1)
+    loss.claim_choice.setCurrentIndex(loss.claim_choice.findData(False))
     loss_id = _review_and_save(qtbot, loss)
     artifacts.capture("03-uninsured-loss-saved-without-claim", loss)
     with ProfileStore.open(current.profile_path, read_only=True) as store:
@@ -247,8 +249,8 @@ def test_insurance_can_cover_several_assets_with_unassigned_compensation(
     for row in range(view.asset_table.rowCount()):
         view.asset_table.item(row, 0).setCheckState(Qt.Checked)
     view.tabs.setCurrentIndex(1)
-    qtbot.mouseClick(view.has_claim, Qt.LeftButton, pos=QPoint(8, 8))
-    assert view.has_claim.isChecked()
+    view.claim_choice.setCurrentIndex(view.claim_choice.findData(True))
+    assert view.claim_choice.currentData() is True
     enter_text(qtbot, view.insurer, "Example insurer")
     enter_text(qtbot, view.expected, "10.00")
     assert "Difference from actual payments" in view.attribution_summary.text()
@@ -311,6 +313,7 @@ def test_direct_insurer_payment_reuses_saved_loan_components(qtbot, tmp_path, ow
     assert view._receipts[0].principal_minor == 20000
     view.tabs.setCurrentIndex(1)
     assert "Existing lender payment reused" in view.receipt_table.item(0, 3).text()
+    view.claim_choice.setCurrentIndex(view.claim_choice.findData(True))
     _review_and_save(qtbot, view)
     with ProfileStore.open(path, read_only=True) as store:
         after = sum(
@@ -524,6 +527,8 @@ def test_saved_kind_choices_keep_gift_separate_and_allow_reviewed_sale_to_loss_c
     assert view.kind.isEnabled() and view.kind.findData("gift") == -1
     view.kind.setCurrentIndex(view.kind.findData("theft"))
     assert "Unsaved correction" in view.context.text()
+    view.tabs.setCurrentIndex(1)
+    view.claim_choice.setCurrentIndex(view.claim_choice.findData(True))
     _review_and_save(qtbot, view)
     with ProfileStore.open(current.profile_path, read_only=True) as store:
         updated = next(event for event in store.asset_events_snapshot().events if event.event_id == sale.event_id)
