@@ -2021,6 +2021,44 @@ ambiguous occurrence; missing, repeated or unsearchable text leaves the recorded
 page qualified. Explicit user navigation/Find and newer targets supersede automatic
 work. Highlighting is presentation, not stored provenance or financial authority.
 
+### Selected-account workspace reads
+
+`account_overview_snapshot`, `account_history_snapshot` and `account_activity_page`
+serve one canonical account and its consolidated physical members in one read
+snapshot. They use normalized source/binding, saved decision and journal facts;
+they do not construct the full-profile positions, matching or evidence graphs.
+Routine reads do not load original BLOBs. Their data-only results grant no write
+authority; existing edit/review workflows rebuild their confirmation context.
+Initial Overview and chart loading share the read-only `account_workspace_overview`
+compound command so both results use one revision and one service-boundary check
+sequence. Changing only the chart range reads history alone. Optional history
+failure leaves an explicit chart error and independently reloads usable account facts.
+
+The inclusive inspection cutoff is separate from the chart's `[start, end)` range.
+Latest supported source observations, reviewed dated values, recorded journal
+movement and valid opening-based positions remain separate. Missing or invalid
+openings leave positions unknown, including when dated observations exist. Pending
+source counts cover all saved dates. Source periods are combined across canonical
+members before identifying gaps/overlaps. Principal and cash-component scope remain
+explicit; signed debit minor integers stay exact through sums and table details.
+SQLite integer overflow falls back to exact Python integer addition.
+
+History groups selected postings once by date, with one earlier prefix, instead of
+building account positions per sample. Current corrections restate accounting-date
+history. Tangible histories use eligible observation heads, the existing exact
+annual-rate projection and inclusive-start/exclusive-end ownership rules; disposal
+does not create a zero market-value observation. Withdrawn/corrected observations
+are audit facts, separate from the active estimate.
+
+Chart reduction retains exact full extents and mandatory events. A series exceeding
+its mandatory-event budget is explicitly limited with a route to paged Activity or
+a narrower period; it cannot silently become a complete curve. Activity filters and
+stable paging execute in SQL; table sorting applies to the displayed page. The
+worker-owned read snapshot and current revision guard scope reuse; changed selection,
+range, profile or writes invalidate presentation, and stale results cannot replace
+newer account data. Chart coordinates may use floats, but labels, details and sorting
+retain exact integers and calendar dates.
+
 ## Historical design
 
 <a id="collision-to-remove"></a>

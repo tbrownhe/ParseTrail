@@ -279,7 +279,13 @@ Categories, monthly budget rates and transaction tags are local authored data.
 Tags organize/filter reviewed activity without changing its financial meaning.
 Budget and Reports include existing reviewed spending/income and account-position
 tables, with pending activity, coverage and dated/unknown values qualified.
-Spending-by-category plots, account/net-worth history plots and a budgeting
+Accounts provides selected-account Overview, Activity and Documents. Observed
+statement values, reviewed books and dated values stay distinct; tangible charts
+separate observations, annual-rate estimates and ownership history. Exact tables
+and existing original/review/correction workflows remain available. Initial
+overview/chart reads share one verified snapshot; range-only changes read history
+alone. See [the Accounts guide](../docs/client-getting-started.md).
+Cross-account spending/net-worth plots and a budgeting
 dashboard are the next reporting phase. Model training, recurring-charge
 detection and desktop server login/contribution remain deferred in
 [ROADMAP](../ROADMAP.md); retained release tooling and credentials primitives

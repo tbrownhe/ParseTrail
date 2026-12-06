@@ -140,6 +140,34 @@ different days do not trigger the default repeat rule.
 Accounts created separately on the Accounts page still need explicit document/row
 assignment. Creating or assigning an account adds no spending.
 
+Use **Accounts** to inspect one account at a time. Find an account in the list or
+compact selector, then choose **Overview**, **Activity** or **Documents**. Overview
+keeps the latest supported statement observation separate from reviewed dated values
+and the reviewed book position. Each value has its own date and basis; an observation
+is not today's balance. An unknown book position can mean the opening still needs
+review. Pending activity counts include all saved dates.
+
+**Inspect as of** sets the inclusive cutoff. Chart ranges only change the visible
+history. Observations are individual points; the optional reviewed-book series is
+separate. Use the table and details beneath the chart for exact values and supporting
+evidence. Scope/attention notices explain missing evidence, gaps and conflicts.
+
+**Activity** pages through this account's source activity, saved journal entries and
+applicable value or ownership history. Select a row to inspect its original or use
+the existing review/correction workflow. Its **Back to account workspace** action
+returns to your account context. Activity does not introduce a second staging area.
+**Documents** retains the statement table and original viewer, including for financial
+accounts that have no statements yet.
+
+Tangible assets show recorded acquisition evidence, carrying cost, entered valuation
+observations and annual-rate estimates separately. Dashed estimates use the saved
+rate until the next observation; a missing rate leaves later estimates unknown.
+Ownership endings stop the holding estimate without inventing a zero market value.
+Use **Value / annual change** for valuation history and corrections, or the account's
+**More** menu for existing ownership-event and account-management actions. Tangible
+assets use purchase evidence from Activity and have no Documents tab. Payoff forecasts
+are not part of this workspace.
+
 If you created separate records for replacement card numbers of the **same actual
 account or obligation**, use **Accounts → Consolidate accounts**. Choose the record
 to keep and the duplicate to combine, check the affected documents and identifiers,

@@ -40,12 +40,12 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
-[Accounts workspace](docs/work/2026-12-06-accounts-workspace.md) is planned from the
-owner-agreed design: selected-account Overview / Activity / Documents, observed and
-reviewed history, tangible valuation/ownership charts and existing workflow links.
-Use scoped exact queries and reusable chart components before broader Reports work.
-Payoff estimates and repayment machinery are explicitly deferred. Implementation
-and native/fresh acceptance have not started; existing schema46 is preserved.
+[Accounts workspace](docs/work/2026-12-06-accounts-workspace.md) is implemented:
+selected-account Overview / Activity / Documents, distinct observed and reviewed
+history, tangible valuation/ownership charts and existing workflow links. Scoped
+exact queries and reusable charts precede broader Reports work. Independent
+financial review and native Windows checks pass; fresh discovery is recorded
+separately. Payoff estimates remain deferred and schema46 is preserved.
 
 [Tangible gifts given and retirement](docs/work/2026-12-05-tangible-gifts-and-retirement.md)
 is implemented and agent-verified: Gift given and Discarded / retired end tangible
@@ -102,8 +102,8 @@ configuration adoption. Database schema/data remain unchanged; no permanent old
 workspace fallback is introduced. Agent verification and owner acceptance remain
 separate.
 
-The Accounts workspace plan selects single-account overviews and history charts
-first. Cross-account spending-by-category/net-worth plots and a budgeting dashboard
+The Accounts workspace implements single-account overviews and history charts.
+Cross-account spending-by-category/net-worth plots and a budgeting dashboard
 remain subsequent Reports work over the current ledger and reusable chart readers.
 Preserve source coverage, partial-account scope, transfers versus spending and
 dated/unknown asset values in those read models. Reporting parity is follow-up

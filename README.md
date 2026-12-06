@@ -64,8 +64,10 @@ insurance claims and bank/lender payouts where applicable. Estimated net worth u
 owned tangible estimates separately
 from qualified journal positions; missing values stay explicit and assets count once.
 
-The [Accounts workspace plan](docs/work/2026-12-06-accounts-workspace.md) selects
-single-account overview/history charts first; implementation is not started.
+The [Accounts workspace](docs/work/2026-12-06-accounts-workspace.md) provides
+selected-account Overview, Activity and Documents, with distinct observed/reviewed
+balances and tangible valuation/ownership charts. Exact details and existing
+review/correction actions remain available from the account context.
 Cross-account spending/net-worth plots and a budgeting dashboard follow in
 [ROADMAP](ROADMAP.md). Payoff estimates are deferred. Model training,
 a recurring-charge detector and desktop server login/contribution are deferred

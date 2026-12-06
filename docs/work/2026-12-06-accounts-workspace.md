@@ -1,12 +1,154 @@
 # Accounts workspace: overview, history charts and activity
 
 Date: 2026-12-06. Branch: `feature/client-financial-insights`. Client only.
-Authorization: owner agreed to the Accounts workspace design and requested this
-implementation plan. Payoff estimates were explicitly deferred.
-Plan: ready. Implementation: not started. Runtime verification: not performed.
-Design review: source-based journey review complete; integrated native review pending.
-Independent data review: source/API assessment complete; implementation review pending.
+Authorization: owner approved implementation and confirmed the source-running app
+closed before code/environment edits. Payoff estimates remain explicitly deferred.
+Plan: approved. Implementation and integration: complete.
+Design review: source journey and final native rendered review complete.
+Independent data review: complete; findings resolved and rechecked.
+Native checks and fresh uncoached walkthrough: complete; no task was blocked.
 Owner acceptance/release: not performed or inferred.
+
+## Implementation evidence
+
+Ownership: ledger owns selected-account core readers and headless tests; one desktop
+writer owns charts/tests, another owns the shell/Activity/navigation. The integrator
+owns dependency/lock/notices, documentation, populated measurements and integration.
+Independent financial review and fresh native discovery follow integration.
+
+C0 baseline used a read-only SQLite backup of the authorized populated profile into
+a disposable system-temp directory, removed after measurement. The original was
+never written. The copy contains 61 accounts, 19,735 postings and 19,169 source
+observations. Admitted open without the separate startup audit took 18 ms. Legacy
+all-account positions took 1.65 s first / 1.59 s warm and 136 SELECTs; selected
+anchor evidence took 4.81 s first / 4.82 s warm and 163 SELECTs. Positions constructed
+9,839 history rows with 128 MB peak traced allocation. Both paths made zero original
+BLOB reads. This measures data preparation, not GUI painting or startup admission.
+Only aggregate measurements are retained in ignored scratch output.
+
+The frozen dependency adds PyQtGraph 0.14.0 without upgrading Qt 6.11.2 or NumPy
+2.2.6. Its MIT licence and optional colour-map licence are retained in the existing
+packaged licences directory. Existing Windows/macOS build commands already collect
+that directory; installed PyInstaller hooks handle PyQtGraph data and exclude other
+Qt bindings. Native/packaged platform claims still require their actual checks.
+
+Initial scoped measurements across all 30 financial accounts on the same disposable
+populated copy: overview median 14.6 ms / p95 29.8 ms first and 14.7 / 29.1 ms warm;
+all-date history median 1.6 ms / p95 6.0 ms; first Activity page median 31.4 ms /
+p95 93.9 ms. Maximum SELECT counts were 17 / 14 / 7 respectively, with zero original
+reads; all overviews together peaked at 312 KB traced allocation. These accounts
+have no reviewed openings, so their history timings cover 1,339 observation/value
+points, not valid opening-based books. Valid books, zero openings and date corrections
+are verified separately with synthetic fixtures. Measurements exclude startup audit,
+GUI construction and paint. A 2,000-point chart-only replacement/paint benchmark was
+104 ms first / 69 and 68 ms warm after removing repeated table sizing work.
+
+Independent review rechecked fixes for cost qualification at historical cutoffs,
+stale valuations after purchase returns, corrected lifecycle boundaries, zero
+openings within chart ranges and distinct posting-row identities. Separate synthetic
+checks confirm date-correction/consolidation parity and raw/derived loan provenance.
+Selected historical entry inspection keeps its exact record separate from this
+period's non-opening activity total, including explicit exclusion reasons. Its
+support queries use selected entry/event keys; EXPLAIN no longer scans all allocation
+or loan-use tables. No financial review findings remain open. The reviewer did not
+separately execute selected origination-entry inspection; its mapping was reviewed.
+
+Headless verification includes 131 accounting regressions, the final 17 workspace
+cases, 21 statement-family observation cases, 55 scoped workspace/drilldown/family
+checks together, and 55 service/job/lifetime/terminal checks. These groups overlap;
+they are not an additive test count. Lint/format checks and offline frozen-lock
+validation pass. The synthetic 1,200-date valid-book test retained exact values above
+64-bit aggregate range, with 15 SELECTs at both 1,000- and 10,000-point budgets,
+59/58 ms under tracemalloc and about 1 MB peak. Default UI budget is 1,000 per series;
+mandatory overflow refuses that plotted series explicitly instead of dropping events.
+Activity pages default to 100 rows (API maximum 500). Regular projection samples are
+bounded to 512 while mandatory boundaries/extents remain retained or explicitly limited.
+
+Initial actual rendered review found the plot/calendar axis below the first viewport
+and internal IDs preceding account names. The revised design compacts primary facts,
+puts fuller attention detail below the chart, leads selectors with names and bounds
+only the embedded plot height (180 px narrow / 240 px wide). Material estimate
+qualifications remain beside values. Native fonts exposed another 7 px overflow;
+removing an empty summary row and tightening card padding resolved it without
+shrinking the plot or weakening assertions. UI/UX rechecked actual final Windows
+captures and closed both material layout findings.
+Navigation checks cover cancelled reads, per-profile presentation reset and source/
+PDF page return, including two-page originals and entry-to-source review return.
+
+Initial integrated native run: **35 passed in 24.98 s, raw exit 0**, Windows Qt plugin,
+900×700 and 1280×800. This includes the full plot/calendar axis inside the initial
+viewport and at least 120 px plot interior. The run emitted the previously observed
+Windows COM `0x8001010d` diagnostic while continuing; it was retained in the raw log,
+not suppressed, and is distinct from the earlier ordinary geometry assertion exits.
+Normal GC/lifetime assertions remained enabled. Final bundle GUI/Document/lifetime
+run: 25 passed; prior broader desktop routes: 84 passed, 1 skipped.
+
+Native journey profiling found repeated settings-file checks around separate overview
+and history requests. The read-only compound now returns both under one verified
+actor snapshot, retaining all admission, preference and completion guards. Five
+focused command tests cover shared generation, parity, read-only permissions,
+cancellation at boundaries and the actual actor. Initial loading issues one command;
+range-only changes retain the independent history reader. GUI tests reject stale
+account/range completions and preserve facts after an optional-history error.
+
+Final synthetic native first Accounts entry, including lazy chart import and paint:
+580 ms. Four warm selections: 322–480 ms; synchronous selection-state feedback:
+1.6–2.1 ms (this is not a first-painted-frame measurement). Earlier separate requests
+took 2.43 s first / 397–641 ms warm in one run. These are process-first/warm samples,
+not controlled cold-disk comparisons. The initial 300 ms warm end-to-end target was
+not met; the measured native envelope is 500 ms for these synthetic selections,
+while populated reader timings above remain separately qualified. No verification
+guard was removed to meet a number. Startup admission/audit is excluded.
+
+Stock walkthrough uses the unchanged `pythonw -m parsetrail` entry point with an
+explicit synthetic profile, signed ephemeral catalog, public trust and all profile/
+app/machine/home/keyring scopes isolated. The first fixture launch refused
+`catalog_cache_shape`: its private release directory had been created in the sandbox
+execution identity and was unreadable by the interactive identity. Recreating the
+synthetic fixture in the interactive context fixed access; no catalog verification
+or filesystem permissions were relaxed. Native-pipe inventory was unavailable;
+the fresh reviewer successfully used the supported CUA native-app fallback.
+
+Fresh acceptance used goals only, without implementation, tests, plans or a control
+walkthrough. The reviewer independently found the latest savings observation versus
+unknown opening-based books, opened its supporting PDF and returned, distinguished
+vehicle cost/entered value/rate estimate, opened and cancelled a valuation correction,
+understood a retired asset without assuming zero market value, and found an empty
+financial account's import action. Actual narrow size was 898×699. Dropdown arrows,
+Enter/Escape and date-field Tab worked; full keyboard-only and screen-reader journeys
+were not established. No coaching or financial save was needed.
+
+Three minor findings: wheel scrolling over the interactive chart zooms rather than
+scrolling its page; retaining another account's scroll offset clipped the next
+headline; and All available dates exposed a platform-clamped ancient start date.
+The first retains intentional zoom with a tooltip explaining page-scroll/Fit chart
+recovery. Account changes now reset Overview to the top while same-account returns
+preserve it. All available dates hides the date field and uses `date.min` in the
+reader/key independently of the platform widget, with a readable chart caption and
+remembered custom date. These refinements received focused regression/native checks;
+the original uncoached attempt is not represented as a second fresh attempt.
+
+Final closeout: **38 native checks passed in 29.84 s, raw exit 0**, including the
+fresh-review refinements and the real Windows account-edit top-level-window check
+that had been the single offscreen skip. Actual synthetic stock `pythonw` process
+closed normally, raw exit 0, empty stderr. Its explicit final profile audit passed;
+all protected table columns/keys/row digests matched the pre-walkthrough baseline.
+The JSON-serialized baseline comparison normalized tuple/list representation.
+The live profile, its catalog/preferences and Originals were never written.
+
+The final scoped core/family/drilldown integration run passed **60 checks in 30 s**;
+changed Python files passed Ruff lint/format. Implementation commits, each gated by
+the applicable focused checks and passing pre-commit hooks:
+
+- `ab049f2`: chart dependency, frozen lock and licences.
+- `b7e1a94`: exact scoped read models, shared opening policy and selected entry detail.
+- `21e6118`: reusable accessible account history charts.
+- `4a0d517`: Accounts shell, Activity, document/review returns and usability refinements.
+
+Limits: no Intel macOS, installed/offline installer, signing/release or owner
+acceptance was performed. Native captures used the available Windows scale; other
+DPI settings and assistive technologies remain untested. Reports/Budget retain
+their existing separate workflows; payoff estimates remain outside scope.
 
 ## Outcome and scope
 
@@ -354,10 +496,11 @@ scoped-reader/chart/navigation cases. Do not create parallel acceptance/handover
 
 Current schema46 and forward Alembic baseline34 are preserved. Query/index evidence
 must justify any small additive migration; no reset or compatibility layer. Runtime
-implementation begins only under its requested scope, with the normal source app
-closed before editing its checkout as README requires. This planning task changes
-documentation only; no shutdown, data copy, private-data inspection, new dependency,
-runtime code, schema or owner acceptance is claimed.
+implementation was authorized after the documentation-only plan commit `51dc7c9`,
+with the normal source app confirmed closed before editing its checkout as README
+requires. Populated measurements use read-only backups in disposable system-temp
+directories; stock native walkthroughs use fully isolated synthetic profiles.
+No live-profile write, reset, release or owner acceptance is implied.
 
 ## Planning verification
 
