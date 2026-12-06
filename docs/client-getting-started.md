@@ -284,7 +284,8 @@ backward. **Withdraw selected...** excludes it without a replacement. Review sho
 the selected old/new details and the resulting estimate before confirmation. Earlier
 revisions remain visible with their notes and corrected/withdrawn status. History
 also includes future-dated observations and disposed assets; their visibility does
-not restore ownership or include them in net worth. Purchase cost stays separate.
+not restore ownership or include them in net worth. Open history even if the
+manager's current estimate is Unknown. Purchase cost stays separate.
 **Compare observations (optional)...** shows historical annualized change between
 two explicitly chosen active observations. **Use in draft** only fills the annual
 change field; review and save remain separate. The comparison does not establish

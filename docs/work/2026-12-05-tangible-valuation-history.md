@@ -3,10 +3,10 @@
 Date: 2026-12-05. Branch: `feature/client-financial-insights`. Client only.
 Authorization: owner approved Add / Correct / Withdraw valuation history after a
 misdated November 30 observation could not be replaced by moving its date backward.
-Implementation: active.
-Automated/native verification: pending.
-Design review: independent preimplementation journey review complete; native inspection pending.
-Independent integrity and fresh discovery: pending.
+Implementation: complete.
+Automated/native verification: focused core/migration/export and combined native GUI pass.
+Design review: independent journey/native inspection and informed recheck pass.
+Independent integrity and fresh discovery: pass; final read-only audit passes.
 Owner acceptance: not yet performed. Release/live-profile mutation: not included.
 
 ## Scope and decisions
@@ -170,4 +170,63 @@ now bring fields into view after Qt relayout. The final native history recheck
 passed 10 in 6.97 seconds, raw exit 0; informed UI/UX recheck finds no material
 remaining design issue. Evidence: ignored `scratch/valuation-history-native-final`
 and `scratch/valuation-history-native-recheck`. Windows Qt6.11.2, Segoe UI9pt,
-100% scaling. Fresh stock-client discovery and read-only final audit remain pending.
+100% scaling. Fresh stock-client discovery and read-only final audit follow below.
+
+### Fresh native discovery and final saved-state audit
+
+A fresh acceptance agent used the stock `pythonw.exe -m parsetrail` client with
+only native Computer Use and its skill/runtime instructions. No implementation,
+plan, source or test inspection and no navigation coaching. All profile/settings/
+home/catalog scopes were explicitly isolated under ignored
+`scratch/valuation-history-usability/4d3f114973`.
+
+The reviewer first tried Reports → Estimated net worth, then Accounts → Asset
+history, before recovering unaided through Accounts → Value / annual change →
+Valuation history. These were two recoverable wrong turns, not coached completion.
+The manager's current-as-of Unknown fields alone do not advertise retained points;
+its enabled history action and selected-asset instruction provide that route.
+
+- Corrected the disposed bicycle's observation 1 from November 30, 2026 to
+  September 9, 2020, retaining $3,000, -10% and the note. Cancelled confirmation
+  once; the draft survived. After saving/reopening, the original was Corrected,
+  revision 4 Active, with its predecessor and recorded correction audit visible.
+  Confirmation explained exact replacement, retained history, other observations
+  unchanged, and no journal/cost/ownership effect. Both estimates remained excluded
+  from current ownership scope, rather than implying resurrection of the bicycle.
+- Added a separate $1,800 observation on September 9, 2024 with a blank rate
+  (Unknown), then withdrew only that new observation with the authored reason.
+  History simultaneously showed the original Corrected, the new point Withdrawn
+  and the earlier corrected point Active. Unchanged asset history still showed the
+  September 9, 2025 theft, no claim, $3,000 recorded cost and ended ownership.
+- Selected the vehicle's $40,000 September 9, 2021 and $30,000 September 9, 2024
+  observations. Comparison showed -9.1418% over 1,096 days and the 365.2425-day
+  convention, with -9.14% for a draft. Applying required an unsaved Add draft.
+  Close → Keep editing retained it; Discard followed by reopening retained exactly
+  the two original observations/rates and unchanged $23,701.06 current estimate.
+  No projection policy was silently saved.
+
+No blocking discovery, completion, comprehension or recovery finding. Native CUA
+captures covered confirmation, reopened history, withdrawal audit, unchanged theft,
+comparison, unsaved rate, Keep editing/discard and unchanged reopened vehicle;
+captures remain tool-local. Main window 1052×732, valuation window 1002×772, working
+fonts/focus. Date entry, Tab, dropdown arrows, Escape and normal close exercised.
+Modal accessibility limitations recovered through supported screenshots/coordinates.
+This is agent verification, not owner acceptance or a full accessibility audit.
+
+Normal process shutdown: raw exit 0 after 333.540 seconds; empty stderr. The primary
+then opened the synthetic profile read-only. Full audit passed. Every nonvaluation
+protected table remained unchanged (apart from the legitimate profile revision),
+including source evidence, journals, acquisition and ownership facts. Original three
+valuation rows were byte-for-byte preserved. Exactly three valuation actions exist:
+Correct, Add, Withdraw. Vehicle observations remain untouched. Saved bicycle date
+is September 9, 2020; pre-loss inspection gives 177,158 minor units and its current
+net-worth contribution stays zero. Ignored `closeout-audit.json` and
+`process-result.json` retain the local evidence.
+
+Implementation commits: plan `382c447`, core `342b6c0`, desktop `356ca31`. Focused tests
+gate logical hunks; repository hooks pass after formatting-only metadata/test
+normalization. Current contracts, guide and planning status are updated. The daily
+profile and originals were never opened or mutated. Its ordinary next startup uses
+the preserving schema45 upgrade; no reset/reimport or copied runtime. Other platforms/
+high-DPI, installed/offline behavior, full keyboard/accessibility coverage and peak
+memory were not established by this task. Owner acceptance and release remain separate.

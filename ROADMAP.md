@@ -41,9 +41,11 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 ## V2 review stability and migration baseline
 
 [Tangible valuation history](docs/work/2026-12-05-tangible-valuation-history.md)
-is selected: separate new observations from corrections and withdrawals, preserving
-existing data and enabling backward-date correction. History remains independent
-of purchase accounting and ownership; observed rates never silently become policy.
+is implemented and agent-verified: separate observations, corrections and withdrawals
+with a preserving schema45 migration and backward-date correction. History remains
+independent of purchase accounting and ownership; observed rates never silently
+become policy. Financial/migration/export, populated reads, native UI, fresh discovery
+and read-only final audit pass. Daily profile unchanged; owner/platform/release separate.
 
 [Asset claim review refinements](docs/work/2026-12-05-asset-claim-review-refinements.md)
 are implemented and agent-verified: projected value at the disposition date,
