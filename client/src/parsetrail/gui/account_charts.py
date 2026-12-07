@@ -431,7 +431,9 @@ class AccountHistoryChart(QWidget):
             if self.reconstruction_toggle.isChecked() and any(
                 s.series_id == "daily_reconstructed" and s.points for s in snapshot.series
             ):
-                legend += "Teal steps reconstruct daily balances; gaps carry the last calculated balance. "
+                legend += "Teal steps use parsed source activity; gaps carry the last calculated balance. "
+            if any(s.series_id == "reference_update" and s.points for s in snapshot.series):
+                legend += "Amber diamonds mark balance reference updates; see exact details below. "
             if any(s.series_id == "book" and s.points for s in snapshot.series) and self.book_toggle.isChecked():
                 legend += "Brown steps are reviewed books. "
             if any(s.series_id.startswith("tangible_") for s in snapshot.series):
@@ -439,14 +441,37 @@ class AccountHistoryChart(QWidget):
             notes.insert(0, legend.strip())
         reconstruction = snapshot.reconstruction
         if reconstruction is not None:
-            if reconstruction.status == "missing":
+            if reconstruction.uncertainty_reference and reconstruction.uncertainty_reference.route == "activity":
+                notes.insert(
+                    0,
+                    "Source identity calculation reached its limit; saved decisions are retained. "
+                    "Inspect source activity and Scope details. Earlier known history remains shown.",
+                )
+            elif reconstruction.uncertainty_reference:
+                notes.insert(
+                    0,
+                    "Balance at cutoff unknown: check possible repeated source rows above. "
+                    "Category review is separate; earlier known history remains shown.",
+                )
+            elif reconstruction.status == "missing":
                 notes.insert(0, "Daily balance unknown: record a dated balance reference above.")
             elif reconstruction.status == "conflict":
-                notes.insert(0, "Daily balance unavailable: resolve the conflicting latest balance references above.")
+                notes.insert(
+                    0,
+                    "Balance at cutoff unknown: resolve conflicting latest balance references above. "
+                    "Earlier known history remains shown.",
+                )
             differences = sum(residual.difference_debit_minor != 0 for residual in reconstruction.residuals)
             if differences:
                 notes.insert(
                     0, f"{differences} reference comparison(s) disagree with reconstruction; see Scope details."
+                )
+            updates = sum(bool(change.difference_debit_minor) for change in reconstruction.reference_changes)
+            if updates:
+                notes.insert(
+                    0,
+                    f"{updates} balance reference update(s) have unexplained differences. "
+                    "These are source/reference comparisons; no ledger entries changed. See Scope details.",
                 )
         if snapshot.limited:
             notes.insert(0, "Limited history: some requested points could not be returned; narrow the chart range.")
@@ -457,10 +482,22 @@ class AccountHistoryChart(QWidget):
             f"{len(rows):,} rows in the current table. Select a row for exact details."
         )
         self._scope_notes = tuple(dict.fromkeys(notes))
-        if reconstruction is not None and reconstruction.status == "missing":
+        if (
+            reconstruction is not None
+            and reconstruction.uncertainty_reference
+            and reconstruction.uncertainty_reference.route == "activity"
+        ):
+            summary = "Source identity calculation reached its limit. Saved decisions are retained; see Scope details."
+        elif reconstruction is not None and reconstruction.uncertainty_reference:
+            summary = (
+                "Balance at cutoff unknown: check possible repeated source rows above. Category review is separate."
+            )
+        elif reconstruction is not None and reconstruction.status == "missing":
             summary = "Daily balance unknown: record a dated balance reference above."
         elif reconstruction is not None and reconstruction.status == "conflict":
-            summary = "Daily balance unavailable: resolve conflicting latest balance references above."
+            summary = (
+                "Balance at cutoff unknown: conflicting latest balance references. Earlier known history remains shown."
+            )
         elif not rows:
             summary = "No eligible history in this chart range; change the range or inspect Activity."
         elif not plotted:
@@ -468,7 +505,7 @@ class AccountHistoryChart(QWidget):
         elif self.reconstruction_toggle.isChecked() and any(
             s.series_id == "daily_reconstructed" and s.points for s in snapshot.series
         ):
-            summary = "Teal steps reconstruct daily closes; dots are dated observations."
+            summary = "Teal steps reconstruct daily closes from source evidence; dots are dated observations."
         elif self.book_toggle.isChecked() and any(s.series_id == "book" and s.points for s in snapshot.series):
             summary = "Opening-based reviewed books: brown steps; dots: observations."
         else:
@@ -484,6 +521,8 @@ class AccountHistoryChart(QWidget):
             detail = "Limited history: narrow the range. " + count
         elif omitted:
             detail = f"{omitted} values exceed coordinate limits. Exact amounts remain below."
+        elif reconstruction is not None and any(c.difference_debit_minor for c in reconstruction.reference_changes):
+            detail = "Amber diamonds: unexplained balance reference updates. See Scope details. " + count
         elif reconstruction is not None and any(r.difference_debit_minor for r in reconstruction.residuals):
             detail = "Some references disagree; inspect Scope details. " + count
         else:
@@ -500,6 +539,16 @@ class AccountHistoryChart(QWidget):
             self.plot.plot(x, y, pen=pg.mkPen("#934c00", width=2), stepMode="right", symbol="s", symbolSize=5)
         elif series_id == "tangible_estimated":
             self.plot.plot(x, y, pen=pg.mkPen("#7643a0", width=2, style=Qt.DashLine))
+        elif series_id == "reference_update":
+            self.plot.plot(
+                x,
+                y,
+                pen=None,
+                symbol="d",
+                symbolSize=11,
+                symbolPen=pg.mkPen("#865500", width=1.5),
+                symbolBrush="#efbe64",
+            )
         else:
             symbol, color = (
                 ("x", "#626262")
@@ -570,6 +619,9 @@ class AccountHistoryChart(QWidget):
                     f"{_amount(residual.difference_debit_minor, snapshot.currency, self.model.direction)} · {point.basis}"
                 )
                 references.extend(point.references)
+            for change in reconstruction.reference_changes:
+                lines.append(self._reference_change_text(change))
+                references.extend(change.reference.references)
         for interval in snapshot.intervals:
             start = interval.start.isoformat() if interval.start else "Unknown start"
             end = interval.end.isoformat() if interval.end else "Unknown / open end"
@@ -608,12 +660,33 @@ class AccountHistoryChart(QWidget):
                         + "; reference minus reconstruction: "
                         + _amount(residual.difference_debit_minor, self.model.currency, self.model.direction)
                     )
+            for change in reconstruction.reference_changes:
+                if change.reference.date == point.date and (
+                    change.reference.point_id == point.point_id or point.series == "reference_update"
+                ):
+                    text += "\n" + self._reference_change_text(change)
         text += f"\nPoint: {point.point_id}"
         for reference in point.references:
             identifiers = ", ".join(f"{key}: {value}" for key, value in vars(reference).items() if value is not None)
             text += "\n" + identifiers
         self.details.setPlainText(text)
         self._set_references(point.references)
+
+    def _reference_change_text(self, change):
+        def money(amount):
+            return _amount(amount, self.model.currency, self.model.direction)
+
+        if change.reconstructed_debit_minor is None:
+            return (
+                f"Balance reference update {change.reference.date}: {money(change.reference.debit_minor)}. "
+                "History resumes after an unknown interval; no ledger entry changed."
+            )
+        return (
+            f"Balance reference update {change.reference.date}: prior projection "
+            f"{money(change.reconstructed_debit_minor)}; new reference {money(change.reference.debit_minor)}; "
+            f"unexplained difference {money(change.difference_debit_minor)}. "
+            "Derived comparison only; no ledger entry changed."
+        )
 
     def _set_references(self, references):
         self._references = references

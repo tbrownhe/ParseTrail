@@ -187,6 +187,8 @@ class AccountOverview(QWidget):
             self.scope.clear()
         else:
             reconstruction = getattr(snapshot, "reconstruction", None)
+            uncertainty_reference = reconstruction.uncertainty_reference if reconstruction else None
+            source_limit = uncertainty_reference and uncertainty_reference.route == "activity"
             anchors = reconstruction.anchor_points if reconstruction else ()
             amount = reconstruction.debit_minor if reconstruction else None
             reference = (
@@ -194,15 +196,29 @@ class AccountOverview(QWidget):
                 + {
                     "reviewed_value": "reviewed dated value",
                     "source_observed": "source observation",
+                    "source_opening": "source period opening",
                     "opening_reference": "reviewed opening",
                 }.get(anchors[0].series, "dated value")
-                + (f" · {len(anchors)} agreeing references" if len(anchors) > 1 else "")
+                + (
+                    f" · {len(anchors)} "
+                    + (
+                        "agreeing references"
+                        if len({(point.date, point.debit_minor) for point in anchors}) == 1
+                        else "supporting references"
+                    )
+                    if len(anchors) > 1
+                    else ""
+                )
                 if anchors
                 else "Reference: not available"
             )
             if reconstruction and amount is None:
                 reference = (
-                    "Conflicting references; reconstruction unavailable"
+                    "Source identity calculation reached its limit; saved decisions are retained"
+                    if source_limit
+                    else "Source occurrence identity is unresolved; category review is separate"
+                    if uncertainty_reference
+                    else "Conflicting references; reconstruction unavailable"
                     if reconstruction.status == "conflict"
                     else "No eligible balance reference through cutoff"
                 )
@@ -214,7 +230,7 @@ class AccountOverview(QWidget):
                     if snapshot.tracking_scope == "principal_component"
                     else scope
                 ),
-                reference + ". Reviewed activity only; carried through gaps.",
+                reference + ". Parsed source evidence; carried through gaps.",
             )
             observed = snapshot.latest_observed
             observed_summary = (
@@ -232,7 +248,7 @@ class AccountOverview(QWidget):
                 f"Pending activity (all dates): {snapshot.pending_activity_all_dates} · Source cutoff: {snapshot.latest_source_cutoff or 'Unknown'}"
             )
             detail_lines = [
-                "End-of-day reconstruction using currently reviewed activity; later reviews may restate history.",
+                "End-of-day reconstruction from parsed source facts, independent of transaction categorization.",
                 "References are independent dated facts; reconstruction does not change journals or opening-based books.",
                 *[
                     f"Reference: {money(point.debit_minor)} · {point.date} · {point.basis} · {point.tracking_scope.replace('_', ' ')}"
@@ -245,6 +261,14 @@ class AccountOverview(QWidget):
                     f"difference (signed debit) {snapshot.currency} {_money(item.difference_debit_minor)}."
                     for item in (reconstruction.residuals if reconstruction else ())
                 ],
+                *[
+                    f"Balance reference update {item.reference.date}: prior projection "
+                    f"{money(item.reconstructed_debit_minor)}; new reference {money(item.reference.debit_minor)}; "
+                    f"unexplained difference {money(item.difference_debit_minor)}. "
+                    "Derived comparison only; no ledger entry changed."
+                    for item in (reconstruction.reference_changes if reconstruction else ())
+                    if item.difference_debit_minor
+                ],
                 *lines[2:5],
                 lines[5],
                 lines[0],
@@ -252,7 +276,22 @@ class AccountOverview(QWidget):
             ]
             self.balance_detail_text.setPlainText("\n".join(detail_lines))
             self.balance_reference.setProperty(
-                "reference", AccountWorkspaceReference("balance_reference", snapshot.account_id)
+                "reference",
+                uncertainty_reference or AccountWorkspaceReference("balance_reference", snapshot.account_id),
+            )
+            self.balance_reference.setText(
+                "Inspect source activity…"
+                if source_limit
+                else "Check possible repeated rows…"
+                if uncertainty_reference
+                else "Record balance reference…"
+            )
+            self.balance_reference.setAccessibleName(
+                "Inspect source activity after the calculation limit"
+                if source_limit
+                else "Resolve possible repeated source rows for this account"
+                if uncertainty_reference
+                else "Record a dated balance reference for the selected account"
             )
             self.reviewed_values.setProperty("reference", AccountWorkspaceReference("dated_value", snapshot.account_id))
         self.balance_reference.setVisible(

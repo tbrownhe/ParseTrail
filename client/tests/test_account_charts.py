@@ -6,6 +6,7 @@ from datetime import date
 import pytest
 from parsetrail.core.account_workspace import (
     AccountDailyBalanceReconstruction,
+    AccountDailyBalanceReferenceChange,
     AccountDailyBalanceResidual,
     AccountHistorySnapshot,
     AccountWorkspaceInterval,
@@ -239,6 +240,57 @@ def test_unavailable_reconstruction_has_actionable_qualified_state(chart, status
     ) in chart.status_label.text()
 
 
+@pytest.mark.parametrize("width,height", [(900, 800), (1280, 900)])
+def test_source_balance_handoffs_are_separate_paths_with_exact_details(chart, qtbot, journey_artifacts, width, height):
+    reference = AccountWorkspaceReference("original", "card", source_sha256="a" * 64)
+    old = _point("old", amount=-10000)
+    new = _point("new", day=10, amount=-20000, references=(reference,))
+    change = AccountDailyBalanceReferenceChange(new, -12000, -8000)
+    metadata = AccountDailyBalanceReconstruction(
+        "known",
+        date(2026, 11, 30),
+        -19000,
+        (new,),
+        old.date,
+        reference_changes=(change,),
+    )
+    points = (
+        replace(old, series="daily_reconstructed", segment_id="before"),
+        _point("prior-end", day=9, amount=-12000, series="daily_reconstructed", segment_id="before"),
+        replace(new, series="daily_reconstructed", segment_id="after"),
+        _point("end", day=30, amount=-19000, series="daily_reconstructed", segment_id="after"),
+    )
+    marker = replace(new, point_id="update", series="reference_update", basis="Balance reference update")
+    chart.set_snapshot(
+        _snapshot(
+            _series("daily_reconstructed", points),
+            _series("source_observed", (old, new)),
+            _series("reference_update", (marker,)),
+            account_kind="liability",
+            reconstruction=metadata,
+        )
+    )
+    chart.resize(width, height)
+    chart.show()
+    qtbot.wait(60)
+    lines = [item for item in chart.plot.listDataItems() if item.opts["pen"] is not None]
+    assert len(lines) == 2
+    assert max(lines[0].xData) < min(lines[1].xData)
+    assert list(lines[1].yData) == [200, 190]  # Same liability sign as observed dots.
+    update = chart.plot.listDataItems()[-1]
+    assert update.opts["pen"] is None and update.opts["symbol"] == "d"
+    assert list(update.yData) == [200]
+    assert "unexplained" in chart.status_label.text()
+    chart.table.setCurrentIndex(chart.proxy.mapFromSource(chart.model.index(6, 0)))
+    assert "prior projection 120.00 USD; new reference 200.00 USD" in chart.details.toPlainText()
+    assert "unexplained difference 80.00 USD" in chart.details.toPlainText()
+    assert "no ledger entry changed" in chart.details.toPlainText()
+    chart.scope_details_button.click()
+    assert "Balance reference update 2026-11-10" in chart.details.toPlainText()
+    assert chart.plot.getViewBox().viewRect().right() == pytest.approx(date(2026, 11, 30).toordinal(), rel=0, abs=1e-8)
+    assert chart.grab().save(str(journey_artifacts / f"source-balance-update-{width}.png"))
+
+
 def test_loading_failure_empty_unknown_limited_and_recovery(chart):
     populated = _snapshot(_series("source_observed", (_point("value"),)))
     chart.set_snapshot(populated)
@@ -324,15 +376,15 @@ def test_actual_chart_viewport_ends_at_cutoff_after_render_fit_and_zoom(chart, q
     for _ in range(2):
         chart.fit_to_data()
         qtbot.wait(10)
-        assert view.viewRect().right() == pytest.approx(cutoff.toordinal())
-        assert view.viewRect().left() == pytest.approx(expected_left_ordinal)
+        assert view.viewRect().right() == pytest.approx(cutoff.toordinal(), rel=0, abs=1e-8)
+        assert view.viewRect().left() == pytest.approx(expected_left_ordinal, rel=0, abs=1e-8)
         # A zoom-out request cannot reveal a misleading future year either.
         view.setXRange(expected_left_ordinal - 100, cutoff.toordinal() + 365, padding=0)
         assert view.viewRect().right() <= cutoff.toordinal() + 1e-8
     # Replacing a long history must clear its previous viewport constraints.
     chart.set_snapshot(replace(chart.snapshot, start=date(2026, 11, 1), end=date(2026, 12, 1)))
-    assert view.viewRect().right() == pytest.approx(date(2026, 11, 30).toordinal())
-    assert view.viewRect().left() == pytest.approx(date(2026, 11, 1).toordinal())
+    assert view.viewRect().right() == pytest.approx(date(2026, 11, 30).toordinal(), rel=0, abs=1e-8)
+    assert view.viewRect().left() == pytest.approx(date(2026, 11, 1).toordinal(), rel=0, abs=1e-8)
 
 
 def test_coverage_bands_scope_detail_and_unknown_ownership(chart, qtbot):

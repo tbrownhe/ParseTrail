@@ -1227,6 +1227,13 @@ class WorkspaceWindow(QMainWindow):
                 )
             )
             self._refresh_changed_profile()
+        elif route == "activity" and reference.account_id == self.account_workspace.account_id:
+            self.account_workspace.tabs.setCurrentIndex(self.account_workspace.ACTIVITY)
+        elif route == "source_overlap":
+            dialog = SourceOverlapReview(self.workspace.profile_path, self, focus_row_id=reference.row_id)
+            exec_disposable(dialog)
+            if dialog.saved_changes:
+                self._refresh_changed_profile()
         elif route == "account_edit":
             self._edit_selected_account()
         elif route == "valuation":
