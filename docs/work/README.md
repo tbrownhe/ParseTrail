@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [EOD chart availability and guides](2026-12-06-chart-availability-guides.md) | Reliable account chart presentation | Active investigation: missing large-profile EOD curves, Wells loan coverage, zero/Today guides. |
 | [Complete account coverage bands](2026-12-06-account-coverage-bands.md) | Account chart source/ownership context | Implemented and agent-verified: leading/trailing gaps, inferred CSV spans and tangible ownership shading; core, native and independent checks pass. |
 | [Balance reference alignment](2026-12-06-balance-reference-alignment.md) | Reconstructed account history corrections | Implemented and agent-verified: source-backed daily balances independent of categorization, explicit reference updates, occurrence-aware exports and exact chart cutoff bounds. |
 | [Reconstructed daily balances](2026-12-06-reconstructed-daily-balances.md) | Account reconstruction and calendar presets | Implemented and agent-verified: daily carry-forward, distinct observed/book facts, explicit principal reference and calendar ranges. Independent financial/design review, native Windows checks and fresh discovery pass; no schema/live-data change. |
