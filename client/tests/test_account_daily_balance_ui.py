@@ -8,7 +8,8 @@ from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.gui.account_anchors import AccountAnchors
 from parsetrail.gui.workspace_window import WorkspaceWindow
 from PySide6.QtCore import QDate, QPoint, QRect, Qt
-from PySide6.QtWidgets import QDialogButtonBox, QMessageBox
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDateEdit, QDialogButtonBox, QMessageBox
 from shiboken6 import isValid
 
 from .institution_helpers import add_test_financial_account
@@ -24,6 +25,71 @@ def save_presentation(workspace, **state):
     path = workspace.presentation_path("accounts-workspace.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def test_saved_future_cutoff_clamps_before_preset_and_today_preserves_custom(qtbot, tmp_path):
+    workspace = _workspace(tmp_path)
+    today = QDate.currentDate()
+    save_presentation(
+        workspace, as_of=today.addYears(1).toString("yyyy-MM-dd"), preset=365, start=today.toString("yyyy-MM-dd")
+    )
+    window = WorkspaceWindow(workspace)
+    try:
+        wait_for_inventory(window)
+        view = window.account_workspace
+        assert view.as_of.date() == view.as_of.maximumDate() == today
+        assert view.range_start.date() == today.addYears(-1)
+        # Intentional keyboard edits still work; wheel scrolling is separate.
+        view.as_of.setCurrentSection(QDateEdit.YearSection)
+        qtbot.keyClick(view.as_of, Qt.Key_Down)
+        assert view.as_of.date() == today.addYears(-1)
+        qtbot.mouseClick(view.today_button, Qt.LeftButton)
+        assert view.as_of.date() == today
+        assert view.range_start.date() == today.addYears(-1)
+        custom_start = today.addYears(-3)
+        view.range_start.setDate(custom_start)
+        assert view.range_preset.currentData() == -1
+        # Simulate an older maximum retained by a window left open overnight.
+        view.as_of.setMaximumDate(today.addDays(-1))
+        qtbot.mouseClick(view.today_button, Qt.LeftButton)
+        assert view.as_of.date() == view.as_of.maximumDate() == today
+        assert view.range_start.date() == custom_start
+        assert view.range_preset.currentData() == -1
+        assert view.as_of.calendarWidget().maximumDate() == today
+        view.as_of.setDate(today.addYears(1))
+        assert view.as_of.date() == today
+    finally:
+        dispose(qtbot, window)
+    saved = json.loads(workspace.presentation_path("accounts-workspace.json").read_text(encoding="utf-8"))
+    assert saved["as_of"] == today.toString("yyyy-MM-dd")
+
+
+@pytest.mark.parametrize("focused", [False, True])
+def test_account_date_wheels_leave_dates_unchanged_and_scroll_page(qtbot, tmp_path, focused):
+    window = WorkspaceWindow(_workspace(tmp_path))
+    window.resize(900, 700)
+    window.show()
+    try:
+        wait_for_inventory(window)
+        window.navigation.setCurrentRow(window.ACCOUNTS)
+        view = window.account_workspace
+        view.overview_layout.addStretch(1)
+        view.overview_body.setMinimumHeight(2000)
+        qtbot.wait(30)
+        scrollbar = view.overview_scroll.verticalScrollBar()
+        assert scrollbar.maximum() > 100
+        for control in (view.as_of, view.range_start):
+            control.setCurrentSection(QDateEdit.YearSection)
+            (control if focused else view.retry).setFocus()
+            before = (view.as_of.date(), view.range_start.date(), view.range_preset.currentData())
+            scrollbar.setValue(0)
+            position = control.rect().center()
+            QTest.wheelEvent(window.windowHandle(), control.mapTo(window, position), QPoint(0, -120))
+            assert (view.as_of.date(), view.range_start.date(), view.range_preset.currentData()) == before
+            if control is view.range_start:
+                assert scrollbar.value() > 0, "Ignoring the date wheel must preserve parent page scrolling"
+    finally:
+        dispose(qtbot, window)
 
 
 @pytest.mark.parametrize(
@@ -45,10 +111,10 @@ def test_relative_preset_restoration_replaces_stale_start_and_tracks_cutoff(qtbo
         assert view.range_preset.currentData() == preset
         assert view.range_start.date() == expected
         assert view.as_of.date().toPython() == date.fromisoformat(cutoff)
-        view.as_of.setDate(QDate(2028, 2, 29))
+        view.as_of.setDate(QDate(2020, 2, 29))
         assert (
             view.range_start.date()
-            == {365: QDate(2027, 2, 28), 90: QDate(2027, 11, 29), 1825: QDate(2023, 2, 28)}[preset]
+            == {365: QDate(2019, 2, 28), 90: QDate(2019, 11, 29), 1825: QDate(2015, 2, 28)}[preset]
         )
         assert view.range_preset.currentData() == preset
     finally:

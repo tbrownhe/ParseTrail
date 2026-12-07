@@ -1,5 +1,6 @@
 """Uncategorized statement evidence reaches the real Accounts chart."""
 
+import json
 from dataclasses import replace
 from datetime import date
 
@@ -24,6 +25,13 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
     assert result.files[0].status == "imported"
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+    today = QDate.currentDate()
+    workspace.presentation_path("accounts-workspace.json").write_text(
+        json.dumps(
+            {"as_of": today.addYears(1).toString("yyyy-MM-dd"), "preset": 365, "start": today.toString("yyyy-MM-dd")}
+        ),
+        encoding="utf-8",
+    )
     window = WorkspaceWindow(workspace)
     window.resize(*size)
     window.show()
@@ -32,6 +40,8 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
         window.navigation.setCurrentRow(window.ACCOUNTS)
         select_account(window, "occu-checking")
         view = window.account_workspace
+        assert view.as_of.date() == today
+        assert view.range_start.date() == today.addYears(-1)
         view.as_of.setDate(QDate(2026, 12, 6))
         view.range_preset.setCurrentIndex(view.range_preset.findData(None))
         settled(qtbot, view, "overview", "history")
@@ -55,6 +65,13 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
         assert "Parsed source evidence" in view.overview.fact_labels[0].text()
         artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
         artifacts.capture("unreviewed-source-account", window)
+        view.range_preset.setCurrentIndex(view.range_preset.findData(365))
+        settled(qtbot, view, "overview", "history")
+        assert chart.snapshot.start == date(2025, 12, 6)
+        assert chart.plot.getViewBox().viewRect().right() == pytest.approx(
+            date(2026, 12, 6).toordinal(), rel=0, abs=1e-8
+        )
+        artifacts.capture("past-year-restored-cutoff", window)
     finally:
         dispose(qtbot, window)
     with ProfileStore.open(workspace.profile_path, read_only=True) as store:

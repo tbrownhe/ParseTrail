@@ -32,6 +32,13 @@ from parsetrail.gui.account_overview import AccountOverview
 from parsetrail.gui.profile_jobs import ProfileJobs
 
 
+class _ScrollSafeDateEdit(QDateEdit):
+    """Page scrolling must never silently edit an inspection date."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class AccountWorkspace(QWidget):
     routeRequested = Signal(object)
     OVERVIEW, ACTIVITY, DOCUMENTS = range(3)
@@ -93,12 +100,16 @@ class AccountWorkspace(QWidget):
         content.addWidget(self.identity)
         header = QHBoxLayout()
         header.addWidget(QLabel("Inspect as of (inclusive)"))
-        self.as_of = QDateEdit(QDate.currentDate(), self.content)
+        self.as_of = _ScrollSafeDateEdit(QDate.currentDate(), self.content)
         self.as_of.setDisplayFormat("yyyy-MM-dd")
         self.as_of.setCalendarPopup(True)
-        self.as_of.setDateRange(QDate(1, 1, 1), QDate(9998, 12, 31))
+        self.as_of.setDateRange(QDate(1, 1, 1), QDate.currentDate())
         self.as_of.setAccessibleName("Inclusive account inspection cutoff")
         header.addWidget(self.as_of)
+        self.today_button = QPushButton("Today", self.content)
+        self.today_button.setToolTip("Inspect through today and update the selected chart range")
+        self.today_button.clicked.connect(self._inspect_today)
+        header.addWidget(self.today_button)
         header.addStretch()
         content.addLayout(header)
         self.header_actions = header
@@ -119,7 +130,7 @@ class AccountWorkspace(QWidget):
         range_row = QHBoxLayout()
         self.range_label = QLabel("Chart from", self.overview_body)
         range_row.addWidget(self.range_label)
-        self.range_start = QDateEdit(QDate.currentDate().addYears(-1), self.overview_body)
+        self.range_start = _ScrollSafeDateEdit(QDate.currentDate().addYears(-1), self.overview_body)
         self.range_start.setDisplayFormat("yyyy-MM-dd")
         self.range_start.setCalendarPopup(True)
         self.range_start.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
@@ -291,6 +302,12 @@ class AccountWorkspace(QWidget):
         self._preset_changed()
         self.invalidate()
         self._save_timer.start(250)
+
+    def _inspect_today(self):
+        # Refresh the limit for a window that has remained open past midnight.
+        today = QDate.currentDate()
+        self.as_of.setMaximumDate(today)
+        self.as_of.setDate(today)
 
     def _preset_changed(self, *_args):
         preset = self.range_preset.currentData()
@@ -504,6 +521,7 @@ class AccountWorkspace(QWidget):
         controls = (self.tabs, self.as_of, self.range_start, self.range_preset)
         blocked = [control.blockSignals(True) for control in controls]
         try:
+            self.as_of.setMaximumDate(QDate.currentDate())
             self._saved_selection = state.get("account") if isinstance(state.get("account"), str) else None
             tab = state.get("tab", 0)
             self.tabs.setCurrentIndex(tab if type(tab) is int and 0 <= tab <= 2 else 0)
@@ -572,6 +590,7 @@ class AccountWorkspace(QWidget):
         blocked = [control.blockSignals(True) for control in controls]
         try:
             self.tabs.setCurrentIndex(self.OVERVIEW)
+            self.as_of.setMaximumDate(QDate.currentDate())
             self.as_of.setDate(QDate.currentDate())
             self.range_preset.setCurrentIndex(0)
         finally:

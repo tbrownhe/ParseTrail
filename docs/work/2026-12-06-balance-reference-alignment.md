@@ -3,7 +3,7 @@
 Date: 2026-12-06. Components: desktop account read models and charts.
 Authorization: owner-reported OCCU/Citi discrepancies and future chart padding;
 owner confirmed the source-running app is closed. No live-profile writes.
-Implementation: active follow-up for a saved future inspection cutoff.
+Implementation: complete, including saved future inspection cutoff protection.
 Automated verification: 215 core integration tests, final 51 daily/source tests
 and 51 native UI tests pass; changed-file hooks pass.
 Design verification: existing account journey retained; native screenshots independently
@@ -170,6 +170,27 @@ cutoff, and preserve leap-day/year-one safeguards. No accounting data or core
 calculation changes. Source editing waits for owner confirmation that the app is
 closed. Commit this plan before runtime changes, then run focused range/restore/
 wheel/Today tests and proportionate native screenshots against an isolated profile.
+
+Follow-up result: the Accounts date edits ignore wheel events, historical inspection
+is capped at today, restored future cutoffs clamp before relative-range derivation,
+and Today refreshes the maximum for windows left open overnight. Intentional past
+and Custom dates retain their behavior. This changes presentation only; the owner
+confirmed the app was closed before editing and its saved settings were not edited
+externally. The repaired runtime corrects the cutoff during ordinary startup.
+
+Follow-up verification: 13 focused date/reference tests passed offscreen. The date,
+account workspace, source-balance UI and chart modules then passed **54 native
+tests in 30.07 seconds**, raw process exit 0. Real window-targeted wheel events
+verify focused and unfocused year sections leave dates/presets unchanged while
+the containing page still scrolls. Keyboard dates, calendar maximum, Today after
+an older retained limit, profile switching, leap-day/year-one bounds and persisted
+future-state recovery pass. Native screenshots at 900x700 and 1280x800 show Past
+year starting 2025-12-06 and inspection/plot ending 2026-12-06, with Today visible.
+No financial/core change or additional core regression run was needed for this
+small date-control correction.
+Independent acceptance reviewed the follow-up GUI/test diff and both native
+screenshots: no significant findings, with the Today action and corrected year
+range readable at both sizes. This remains agent verification, not owner acceptance.
 
 Owner acceptance remains the next normal-use check; no new per-feature approval
 gate or release claim is added.

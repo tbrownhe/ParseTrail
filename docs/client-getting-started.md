@@ -162,8 +162,11 @@ reference.
 
 **Inspect as of** sets the inclusive cutoff. **Past year** starts on the same calendar
 date one year before that cutoff; other relative ranges use calendar offsets too,
-with leap dates clamped to a valid day. Custom dates remain independent. Chart ranges
-only change visible history, and the chart ends at the selected cutoff without
+with leap dates clamped to a valid day. Custom dates remain independent. Inspection
+covers history through today at the latest; saved future inspection dates reset
+to today. **Today** restores the current cutoff. Scrolling over the inspection or
+chart-start date leaves it unchanged; use typing, arrow keys or the calendar to edit.
+Chart ranges only change visible history, and the chart ends at the selected cutoff without
 future padding. Teal steps show reconstruction; observations are points
 and the optional reviewed-book series is separate. Use the table/details for exact
 values and supporting
