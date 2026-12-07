@@ -5,6 +5,8 @@ from datetime import date
 
 import pytest
 from parsetrail.core.account_workspace import (
+    AccountDailyBalanceReconstruction,
+    AccountDailyBalanceResidual,
     AccountHistorySnapshot,
     AccountWorkspaceInterval,
     AccountWorkspacePoint,
@@ -147,6 +149,7 @@ def test_tangible_segments_audit_and_ownership_never_fabricate_zero(chart):
             ),
             _series("tangible_audit", (_point("old", amount=20000, status="corrected"),)),
             _series("ownership", (_point("sold", day=13, amount=None, basis="Ownership ends (exclusive)"),)),
+            product_type="tangible_asset",
         )
     )
     items = chart.plot.listDataItems()
@@ -161,6 +164,79 @@ def test_tangible_segments_audit_and_ownership_never_fabricate_zero(chart):
     assert len(chart.plot.listDataItems()) == 3
     assert chart.plot.listDataItems()[-1].opts["pen"] is None
     assert chart.plot.listDataItems()[-1].opts["symbol"] == "x"
+
+
+@pytest.mark.parametrize("series_id", ["daily_reconstructed", "book"])
+def test_daily_step_holds_previous_close_until_actual_change_date(chart, series_id):
+    points = (
+        _point("first", day=1, amount=10000, series=series_id),
+        _point("change", day=10, amount=8000, series=series_id),
+        _point("end", day=30, amount=8000, series=series_id),
+    )
+    if series_id == "book":
+        chart.book_toggle.setChecked(True)
+    chart.set_snapshot(_snapshot(_series(series_id, points)))
+    path = chart.plot.listDataItems()[0].curve.getPath()
+    vertices = [(path.elementAt(i).x, path.elementAt(i).y) for i in range(path.elementCount())]
+    first, change, last = [date(2026, 11, day).toordinal() for day in (1, 10, 30)]
+    assert vertices[:4] == [(first, 100), (change, 100), (change, 80), (last, 80)]
+
+
+def test_reconstruction_default_exact_residuals_and_reference_handoff(chart, qtbot):
+    route = AccountWorkspaceReference("dated_value", "loan", value_id=17)
+    anchor = _point("anchor", day=5, amount=-11000, series="reviewed_value", references=(route,))
+    observation = _point("comparison", day=10, amount=-14000)
+    metadata = AccountDailyBalanceReconstruction(
+        "known",
+        date(2026, 11, 30),
+        -11000,
+        (anchor,),
+        date(2026, 11, 1),
+        (AccountDailyBalanceResidual(observation, -11000, -3000),),
+        ("End-of-day reference; carried forward through gaps; current accounting-date restatement",),
+    )
+    points = tuple(
+        _point(f"day:{day}", day=day, amount=-11000, series="daily_reconstructed", references=(route,))
+        for day in (5, 10, 30)
+    )
+    chart.set_snapshot(
+        _snapshot(
+            _series("source_observed", (observation,)),
+            _series("daily_reconstructed", points),
+            account_kind="liability",
+            tracking_scope="principal_component",
+            reconstruction=metadata,
+        )
+    )
+    assert chart.reconstruction_toggle.isChecked()
+    assert chart.model.rowCount() == 4 and len(chart.plot.listDataItems()) == 2
+    assert "amount owed" in chart.scope_label.text()
+    assert "disagree" in chart.status_label.text()
+    chart.table.setCurrentIndex(chart.proxy.mapFromSource(chart.model.index(0, 0)))
+    assert "reference minus reconstruction: 30.00 USD" in chart.details.toPlainText()
+    chart.scope_details_button.click()
+    assert "End-of-day reference: 2026-11-05" in chart.details.toPlainText()
+    assert "carried forward through gaps" in chart.details.toPlainText()
+    assert "30.00 USD" in chart.details.toPlainText()
+    chart.reconstruction_toggle.setChecked(False)
+    assert chart.model.rowCount() == 1
+    assert "Teal steps" not in chart.status_label.text()
+    chart.reconstruction_toggle.setChecked(True)
+    chart.table.setCurrentIndex(chart.proxy.mapFromSource(chart.model.index(1, 0)))
+    with qtbot.waitSignal(chart.routeRequested) as emitted:
+        chart.open_button.click()
+    assert emitted.args == [route]
+
+
+@pytest.mark.parametrize("status", ["missing", "conflict"])
+def test_unavailable_reconstruction_has_actionable_qualified_state(chart, status):
+    metadata = AccountDailyBalanceReconstruction(status, date(2026, 11, 30), None)
+    chart.set_snapshot(_snapshot(reconstruction=metadata))
+    assert not chart.reconstruction_toggle.isEnabled()
+    assert not chart.plot.isVisible()
+    assert (
+        "record a dated balance" if status == "missing" else "conflicting latest balance"
+    ) in chart.status_label.text()
 
 
 def test_loading_failure_empty_unknown_limited_and_recovery(chart):
@@ -243,7 +319,7 @@ def test_coverage_bands_scope_detail_and_unknown_ownership(chart, qtbot):
     )
     bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
     assert len(bands) == 1  # Unknown ownership start does not assert all-time ownership.
-    assert "grey coverage gaps" in chart.status_label.text()
+    assert "Grey: coverage gaps" in chart.status_label.text()
     assert "boundaries are unknown" in chart.status_label.text()
     chart.scope_details_button.click()
     assert "2026-11-02 to 2026-11-05 (end exclusive)" in chart.details.toPlainText()

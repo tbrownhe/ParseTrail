@@ -132,7 +132,7 @@ class _ExactSort(QSortFilterProxyModel):
 
 
 def _reference_label(reference) -> str:
-    if reference.source_sha256:
+    if reference.route == "original" and reference.source_sha256:
         return "Statement original"
     return _scope(reference.route).capitalize()
 
@@ -152,6 +152,7 @@ class AccountHistoryChart(QWidget):
         self.snapshot: AccountHistorySnapshot | None = None
         self._references = ()
         self._extents = ()
+        self._scope_notes = ()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.scope_label = QLabel(self)
@@ -159,12 +160,16 @@ class AccountHistoryChart(QWidget):
         self.scope_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.scope_label)
         controls = QHBoxLayout()
+        self.reconstruction_toggle = QCheckBox("Reconstructed daily balance", self)
+        self.reconstruction_toggle.setChecked(True)
         self.book_toggle = QCheckBox("Reviewed books (step line)", self)
         self.book_toggle.setChecked(False)
         self.audit_toggle = QCheckBox("Include valuation audit history (×)", self)
         self.fit_button = QPushButton("Fit chart", self)
+        controls.addWidget(self.reconstruction_toggle)
         controls.addWidget(self.book_toggle)
         controls.addWidget(self.audit_toggle)
+        self.audit_toggle.hide()
         controls.addStretch()
         controls.addWidget(self.fit_button)
         layout.addLayout(controls)
@@ -236,6 +241,7 @@ class AccountHistoryChart(QWidget):
         actions.addWidget(self.open_button)
         layout.addLayout(actions)
         self.book_toggle.toggled.connect(self._render)
+        self.reconstruction_toggle.toggled.connect(self._render)
         self.audit_toggle.toggled.connect(self._render)
         self.fit_button.clicked.connect(self.fit_to_data)
         self.table.selectionModel().currentRowChanged.connect(self._selected)
@@ -268,7 +274,13 @@ class AccountHistoryChart(QWidget):
         self.status_label.setText("Select an account to inspect its history.")
         self.model.replace((), "USD", 1)
         self._clear_details()
-        for control in (self.book_toggle, self.audit_toggle, self.fit_button, self.scope_details_button):
+        for control in (
+            self.reconstruction_toggle,
+            self.book_toggle,
+            self.audit_toggle,
+            self.fit_button,
+            self.scope_details_button,
+        ):
             control.setEnabled(False)
 
     def set_loading(self, message="Loading history…"):
@@ -282,6 +294,13 @@ class AccountHistoryChart(QWidget):
     def set_snapshot(self, snapshot: AccountHistorySnapshot):
         self._gui_thread()
         self.snapshot = snapshot
+        financial = snapshot.product_type != "tangible_asset"
+        self.reconstruction_toggle.setVisible(financial)
+        self.book_toggle.setVisible(financial)
+        self.audit_toggle.setVisible(not financial)
+        self.reconstruction_toggle.setEnabled(
+            any(s.series_id == "daily_reconstructed" and s.points for s in snapshot.series)
+        )
         self.scope_details_button.setEnabled(True)
         self.book_toggle.setEnabled(any(s.series_id == "book" and s.points for s in snapshot.series))
         self.audit_toggle.setEnabled(any(s.series_id == "tangible_audit" and s.points for s in snapshot.series))
@@ -338,6 +357,8 @@ class AccountHistoryChart(QWidget):
             notes.append("Some source coverage boundaries are unknown; see Scope details.")
         plotted, omitted = 0, 0
         for series in snapshot.series:
+            if series.series_id == "daily_reconstructed" and not self.reconstruction_toggle.isChecked():
+                continue
             if series.series_id == "book" and not self.book_toggle.isChecked():
                 continue
             if series.series_id == "tangible_audit" and not self.audit_toggle.isChecked():
@@ -406,10 +427,27 @@ class AccountHistoryChart(QWidget):
         elif not plotted:
             notes.insert(0, "Values are unknown in this scope; inspect the exact rows below.")
         else:
-            notes.insert(
-                0,
-                "Dots are dated observations, not a continuous balance. Dashed lines are estimates; × marks audit history.",
-            )
+            legend = "Dots are dated observations. "
+            if self.reconstruction_toggle.isChecked() and any(
+                s.series_id == "daily_reconstructed" and s.points for s in snapshot.series
+            ):
+                legend += "Teal steps reconstruct daily balances; gaps carry the last calculated balance. "
+            if any(s.series_id == "book" and s.points for s in snapshot.series) and self.book_toggle.isChecked():
+                legend += "Brown steps are reviewed books. "
+            if any(s.series_id.startswith("tangible_") for s in snapshot.series):
+                legend += "Dashed lines are annual-rate estimates; × marks audit history."
+            notes.insert(0, legend.strip())
+        reconstruction = snapshot.reconstruction
+        if reconstruction is not None:
+            if reconstruction.status == "missing":
+                notes.insert(0, "Daily balance unknown: record a dated balance reference above.")
+            elif reconstruction.status == "conflict":
+                notes.insert(0, "Daily balance unavailable: resolve the conflicting latest balance references above.")
+            differences = sum(residual.difference_debit_minor != 0 for residual in reconstruction.residuals)
+            if differences:
+                notes.insert(
+                    0, f"{differences} reference comparison(s) disagree with reconstruction; see Scope details."
+                )
         if snapshot.limited:
             notes.insert(0, "Limited history: some requested points could not be returned; narrow the chart range.")
         if omitted:
@@ -418,14 +456,48 @@ class AccountHistoryChart(QWidget):
             f"Snapshot contains {snapshot.returned_point_count:,} of {snapshot.total_point_count:,} points; "
             f"{len(rows):,} rows in the current table. Select a row for exact details."
         )
-        self.status_label.setText(" ".join(dict.fromkeys(notes)))
+        self._scope_notes = tuple(dict.fromkeys(notes))
+        if reconstruction is not None and reconstruction.status == "missing":
+            summary = "Daily balance unknown: record a dated balance reference above."
+        elif reconstruction is not None and reconstruction.status == "conflict":
+            summary = "Daily balance unavailable: resolve conflicting latest balance references above."
+        elif not rows:
+            summary = "No eligible history in this chart range; change the range or inspect Activity."
+        elif not plotted:
+            summary = "Values are unknown in this scope; inspect the exact rows below."
+        elif self.reconstruction_toggle.isChecked() and any(
+            s.series_id == "daily_reconstructed" and s.points for s in snapshot.series
+        ):
+            summary = "Teal steps reconstruct daily closes; dots are dated observations."
+        elif self.book_toggle.isChecked() and any(s.series_id == "book" and s.points for s in snapshot.series):
+            summary = "Opening-based reviewed books: brown steps; dots: observations."
+        else:
+            summary = "Dots: observations. Dashed: annual-rate estimates. ×: audit history."
+        if "gap" in bands:
+            summary += " Grey: coverage gaps."
+        if any(interval.kind == "unknown_coverage" for interval in snapshot.intervals):
+            summary += " Some coverage boundaries are unknown."
+        count = (
+            f"showing {snapshot.returned_point_count:,} of {snapshot.total_point_count:,} points; {len(rows):,} rows."
+        )
+        if snapshot.limited:
+            detail = "Limited history: narrow the range. " + count
+        elif omitted:
+            detail = f"{omitted} values exceed coordinate limits. Exact amounts remain below."
+        elif reconstruction is not None and any(r.difference_debit_minor for r in reconstruction.residuals):
+            detail = "Some references disagree; inspect Scope details. " + count
+        else:
+            detail = count + " Qualifications: Scope details."
+        self.status_label.setText(summary + "\n" + detail)
         self._extents = tuple(extents)
         self.fit_to_data()
 
     def _plot_run(self, series_id, coordinates):
         x, y = zip(*coordinates, strict=True)
-        if series_id == "book":
-            self.plot.plot(x, y, pen=pg.mkPen("#934c00", width=2), stepMode="left", symbol="s", symbolSize=5)
+        if series_id == "daily_reconstructed":
+            self.plot.plot(x, y, pen=pg.mkPen("#087e86", width=2), stepMode="right")
+        elif series_id == "book":
+            self.plot.plot(x, y, pen=pg.mkPen("#934c00", width=2), stepMode="right", symbol="s", symbolSize=5)
         elif series_id == "tangible_estimated":
             self.plot.plot(x, y, pen=pg.mkPen("#7643a0", width=2, style=Qt.DashLine))
         else:
@@ -460,8 +532,28 @@ class AccountHistoryChart(QWidget):
         if snapshot is None:
             return
         self._clear_details()
-        lines = list(snapshot.qualifications)
+        lines = list(self._scope_notes or snapshot.qualifications)
         references = []
+        reconstruction = snapshot.reconstruction
+        if reconstruction is not None:
+            lines.append("Daily reconstruction: " + reconstruction.status.replace("_", " "))
+            lines.extend(reconstruction.qualifications)
+            for anchor in reconstruction.anchor_points:
+                lines.append(
+                    f"End-of-day reference: {anchor.date} · "
+                    f"{_amount(anchor.debit_minor, snapshot.currency, self.model.direction)} · {anchor.basis}"
+                )
+                references.extend(anchor.references)
+            for residual in reconstruction.residuals:
+                point = residual.reference
+                lines.append(
+                    f"Comparison {point.date}: reference "
+                    f"{_amount(point.debit_minor, snapshot.currency, self.model.direction)}; reconstructed "
+                    f"{_amount(residual.reconstructed_debit_minor, snapshot.currency, self.model.direction)}; "
+                    f"reference minus reconstruction "
+                    f"{_amount(residual.difference_debit_minor, snapshot.currency, self.model.direction)} · {point.basis}"
+                )
+                references.extend(point.references)
         for interval in snapshot.intervals:
             start = interval.start.isoformat() if interval.start else "Unknown start"
             end = interval.end.isoformat() if interval.end else "Unknown / open end"
@@ -490,6 +582,16 @@ class AccountHistoryChart(QWidget):
             text += f"\nAnnual rate: {'-' if rate < 0 else ''}{abs(rate) // 100}.{abs(rate) % 100:02d}%."
         if row.qualification:
             text += "\n" + row.qualification
+        reconstruction = self.snapshot.reconstruction if self.snapshot is not None else None
+        if reconstruction is not None:
+            for residual in reconstruction.residuals:
+                if residual.reference.point_id == point.point_id:
+                    text += (
+                        "\nReconstructed daily balance: "
+                        + _amount(residual.reconstructed_debit_minor, self.model.currency, self.model.direction)
+                        + "; reference minus reconstruction: "
+                        + _amount(residual.difference_debit_minor, self.model.currency, self.model.direction)
+                    )
         text += f"\nPoint: {point.point_id}"
         for reference in point.references:
             identifiers = ", ".join(f"{key}: {value}" for key, value in vars(reference).items() if value is not None)
