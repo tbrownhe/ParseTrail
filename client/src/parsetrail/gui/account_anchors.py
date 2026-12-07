@@ -302,6 +302,9 @@ class AccountAnchors(QDialog):
         layout.addWidget(self.tangible_value_button)
         self.value_state = self._label()
         layout.addWidget(self.value_state)
+        self.value_timing_notice = self._label()
+        self.value_timing_notice.setAccessibleName("Balance reference date and amount guidance")
+        layout.addWidget(self.value_timing_notice)
         form = QFormLayout()
         self.value_target = QComboBox()
         self.value_target.currentIndexChanged.connect(self._value_target_changed)
@@ -310,11 +313,13 @@ class AccountAnchors(QDialog):
         form.addRow("Origin", self.value_origin_notice)
         self.value_amount = self._field("Exact USD in the account direction shown above; zero must be typed")
         self.value_date = self._field("Observation date: YYYY-MM-DD")
+        self.value_date_label = QLabel("Value date")
+        self.value_date_label.setBuddy(self.value_date)
         self.value_reference = self._field("Required independent reference")
         self.value_reason = self._field("Required observation/correction reason")
         for label, field in (
             ("Manual amount", self.value_amount),
-            ("Value date", self.value_date),
+            (self.value_date_label, self.value_date),
             ("Manual reference", self.value_reference),
             ("Reason", self.value_reason),
         ):
@@ -543,6 +548,7 @@ class AccountAnchors(QDialog):
                 "from the statement/manual observations below. Open Value / annual change to inspect the saved estimate."
             )
         if self.snapshot is None:
+            self.value_timing_notice.clear()
             self.scope.setText("Account scope unavailable.")
             self.books.setText("Books unavailable; unknown is not zero.")
             self.opening_state.setText("Opening state unavailable.")
@@ -558,6 +564,25 @@ class AccountAnchors(QDialog):
         else:
             snapshot = self.snapshot
             natural = self._natural()
+            principal = snapshot.account.tracking_scope == "principal_component"
+            self.value_timing_notice.setText(
+                (
+                    "Enter positive remaining principal owed at the end of the selected date, excluding accrued interest and payoff fees. "
+                    if principal
+                    else "Enter the account balance in the direction shown above, at the end of the selected date. "
+                )
+                + "That date's activity is already included in this reference. It supports daily reconstruction; "
+                "recording it creates no journal and does not replace an opening."
+                if not tangible
+                else ""
+            )
+            self.value_amount.setPlaceholderText(
+                "Positive remaining principal owed; exclude accrued interest / fees"
+                if principal
+                else "Exact USD in the account direction shown above; zero must be typed"
+            )
+            self.value_date.setPlaceholderText("End-of-day reference date: YYYY-MM-DD")
+            self.value_date_label.setText("Value date" if tangible else "End-of-day date")
             self.scope.setText(
                 f"{snapshot.account.tracking_scope.replace('_', ' ')}; {snapshot.account.kind}; "
                 + ("positive amount means asset value." if natural == 1 else "positive amount means liability owed.")
@@ -1249,6 +1274,12 @@ class AccountAnchors(QDialog):
             f"for {self.account.currentText()}?\n\n{_money(amount)} on {value_date.isoformat()}; "
             f"scope {account.tracking_scope.replace('_', ' ')}; positive {'asset value' if account.kind == 'asset' else 'liability owed'}.\n"
             f"Reference: {reference}\nReason: {reason}\n\n"
+            + (
+                "Remaining principal owed only, excluding accrued interest and payoff fees. "
+                if account.tracking_scope == "principal_component"
+                else ""
+            )
+            + "This is an end-of-day reference: that date's activity is included. "
             "New point origin: manual, including when correcting a source value. Its prior immutable source proof remains history. "
             + (
                 f"This explicitly retains an additional different point at {value_date.isoformat()} as an unresolved selected-date conflict; no latest-ID value is chosen.\n"

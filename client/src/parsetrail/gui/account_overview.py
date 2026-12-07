@@ -3,8 +3,19 @@
 from collections import Counter
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QMenu, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
+from parsetrail.core.account_workspace import AccountWorkspaceReference
 from parsetrail.gui.evidence_preview import _money
 
 
@@ -22,6 +33,7 @@ class AccountOverview(QWidget):
         super().__init__(parent)
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
+        self.layout.setSpacing(2)
         cards = QGridLayout()
         cards.setVerticalSpacing(2)
         self.layout.addLayout(cards)
@@ -34,11 +46,35 @@ class AccountOverview(QWidget):
             label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
             box_layout = QVBoxLayout(box)
             box_layout.setContentsMargins(8, 0, 8, 2)
+            box_layout.setSpacing(2)
             box_layout.addWidget(label)
             cards.addWidget(box, 0 if index == 0 else 1, 0 if index < 2 else 1, 1, 2 if index == 0 else 1)
             self.fact_boxes.append(box)
             self.fact_labels.append(label)
         self.facts = self.fact_labels[0]
+        self.balance_reference = QPushButton("Record balance reference…", self.fact_boxes[0])
+        self.balance_reference.setAccessibleName("Record a dated balance reference for the selected account")
+        self.balance_reference.setMaximumHeight(21)
+        self.balance_reference.clicked.connect(self._attention_clicked)
+        balance_actions = QHBoxLayout()
+        balance_actions.addWidget(self.balance_reference)
+        self.balance_details = QPushButton("Show balance reference details", self.fact_boxes[0])
+        self.balance_details.setCheckable(True)
+        self.balance_details.setMaximumHeight(21)
+        balance_actions.addWidget(self.balance_details)
+        balance_actions.addStretch()
+        self.fact_boxes[0].layout().addLayout(balance_actions)
+        self.balance_detail_text = QPlainTextEdit(self.fact_boxes[0])
+        self.balance_detail_text.setReadOnly(True)
+        self.balance_detail_text.setTabChangesFocus(True)
+        self.balance_detail_text.setMaximumHeight(125)
+        self.balance_detail_text.setAccessibleName("Reconstructed balance reference and qualifications")
+        self.fact_boxes[0].layout().addWidget(self.balance_detail_text)
+        self.balance_details.toggled.connect(self.balance_detail_text.setVisible)
+        self.reviewed_values = QPushButton("Reviewed dated values…", self.fact_boxes[0])
+        self.reviewed_values.setMaximumHeight(21)
+        self.reviewed_values.clicked.connect(self._attention_clicked)
+        balance_actions.insertWidget(2, self.reviewed_values)
         self.scope = QLabel(self)
         self.scope.setWordWrap(True)
         self.scope.setTextFormat(Qt.PlainText)
@@ -57,6 +93,10 @@ class AccountOverview(QWidget):
         self.scope.clear()
         self.scope.hide()
         self.attention.hide()
+        for widget in (self.balance_reference, self.balance_details, self.balance_detail_text, self.reviewed_values):
+            widget.hide()
+        self.balance_reference.setProperty("reference", None)
+        self.reviewed_values.setProperty("reference", None)
 
     def set_snapshot(self, snapshot):
         account = snapshot.account
@@ -146,9 +186,81 @@ class AccountOverview(QWidget):
             )
             self.scope.clear()
         else:
-            titles = ("Latest observed balance / value", "Reviewed book position", "Reviewed dated values")
-            groups = ((lines[0], lines[1]), (lines[2], lines[3], lines[4]), (lines[5],))
-            self.scope.setText(" · ".join(lines[6:]))
+            reconstruction = getattr(snapshot, "reconstruction", None)
+            anchors = reconstruction.anchor_points if reconstruction else ()
+            amount = reconstruction.debit_minor if reconstruction else None
+            reference = (
+                f"Reference: {anchors[0].date} · "
+                + {
+                    "reviewed_value": "reviewed dated value",
+                    "source_observed": "source observation",
+                    "opening_reference": "reviewed opening",
+                }.get(anchors[0].series, "dated value")
+                + (f" · {len(anchors)} agreeing references" if len(anchors) > 1 else "")
+                if anchors
+                else "Reference: not available"
+            )
+            if reconstruction and amount is None:
+                reference = (
+                    "Conflicting references; reconstruction unavailable"
+                    if reconstruction.status == "conflict"
+                    else "No eligible balance reference through cutoff"
+                )
+            titles = ("Reconstructed daily balance", "Latest statement balance / value", "Reviewed book position")
+            primary = (
+                f"{money(amount)} · as of {snapshot.as_of} · "
+                + (
+                    "principal only; excludes accrued interest / fees"
+                    if snapshot.tracking_scope == "principal_component"
+                    else scope
+                ),
+                reference + ". Reviewed activity only; carried through gaps.",
+            )
+            observed = snapshot.latest_observed
+            observed_summary = (
+                f"{money(observed[0].debit_minor)} · {observed[0].date} · {snapshot.observed_status.replace('_', ' ')}"
+                + (f" · {len(observed)} observations" if len(observed) > 1 else "")
+                if observed
+                else "No imported statement balance"
+            )
+            groups = (
+                primary,
+                (observed_summary,),
+                (f"{money(snapshot.position_debit_minor)} · opening {snapshot.opening_status.replace('_', ' ')}",),
+            )
+            self.scope.setText(
+                f"Pending activity (all dates): {snapshot.pending_activity_all_dates} · Source cutoff: {snapshot.latest_source_cutoff or 'Unknown'}"
+            )
+            detail_lines = [
+                "End-of-day reconstruction using currently reviewed activity; later reviews may restate history.",
+                "References are independent dated facts; reconstruction does not change journals or opening-based books.",
+                *[
+                    f"Reference: {money(point.debit_minor)} · {point.date} · {point.basis} · {point.tracking_scope.replace('_', ' ')}"
+                    for point in anchors
+                ],
+                *(reconstruction.qualifications if reconstruction else ("No reconstruction is available.",)),
+                *[
+                    f"Comparison at {item.reference.date}: {money(item.reference.debit_minor)}; "
+                    f"reconstructed {money(item.reconstructed_debit_minor)}; "
+                    f"difference (signed debit) {snapshot.currency} {_money(item.difference_debit_minor)}."
+                    for item in (reconstruction.residuals if reconstruction else ())
+                ],
+                *lines[2:5],
+                lines[5],
+                lines[0],
+                *lines[7:],
+            ]
+            self.balance_detail_text.setPlainText("\n".join(detail_lines))
+            self.balance_reference.setProperty(
+                "reference", AccountWorkspaceReference("balance_reference", snapshot.account_id)
+            )
+            self.reviewed_values.setProperty("reference", AccountWorkspaceReference("dated_value", snapshot.account_id))
+        self.balance_reference.setVisible(
+            not tangible and (reconstruction is None or reconstruction.debit_minor is None)
+        )
+        self.balance_details.setVisible(not tangible)
+        self.balance_detail_text.setVisible(not tangible and self.balance_details.isChecked())
+        self.reviewed_values.setVisible(not tangible)
         self.scope.setVisible(bool(self.scope.text()))
         for box, label, title, group in zip(self.fact_boxes, self.fact_labels, titles, groups, strict=True):
             box.setTitle(title)

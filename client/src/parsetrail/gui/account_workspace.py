@@ -96,7 +96,7 @@ class AccountWorkspace(QWidget):
         self.as_of = QDateEdit(QDate.currentDate(), self.content)
         self.as_of.setDisplayFormat("yyyy-MM-dd")
         self.as_of.setCalendarPopup(True)
-        self.as_of.setMaximumDate(QDate(9998, 12, 31))
+        self.as_of.setDateRange(QDate(1, 1, 1), QDate(9998, 12, 31))
         self.as_of.setAccessibleName("Inclusive account inspection cutoff")
         header.addWidget(self.as_of)
         header.addStretch()
@@ -122,7 +122,7 @@ class AccountWorkspace(QWidget):
         self.range_start = QDateEdit(QDate.currentDate().addYears(-1), self.overview_body)
         self.range_start.setDisplayFormat("yyyy-MM-dd")
         self.range_start.setCalendarPopup(True)
-        self.range_start.setMinimumDate(QDate(1, 1, 1))
+        self.range_start.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
         self.range_start.setAccessibleName("Chart start date; headline cutoff is unchanged")
         range_row.addWidget(self.range_start)
         self.range_preset = QComboBox(self.overview_body)
@@ -293,12 +293,14 @@ class AccountWorkspace(QWidget):
         self._save_timer.start(250)
 
     def _preset_changed(self, *_args):
-        days = self.range_preset.currentData()
-        if days is not None and days != -1:
-            cutoff = self.as_of.date().toPython()
-            start = cutoff - timedelta(days=min(days, cutoff.toordinal() - 1))
+        preset = self.range_preset.currentData()
+        if preset in (365, 90, 1825):
+            cutoff = self.as_of.date()
+            start = cutoff.addMonths(-3) if preset == 90 else cutoff.addYears(-1 if preset == 365 else -5)
+            if not start.isValid() or start.year() < 1:
+                start = QDate(1, 1, 1)
             self.range_start.blockSignals(True)
-            self.range_start.setDate(QDate(start.year, start.month, start.day))
+            self.range_start.setDate(start)
             self.range_start.blockSignals(False)
         self._range_changed(custom=False)
 
@@ -487,23 +489,37 @@ class AccountWorkspace(QWidget):
             self.activity.set_loading(message)
 
     def _read_presentation(self):
+        state = {}
         try:
             path = Path(self._presentation_path)
-            if path.is_symlink() or path.stat().st_size > 4096:
-                return
-            state = json.loads(path.read_text(encoding="utf-8"))
+            if not path.is_symlink() and path.stat().st_size <= 4096:
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(saved, dict):
+                    state = saved
+        except (OSError, ValueError, TypeError):
+            pass
+        # Restore the complete presentation before any control can schedule a read
+        # or turn a restored relative range into Custom. Always derive relative
+        # starts, including when the preset's combo index did not change.
+        controls = (self.tabs, self.as_of, self.range_start, self.range_preset)
+        blocked = [control.blockSignals(True) for control in controls]
+        try:
             self._saved_selection = state.get("account") if isinstance(state.get("account"), str) else None
             tab = state.get("tab", 0)
             self.tabs.setCurrentIndex(tab if type(tab) is int and 0 <= tab <= 2 else 0)
-            cutoff = date.fromisoformat(state.get("as_of", date.today().isoformat()))
-            self.as_of.setDate(QDate(cutoff.year, cutoff.month, cutoff.day))
-            start = date.fromisoformat(state.get("start", ""))
-            self.range_start.setDate(QDate(start.year, start.month, start.day))
-            preset = state.get("preset", -1)
+            for key, control in (("as_of", self.as_of), ("start", self.range_start)):
+                try:
+                    value = date.fromisoformat(state.get(key, ""))
+                    control.setDate(QDate(value.year, value.month, value.day))
+                except (ValueError, TypeError):
+                    pass
+            preset = state.get("preset", self.range_preset.currentData())
             index = self.range_preset.findData(preset)
             self.range_preset.setCurrentIndex(index if index >= 0 else self.range_preset.findData(-1))
-        except (OSError, ValueError, TypeError, AttributeError):
-            pass
+        finally:
+            for control, was_blocked in zip(controls, blocked, strict=True):
+                control.blockSignals(was_blocked)
+        self._preset_changed()
 
     def _save_presentation(self):
         path = Path(self._presentation_path)
@@ -552,10 +568,15 @@ class AccountWorkspace(QWidget):
         self._loaded.clear()
         self._requested_keys.clear()
         self._make_jobs()
-        self.tabs.setCurrentIndex(self.OVERVIEW)
-        self.as_of.setDate(QDate.currentDate())
-        self.range_preset.setCurrentIndex(0)
-        self._preset_changed()
+        controls = (self.tabs, self.as_of, self.range_start, self.range_preset)
+        blocked = [control.blockSignals(True) for control in controls]
+        try:
+            self.tabs.setCurrentIndex(self.OVERVIEW)
+            self.as_of.setDate(QDate.currentDate())
+            self.range_preset.setCurrentIndex(0)
+        finally:
+            for control, was_blocked in zip(controls, blocked, strict=True):
+                control.blockSignals(was_blocked)
         self.search.clear()
         self._read_presentation()
 

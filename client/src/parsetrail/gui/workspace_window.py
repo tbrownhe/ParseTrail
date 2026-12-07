@@ -1206,7 +1206,7 @@ class WorkspaceWindow(QMainWindow):
             dialog.source_review_requested.connect(self._review_account_entry_source)
             dialog.tags_changed.connect(self._tags_changed)
             exec_disposable(dialog)
-        elif route in ("opening", "dated_value"):
+        elif route in ("opening", "dated_value", "balance_reference"):
             from parsetrail.gui.account_anchors import AccountAnchors
 
             exec_disposable(
@@ -1214,8 +1214,16 @@ class WorkspaceWindow(QMainWindow):
                     self.workspace.profile_path,
                     account_id=reference.account_id,
                     parent=self,
-                    initial_tab="source_values" if route == "dated_value" and reference.source_sha256 else None,
+                    initial_tab=(
+                        "source_values"
+                        if route == "dated_value" and reference.source_sha256
+                        else "values"
+                        if route in ("dated_value", "balance_reference")
+                        else "opening"
+                    ),
                     as_of=self.account_workspace.as_of.date().toPython(),
+                    focus_value_id=reference.value_id,
+                    preferences_paths=self.workspace.preferences_paths,
                 )
             )
             self._refresh_changed_profile()
