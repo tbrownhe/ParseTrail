@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -70,6 +71,24 @@ class AccountWorkspaceAttention:
 
 
 @dataclass(frozen=True)
+class AccountDailyBalanceResidual:
+    reference: AccountWorkspacePoint
+    reconstructed_debit_minor: int
+    difference_debit_minor: int
+
+
+@dataclass(frozen=True)
+class AccountDailyBalanceReconstruction:
+    status: str
+    as_of: date
+    debit_minor: int | None
+    anchor_points: tuple[AccountWorkspacePoint, ...] = ()
+    earliest_date: date | None = None
+    residuals: tuple[AccountDailyBalanceResidual, ...] = ()
+    qualifications: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class AccountOverviewSnapshot:
     account: object
     account_id: str
@@ -100,6 +119,7 @@ class AccountOverviewSnapshot:
     estimated_value_minor: int | None = None
     acquisition_dates: tuple[date, ...] = ()
     institution_name: str | None = None
+    reconstruction: AccountDailyBalanceReconstruction | None = None
 
 
 @dataclass(frozen=True)
@@ -120,6 +140,7 @@ class AccountHistorySnapshot:
     returned_point_count: int
     limited: bool
     qualifications: tuple[str, ...] = ()
+    reconstruction: AccountDailyBalanceReconstruction | None = None
 
 
 @dataclass(frozen=True)
@@ -206,9 +227,15 @@ _JOURNAL_FROM = (
 _MEMBERS = "a.key IN (SELECT value FROM json_each(?))"
 
 
-def _totals(store, members_json, *, start=None, end=None, grouped=False):
+def _totals(store, members_json, *, start=None, end=None, grouped=False, exclude_openings=False):
     """Selected prefix once / selected dated changes once; exact overflow retry."""
     where, args = " WHERE " + _MEMBERS + " AND e.reviewed=1", [members_json]
+    if exclude_openings:
+        where += (
+            " AND e.origin<>'opening' AND NOT EXISTS(SELECT 1 FROM JournalRetirements r "
+            "JOIN JournalEntryFacts original ON original.entry_id=r.original_id "
+            "WHERE r.reversal_id=e.entry_id AND original.origin='opening')"
+        )
     if start is not None:
         where += " AND e.posting_date>=?"
         args.append(start.isoformat())
@@ -330,7 +357,9 @@ def _value_rows(store, members_json):
             "v.created_at,v.origin,json_extract(v.source_proof,'$.source_sha256'),"
             "CASE WHEN w.value_id IS NOT NULL THEN 'withdrawn' "
             "WHEN EXISTS(SELECT 1 FROM AccountDatedValues n WHERE n.corrects_value_id=v.value_id) "
-            "THEN 'superseded' ELSE 'active' END "
+            "THEN 'superseded' ELSE 'active' END,"
+            "json_extract(v.source_proof,'$.source_identity'),"
+            "json_extract(v.source_proof,'$.source_identity_form') "
             "FROM AccountDatedValues v JOIN Accounts a ON a.id=v.account_id "
             "LEFT JOIN DatedValueWithdrawals w ON w.value_id=v.value_id WHERE "
             + _MEMBERS
@@ -495,6 +524,238 @@ def _opening_reviews(store, owner, sections):
     return tuple(latest[key] for key in sorted(latest))
 
 
+@dataclass(frozen=True)
+class _DailyBalanceModel:
+    reconstruction: AccountDailyBalanceReconstruction
+    movement_dates: tuple[date, ...] = ()
+    prefix: tuple[int, ...] = (0,)
+
+    def amount(self, day):
+        anchor = self.reconstruction.anchor_points[0]
+        return (
+            anchor.debit_minor
+            + self.prefix[bisect_right(self.movement_dates, day)]
+            - self.prefix[bisect_right(self.movement_dates, anchor.date)]
+        )
+
+
+def _daily_balance_model(
+    store, account, scope, sections, values, as_of, opening_status, opening, *, pending=None, cancelled=None
+):
+    """One scoped, exact movement index per committed account/cutoff snapshot.
+
+    Reviewed values are interpretation authority at a shared date; raw source
+    observations remain independent comparison evidence, including after review.
+    """
+
+    def build():
+        _cancel(cancelled)
+        qualifications = [
+            "End-of-day reference includes that date's activity; days without recorded reviewed changes carry forward",
+            "Current accounting-date corrections restate reconstruction; complete account history is not established",
+        ]
+        observed, _unsupported = _observed(account, sections)
+        reviewed = tuple(p for p in _reviewed_points(values) if p.tracking_scope == account.tracking_scope)
+        suppressed = {
+            (row[9], row[11], row[12], row[2], row[4]) for row in values if row[8] == "source" and row[10] != "active"
+        }
+        raw_sections = tuple(row for row in sections if (row[1], row[13], row[14], row[5], row[3]) not in suppressed)
+        raw_eligible, _unsupported = _observed(account, raw_sections)
+        opening_points = ()
+        opening_day = None
+        if opening_status == "valid":
+            opening_day = date.fromisoformat(opening[2])
+            opening_points = (
+                AccountWorkspacePoint(
+                    "opening-reference:" + opening[0],
+                    opening_day,
+                    opening[1],
+                    "opening_reference",
+                    "Valid reviewed opening at its cutoff",
+                    tracking_scope=account.tracking_scope,
+                    references=(AccountWorkspaceReference("opening", opening[0], entry_key=opening[3]),),
+                ),
+            )
+        reviewed = tuple(p for p in (*reviewed, *opening_points) if p.date <= as_of)
+        eligible = tuple(p for p in (*raw_eligible, *reviewed) if p.date <= as_of)
+        if not eligible:
+            return _DailyBalanceModel(
+                AccountDailyBalanceReconstruction(
+                    "missing", as_of, None, qualifications=("Unknown: record a dated balance reference",)
+                )
+            )
+        latest = max(p.date for p in eligible)
+        anchors = tuple(p for p in reviewed if p.date == latest) or tuple(p for p in eligible if p.date == latest)
+        conflict = len({p.debit_minor for p in anchors}) > 1
+        if len(anchors) > 256:
+            qualifications.append(f"Showing 256 of {len(anchors)} anchor references; inspect Activity for all")
+            anchors = anchors[:256]
+        if conflict:
+            from dataclasses import replace
+
+            return _DailyBalanceModel(
+                AccountDailyBalanceReconstruction(
+                    "conflict",
+                    as_of,
+                    None,
+                    tuple(replace(p, status="conflict") for p in anchors),
+                    qualifications=(
+                        "Conflicting balance references at the latest eligible date; review dated values",
+                        *qualifications,
+                    ),
+                )
+            )
+        upper = as_of + timedelta(days=1) if as_of < date.max else None
+        movements = tuple(
+            (day, amount)
+            for day, amount in _totals(store, scope, end=upper, grouped=True, exclude_openings=True)
+            if amount != 0
+        )
+        prefix = [0]
+        for _day_value, amount in movements:
+            _cancel(cancelled)
+            prefix.append(prefix[-1] + amount)
+        earliest = min((p.date for p in eligible), default=latest)
+        if movements:
+            earliest = min(earliest, movements[0][0])
+        if opening_day is not None:
+            earliest = max(earliest, opening_day)
+        if pending is None:
+            pending_count = store.connection.execute(
+                "SELECT COUNT(*)" + _SOURCE_FROM + " WHERE " + _SOURCE_WHERE + " AND " + _PENDING, (scope,)
+            ).fetchone()[0]
+        else:
+            pending_count = pending
+        if pending_count:
+            qualifications.append(f"{pending_count} pending source activity rows across all saved dates")
+        cutoff = max((date.fromisoformat(row[5]) for row in sections if row[5]), default=None)
+        if cutoff is None:
+            qualifications.append("No saved statement coverage; reference and recorded activity may be incomplete")
+        elif cutoff < as_of:
+            qualifications.append("Latest captured source ends before the inspection cutoff")
+        elif cutoff > as_of:
+            qualifications.append(
+                "Saved statement coverage extends after the inspection cutoff; future references excluded"
+            )
+        if any(not row[12] for row in sections):
+            qualifications.append("Source capture is incomplete; endpoints do not prove complete history")
+        if any(interval.kind == "gap" for interval in _coverage(sections)):
+            qualifications.append(
+                "Statement coverage gaps are carried forward under the no-recorded-activity assumption"
+            )
+        if account.tracking_scope == "principal_component":
+            qualifications.append("Principal component only; excludes accrued interest and payoff fees")
+        if any(p.series == "source_observed" for p in anchors):
+            qualifications.append("Statement endpoint is interpreted as end of day for reconstruction")
+        model = _DailyBalanceModel(
+            AccountDailyBalanceReconstruction(
+                "known", as_of, None, anchors, earliest, qualifications=tuple(qualifications)
+            ),
+            tuple(day for day, _amount in movements),
+            tuple(prefix),
+        )
+        selected_ids = {p.point_id for p in anchors}
+        comparisons = sorted(
+            (p for p in (*observed, *reviewed) if p.date <= as_of and p.point_id not in selected_ids),
+            key=lambda p: (p.date, p.point_id),
+        )
+        if len(comparisons) > 256:
+            qualifications.append(
+                f"Showing latest 256 of {len(comparisons)} reference comparisons; inspect Activity for all"
+            )
+        residuals = tuple(
+            AccountDailyBalanceResidual(p, model.amount(p.date), p.debit_minor - model.amount(p.date))
+            for p in comparisons[-256:]
+        )
+        from dataclasses import replace
+
+        return replace(
+            model,
+            reconstruction=replace(
+                model.reconstruction,
+                debit_minor=model.amount(as_of),
+                residuals=residuals,
+                qualifications=tuple(qualifications),
+            ),
+        )
+
+    return store._read_snapshot_cached(("account_daily_balance", account.id, as_of), build)
+
+
+def _daily_balance_series(model, account, start, end, budget, cancelled):
+    """Bound daily closes before constructing objects, retaining exact extents."""
+    from dataclasses import replace
+
+    reconstruction = model.reconstruction
+    qualification = "; ".join(reconstruction.qualifications)
+    if reconstruction.status != "known" or start >= end:
+        return _series("daily_reconstructed", "Reconstructed daily balance", (), budget, qualification)
+    start = max(start, reconstruction.earliest_date)
+    if start >= end:
+        return _series("daily_reconstructed", "Reconstructed daily balance", (), budget, qualification)
+    last = end - timedelta(days=1)
+    mandatory = {start, last}
+    anchor = reconstruction.anchor_points[0]
+    if start <= anchor.date < end:
+        mandatory.add(anchor.date)
+    for day in model.movement_dates:
+        _cancel(cancelled)
+        if start <= day < end:
+            mandatory.add(day)
+            if day > start:
+                mandatory.add(day - timedelta(days=1))
+    for residual in reconstruction.residuals:
+        if start <= residual.reference.date < end:
+            mandatory.add(residual.reference.date)
+    total = (end - start).days
+    if len(mandatory) > budget:
+        amounts = tuple(model.amount(day) for day in mandatory)
+        return AccountWorkspaceSeries(
+            "daily_reconstructed",
+            "Reconstructed daily balance",
+            (),
+            total,
+            min(amounts),
+            max(amounts),
+            True,
+            True,
+            qualification + "; mandatory movement/reference days exceed point budget; narrow the range or use Activity",
+        )
+    selected = set(mandatory)
+    # Direct calendar sampling bounds work even for date.min/date.max ranges.
+    if len(mandatory) <= budget:
+        slots = budget - len(mandatory)
+        if total <= budget:
+            selected.update(start + timedelta(days=i) for i in range(total))
+        elif slots:
+            for i in range(slots):
+                selected.add(start + timedelta(days=(i * (total - 1)) // max(1, slots - 1)))
+    references = tuple(dict.fromkeys(ref for point in reconstruction.anchor_points for ref in point.references))
+    points = []
+    segment = "reconstruction:" + anchor.date.isoformat()
+    movement_days = frozenset(model.movement_dates)
+    for day in sorted(selected):
+        _cancel(cancelled)
+        points.append(
+            AccountWorkspacePoint(
+                "daily-reconstructed:" + day.isoformat(),
+                day,
+                model.amount(day),
+                "daily_reconstructed",
+                "End-of-day reconstruction from "
+                + anchor.date.isoformat()
+                + "; current reviewed non-opening movements",
+                tracking_scope=account.tracking_scope,
+                references=references
+                + ((AccountWorkspaceReference("activity", account.id),) if day in movement_days else ()),
+                segment_id=segment,
+                mandatory=day in mandatory,
+            )
+        )
+    result = _series("daily_reconstructed", "Reconstructed daily balance", points, budget, qualification)
+    return replace(result, total_count=total, reduced=len(result.points) != total)
+
+
 def overview(store, account_id, *, as_of):
     _day(as_of)
     account, members, scope = _scope(store, account_id)
@@ -573,6 +834,11 @@ def overview(store, account_id, *, as_of):
         )
     tangible = account.product_type == "tangible_asset"
     extra = {}
+    reconstruction = None
+    if not tangible:
+        reconstruction = _daily_balance_model(
+            store, account, scope, sections, values, as_of, opening_status, opening, pending=pending
+        ).reconstruction
     if tangible:
         facts = _tangible_facts(store, account, scope, as_of)
         # Tangible observations use the existing deterministic (date, revision)
@@ -662,6 +928,7 @@ def overview(store, account_id, *, as_of):
         coverage,
         tuple(attention),
         institution_name=institution[0] if institution else None,
+        reconstruction=reconstruction,
         **extra,
     )
 
@@ -874,6 +1141,7 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
     upper = min(end, as_of + timedelta(days=1)) if as_of < date.max else end
     values, lifecycle = _value_rows(store, scope), _lifecycle_rows(store, scope)
     series = []
+    reconstruction = None
     qualifications = [
         "Current corrections restate accounting-date history; this is not knowledge-at-the-time history",
         "Statement endpoints and reviewed books do not establish complete history",
@@ -1036,6 +1304,13 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
         )
         if status != "valid":
             qualifications.append("Reviewed book position unknown: opening " + status)
+        _cancel(cancelled)
+        daily = _daily_balance_model(
+            store, account, scope, sections, values, as_of, status, opening, cancelled=cancelled
+        )
+        reconstruction = daily.reconstruction
+        daily_budget = max(point_budget // 2, point_budget - sum(len(item.points) for item in series))
+        series.insert(0, _daily_balance_series(daily, account, start, upper, daily_budget, cancelled))
     # point_budget is for the whole snapshot, not multiplied by series count.
     from dataclasses import replace
 
@@ -1071,6 +1346,7 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
         sum(len(s.points) for s in series),
         any(s.limited for s in series),
         tuple(qualifications),
+        reconstruction,
     )
 
 
