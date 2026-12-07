@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Balance reference alignment](2026-12-06-balance-reference-alignment.md) | Reconstructed account history corrections | Active: per-date balance references, explicit unexplained updates and chart cutoff bounds. |
 | [Reconstructed daily balances](2026-12-06-reconstructed-daily-balances.md) | Account reconstruction and calendar presets | Implemented and agent-verified: daily carry-forward, distinct observed/book facts, explicit principal reference and calendar ranges. Independent financial/design review, native Windows checks and fresh discovery pass; no schema/live-data change. |
 | [Accounts workspace](2026-12-06-accounts-workspace.md) | Client single-account overview and history | Implemented and agent-verified: scoped exact reads, Overview/Activity/Documents, reusable charts and tangible history. Independent financial/design review, native Windows checks and fresh uncoached discovery pass. Schema46 preserved; payoff estimates deferred. |
 | [Tangible gifts given and retirement](2026-12-05-tangible-gifts-and-retirement.md) | Client asset lifecycle | Complete: two no-payment ownership ends, preserving schema46, exact carrying/unknown qualifications, unchanged loans/spending. Independent financial/design, native/fresh discovery and final audit pass; daily profile untouched, owner/platform/release separate. |
