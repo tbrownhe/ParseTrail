@@ -53,7 +53,7 @@ def curve(snapshot):
     return next(s for s in snapshot.series if s.series_id == "daily_reconstructed")
 
 
-def test_end_of_day_backward_forward_gaps_and_leading_boundary(tmp_path):
+def test_journals_do_not_supply_source_changes_or_invent_leading_history(tmp_path):
     with ProfileStore.create(tmp_path / "daily.db") as store:
         account(store)
         movement(store, date(2026, 1, 3), 100)
@@ -62,17 +62,16 @@ def test_end_of_day_backward_forward_gaps_and_leading_boundary(tmp_path):
         value(store, amount=1000, day=date(2026, 1, 10))
         snapshot = history(store, start=date.min)
         points = {p.date: p.debit_minor for p in curve(snapshot).points}
-        assert min(points) == snapshot.reconstruction.earliest_date == date(2026, 1, 3)
-        assert points[date(2026, 1, 3)] == points[date(2026, 1, 9)] == 800
+        assert min(points) == snapshot.reconstruction.earliest_date == date(2026, 1, 10)
         assert points[date(2026, 1, 10)] == points[date(2026, 1, 11)] == 1000
-        assert points[date(2026, 1, 12)] == points[date(2026, 1, 31)] == 950
-        assert curve(snapshot).total_count == 29
-        assert snapshot.reconstruction.debit_minor == 950
+        assert points[date(2026, 1, 12)] == points[date(2026, 1, 31)] == 1000
+        assert curve(snapshot).total_count == 22
+        assert snapshot.reconstruction.debit_minor == 1000
         assert "carry forward" in curve(snapshot).qualification
         assert store.account_overview_snapshot("cash", as_of=date(2026, 1, 31)).position_debit_minor is None
-        # An anchor outside the visible range still reconstructs earlier closes.
+        # Journal movements cannot establish source history before a reference.
         earlier = history(store, start=date(2026, 1, 3), end=date(2026, 1, 6))
-        assert {p.debit_minor for p in curve(earlier).points} == {800}
+        assert not curve(earlier).points
 
 
 def test_missing_future_zero_reference_and_withdrawal_are_distinct(tmp_path):
@@ -109,7 +108,9 @@ def test_latest_reviewed_conflict_no_older_fallback_and_correction(tmp_path):
         conflicted = history(store)
         assert conflicted.reconstruction.status == "conflict"
         assert {p.debit_minor for p in conflicted.reconstruction.anchor_points} == {1000, 2000}
-        assert not curve(conflicted).points
+        points = {p.date: p.debit_minor for p in curve(conflicted).points}
+        assert points[date(2026, 1, 19)] == 100
+        assert points[date(2026, 1, 20)] is None
         value(store, amount=1000, day=date(2026, 1, 20), corrects=contrary.value_id)
         assert history(store).reconstruction.status == "known"
         assert first.value_id in {p.references[0].value_id for p in history(store).reconstruction.anchor_points}
@@ -167,7 +168,9 @@ def test_valid_opening_bounds_newer_reference_and_retirement_is_no_movement(tmp_
         snapshot = history(store, start=date.min)
         assert snapshot.reconstruction.earliest_date == date(2026, 1, 5)
         assert curve(snapshot).points[0].date == date(2026, 1, 5)
-        assert {p.debit_minor for p in curve(snapshot).points} == {1000}
+        points = {p.date: p.debit_minor for p in curve(snapshot).points}
+        assert points[date(2026, 1, 19)] == 500
+        assert points[date(2026, 1, 20)] == 1000
         store.withdraw_reviewed_opening(
             "cash", expected_decision_version=opening.version, reason="Opening cannot be established"
         )
@@ -198,7 +201,7 @@ def test_raw_latest_source_conflict_never_falls_back_to_older_value(tmp_path):
         snapshot = history(store)
         assert snapshot.reconstruction.status == "conflict"
         assert {p.debit_minor for p in snapshot.reconstruction.anchor_points} == {9000, 12000}
-        assert not curve(snapshot).points
+        assert next(p for p in curve(snapshot).points if p.date == date(2026, 1, 31)).debit_minor is None
 
 
 def test_zero_opening_and_stale_opening_do_not_reuse_authority(tmp_path):
@@ -235,8 +238,10 @@ def test_current_correction_history_and_zero_net_old_date(tmp_path):
         result = store.account_history_snapshot(
             "card", start=date(2026, 3, 1), end=date(2026, 5, 1), as_of=date(2026, 4, 30)
         )
-        assert result.reconstruction.earliest_date == date(2026, 4, 1)
-        assert {p.debit_minor for p in curve(result).points} == {-10000}
+        assert result.reconstruction.earliest_date == date.fromisoformat(evidence.payload.start.iso)
+        points = {p.date: p.debit_minor for p in curve(result).points}
+        assert points[date(2026, 4, 29)] == -3000
+        assert points[date(2026, 4, 30)] == -10000
         assert store.account_activity_page("card", kinds=("journal",)).total_count == 3
 
 
@@ -252,7 +257,7 @@ def test_large_exact_totals_bounded_queries_no_evidence_reads_and_cancellation(t
         store.connection.set_trace_callback(statements.append)
         snapshot = history(store, start=date(2025, 12, 31))
         store.connection.set_trace_callback(None)
-        assert curve(snapshot).points[0].debit_minor == 100 - 3 * amount
+        assert curve(snapshot).points[0].debit_minor == 0
         assert snapshot.reconstruction.debit_minor == 100
         assert not any("SourceOriginals" in sql or "SourceFactRawFields" in sql for sql in statements)
         assert sum(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements) <= 22
@@ -274,9 +279,7 @@ def test_bounded_daily_samples_exact_extents_and_readonly_bytes(tmp_path):
         assert snapshot.returned_point_count <= 16
         assert daily.total_count == (date(2026, 2, 1) - date(2000, 1, 1)).days
         assert daily.reduced and not daily.limited
-        assert (daily.minimum_debit_minor, daily.maximum_debit_minor) == (123, 323)
-        assert date(2009, 12, 31) in {p.date for p in daily.points}
-        assert date(2010, 1, 1) in {p.date for p in daily.points}
+        assert (daily.minimum_debit_minor, daily.maximum_debit_minor) == (123, 123)
     assert path.read_bytes() == before
 
 
@@ -285,7 +288,7 @@ def test_dense_mandatory_changes_refuse_curve_instead_of_hiding_extrema(tmp_path
         account(store)
         value(store, amount=0, day=date(2026, 1, 1))
         for i in range(1, 25):
-            movement(store, date(2026, 1, 1) + timedelta(days=i), 100, f"daily:{i}")
+            value(store, amount=i * 100, day=date(2026, 1, 1) + timedelta(days=i))
         snapshot = history(store, point_budget=16)
         daily = curve(snapshot)
         assert daily.limited and not daily.points
@@ -302,7 +305,7 @@ def test_principal_sign_scope_and_other_accounts_are_preserved(tmp_path):
         movement(store, date(2026, 1, 12), 10000, "repayment")
         movement(store, date(2026, 1, 12), 999999, "unrelated", account_id="other")
         snapshot = history(store)
-        assert snapshot.reconstruction.debit_minor == -940000
+        assert snapshot.reconstruction.debit_minor == -950000
         assert snapshot.tracking_scope == "principal_component"
         assert {p.tracking_scope for p in curve(snapshot).points} == {"principal_component"}
         assert "excludes accrued interest and payoff fees" in curve(snapshot).qualification
@@ -372,4 +375,4 @@ def test_cancel_during_reconstruction_leaves_no_partial_snapshot(tmp_path):
         with pytest.raises(ProfileFormatError, match="cancelled"):
             history(store, cancelled=cancelled)
         assert not store.connection.in_transaction
-        assert history(store).reconstruction.debit_minor == 110
+        assert history(store).reconstruction.debit_minor == 0

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -78,6 +77,13 @@ class AccountDailyBalanceResidual:
 
 
 @dataclass(frozen=True)
+class AccountDailyBalanceReferenceChange:
+    reference: AccountWorkspacePoint
+    reconstructed_debit_minor: int | None
+    difference_debit_minor: int | None
+
+
+@dataclass(frozen=True)
 class AccountDailyBalanceReconstruction:
     status: str
     as_of: date
@@ -86,6 +92,8 @@ class AccountDailyBalanceReconstruction:
     earliest_date: date | None = None
     residuals: tuple[AccountDailyBalanceResidual, ...] = ()
     qualifications: tuple[str, ...] = ()
+    reference_changes: tuple[AccountDailyBalanceReferenceChange, ...] = ()
+    uncertainty_reference: AccountWorkspaceReference | None = None
 
 
 @dataclass(frozen=True)
@@ -524,180 +532,39 @@ def _opening_reviews(store, owner, sections):
     return tuple(latest[key] for key in sorted(latest))
 
 
-@dataclass(frozen=True)
-class _DailyBalanceModel:
-    reconstruction: AccountDailyBalanceReconstruction
-    movement_dates: tuple[date, ...] = ()
-    prefix: tuple[int, ...] = (0,)
-
-    def amount(self, day):
-        anchor = self.reconstruction.anchor_points[0]
-        return (
-            anchor.debit_minor
-            + self.prefix[bisect_right(self.movement_dates, day)]
-            - self.prefix[bisect_right(self.movement_dates, anchor.date)]
-        )
-
-
 def _daily_balance_model(
     store, account, scope, sections, values, as_of, opening_status, opening, *, pending=None, cancelled=None
 ):
-    """One scoped, exact movement index per committed account/cutoff snapshot.
-
-    Reviewed values are interpretation authority at a shared date; raw source
-    observations remain independent comparison evidence, including after review.
-    """
+    """One source-date projection per committed account/cutoff snapshot."""
+    from parsetrail.core.account_source_balances import source_daily_model
 
     def build():
         _cancel(cancelled)
-        qualifications = [
-            "End-of-day reference includes that date's activity; days without recorded reviewed changes carry forward",
-            "Current accounting-date corrections restate reconstruction; complete account history is not established",
-        ]
-        observed, _unsupported = _observed(account, sections)
-        reviewed = tuple(p for p in _reviewed_points(values) if p.tracking_scope == account.tracking_scope)
-        suppressed = {
-            (row[9], row[11], row[12], row[2], row[4]) for row in values if row[8] == "source" and row[10] != "active"
-        }
-        raw_sections = tuple(row for row in sections if (row[1], row[13], row[14], row[5], row[3]) not in suppressed)
-        raw_eligible, _unsupported = _observed(account, raw_sections)
-        opening_points = ()
-        opening_day = None
-        if opening_status == "valid":
-            opening_day = date.fromisoformat(opening[2])
-            opening_points = (
-                AccountWorkspacePoint(
-                    "opening-reference:" + opening[0],
-                    opening_day,
-                    opening[1],
-                    "opening_reference",
-                    "Valid reviewed opening at its cutoff",
-                    tracking_scope=account.tracking_scope,
-                    references=(AccountWorkspaceReference("opening", opening[0], entry_key=opening[3]),),
-                ),
-            )
-        reviewed = tuple(p for p in (*reviewed, *opening_points) if p.date <= as_of)
-        eligible = tuple(p for p in (*raw_eligible, *reviewed) if p.date <= as_of)
-        if not eligible:
-            return _DailyBalanceModel(
-                AccountDailyBalanceReconstruction(
-                    "missing", as_of, None, qualifications=("Unknown: record a dated balance reference",)
-                )
-            )
-        latest = max(p.date for p in eligible)
-        anchors = tuple(p for p in reviewed if p.date == latest) or tuple(p for p in eligible if p.date == latest)
-        conflict = len({p.debit_minor for p in anchors}) > 1
-        if len(anchors) > 256:
-            qualifications.append(f"Showing 256 of {len(anchors)} anchor references; inspect Activity for all")
-            anchors = anchors[:256]
-        if conflict:
-            from dataclasses import replace
-
-            return _DailyBalanceModel(
-                AccountDailyBalanceReconstruction(
-                    "conflict",
-                    as_of,
-                    None,
-                    tuple(replace(p, status="conflict") for p in anchors),
-                    qualifications=(
-                        "Conflicting balance references at the latest eligible date; review dated values",
-                        *qualifications,
-                    ),
-                )
-            )
-        upper = as_of + timedelta(days=1) if as_of < date.max else None
-        movements = tuple(
-            (day, amount)
-            for day, amount in _totals(store, scope, end=upper, grouped=True, exclude_openings=True)
-            if amount != 0
-        )
-        prefix = [0]
-        for _day_value, amount in movements:
-            _cancel(cancelled)
-            prefix.append(prefix[-1] + amount)
-        earliest = min((p.date for p in eligible), default=latest)
-        if movements:
-            earliest = min(earliest, movements[0][0])
-        if opening_day is not None:
-            earliest = max(earliest, opening_day)
-        if pending is None:
+        pending_count = pending
+        if pending_count is None:
             pending_count = store.connection.execute(
                 "SELECT COUNT(*)" + _SOURCE_FROM + " WHERE " + _SOURCE_WHERE + " AND " + _PENDING, (scope,)
             ).fetchone()[0]
-        else:
-            pending_count = pending
-        if pending_count:
-            qualifications.append(f"{pending_count} pending source activity rows across all saved dates")
-        cutoff = max((date.fromisoformat(row[5]) for row in sections if row[5]), default=None)
-        if cutoff is None:
-            qualifications.append("No saved statement coverage; reference and recorded activity may be incomplete")
-        elif cutoff < as_of:
-            qualifications.append("Latest captured source ends before the inspection cutoff")
-        elif cutoff > as_of:
-            qualifications.append(
-                "Saved statement coverage extends after the inspection cutoff; future references excluded"
-            )
-        if any(not row[12] for row in sections):
-            qualifications.append("Source capture is incomplete; endpoints do not prove complete history")
-        if any(interval.kind == "gap" for interval in _coverage(sections)):
-            qualifications.append(
-                "Statement coverage gaps are carried forward under the no-recorded-activity assumption"
-            )
-        if account.tracking_scope == "principal_component":
-            qualifications.append("Principal component only; excludes accrued interest and payoff fees")
-        if any(p.series == "source_observed" for p in anchors):
-            qualifications.append("Statement endpoint is interpreted as end of day for reconstruction")
-        model = _DailyBalanceModel(
-            AccountDailyBalanceReconstruction(
-                "known", as_of, None, anchors, earliest, qualifications=tuple(qualifications)
-            ),
-            tuple(day for day, _amount in movements),
-            tuple(prefix),
-        )
-        selected_ids = {p.point_id for p in anchors}
-        comparisons = sorted(
-            (p for p in (*observed, *reviewed) if p.date <= as_of and p.point_id not in selected_ids),
-            key=lambda p: (p.date, p.point_id),
-        )
-        if len(comparisons) > 256:
-            qualifications.append(
-                f"Showing latest 256 of {len(comparisons)} reference comparisons; inspect Activity for all"
-            )
-        residuals = tuple(
-            AccountDailyBalanceResidual(p, model.amount(p.date), p.debit_minor - model.amount(p.date))
-            for p in comparisons[-256:]
-        )
-        from dataclasses import replace
-
-        return replace(
-            model,
-            reconstruction=replace(
-                model.reconstruction,
-                debit_minor=model.amount(as_of),
-                residuals=residuals,
-                qualifications=tuple(qualifications),
-            ),
+        return source_daily_model(
+            store, account, scope, sections, values, as_of, opening_status, opening, pending_count, cancelled
         )
 
     return store._read_snapshot_cached(("account_daily_balance", account.id, as_of), build)
 
 
-def _daily_balance_series(model, account, start, end, budget, cancelled):
-    """Bound daily closes before constructing objects, retaining exact extents."""
+def _daily_balance_series(model, start, end, budget, cancelled):
+    """Bound sparse source-date events before constructing calendar samples."""
     from dataclasses import replace
 
     reconstruction = model.reconstruction
     qualification = "; ".join(reconstruction.qualifications)
-    if reconstruction.status != "known" or start >= end:
+    if reconstruction.earliest_date is None or start >= end:
         return _series("daily_reconstructed", "Reconstructed daily balance", (), budget, qualification)
     start = max(start, reconstruction.earliest_date)
     if start >= end:
         return _series("daily_reconstructed", "Reconstructed daily balance", (), budget, qualification)
     last = end - timedelta(days=1)
     mandatory = {start, last}
-    anchor = reconstruction.anchor_points[0]
-    if start <= anchor.date < end:
-        mandatory.add(anchor.date)
     for day in model.movement_dates:
         _cancel(cancelled)
         if start <= day < end:
@@ -709,51 +576,71 @@ def _daily_balance_series(model, account, start, end, budget, cancelled):
             mandatory.add(residual.reference.date)
     total = (end - start).days
     if len(mandatory) > budget:
-        amounts = tuple(model.amount(day) for day in mandatory)
+        amounts = tuple(amount for day in mandatory if (amount := model.amount(day)) is not None)
         return AccountWorkspaceSeries(
             "daily_reconstructed",
             "Reconstructed daily balance",
             (),
             total,
-            min(amounts),
-            max(amounts),
+            min(amounts, default=None),
+            max(amounts, default=None),
             True,
             True,
             qualification + "; mandatory movement/reference days exceed point budget; narrow the range or use Activity",
         )
     selected = set(mandatory)
-    # Direct calendar sampling bounds work even for date.min/date.max ranges.
-    if len(mandatory) <= budget:
-        slots = budget - len(mandatory)
-        if total <= budget:
-            selected.update(start + timedelta(days=i) for i in range(total))
-        elif slots:
-            for i in range(slots):
-                selected.add(start + timedelta(days=(i * (total - 1)) // max(1, slots - 1)))
-    references = tuple(dict.fromkeys(ref for point in reconstruction.anchor_points for ref in point.references))
+    slots = budget - len(mandatory)
+    if total <= budget:
+        selected.update(start + timedelta(days=i) for i in range(total))
+    elif slots:
+        for i in range(slots):
+            selected.add(start + timedelta(days=(i * (total - 1)) // max(1, slots - 1)))
     points = []
-    segment = "reconstruction:" + anchor.date.isoformat()
-    movement_days = frozenset(model.movement_dates)
     for day in sorted(selected):
         _cancel(cancelled)
+        event = model.point(day)
         points.append(
-            AccountWorkspacePoint(
-                "daily-reconstructed:" + day.isoformat(),
-                day,
-                model.amount(day),
-                "daily_reconstructed",
-                "End-of-day reconstruction from "
-                + anchor.date.isoformat()
-                + "; current reviewed non-opening movements",
-                tracking_scope=account.tracking_scope,
-                references=references
-                + ((AccountWorkspaceReference("activity", account.id),) if day in movement_days else ()),
-                segment_id=segment,
-                mandatory=day in mandatory,
-            )
+            replace(event, point_id="daily-reconstructed:" + day.isoformat(), date=day, mandatory=day in mandatory)
         )
     result = _series("daily_reconstructed", "Reconstructed daily balance", points, budget, qualification)
     return replace(result, total_count=total, reduced=len(result.points) != total)
+
+
+def _daily_reference_update_series(model, start, end, budget, cancelled):
+    from dataclasses import replace
+
+    changes = tuple(
+        change
+        for change in model.changes
+        if start <= change.reference.date < end and change.difference_debit_minor not in (None, 0)
+    )
+    qualification = "Derived reference disagreements; no journal entries or balancing transactions"
+    if len(changes) > budget:
+        amounts = tuple(change.reference.debit_minor for change in changes)
+        return AccountWorkspaceSeries(
+            "reference_update",
+            "Balance reference updates",
+            (),
+            len(changes),
+            min(amounts),
+            max(amounts),
+            True,
+            True,
+            qualification + "; mandatory updates exceed point budget; narrow the range",
+        )
+    points = []
+    for change in changes:
+        _cancel(cancelled)
+        points.append(
+            replace(
+                change.reference,
+                point_id="reference-update:" + change.reference.date.isoformat(),
+                series="reference_update",
+                segment_id=None,
+                basis="Balance reference update / unexplained difference; no journal entry",
+            )
+        )
+    return _series("reference_update", "Balance reference updates", points, budget, qualification)
 
 
 def overview(store, account_id, *, as_of):
@@ -1310,7 +1197,8 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
         )
         reconstruction = daily.reconstruction
         daily_budget = max(point_budget // 2, point_budget - sum(len(item.points) for item in series))
-        series.insert(0, _daily_balance_series(daily, account, start, upper, daily_budget, cancelled))
+        series.insert(0, _daily_balance_series(daily, start, upper, daily_budget, cancelled))
+        series.insert(1, _daily_reference_update_series(daily, start, upper, point_budget, cancelled))
     # point_budget is for the whole snapshot, not multiplied by series count.
     from dataclasses import replace
 
