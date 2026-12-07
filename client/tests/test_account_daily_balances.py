@@ -1,5 +1,7 @@
 """Daily reconstruction is a qualified read, never a balance-fixing write."""
 
+from bisect import bisect_right
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -53,6 +55,20 @@ def curve(snapshot):
     return next(s for s in snapshot.series if s.series_id == "daily_reconstructed")
 
 
+def daily_points(snapshot):
+    """Read exact daily closes from the public sparse right-step representation."""
+
+    class StepPoints(dict):
+        def __missing__(self, day):
+            dates = tuple(self)
+            index = bisect_right(dates, day) - 1
+            if index < 0 or day > dates[-1]:
+                raise KeyError(day)
+            return replace(self[dates[index]], date=day)
+
+    return StepPoints((point.date, point) for point in curve(snapshot).points)
+
+
 def test_journals_do_not_supply_source_changes_or_invent_leading_history(tmp_path):
     with ProfileStore.create(tmp_path / "daily.db") as store:
         account(store)
@@ -61,10 +77,10 @@ def test_journals_do_not_supply_source_changes_or_invent_leading_history(tmp_pat
         movement(store, date(2026, 1, 12), -50, "later")
         value(store, amount=1000, day=date(2026, 1, 10))
         snapshot = history(store, start=date.min)
-        points = {p.date: p.debit_minor for p in curve(snapshot).points}
+        points = daily_points(snapshot)
         assert min(points) == snapshot.reconstruction.earliest_date == date(2026, 1, 10)
-        assert points[date(2026, 1, 10)] == points[date(2026, 1, 11)] == 1000
-        assert points[date(2026, 1, 12)] == points[date(2026, 1, 31)] == 1000
+        assert points[date(2026, 1, 10)].debit_minor == points[date(2026, 1, 11)].debit_minor == 1000
+        assert points[date(2026, 1, 12)].debit_minor == points[date(2026, 1, 31)].debit_minor == 1000
         assert curve(snapshot).total_count == 22
         assert snapshot.reconstruction.debit_minor == 1000
         assert "carry forward" in curve(snapshot).qualification
@@ -108,9 +124,9 @@ def test_latest_reviewed_conflict_no_older_fallback_and_correction(tmp_path):
         conflicted = history(store)
         assert conflicted.reconstruction.status == "conflict"
         assert {p.debit_minor for p in conflicted.reconstruction.anchor_points} == {1000, 2000}
-        points = {p.date: p.debit_minor for p in curve(conflicted).points}
-        assert points[date(2026, 1, 19)] == 100
-        assert points[date(2026, 1, 20)] is None
+        points = daily_points(conflicted)
+        assert points[date(2026, 1, 19)].debit_minor == 100
+        assert points[date(2026, 1, 20)].debit_minor is None
         value(store, amount=1000, day=date(2026, 1, 20), corrects=contrary.value_id)
         assert history(store).reconstruction.status == "known"
         assert first.value_id in {p.references[0].value_id for p in history(store).reconstruction.anchor_points}
@@ -168,9 +184,9 @@ def test_valid_opening_bounds_newer_reference_and_retirement_is_no_movement(tmp_
         snapshot = history(store, start=date.min)
         assert snapshot.reconstruction.earliest_date == date(2026, 1, 5)
         assert curve(snapshot).points[0].date == date(2026, 1, 5)
-        points = {p.date: p.debit_minor for p in curve(snapshot).points}
-        assert points[date(2026, 1, 19)] == 500
-        assert points[date(2026, 1, 20)] == 1000
+        points = daily_points(snapshot)
+        assert points[date(2026, 1, 19)].debit_minor == 500
+        assert points[date(2026, 1, 20)].debit_minor == 1000
         store.withdraw_reviewed_opening(
             "cash", expected_decision_version=opening.version, reason="Opening cannot be established"
         )
@@ -239,9 +255,9 @@ def test_current_correction_history_and_zero_net_old_date(tmp_path):
             "card", start=date(2026, 3, 1), end=date(2026, 5, 1), as_of=date(2026, 4, 30)
         )
         assert result.reconstruction.earliest_date == date.fromisoformat(evidence.payload.start.iso)
-        points = {p.date: p.debit_minor for p in curve(result).points}
-        assert points[date(2026, 4, 29)] == -3000
-        assert points[date(2026, 4, 30)] == -10000
+        points = daily_points(result)
+        assert points[date(2026, 4, 29)].debit_minor == -3000
+        assert points[date(2026, 4, 30)].debit_minor == -10000
         assert store.account_activity_page("card", kinds=("journal",)).total_count == 3
 
 
@@ -329,12 +345,12 @@ def test_transfer_legs_reconstruct_at_their_own_dates_without_expense(tmp_path):
         card = store.account_history_snapshot(
             "card", start=date(2026, 1, 1), end=date(2026, 2, 1), as_of=date(2026, 1, 31)
         )
-        checking_points = {p.date: p.debit_minor for p in curve(checked).points}
-        card_points = {p.date: p.debit_minor for p in curve(card).points}
-        assert checking_points[date(2026, 1, 2)] == 10000
-        assert checking_points[date(2026, 1, 3)] == 8000
-        assert card_points[date(2026, 1, 3)] == -12000
-        assert card_points[date(2026, 1, 5)] == -10000
+        checking_points = daily_points(checked)
+        card_points = daily_points(card)
+        assert checking_points[date(2026, 1, 2)].debit_minor == 10000
+        assert checking_points[date(2026, 1, 3)].debit_minor == 8000
+        assert card_points[date(2026, 1, 3)].debit_minor == -12000
+        assert card_points[date(2026, 1, 5)].debit_minor == -10000
         assert store.account_positions(as_of=date(2026, 1, 3)).transfer_clearing_debit_minor == 2000
         assert (
             store.reviewed_category_summary(kind="expense", start=date(2026, 1, 1), end=date(2026, 2, 1)).total_minor

@@ -9,6 +9,7 @@ from parsetrail.core.source_pipeline import build_source_evidence
 
 from .test_account_positions import _profile
 from .test_source_overlap import DEFINITION, account
+from .test_source_values import samples as samples
 
 
 def history(store, key="cash", **kwargs):
@@ -144,3 +145,59 @@ def test_assumed_export_dates_do_not_establish_a_coverage_span(tmp_path):
         assert not spans(snapshot, "activity_span")
         assert spans(snapshot) == [(date(2025, 12, 1), date(2026, 3, 1))]
         assert spans(snapshot, "unknown_coverage") == [(None, None)]
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_wells_unknown_period_is_uncertain_history_not_missing_coverage(tmp_path, samples, empty):
+    from datetime import timedelta
+
+    from .test_source_values import setup
+
+    path = tmp_path / "wells.db"
+    evidence = setup(path, samples, "wells-loan-pilot-definition.json", empty=empty)
+    closing = date.fromisoformat(evidence.payload.end.iso)
+    first = min([closing, *(date.fromisoformat(row.date.iso) for row in evidence.payload.accounts[0].rows)])
+    start, end = first - timedelta(days=20), closing + timedelta(days=21)
+    with ProfileStore.open(path, read_only=True) as store:
+        snapshot = store.account_history_snapshot("target", start=start, end=end, as_of=end - timedelta(days=1))
+        assert spans(snapshot, "uncertain_statement_history") == [(first, closing)]
+        assert spans(snapshot, "uncertain_coverage") == [(first, closing + timedelta(days=1))]
+        assert spans(snapshot) == [(start, first), (closing + timedelta(days=1), end)]
+        assert store.connection.execute("SELECT start_iso,start_provenance FROM SourceFacts").fetchone() == (
+            None,
+            "unknown",
+        )
+        assert any(
+            item.kind == "unknown_coverage"
+            for item in store.account_overview_snapshot("target", as_of=closing).coverage
+        )
+        assert store.connection.total_changes == 0
+
+
+def test_known_statement_coverage_wins_over_uncertain_document_history(tmp_path):
+    from .test_source_openings import DEFINITION as statement_definition
+    from .test_source_openings import _variant
+
+    path = tmp_path / "mixed.db"
+    evidence = _profile(path)
+    content = b"%PDF-synthetic-unknown-period"
+    changed = _variant(evidence, content)
+    changed = changed.model_copy(
+        update={
+            "payload": changed.payload.model_copy(
+                update={
+                    "start": changed.payload.start.model_copy(
+                        update={"iso": None, "raw": None, "provenance": "unknown", "locations": ()}
+                    )
+                }
+            )
+        }
+    )
+    with ProfileStore.open(path) as store:
+        store.import_source(content, statement_definition, changed, suffix=".pdf")
+        section = changed.payload.accounts[0]
+        store.bind_source_account(changed.source_sha256, section.source_identity, section.source_identity_form, "cash")
+        snapshot = history(store)
+        assert spans(snapshot, "uncertain_statement_history")
+        assert not spans(snapshot, "uncertain_coverage")
+        assert spans(snapshot) == [(date(2025, 12, 1), date(2026, 1, 1)), (date(2026, 2, 1), date(2026, 3, 1))]

@@ -11,7 +11,7 @@ from devtools.parser_engine_pilot.test_table_bank_source_output import DEFINITIO
 
 from . import test_source_values as source_values_tests
 from .test_account_anchors import value
-from .test_account_daily_balances import curve, history
+from .test_account_daily_balances import curve, daily_points, history
 from .test_account_positions import _profile, _review_and_post
 from .test_source_openings import _variant
 from .test_source_values import setup
@@ -20,7 +20,7 @@ samples = source_values_tests.samples
 
 
 def points(snapshot):
-    return {point.date: point for point in curve(snapshot).points}
+    return daily_points(snapshot)
 
 
 def copy_statement(store, original, *, label="repeat", offset=0, shift=0, move_first=0):

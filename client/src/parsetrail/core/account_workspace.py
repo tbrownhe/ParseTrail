@@ -381,6 +381,15 @@ def _chart_source_coverage(store, scope, sections, start, end):
         for row in sections
         if row[4] and row[5] and row[6] in {"observed", "derived"} and row[7] in {"observed", "derived"}
     ]
+    uncertain_sources = {
+        row[1]: row
+        for row in sections
+        if (not row[4] or row[6] not in {"observed", "derived"}) and row[5] and row[7] in {"observed", "derived"}
+    }
+    evidence_dates = [date.fromisoformat(row[5]) for row in uncertain_sources.values()]
+    uncertain_references = tuple(
+        AccountWorkspaceReference("original", row[0], row[1]) for row in uncertain_sources.values()
+    )
     for row in sections:
         if row[4] and row[5] and (row[6] not in {"observed", "derived"} or row[7] not in {"observed", "derived"}):
             intervals.append(
@@ -388,26 +397,57 @@ def _chart_source_coverage(store, scope, sections, start, end):
                     None, None, "unknown_coverage", (AccountWorkspaceReference("original", row[0], row[1]),)
                 )
             )
-    for owner, source, first, last, unknown in store.connection.execute(
-        "SELECT MIN(a.key),lower(hex(s.sha256)),"
+    for owner, source, kind, first, last, unknown in store.connection.execute(
+        "SELECT MIN(a.key),lower(hex(s.sha256)),sf.kind,"
         "MIN(CASE WHEN o.date_provenance IN ('observed','derived') THEN o.observed_date END),"
         "MAX(CASE WHEN o.date_provenance IN ('observed','derived') THEN o.observed_date END),"
         "SUM(CASE WHEN o.observed_date IS NULL OR o.date_provenance NOT IN ('observed','derived') THEN 1 ELSE 0 END)"
         + _SOURCE_FROM
         + " JOIN SourceFacts sf ON sf.extraction_id=x.id WHERE "
         + _SOURCE_WHERE
-        + " AND sf.kind='activity_export' GROUP BY s.sha256",
+        + " AND (sf.kind='activity_export' OR (sf.kind='statement' AND "
+        "(sf.start_iso IS NULL OR sf.start_provenance NOT IN ('observed','derived')))) GROUP BY s.sha256,sf.kind",
         (scope,),
     ):
         references = (AccountWorkspaceReference("original", owner, source),)
+        if kind == "statement":
+            if source in uncertain_sources and first is not None:
+                closing = date.fromisoformat(uncertain_sources[source][5])
+                evidence_dates.append(min(date.fromisoformat(first), closing))
+            continue
         if first is not None and last is not None:
             first, last = date.fromisoformat(first), date.fromisoformat(last)
             ranges.append((first, last))
             intervals.append(AccountWorkspaceInterval(first, last, "activity_span", references))
         if unknown:
             intervals.append(AccountWorkspaceInterval(None, None, "unknown_coverage", references))
+    uncertain_start = min(evidence_dates, default=None)
+    uncertain_end = max((date.fromisoformat(row[5]) for row in uncertain_sources.values()), default=None)
     for item in _uncovered_intervals(ranges, start, end):
-        intervals.append(AccountWorkspaceInterval(None if item.start == date.min else item.start, item.end, item.kind))
+        # A dated document history is uncertain context, never a manufactured
+        # monthly statement period. Established source ranges take precedence.
+        first = max(item.start, uncertain_start) if uncertain_start else item.end
+        after = (end if uncertain_end >= end else uncertain_end + timedelta(days=1)) if uncertain_end else item.start
+        last = min(item.end, after)
+        if first < last:
+            if item.start < first:
+                intervals.append(AccountWorkspaceInterval(None if item.start == date.min else item.start, first, "gap"))
+            intervals.append(AccountWorkspaceInterval(first, last, "uncertain_coverage", uncertain_references))
+            if last < item.end:
+                intervals.append(AccountWorkspaceInterval(last, item.end, "gap"))
+        else:
+            intervals.append(
+                AccountWorkspaceInterval(None if item.start == date.min else item.start, item.end, item.kind)
+            )
+    if evidence_dates:
+        intervals.append(
+            AccountWorkspaceInterval(
+                min(evidence_dates),
+                max(date.fromisoformat(row[5]) for row in uncertain_sources.values()),
+                "uncertain_statement_history",
+                uncertain_references,
+            )
+        )
     return intervals
 
 
@@ -632,11 +672,16 @@ def _daily_balance_model(
 
 
 def _daily_balance_series(model, start, end, budget, cancelled):
-    """Bound sparse source-date events before constructing calendar samples."""
+    """Render exact right steps without allocating repeated daily closes."""
     from dataclasses import replace
 
     reconstruction = model.reconstruction
-    qualification = "; ".join(reconstruction.qualifications)
+    qualification = "; ".join(
+        (
+            *reconstruction.qualifications,
+            "Exact step rendering retains all balance changes; repeated daily closes omitted",
+        )
+    )
     if reconstruction.earliest_date is None or start >= end:
         return _series("daily_reconstructed", "Reconstructed daily balance", (), budget, qualification)
     start = max(start, reconstruction.earliest_date)
@@ -644,11 +689,29 @@ def _daily_balance_series(model, start, end, budget, cancelled):
         return _series("daily_reconstructed", "Reconstructed daily balance", (), budget, qualification)
     last = end - timedelta(days=1)
     mandatory = {start, last}
-    for day in model.movement_dates:
+    previous = model.point(start)
+    for event in model.events:
         _cancel(cancelled)
+        if event.date <= start:
+            continue
+        if event.date >= end:
+            break
+        prior_state = previous.debit_minor, previous.status, previous.segment_id
+        state = event.debit_minor, event.status, event.segment_id
+        if state != prior_state:
+            mandatory.add(event.date)
+            # A right-step path already locates ordinary value changes exactly.
+            # Only a path break needs the previous day's endpoint to preserve
+            # the last known close without connecting across the discontinuity.
+            if event.segment_id != previous.segment_id or event.debit_minor is None or previous.debit_minor is None:
+                mandatory.add(event.date - timedelta(days=1))
+        previous = event
+    for change in model.changes:
+        _cancel(cancelled)
+        day = change.reference.date
         if start <= day < end:
             mandatory.add(day)
-            if day > start:
+            if day > start and change.difference_debit_minor != 0:
                 mandatory.add(day - timedelta(days=1))
     for residual in reconstruction.residuals:
         if start <= residual.reference.date < end:
@@ -667,15 +730,8 @@ def _daily_balance_series(model, start, end, budget, cancelled):
             True,
             qualification + "; mandatory movement/reference days exceed point budget; narrow the range or use Activity",
         )
-    selected = set(mandatory)
-    slots = budget - len(mandatory)
-    if total <= budget:
-        selected.update(start + timedelta(days=i) for i in range(total))
-    elif slots:
-        for i in range(slots):
-            selected.add(start + timedelta(days=(i * (total - 1)) // max(1, slots - 1)))
     points = []
-    for day in sorted(selected):
+    for day in sorted(mandatory):
         _cancel(cancelled)
         event = model.point(day)
         points.append(
