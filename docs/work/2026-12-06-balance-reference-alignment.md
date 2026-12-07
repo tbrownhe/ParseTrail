@@ -3,7 +3,7 @@
 Date: 2026-12-06. Components: desktop account read models and charts.
 Authorization: owner-reported OCCU/Citi discrepancies and future chart padding;
 owner confirmed the source-running app is closed. No live-profile writes.
-Implementation: complete.
+Implementation: active follow-up for a saved future inspection cutoff.
 Automated verification: 215 core integration tests, final 51 daily/source tests
 and 51 native UI tests pass; changed-file hooks pass.
 Design verification: existing account journey retained; native screenshots independently
@@ -153,5 +153,23 @@ Other-platform/native installed behavior remains untested. Source completeness,
 date proxies, current reference eligibility, graph-work and presentation-point
 limits remain explicit. Reduced chart samples are not exact reporting inputs.
 
-No implementation work remains within this correction. Owner acceptance is the
-next normal-use check; no new per-feature approval gate or release claim is added.
+## Follow-up: saved future inspection cutoff
+
+The owner supplied a screenshot whose inspection date is actually 2027-12-06,
+with a correctly derived Past-year start of 2026-12-06. Read-only selected
+presentation metadata confirms those dates, while Python and Qt both report today
+as 2026-12-06. A standalone Qt reproduction changes an unfocused date edit from
+2026-12-06 to 2027-12-06 with one mouse-wheel tick over its year section. This
+identifies a concrete accidental-edit path independent of the repaired plot padding.
+
+Plan: ignore wheel input on the account inspection and chart-start date controls,
+letting page scrolling continue; bound historical inspection to today, including
+restoration of saved future cutoffs; provide a clearly labelled Today reset. Keep
+intentional past cutoffs and Custom ranges, derive relative ranges from the actual
+cutoff, and preserve leap-day/year-one safeguards. No accounting data or core
+calculation changes. Source editing waits for owner confirmation that the app is
+closed. Commit this plan before runtime changes, then run focused range/restore/
+wheel/Today tests and proportionate native screenshots against an isolated profile.
+
+Owner acceptance remains the next normal-use check; no new per-feature approval
+gate or release claim is added.
