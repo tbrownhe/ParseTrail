@@ -142,8 +142,8 @@ assignment. Creating or assigning an account adds no spending.
 
 Use **Accounts** to inspect one account at a time. Find an account in the list or
 compact selector, then choose **Overview**, **Activity** or **Documents**. Overview
-leads with **Reconstructed daily balance**, using a dated balance reference and
-reviewed daily changes. Days without recorded changes carry forward, including gaps
+leads with **Reconstructed daily balance**, using parsed statement balances and
+activity independently of categorization. Days without new evidence carry forward, including gaps
 in statement coverage. Reference dates and qualifications remain visible; a flat
 segment does not certify complete history. Observed balances and reviewed book
 positions remain separate. An unknown book position can mean the opening still needs
@@ -155,12 +155,16 @@ then inspect the confirmation. For a principal-only loan such as MOHELA, enter t
 positive remaining principal owed, excluding accrued interest/payoff fees. That date's
 activity is already included. This records a dated fact without posting money or
 creating/replacing an opening. **Show balance reference details** retains the basis
-and comparisons; disagreements do not silently adjust journals or the plotted curve.
+and comparisons. New dated references can update the curve; amber diamonds and
+broken segments identify unexplained differences. These comparisons never adjust
+journals. Conflicting evidence leaves an unknown interval until a later resolved
+reference.
 
 **Inspect as of** sets the inclusive cutoff. **Past year** starts on the same calendar
 date one year before that cutoff; other relative ranges use calendar offsets too,
 with leap dates clamped to a valid day. Custom dates remain independent. Chart ranges
-only change visible history. Teal steps show reconstruction; observations are points
+only change visible history, and the chart ends at the selected cutoff without
+future padding. Teal steps show reconstruction; observations are points
 and the optional reviewed-book series is separate. Use the table/details for exact
 values and supporting
 evidence. Scope/attention notices explain missing evidence, gaps and conflicts.

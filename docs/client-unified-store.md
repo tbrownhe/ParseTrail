@@ -2059,27 +2059,59 @@ range, profile or writes invalidate presentation, and stale results cannot repla
 newer account data. Chart coordinates may use floats, but labels, details and sorting
 retain exact integers and calendar dates.
 
-`AccountDailyBalanceReconstruction` is a separate derived interpretation. It selects
-the latest eligible end-of-day reference through the inspection cutoff. At that date,
+`AccountDailyBalanceReconstruction` is a separate source-backed interpretation,
+independent of category posting and journal accounting-date corrections while its
+references remain eligible. Backdating activity can invalidate a manual opening
+under existing stale-opening rules; that invalid reference must leave the model.
+Routine
+reads project admitted normalized section/observation/component rows, without
+original BLOBs, full evidence reconstruction or per-row store calls. Each supported
+statement supplies its own dated balance curve from its closing and exact local
+movements. Include finite period-end charges; exclude period summaries from generic
+movement. Loan principal uses supported printed principal components with explicit
+parser signs, never the gross payment. Summary-only investments supply dated values
+without inventing intervening market returns. Date proxies and incomplete capture
+remain qualified. Overlapping statement projections are alternative evidence:
+compare them rather than adding repeated source movements together.
+
+For inspection inside a first statement, its supported printed opening can supply
+the absolute source basis before the inclusive period start. Its derived EOD date
+is the previous calendar day; first-day activity is applied once. It is never a
+reviewed opening decision or journal. Source metadata retains that boundary and
+provenance, without a future closing reference masquerading as current evidence.
+
+Activity exports instead require occurrence-aware union. Current scoped source
+rows and latest typed repeat/distinct decisions preserve same-source multiplicity,
+count explicit repeat groups once and retain distinct outside occurrences. Missing
+or pending identity decisions remain unknown rather than inferring identity from
+equal daily totals. Supporting group members must retain their outsider edges.
+Bounded ambiguity work degrades explicitly; category posting is not its input.
+
+It resolves eligible end-of-day references independently at each date. At that date,
 active reviewed dated values and a valid opening take precedence over raw supported
 statement observations; reviewed candidates must agree. Otherwise raw candidates
-must agree. Later raw dates remain eligible ahead of older reviewed dates. A latest-date
-conflict yields unknown rather than an older fallback or an import/ID tie winner.
+must agree. A conflict leaves the affected interval unknown until a later resolved
+reference; earlier known history remains available. No import/ID tie winner is used.
 Reviewed withdrawal/supersession suppresses raw fallback only for its exact source
 hash, identity/form, date and scope; source facts and comparison dots remain retained.
 
-Daily values equal the reference plus reviewed non-opening movements through the
-target day minus those through the reference day. Opening entries and their linked
-retirement inverses are excluded; ordinary correction/inverse/replacement arithmetic
-continues to restate current accounting-date history. Reference-day activity is
-already included. Days without recorded changes carry forward through coverage gaps,
-with pending/coverage/reference qualifications. This grants no claim of complete
-history or accrued interest; principal-only scope remains explicit. Before the first
-eligible reference/nonzero movement, or before a valid opening boundary, no arbitrary
-leading balance is fabricated. Other observations expose disagreement residuals;
-they do not silently reset the line or post balancing adjustments.
+Each reference governs its following interval using applicable source changes;
+end-of-day reference activity is already included. A statement closing also supports
+backprojection within its own evidenced period. A later reference does not rewrite
+earlier intervals. Derived `reference_changes` retain the previous projection, new
+reference and unexplained difference. Plot segments break at nonzero differences
+and unknown intervals; amber update markers retain linked evidence. These comparisons
+never create journals or reconciliation decisions. Explicit manual references inside
+a period govern subsequent source-derived changes until the next reference.
 
-The selected prefix model is shared within the verified snapshot. Daily samples are
+Days without new evidence carry forward through gaps, with source completeness,
+coverage, date basis and reference qualifications. This grants no claim of complete
+history or accrued interest; principal-only scope remains explicit. No arbitrary
+leading balance is fabricated before source history or a valid opening boundary,
+and backprojection never crosses an earlier conflicting reference. Reviewed books
+remain a separate series with their original correction arithmetic and opening rules.
+
+The selected sparse model is shared within the verified snapshot. Daily samples are
 bounded before allocation and retain exact event boundaries/extents or explicitly
 refuse an over-budget curve. Comparison/anchor metadata retains at most 256 entries
 with qualified truncation, after complete agreement checks. No daily SQL table or
