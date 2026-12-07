@@ -1077,6 +1077,7 @@ class AccountAnchors(QDialog):
             "account_anchor_changed_since_selection": "Account information, books or another saved review changed after selection. Review the refreshed facts.",
             "opening_decision_changed_since_selection": "The saved opening changed after selection. Review the refreshed opening and history.",
             "account_lifecycle_changed_since_selection": "The saved tracking decision changed after selection. Review the refreshed history.",
+            "account_closure_guided_correction_required": "This account has an evidence-assisted closure. Use Accounts → Close account… to correct its date or evidence. Tracking-only edits cannot replace that review.",
             "account_lifecycle_date_order": "The effective date cannot precede the previous tracking phase. Review the saved tracking dates and enter a date in the correct order.",
             "account_lifecycle_history_integrity": "Saved tracking history could not be verified. Check the profile before reviewing another tracking decision.",
             "opening_correction_requires_changed_basis": "The proposed opening matches the saved opening information. Enter a changed opening fact for a correction.",

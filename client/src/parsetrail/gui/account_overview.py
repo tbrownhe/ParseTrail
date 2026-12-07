@@ -34,6 +34,19 @@ class AccountOverview(QWidget):
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
         self.layout.setSpacing(2)
+        self.closure_row = QWidget(self)
+        closure_layout = QHBoxLayout(self.closure_row)
+        closure_layout.setContentsMargins(0, 0, 0, 0)
+        self.closure_summary = QLabel(self.closure_row)
+        self.closure_summary.setWordWrap(True)
+        self.closure_summary.setTextFormat(Qt.PlainText)
+        self.closure_summary.setAccessibleName("Saved account closure status and later evidence")
+        closure_layout.addWidget(self.closure_summary, 1)
+        self.review_closure = QPushButton("Review closure…", self.closure_row)
+        self.review_closure.clicked.connect(self._attention_clicked)
+        closure_layout.addWidget(self.review_closure)
+        self.layout.addWidget(self.closure_row)
+        self.closure_row.hide()
         cards = QGridLayout()
         cards.setVerticalSpacing(2)
         self.layout.addLayout(cards)
@@ -86,6 +99,8 @@ class AccountOverview(QWidget):
         self.set_message("Select an account to inspect its balance, history and documents.")
 
     def set_message(self, message):
+        self.closure_row.hide()
+        self.review_closure.setProperty("reference", None)
         self.facts.setText(message)
         self.fact_boxes[0].setTitle("Account overview")
         for box in self.fact_boxes[1:]:
@@ -101,6 +116,25 @@ class AccountOverview(QWidget):
     def set_snapshot(self, snapshot):
         account = snapshot.account
         kind = getattr(account, "kind", "asset")
+        closure = getattr(snapshot, "closure", None)
+        closure_attention = getattr(snapshot, "closure_attention", ())
+        self.closure_row.setVisible(closure is not None or bool(closure_attention))
+        closure_text = (
+            f"Closed · {closure.effective_date} · {closure.date_basis}" if closure else "Review account closure"
+        )
+        if closure:
+            remaining = (
+                "Remaining principal" if snapshot.tracking_scope == "principal_component" else "Remaining balance"
+            )
+            terminal = (
+                "zero inferred" if closure.balance_choice == "zero" and closure.terminal_value_active else "unknown"
+            )
+            closure_text += f" · {remaining}: {terminal}"
+        self.closure_summary.setText(closure_text + ("\n" + "\n".join(closure_attention) if closure_attention else ""))
+        self.closure_summary.setStyleSheet(
+            "background: #FFF4D6; color: #553A0D; padding: 4px;" if closure_attention else ""
+        )
+        self.review_closure.setProperty("reference", AccountWorkspaceReference("account_closure", snapshot.account_id))
 
         def money(value):
             return account_amount(value, kind, snapshot.currency)

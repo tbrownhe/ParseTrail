@@ -517,6 +517,21 @@ starts remain unknown. Dated values and closure/reopen records post no money and
 never zero residual books; display them separately from opening-based positions.
 See the [account-anchor record](work/2026-10-25-v2-account-anchors.md).
 
+Evidence-assisted financial-account closure records an explicitly confirmed
+closure date as known, approximate or inferred from linked other-account activity.
+Linked rows remain source evidence: they may already have reviewed interpretations
+and their inclusion creates or reclassifies no transaction. A separate explicit
+choice records either an inferred zero remaining tracked balance as a nonposting
+dated reference, or an unknown terminal balance. Principal-component closure says
+nothing about untracked interest or fees. Source observations remain unchanged,
+and residual reviewed books remain visible independently of this assertion.
+Correction retains prior closure/evidence history and retires only its own
+superseded terminal assertion; actual reopening preserves valid historical facts.
+Tracking-only metadata cannot replace an active guided closure: its correction
+must use the guided workflow so an unknown terminal assertion cannot disappear.
+Later contradictory source activity requires review rather than silently revising
+the closure. See the [closure work record](work/2026-12-07-account-closure.md).
+
 Reviewed source closing values are nonposting points under finite family/kind/scope
 and sign rules. Capital One printed positive principal owed becomes negative debit;
 Wells Fargo loan values are already debit signed. HSA cash components and whole

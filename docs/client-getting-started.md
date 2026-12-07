@@ -192,6 +192,26 @@ while retaining every balance change and break in known history.
 applicable value or ownership history. Select a row to inspect its original or use
 the existing review/correction workflow. Its **Back to account workspace** action
 returns to your account context. Activity does not introduce a second staging area.
+
+Use **Accounts → Close account…** (also in the selected account's **More…** menu)
+when an old financial account is closed but its final statement is missing. The
+guided search starts near its last evidence date and ranks other-account activity
+by amount and timing. Add one or more supporting rows, or explicitly continue
+without a match. Changing search filters does not change your chosen evidence.
+Choose the closure date and whether it is known, approximate or inferred from
+linked activity, then explicitly choose **Zero (inferred)** or **Unknown** for the
+remaining tracked balance. Principal-only accounts make that choice for principal,
+not untracked interest or fees. Review the proposal and confirm once.
+
+Closure does not create or reclassify transactions. Its inferred terminal reference
+is separate from immutable statement observations and residual reviewed books.
+The saved date/basis and **Review closure…** remain visible in Overview. Correct a
+mistaken closure or record an actual reopening with retained history; later
+contradictory source evidence is flagged for review rather than silently changing
+your decision.
+Use this guided review to correct its date or evidence; the older tracking-only
+editor cannot replace a guided closure.
+
 **Documents** retains the statement table and original viewer, including for financial
 accounts that have no statements yet.
 

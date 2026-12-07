@@ -381,6 +381,8 @@ class WorkspaceWindow(QMainWindow):
         self.add_financial_account_action.triggered.connect(self._add_account)
         self.edit_financial_account_action = accounts_menu.addAction("Edit financial account…")
         self.edit_financial_account_action.triggered.connect(self._edit_account)
+        self.close_account_action = accounts_menu.addAction("Close account…")
+        self.close_account_action.triggered.connect(self._close_account)
         self.import_account_setup_action = accounts_menu.addAction("Import account setup…")
         self.import_account_setup_action.triggered.connect(self._import_account_setup)
         self.export_account_setup_action = accounts_menu.addAction("Export account setup…")
@@ -806,6 +808,7 @@ class WorkspaceWindow(QMainWindow):
         self.account_more.setMenu(self.account_more_menu)
         self.account_more_menu.addAction(self.add_financial_account_action)
         self.account_more_menu.addAction(self.edit_financial_account_action)
+        self.account_more_menu.addAction(self.close_account_action)
         self.tangible_assets_action = self.account_more_menu.addAction(
             "Manage tangible assets…", self._review_tangible_assets
         )
@@ -1247,6 +1250,8 @@ class WorkspaceWindow(QMainWindow):
             exec_disposable(dialog)
             if dialog.saved_changes:
                 self._refresh_changed_profile()
+        elif route == "account_closure":
+            self._close_account()
         elif route == "account_edit":
             self._edit_selected_account()
         elif route == "valuation":
@@ -3937,6 +3942,30 @@ class WorkspaceWindow(QMainWindow):
 
         AccountAnchors(self.workspace.profile_path, parent=self).exec()
         self._refresh_changed_profile()
+
+    def _close_account(self) -> None:
+        if self.import_worker is not None or self._write_in_progress():
+            return
+        self.navigation.setCurrentRow(self.ACCOUNTS)
+        item = self.accounts_list.currentItem()
+        if item is None or item.data(Qt.UserRole + 1) == "tangible_asset":
+            QMessageBox.information(
+                self,
+                "Select a financial account",
+                "Select a financial account in Accounts to review its closure. Tangible assets use ownership events.",
+            )
+            return
+        from parsetrail.gui.account_closure import AccountClosure
+
+        dialog = AccountClosure(
+            self.workspace.profile_path,
+            item.data(Qt.UserRole),
+            self,
+            preferences_paths=self.workspace.preferences_paths,
+        )
+        exec_disposable(dialog)
+        if dialog.saved:
+            self._refresh_changed_profile()
 
     def _review_source_values(self) -> None:
         if self.import_worker is not None:

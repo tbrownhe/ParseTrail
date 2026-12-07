@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 46 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 47 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -45,7 +45,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 44; check `SCHEMA_VERSION`
+The current development profile schema is revision 47; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -57,6 +57,13 @@ Pre-34 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
 reset. Current migrations do not import or depend on the retired 1.x migration
 environment.
+
+Revision 47 adds immutable `AccountClosureReviews` and `AccountClosureEvidence`
+with integer links to existing lifecycle decisions, dated terminal references and
+source rows. Known/approximate/inferred closure and explicit zero/unknown balance
+choices remain queryable. Migration records no closures or inferred values and
+preserves every prior source, decision, journal and profile revision. Existing
+profiles require the registered upgrade, without reset or reimport.
 
 Revision 43 adds normalized `AssetEvents`, `AssetEventRevisions`, `AssetEventAssets`,
 `AssetEventReceipts`, `AssetEventAttributions`, `AssetEventJournalLinks` and
