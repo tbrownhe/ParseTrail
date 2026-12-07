@@ -303,6 +303,38 @@ def test_reduced_snapshot_retains_full_exact_extents(chart):
     assert "showing 1 of 10 points" in chart.status_label.text()
 
 
+@pytest.mark.parametrize("start", [date.min, date(2025, 12, 6), date(2026, 12, 6)])
+def test_actual_chart_viewport_ends_at_cutoff_after_render_fit_and_zoom(chart, qtbot, start):
+    cutoff = date(2026, 12, 6)
+    early = replace(_point("early"), date=date(2015, 1, 1))
+    latest = replace(_point("latest"), date=cutoff)
+    chart.show()
+    chart.set_snapshot(
+        _snapshot(
+            _series("source_observed", (early, latest)),
+            start=start,
+            end=date(2027, 1, 1),  # The inspection cutoff is the tighter bound.
+            as_of=cutoff,
+        )
+    )
+    qtbot.wait(30)
+    view = chart.plot.getViewBox()
+    expected_left = early.date if start == date.min else start
+    expected_left_ordinal = min(expected_left.toordinal(), cutoff.toordinal() - 1)
+    for _ in range(2):
+        chart.fit_to_data()
+        qtbot.wait(10)
+        assert view.viewRect().right() == pytest.approx(cutoff.toordinal())
+        assert view.viewRect().left() == pytest.approx(expected_left_ordinal)
+        # A zoom-out request cannot reveal a misleading future year either.
+        view.setXRange(expected_left_ordinal - 100, cutoff.toordinal() + 365, padding=0)
+        assert view.viewRect().right() <= cutoff.toordinal() + 1e-8
+    # Replacing a long history must clear its previous viewport constraints.
+    chart.set_snapshot(replace(chart.snapshot, start=date(2026, 11, 1), end=date(2026, 12, 1)))
+    assert view.viewRect().right() == pytest.approx(date(2026, 11, 30).toordinal())
+    assert view.viewRect().left() == pytest.approx(date(2026, 11, 1).toordinal())
+
+
 def test_coverage_bands_scope_detail_and_unknown_ownership(chart, qtbot):
     import pyqtgraph as pg
 

@@ -8,7 +8,7 @@ the table, sorting and detail text retain the original Python integers.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from itertools import groupby
 from math import isfinite
 
@@ -512,9 +512,25 @@ class AccountHistoryChart(QWidget):
 
     def fit_to_data(self):
         self._gui_thread()
-        self.plot.autoRange(padding=0.08)
+        snapshot = self.snapshot
+        if snapshot is None:
+            return
+        # X padding over a long history can look like a year of future data.
+        # Use the selected calendar window, independently of Y's visual padding.
+        cutoff = min(snapshot.as_of, snapshot.end - timedelta(days=1)).toordinal()
+        start = snapshot.start.toordinal()
+        if snapshot.start == date.min:
+            start = min((row.point.date.toordinal() for row in self.model.rows), default=cutoff)
+        # A single-day chart still needs width; blank space belongs before the
+        # cutoff, including at the earliest representable calendar date.
+        start = min(start, cutoff - 1)
+        self.plot.enableAutoRange(x=False, y=False)
+        self.plot.setLimits(xMin=start, xMax=cutoff, maxXRange=cutoff - start)
+        self.plot.setXRange(start, cutoff, padding=0)
         if self._extents:
             self.plot.setYRange(min(self._extents), max(self._extents), padding=0.08)
+        else:
+            self.plot.setYRange(-1, 1, padding=0)
 
     def _selected_id(self):
         index = self.proxy.mapToSource(self.table.currentIndex())
