@@ -2059,6 +2059,23 @@ range, profile or writes invalidate presentation, and stale results cannot repla
 newer account data. Chart coordinates may use floats, but labels, details and sorting
 retain exact integers and calendar dates.
 
+Chart coverage is a separate presentation projection. Within the requested range,
+grey bands include the complement before, between and after imported source
+intervals. Known statement endpoints are inclusive; captured CSV/activity-export
+spans use the earliest and latest known original transaction dates, grouped across
+canonical members of the account. Overlapping/adjacent ranges are unioned before
+computing gaps. Inferred activity spans never certify statement completeness or
+alter reconciliation/loan coverage checks. Unknown date boundaries remain qualified.
+
+Tangible grey bands precede recorded ownership evidence and start at the exclusive
+ownership end for every active disposal kind. When ownership start is unknown, an
+eligible active valuation can mark only first recorded asset evidence, not a new
+ownership assertion. Future, withdrawn, superseded, inactive-gift and post-disposal
+values do not supply that fallback. Unknown ownership is distinct from known ended
+ownership; no shading changes costs, estimates, journals or audit observations.
+All-available bands are clipped to available visible data without inventing a
+year-one history boundary or expanding the plot.
+
 `AccountDailyBalanceReconstruction` is a separate source-backed interpretation,
 independent of category posting and journal accounting-date corrections while its
 references remain eligible. Backdating activity can invalidate a manual opening

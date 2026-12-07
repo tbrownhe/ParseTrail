@@ -172,6 +172,11 @@ and the optional reviewed-book series is separate. Use the table/details for exa
 values and supporting
 evidence. Scope/attention notices explain missing evidence, gaps and conflicts.
 
+Grey bands mark dates where source coverage is not established, including before
+the first imported period and after the last. CSV spans are inferred from the
+earliest and latest captured transaction dates; they do not prove complete
+statement coverage. A carried-forward balance can continue through a grey band.
+
 **Activity** pages through this account's source activity, saved journal entries and
 applicable value or ownership history. Select a row to inspect its original or use
 the existing review/correction workflow. Its **Back to account workspace** action
@@ -183,6 +188,10 @@ Tangible assets show recorded acquisition evidence, carrying cost, entered valua
 observations and annual-rate estimates separately. Dashed estimates use the saved
 rate until the next observation; a missing rate leaves later estimates unknown.
 Ownership endings stop the holding estimate without inventing a zero market value.
+Grey bands also show dates before ownership evidence and after ownership ended.
+For a valuation-only asset, the first value marks recorded asset evidence while
+the actual ownership start remains unknown. Retained valuation and audit points
+remain available outside those boundaries.
 Use **Value / annual change** for valuation history and corrections, or the account's
 **More** menu for existing ownership-event and account-management actions. Tangible
 assets use purchase evidence from Activity and have no Documents tab. Payoff forecasts

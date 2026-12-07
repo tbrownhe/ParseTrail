@@ -3,10 +3,13 @@
 Date: 2026-12-06. Components: selected-account read models and charts.
 Authorization: owner requests leading/trailing missing-coverage shading, tangible
 ownership boundaries and CSV transaction-span coverage. No live-data writes.
-Implementation: planned; source edits wait for the owner to close the app.
-Automated verification: pending.
-Design verification: read-only design review complete; actual UI pending.
-Independent financial review: pending.
+Implementation: complete (`28190dc` core, `5f4116c` presentation).
+Automated verification: 115 core checks and 59 native UI checks passed; two targeted
+native caption rechecks passed; changed-file lint/hooks passed.
+Design verification: native source, CSV and tangible charts independently inspected
+at 900/1280 widths; minor caption overlap fixed and rechecked.
+Independent financial review: 11 focused tests and separate boundary checks passed;
+no remaining actionable findings.
 Owner acceptance: pending.
 Release authorization: not applicable; checkout development only.
 
@@ -47,4 +50,54 @@ canonical-account bindings. No schema, parser, original-byte or live-profile cha
 
 ## Result and remaining work
 
-Implementation and verification pending.
+Financial charts now include outer gaps and compute inferred CSV spans with one
+scoped grouped query across current extractions and canonical members. Statement
+verification and reconstruction remain unchanged. Tangible bands distinguish first
+asset/ownership evidence, unknown ownership and confirmed ownership end, preserving
+original blue ownership intervals and all valuation/audit points. A disposed asset's
+line ends before the shaded end day; no zero market value is created.
+
+All-available bands use unknown leading boundaries and clip to visible data, avoiding
+an invented year-one date or oversized graphics. Inferred activity details explain
+their limited basis. Grey means **coverage not established**, not absence of source
+activity or a claim of complete history. Ownership-event captions alternate vertical
+positions so nearby events remain readable at 900 pixels.
+
+Before editing, read-only process inventory confirmed no running profile client or
+ParseTrail window; the preceding owner closure authorization remained in effect.
+No external profile/settings edits, schema migration or runtime copying occurred.
+
+## Verification
+
+Windows x64; locked Python 3.13.15, Qt 6.11.2 and PyQtGraph 0.14.0. All tests use
+isolated synthetic profiles/preferences/catalogs and normal GC/assertions.
+
+- Core: `client/.venv/Scripts/python.exe -B -m pytest` with the account coverage,
+  account workspace, source-family workspace, daily/source balance and account
+  position modules, `-q -p no:cacheprovider`: **115 passed in 52.16s**, raw exit 0.
+  Tests cover inclusive statement endpoints, leading/trailing/internal gaps,
+  overlapping/adjacent unions, single/multiple CSV dates, ignored declared export
+  windows, assumed-date refusal, no sources, valuation-only assets and all five
+  disposal kinds plus withdrawal. Profile bytes/authoritative fields remain unchanged
+  under reads; no journal is created for coverage.
+- Native: account charts, source-balance UI, account workspace UI and daily-balance
+  UI with `--journey-native --journey-artifacts scratch/account-coverage-native`:
+  **59 passed in 31.52s**, raw exit 0 through shutdown. The environment's known COM
+  diagnostic printed without a failing exit. Actual source-to-window scenarios show
+  the correct 2026 cutoff and source carry continuing through grey regions.
+- After separating nearby ownership-event captions: **2 native asset checks passed
+  in 1.98s**, raw exit 0, at both sizes. Independent acceptance inspected the revised
+  screenshots and closed the minor overlap finding. These are scripted native
+  inspections of the existing journey, not new live discovery or owner acceptance.
+- Independent integrity: **11 focused coverage tests passed**, plus separate checks
+  that authoritative ownership dates override valuation hints, future/post-disposal
+  values cannot reopen ownership, and near-maximum dates do not overflow. Review
+  found no remaining accounting/evidence issue after precise grey-band wording.
+- Authorized disposable populated backup, 30 financial accounts: all-date history
+  first/warm median **80.241/79.496 ms**, p95 **138.957/136.739 ms**, at most 15 SELECTs
+  and zero original-byte reads. Approximately 8.1 MB peak traced overview allocation.
+  The original remained read-only and the disposable copy was removed. The existing
+  six mandatory-point-limited long histories remain explicitly limited.
+
+No implementation work remains. Other-platform installed behavior and owner normal
+use remain separate checks; no release or owner acceptance is implied.
