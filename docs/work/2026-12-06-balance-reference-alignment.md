@@ -13,21 +13,30 @@ Release authorization: not applicable; checkout maintenance only.
 ## Scope and controlling decisions
 
 The former latest-reference-only reconstruction distorts earlier balances when
-reviewed activity is incomplete. Resolve references independently for each date,
+reviewed activity is incomplete. The owner clarified that categorization must not
+gate evidence-based balances: use admitted parsed dates, amounts and applicable
+loan components independently of journals. Reconstruct each statement from its
+own evidence, comparing overlapping projections rather than summing repeated
+statement activity. Keep reviewed books as a separate optional series. Unsupported
+source shapes and contradictory evidence remain explicitly qualified or unknown.
+No original-document decoding is needed for this routine projection.
+
+Resolve references independently for each date,
 retaining same-date reviewed precedence, exact source suppression and scope/sign
 rules. Each resolved end-of-day reference governs its following interval. Include
-that day's reviewed movements once in the prior projection, then compare that
+that day's applicable source movements once in the prior projection, then compare that
 projection with the new reference. Show any difference as a derived **Balance
 reference update**, never a transaction, accounting adjustment or reconciliation
 success. Later references must not rewrite earlier intervals.
 
 A conflicting reference date ends known history on the previous day. History stays
 unknown until the next resolved reference. Backprojection of the earliest reference
-over reviewed history remains available only when that earliest reference resolves;
+over source history remains available only when that earliest reference resolves;
 never cross an earlier conflict or a valid opening lower bound. Preserve incomplete
-review, source coverage and principal-only qualifications. Separate plot segments
+source completeness, coverage and principal-only qualifications. Separate plot segments
 at unexplained updates and unknown intervals; retain exact reference/projection
-details and provenance. Reference differences can change as review proceeds.
+details and provenance. Source-based curves must remain unchanged by category
+posting. Explicit source corrections and balance-reference edits can change them.
 
 The X viewport must end at the selected inclusive cutoff (bounded by requested
 exclusive end), without future padding. All-available starts with available history;
@@ -42,7 +51,9 @@ mutation is required. Private evidence and logs stay outside Git.
 
 ## Verification plan
 
-- Synthetic multi-reference alignment, unchanged history after later references,
+- Synthetic statement-local reconstruction before/after category posting,
+  overlapping evidence without double counting, unsupported source qualifications,
+  multi-reference alignment, unchanged history after later references,
   same-day precedence, once-only movement, conflicting dates/recovery, opening
   bounds, withdrawal/suppression, exact integers and bounded output.
 - Actual plot limits for past-year/all-available/single-day ranges; separated paths
