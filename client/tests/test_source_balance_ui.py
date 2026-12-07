@@ -63,7 +63,7 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
                     assert amount_at(observation.date) == observation.debit_minor
         qtbot.wait(40)
         assert chart.plot.getViewBox().viewRect().right() == pytest.approx(
-            date(2026, 12, 6).toordinal(), rel=0, abs=1e-8
+            max(date(2026, 12, 6), date.today()).toordinal(), rel=0, abs=1e-8
         )
         assert "Parsed source evidence" in view.overview.fact_labels[0].text()
         artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
@@ -74,7 +74,7 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
         gaps = [(item.start, item.end) for item in chart.snapshot.intervals if item.kind == "gap"]
         assert gaps == [(date(2025, 12, 6), date(2026, 1, 1)), (date(2026, 2, 1), date(2026, 12, 7))]
         assert chart.plot.getViewBox().viewRect().right() == pytest.approx(
-            date(2026, 12, 6).toordinal(), rel=0, abs=1e-8
+            max(date(2026, 12, 6), date.today()).toordinal(), rel=0, abs=1e-8
         )
         artifacts.capture("past-year-restored-cutoff", window)
     finally:

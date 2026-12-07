@@ -1147,7 +1147,20 @@ class WorkspaceWindow(QMainWindow):
         if reference is None or self._closing or self._write_in_progress():
             return
         route = reference.route
-        if route == "original":
+        if route == "account_document":
+            if (
+                reference.account_id == self.account_workspace.account_id
+                and reference.source_sha256
+                and self.account_documents_browser.reveal_source(reference.source_sha256)
+            ):
+                self.account_workspace.tabs.setCurrentIndex(self.account_workspace.DOCUMENTS)
+            else:
+                QMessageBox.information(
+                    self,
+                    "Supporting document unavailable",
+                    "This document is no longer available in the selected account. Refresh the account and try again.",
+                )
+        elif route == "original":
             from parsetrail.core.original_navigation import (
                 OriginalDocumentRequest,
                 OriginalJournalRequest,

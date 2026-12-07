@@ -7,12 +7,12 @@ the table, sorting and detail text retain the original Python integers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from itertools import groupby
 from math import isfinite
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QThread, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QTableView,
@@ -141,7 +142,8 @@ class AccountHistoryChart(QWidget):
     """Reusable read-only chart, exact table and explicit reference handoff.
 
     Embedded/reusable: its QWidget parent owns all Qt children. There are no
-    workers, database handles, plot timers or independent top-level windows.
+    workers, database handles or independent top-level windows. Its parent-owned
+    timer defers evidence navigation until the native popup has finished hiding.
     The shell owns range/cutoff queries, cancellation and stale-result rejection.
     """
 
@@ -153,6 +155,16 @@ class AccountHistoryChart(QWidget):
         self._references = ()
         self._extents = ()
         self._scope_notes = ()
+        self._plot_generation = 0
+        self._marker_items = []
+        self._point_submenus = []
+        self._document_titles = {}
+        self._point_menu = QMenu(self)
+        self._point_menu.triggered.connect(self._point_action)
+        self._pending_point_route = None
+        self._point_route_timer = QTimer(self)
+        self._point_route_timer.setSingleShot(True)
+        self._point_route_timer.timeout.connect(self._dispatch_point_route)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.scope_label = QLabel(self)
@@ -182,10 +194,11 @@ class AccountHistoryChart(QWidget):
         )
         self.plot.setAccessibleName("Account history plot; exact values available in the history table")
         self.plot.setToolTip(
-            "Scroll to zoom the time axis; Fit chart restores the range. "
+            "Right-click a dot to inspect its evidence. Scroll to zoom; Fit chart restores the range. "
             "In a scrolling page, use the page scrollbar to reach exact values below."
         )
         self.plot.setFocusPolicy(Qt.NoFocus)
+        self.plot.scene().sigMouseClicked.connect(self._plot_clicked)
         self.plot.setMinimumHeight(170)
         self.plot.setMouseEnabled(x=True, y=False)
         self.plot.showGrid(x=True, y=True, alpha=0.15)
@@ -266,6 +279,8 @@ class AccountHistoryChart(QWidget):
 
     def clear(self):
         self._gui_thread()
+        self.dismiss_point_actions()
+        self._marker_items = []
         self.snapshot = None
         self._extents = ()
         self.plot.clear()
@@ -292,9 +307,10 @@ class AccountHistoryChart(QWidget):
         self.clear()
         self.status_label.setText(f"History unavailable: {message}. Account details remain available above.")
 
-    def set_snapshot(self, snapshot: AccountHistorySnapshot):
+    def set_snapshot(self, snapshot: AccountHistorySnapshot, *, document_titles=None):
         self._gui_thread()
         self.snapshot = snapshot
+        self._document_titles = dict(document_titles or {})
         financial = snapshot.product_type != "tangible_asset"
         self.reconstruction_toggle.setVisible(financial)
         self.book_toggle.setVisible(financial)
@@ -313,6 +329,8 @@ class AccountHistoryChart(QWidget):
         if snapshot is None:
             return
         selected = self._selected_id()
+        self.dismiss_point_actions()
+        self._marker_items = []
         direction = -1 if snapshot.account_kind == "liability" else 1
         meaning = "amount owed" if direction == -1 else "value / balance"
         range_label = "All available dates" if snapshot.start == date.min else snapshot.start.isoformat()
@@ -452,7 +470,7 @@ class AccountHistoryChart(QWidget):
                         coordinates.append(None)
                         omitted += 1
                         continue
-                    coordinates.append((point.date.toordinal(), value))
+                    coordinates.append((point.date.toordinal(), value, point))
                     plotted += 1
                 for known, run in groupby(coordinates, key=lambda pair: pair is not None):
                     if known:
@@ -563,11 +581,11 @@ class AccountHistoryChart(QWidget):
         elif self.reconstruction_toggle.isChecked() and any(
             s.series_id == "daily_reconstructed" and s.points for s in snapshot.series
         ):
-            summary = "Teal steps reconstruct daily closes from source evidence; dots are dated observations."
+            summary = "Teal steps: reconstructed daily closes. Dots: dated observations (right-click for evidence)."
         elif self.book_toggle.isChecked() and any(s.series_id == "book" and s.points for s in snapshot.series):
-            summary = "Opening-based reviewed books: brown steps; dots: observations."
+            summary = "Opening-based reviewed books: brown steps. Dots: observations (right-click for evidence)."
         else:
-            summary = "Dots: observations. Dashed: annual-rate estimates. ×: audit history."
+            summary = "Dots: observations (right-click for evidence). Dashed: annual-rate estimates. ×: audit history."
         if "gap" in bands:
             summary += " Grey: coverage not established."
         if "uncertain_coverage" in bands:
@@ -606,17 +624,21 @@ class AccountHistoryChart(QWidget):
             yield series
 
     def _plot_run(self, series_id, coordinates):
-        x, y = zip(*coordinates, strict=True)
+        x, y, points = zip(*coordinates, strict=True)
+        item = None
         if series_id == "daily_reconstructed":
             self.plot.plot(x, y, pen=pg.mkPen("#087e86", width=2), stepMode="right")
         elif series_id == "book":
-            self.plot.plot(x, y, pen=pg.mkPen("#934c00", width=2), stepMode="right", symbol="s", symbolSize=5)
+            item = self.plot.plot(
+                x, y, data=points, pen=pg.mkPen("#934c00", width=2), stepMode="right", symbol="s", symbolSize=5
+            )
         elif series_id == "tangible_estimated":
             self.plot.plot(x, y, pen=pg.mkPen("#7643a0", width=2, style=Qt.DashLine))
         elif series_id == "reference_update":
-            self.plot.plot(
+            item = self.plot.plot(
                 x,
                 y,
+                data=points,
                 pen=None,
                 symbol="d",
                 symbolSize=11,
@@ -629,9 +651,108 @@ class AccountHistoryChart(QWidget):
                 if series_id == "tangible_audit"
                 else (("d", "#a44115") if series_id == "reviewed_value" else ("o", "#17629b"))
             )
-            self.plot.plot(
-                x, y, pen=None, symbol=symbol, symbolSize=9, symbolPen=pg.mkPen(color, width=1.5), symbolBrush=color
+            item = self.plot.plot(
+                x,
+                y,
+                data=points,
+                pen=None,
+                symbol=symbol,
+                symbolSize=9,
+                symbolPen=pg.mkPen(color, width=1.5),
+                symbolBrush=color,
             )
+        if item is not None:
+            self._marker_items.append(item.scatter)
+
+    def _clear_point_menu(self):
+        # QMenu.clear() removes actions but does not destroy addMenu() children.
+        # Dispose them explicitly so old action data cannot retain snapshots.
+        for submenu in self._point_submenus:
+            submenu.close()
+            submenu.clear()
+            submenu.deleteLater()
+        self._point_submenus = []
+        self._point_menu.clear()
+
+    def dismiss_point_actions(self):
+        """Cancel popup/queued navigation when the owner's scope becomes stale."""
+        self._plot_generation += 1
+        self._point_menu.close()
+        self._clear_point_menu()
+        self._pending_point_route = None
+        self._point_route_timer.stop()
+
+    def _plot_clicked(self, event):
+        if (
+            event.button() != Qt.RightButton
+            or self.snapshot is None
+            or not self.plot.getViewBox().sceneBoundingRect().contains(event.scenePos())
+        ):
+            return
+        hits = {}
+        for scatter in self._marker_items:
+            if scatter.isVisible():
+                for spot in scatter.pointsAt(scatter.mapFromScene(event.scenePos())):
+                    point = spot.data()
+                    hits[point.series, point.point_id] = point
+        if not hits:
+            return
+        event.accept()
+        self._clear_point_menu()
+        points = sorted(hits.values(), key=lambda p: (p.date, p.point_id))
+        if len(points) > 50:
+            self._point_menu.addAction(
+                f"{len(points)} overlapping points; showing 50. Zoom in or use the exact table."
+            ).setEnabled(False)
+        for point_index, point in enumerate(points[:50], 1):
+            label = f"{point.date} · {_amount(point.debit_minor, self.model.currency, self.model.direction)} · {point.basis[:72]}"
+            if len(points) == 1:
+                self._point_menu.addAction(label).setEnabled(False)
+                menu = self._point_menu
+            else:
+                menu = self._point_menu.addMenu(f"{point_index}. {label}")
+                self._point_submenus.append(menu)
+            documents = {}
+            histories = []
+            for reference in point.references:
+                if reference.source_sha256:
+                    documents.setdefault(reference.source_sha256, reference)
+                if reference.route != "original" or (reference.entry_key and not reference.source_sha256):
+                    histories.append(reference)
+            for index, (source, reference) in enumerate(documents.items(), 1):
+                title = self._document_titles.get(source, f"Supporting document {index}")
+                action = menu.addAction("Show document: " + title)
+                action.setData(
+                    (
+                        self.snapshot,
+                        self._plot_generation,
+                        replace(reference, route="account_document", account_id=self.snapshot.account_id),
+                    )
+                )
+            for reference in dict.fromkeys(histories):
+                action = menu.addAction("View saved " + _reference_label(reference).lower() + "…")
+                action.setData((self.snapshot, self._plot_generation, reference))
+            if not documents and not histories:
+                menu.addAction("No linked document or saved history for this point").setEnabled(False)
+        self._point_menu.popup(event.screenPos().toPoint())
+
+    def _point_action(self, action):
+        context = action.data()
+        if context is None:
+            return
+        snapshot, generation, reference = context
+        if self.snapshot is not snapshot or generation != self._plot_generation:
+            return
+        self._pending_point_route = context
+        # Let the native popup finish hiding before navigation starts a preview.
+        self._point_route_timer.start(0)
+
+    def _dispatch_point_route(self):
+        context, self._pending_point_route = self._pending_point_route, None
+        if context is not None:
+            snapshot, generation, reference = context
+            if self.snapshot is snapshot and generation == self._plot_generation:
+                self.routeRequested.emit(reference)
 
     def fit_to_data(self):
         self._gui_thread()
@@ -662,8 +783,6 @@ class AccountHistoryChart(QWidget):
                 angle=0,
                 movable=False,
                 pen=pg.mkPen("#000000", width=1.25),
-                label="Zero reference",
-                labelOpts={"position": 0.06, "color": "#202020"},
             )
             self.today_line = pg.InfiniteLine(
                 today,
@@ -671,7 +790,7 @@ class AccountHistoryChart(QWidget):
                 movable=False,
                 pen=pg.mkPen("#187a3c", width=1.5),
                 label="Today",
-                labelOpts={"position": 0.98, "color": "#156b35", "anchors": [(1, 0.5), (1, 0.5)]},
+                labelOpts={"position": 0.98, "color": "#156b35", "angle": 90, "anchors": [(1, 1), (1, 1)]},
             )
             for guide in (self.zero_line, self.today_line):
                 guide.setZValue(-2)

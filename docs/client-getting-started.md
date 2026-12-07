@@ -170,10 +170,13 @@ Chart ranges only change inspected history. Balances and source shading stop at 
 selected cutoff. **Fit chart** includes a black zero reference and a green **Today**
 line. For a historical cutoff, the extra display through Today is labelled **Not
 evaluated**, without extending balances. Manual zoom can focus on another part of
-the history; Fit restores the references. Teal steps show reconstruction; observations are points
-and the optional reviewed-book series is separate. Use the table/details for exact
-values and supporting
-evidence. Scope/attention notices explain missing evidence, gaps and conflicts.
+the history; Fit restores the references. Teal steps show reconstruction; observations
+are points and the optional reviewed-book series is separate. Right-click an
+observation to open its supporting statement in **Accounts → Documents**, with the
+original preview visible. Overlapping points offer separate choices. Saved manual
+values open their value history instead. The table/details remain available for
+exact values and keyboard access to supporting evidence. Scope/attention notices
+explain missing evidence, gaps and conflicts.
 
 Grey bands mark dates where source coverage is not established, including before
 the first imported period and after the last. CSV spans are inferred from the

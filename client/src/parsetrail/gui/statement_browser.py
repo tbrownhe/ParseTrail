@@ -160,6 +160,23 @@ class StatementBrowser(QWidget):
     def selected_source(self):
         return self.table.selected_source()
 
+    def document_titles(self):
+        """Current admitted inventory labels; no document/store reads."""
+        return {row.source_sha256: document_title(row) + " · " + document_period(row) for row in self._documents}
+
+    def reveal_source(self, source):
+        """Explicit chart navigation reveals exactly this account's document."""
+        summary = next((row for row in self._documents if row.source_sha256 == source), None)
+        if summary is None or (self.compact and self._account_id not in summary.associated_account_ids):
+            return False
+        self.search.clear()
+        if not self.table.select_source(source):
+            return False
+        if not self._preview_visible:
+            self._toggle_preview()
+        self.sync_selection()
+        return self.selected_source == source
+
     def _profile_owner(self):
         # An embedded browser borrows the window's already retained controller;
         # it must not keep an additional actor lease alive after window.close().

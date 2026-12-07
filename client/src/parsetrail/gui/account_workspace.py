@@ -273,12 +273,16 @@ class AccountWorkspace(QWidget):
         if active:
             self._schedule()
         else:
+            if self._chart is not None:
+                self._chart.dismiss_point_actions()
             self._read_timer.stop()
             self._requested_keys.clear()
             for controller in self.jobs.values():
                 controller.cancel_reads()
 
     def invalidate(self):
+        if self._chart is not None:
+            self._chart.set_loading()
         self._generation += 1
         self._loaded.clear()
         self._requested_keys.clear()
@@ -294,6 +298,8 @@ class AccountWorkspace(QWidget):
             self._read_timer.start(0)
 
     def _tab_changed(self, *_args):
+        if self._chart is not None and self.tabs.currentIndex() != self.OVERVIEW:
+            self._chart.dismiss_point_actions()
         self.browser.set_active(self._active and self.tabs.currentIndex() == self.DOCUMENTS)
         self._schedule()
         self._save_timer.start(250)
@@ -325,6 +331,8 @@ class AccountWorkspace(QWidget):
         return date.min if self.range_preset.currentData() is None else self.range_start.date().toPython()
 
     def _range_changed(self, *_args, custom=True):
+        if self._chart is not None:
+            self._chart.set_loading()
         if custom:
             self.range_preset.blockSignals(True)
             self.range_preset.setCurrentIndex(self.range_preset.findData(-1))
@@ -471,7 +479,7 @@ class AccountWorkspace(QWidget):
                 f"Account {result.account_id} · {result.currency} · {result.tracking_scope.replace('_', ' ')}"
             )
         elif kind == "history":
-            self._ensure_chart().set_snapshot(result)
+            self._ensure_chart().set_snapshot(result, document_titles=self.browser.document_titles())
         else:
             self.activity.set_snapshot(
                 result,
@@ -566,6 +574,8 @@ class AccountWorkspace(QWidget):
                 Path(name).unlink(missing_ok=True)
 
     def shutdown(self):
+        if self._chart is not None:
+            self._chart.dismiss_point_actions()
         self._closed = True
         self._active = False
         self._read_timer.stop()
@@ -575,6 +585,8 @@ class AccountWorkspace(QWidget):
             controller.close()
 
     def set_workspace(self, workspace):
+        if self._chart is not None:
+            self._chart.clear()
         for controller in self.jobs.values():
             controller.close()
             controller.deleteLater()
