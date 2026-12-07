@@ -721,7 +721,8 @@ class AccountHistoryChart(QWidget):
                     histories.append(reference)
             for index, (source, reference) in enumerate(documents.items(), 1):
                 title = self._document_titles.get(source, f"Supporting document {index}")
-                action = menu.addAction("Show document: " + title)
+                action = menu.addAction("Show document" if len(documents) == 1 else "Show document: " + title)
+                action.setToolTip(title)
                 action.setData(
                     (
                         self.snapshot,

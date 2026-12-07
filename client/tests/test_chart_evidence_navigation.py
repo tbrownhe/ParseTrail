@@ -45,8 +45,8 @@ def test_source_dot_opens_its_exact_document_and_guides_are_compact(qtbot, chart
         document_titles={source: "Synthetic source statement"},
     )
     menu = click_dot(qtbot, chart)
-    action = next(a for a in menu.actions() if a.text().startswith("Show document:"))
-    assert "Synthetic source statement" in action.text()
+    action = next(a for a in menu.actions() if a.text() == "Show document")
+    assert action.toolTip() == "Synthetic source statement"
     with qtbot.waitSignal(chart.routeRequested) as emitted:
         qtbot.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(action).center())
     assert emitted.args == [replace(reference, route="account_document")]
@@ -58,7 +58,7 @@ def test_manual_value_and_overlap_do_not_invent_document_links(qtbot, chart):
     manual = AccountWorkspaceReference("dated_value", "cash", value_id=9)
     chart.set_snapshot(_snapshot(_series("reviewed_value", (_point("manual", references=(manual,)),))))
     menu = click_dot(qtbot, chart)
-    assert not any(a.text().startswith("Show document:") for a in menu.actions())
+    assert not any(a.text().startswith("Show document") for a in menu.actions())
     with qtbot.waitSignal(chart.routeRequested) as emitted:
         action = next(a for a in menu.actions() if a.isEnabled())
         qtbot.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(action).center())
@@ -73,13 +73,13 @@ def test_manual_value_and_overlap_do_not_invent_document_links(qtbot, chart):
     assert len(choices) == 2
     assert choices[0].title() != choices[1].title()
     targets = [
-        next(a.data()[2].source_sha256 for a in sub.actions() if a.text().startswith("Show document:"))
+        next(a.data()[2].source_sha256 for a in sub.actions() if a.text().startswith("Show document"))
         for sub in choices
     ]
     assert set(targets) == {"1" * 64, "2" * 64}
     qtbot.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(choices[1].menuAction()).center())
     qtbot.waitUntil(choices[1].isVisible, timeout=3000)
-    selected = next(a for a in choices[1].actions() if a.text().startswith("Show document:"))
+    selected = next(a for a in choices[1].actions() if a.text().startswith("Show document"))
     with qtbot.waitSignal(chart.routeRequested) as emitted:
         qtbot.mouseClick(choices[1], Qt.LeftButton, pos=choices[1].actionGeometry(selected).center())
     assert emitted.args[0].source_sha256 == "2" * 64
@@ -90,7 +90,7 @@ def test_background_hidden_series_and_stale_menu_do_not_navigate(qtbot, chart):
     snapshot = _snapshot(_series("source_observed", (_point("source", references=(reference,)),)))
     chart.set_snapshot(snapshot)
     menu = click_dot(qtbot, chart)
-    old = next(a.data() for a in menu.actions() if a.text().startswith("Show document:"))
+    old = next(a.data() for a in menu.actions() if a.text().startswith("Show document"))
     chart.set_snapshot(replace(snapshot, profile_revision=2))
     # The same action context cannot activate in a replacement snapshot.
     from PySide6.QtGui import QAction
@@ -137,7 +137,7 @@ def test_multiple_documents_and_queued_action_cancelled_on_clear(qtbot, chart):
     references = tuple(AccountWorkspaceReference("original", "cash", source_sha256=str(i) * 64) for i in (1, 2))
     chart.set_snapshot(_snapshot(_series("source_observed", (_point("combined", references=references),))))
     menu = click_dot(qtbot, chart)
-    actions = [a for a in menu.actions() if a.text().startswith("Show document:")]
+    actions = [a for a in menu.actions() if a.text().startswith("Show document")]
     assert {a.data()[2].source_sha256 for a in actions} == {"1" * 64, "2" * 64}
     routed = []
     chart.routeRequested.connect(routed.append)
@@ -176,7 +176,7 @@ def test_dot_routes_to_documents_reveals_filter_and_loads_original(qtbot, qapp, 
         menu = click_dot(qtbot, chart)
         artifacts.capture("02-dot-context-menu", window)
         artifacts.capture("02a-menu-actions", menu)
-        action = next(a for a in menu.actions() if a.text().startswith("Show document:"))
+        action = next(a for a in menu.actions() if a.text().startswith("Show document"))
         qtbot.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(action).center())
         qtbot.waitUntil(lambda: view.tabs.currentIndex() == view.DOCUMENTS)
         loaded(qtbot, browser)
@@ -200,7 +200,7 @@ def test_dot_routes_to_documents_reveals_filter_and_loads_original(qtbot, qapp, 
             view.tabs.setCurrentIndex(view.OVERVIEW)
             settled(qtbot, view, "overview", "history")
             menu = click_dot(qtbot, chart)
-            action = next(a for a in menu.actions() if a.text().startswith("Show document:"))
+            action = next(a for a in menu.actions() if a.text().startswith("Show document"))
             chart._point_action(action)
             change()
             assert chart._pending_point_route is None
@@ -209,7 +209,7 @@ def test_dot_routes_to_documents_reveals_filter_and_loads_original(qtbot, qapp, 
         view.tabs.setCurrentIndex(view.OVERVIEW)
         settled(qtbot, view, "overview", "history")
         menu = click_dot(qtbot, chart)
-        action = next(a for a in menu.actions() if a.text().startswith("Show document:"))
+        action = next(a for a in menu.actions() if a.text().startswith("Show document"))
         chart._point_action(action)
         view.set_workspace(workspace)
         assert chart.snapshot is None and chart._pending_point_route is None
