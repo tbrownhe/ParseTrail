@@ -140,7 +140,20 @@ def _export_union(store, curves, source_rows, export_rows, movement_rows, accoun
     )
 
 
-def source_daily_model(store, account, scope, sections, values, as_of, opening_status, opening, pending, cancelled):
+def source_daily_model(
+    store,
+    account,
+    scope,
+    sections,
+    values,
+    as_of,
+    opening_status,
+    opening,
+    pending,
+    cancelled,
+    *,
+    include_closures=True,
+):
     from parsetrail.core.account_workspace import (
         _SOURCE_FROM,
         AccountDailyBalanceReconstruction,
@@ -170,6 +183,10 @@ def source_daily_model(store, account, scope, sections, values, as_of, opening_s
     reviewed = tuple(
         p for p in _reviewed_points(values) if p.tracking_scope == account.tracking_scope and p.date <= as_of
     )
+    if include_closures:
+        from parsetrail.core.account_closure import unknown_references
+
+        reviewed += unknown_references(store, account, as_of)
     suppressed = {
         (row[9], row[11], row[12], row[2], row[4]) for row in values if row[8] == "source" and row[10] != "active"
     }
@@ -628,7 +645,7 @@ def source_daily_model(store, account, scope, sections, values, as_of, opening_s
                 references=refs,
             )
         if chosen is not None and events and (points or prior_projection != amount):
-            difference = amount - prior_projection if prior_projection is not None else None
+            difference = amount - prior_projection if amount is not None and prior_projection is not None else None
             handoffs.append(AccountDailyBalanceReferenceChange(chosen, prior_projection, difference))
         events.append(
             AccountWorkspacePoint(
@@ -653,7 +670,11 @@ def source_daily_model(store, account, scope, sections, values, as_of, opening_s
         reference = events[first_known]
         for index in range(first_known - 1, -1, -1):
             check()
-            if events[index].status == "conflict" or event_deltas[index + 1] is None:
+            if (
+                events[index].status == "conflict"
+                or event_deltas[index + 1] is None
+                or any(ref.route == "account_closure" for ref in events[index].references)
+            ):
                 break
             events[index] = replace(
                 events[index],

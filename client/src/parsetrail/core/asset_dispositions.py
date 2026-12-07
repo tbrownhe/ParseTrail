@@ -1707,7 +1707,32 @@ def estimated_net_worth(store, *, as_of, account_ids=None):
             else:
                 position = positions.get(account.id)
                 amount = position.position_debit_minor if position else None
+                basis = "journal_position"
                 limitations = list(position.coverage_warnings) if position else ["Account position unavailable"]
+                from parsetrail.core.account_closure import attention as closure_attention
+                from parsetrail.core.account_closure import current_record
+
+                closure = current_record(store, account.id, as_of=as_of)
+                if closure is not None:
+                    closure_notes = closure_attention(store, account.id, closure, as_of=as_of)
+                    if closure.balance_choice == "zero" and closure.terminal_value_active and not closure_notes:
+                        amount, basis = 0, "closure_inferred"
+                        limitations.append(
+                            "User-inferred zero remaining at closure for "
+                            + closure.tracking_scope.replace("_", " ")
+                            + "; no journal settlement inferred"
+                        )
+                    else:
+                        amount, basis = None, "closure_unknown"
+                        limitations.extend(closure_notes or ("Terminal balance requires closure review",))
+                    limitations.append(
+                        "Reviewed book balance remains separate: "
+                        + (
+                            str(position.position_debit_minor) + " signed minor units"
+                            if position and position.position_debit_minor is not None
+                            else "unknown"
+                        )
+                    )
                 if position is not None and position.position_debit_minor is None:
                     limitations.insert(0, f"Opening {position.opening_status}; established position unavailable")
                 if position and position.pending_activity_rows:
@@ -1725,7 +1750,7 @@ def estimated_net_worth(store, *, as_of, account_ids=None):
                         account.name,
                         account.kind,
                         amount,
-                        "journal_position",
+                        basis,
                         "; ".join(limitations) or "Reviewed journal position; not a certified current balance",
                     )
                 )

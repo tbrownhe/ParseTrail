@@ -128,6 +128,8 @@ class AccountOverviewSnapshot:
     acquisition_dates: tuple[date, ...] = ()
     institution_name: str | None = None
     reconstruction: AccountDailyBalanceReconstruction | None = None
+    closure: object | None = None
+    closure_attention: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -861,6 +863,16 @@ def overview(store, account_id, *, as_of):
         reconstruction = _daily_balance_model(
             store, account, scope, sections, values, as_of, opening_status, opening, pending=pending
         ).reconstruction
+        from parsetrail.core.account_closure import attention as closure_attention
+        from parsetrail.core.account_closure import current_record
+
+        closure = current_record(store, account.id, as_of=as_of)
+        closure_notes = closure_attention(store, account.id, closure, as_of=as_of)
+        attention.extend(
+            AccountWorkspaceAttention("account_closure", note, AccountWorkspaceReference("account_closure", account.id))
+            for note in closure_notes
+        )
+        extra.update(closure=closure, closure_attention=closure_notes)
     if tangible:
         facts = _tangible_facts(store, account, scope, as_of)
         # Tangible observations use the existing deterministic (date, revision)

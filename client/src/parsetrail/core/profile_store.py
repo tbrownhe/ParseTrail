@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 46
+SCHEMA_VERSION = 47
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -1734,6 +1734,7 @@ class ProfileStore:
                             if cancelled is not None and cancelled():
                                 raise ProfileFormatError("profile_audit_cancelled")
                     for check in (
+                        self._validate_account_closures,
                         self._validate_journal_retirements,
                         self._validate_opening_decision_histories,
                         self._validate_transfer_history,
@@ -7978,6 +7979,64 @@ class ProfileStore:
         )
 
     @_store_transaction(write=False, source_scope=False)
+    def account_closure_snapshot(self, account_id: str):
+        from parsetrail.core.account_closure import snapshot
+
+        return snapshot(self, account_id)
+
+    def _validate_account_closures(self):
+        from parsetrail.core.account_closure import validate_records
+
+        validate_records(self)
+
+    @_store_transaction(write=False, source_scope=False)
+    def search_account_closure_evidence(
+        self,
+        account_id: str,
+        *,
+        start,
+        end,
+        description="",
+        sort_order="suggested",
+        page=0,
+        page_size=100,
+        cancelled=None,
+    ):
+        from parsetrail.core.account_closure import search
+
+        return search(
+            self,
+            account_id,
+            start=start,
+            end=end,
+            description=description,
+            sort_order=sort_order,
+            page=page,
+            page_size=page_size,
+            cancelled=cancelled,
+        )
+
+    @_store_transaction(write=False, source_scope=False)
+    def preview_account_closure(self, request):
+        from parsetrail.core.account_closure import preview
+
+        return preview(self, request)
+
+    @_store_transaction(write=True, source_scope=False)
+    def confirm_account_closure(self, preview):
+        from parsetrail.core.account_closure import confirm
+
+        return confirm(self, preview)
+
+    @_store_transaction(write=True, source_scope=False)
+    def reopen_account_closure(self, account_id: str, *, effective_date, reason, expected_basis_sha256):
+        from parsetrail.core.account_closure import reopen
+
+        return reopen(
+            self, account_id, effective_date=effective_date, reason=reason, expected_basis_sha256=expected_basis_sha256
+        )
+
+    @_store_transaction(write=False, source_scope=False)
     def account_overview_snapshot(self, account_id: str, *, as_of: date):
         from parsetrail.core.account_workspace import overview
 
@@ -13159,6 +13218,44 @@ class ProfileStore:
         expected_version: str | None,
         expected_basis_sha256: str,
     ) -> AccountLifecycleDecision:
+        if state == "closed":
+            history = self._read_account_lifecycle(account_id)
+            if (
+                history
+                and history[0].state == "closed"
+                and self.connection.execute(
+                    "SELECT 1 FROM AccountClosureReviews WHERE lifecycle_revision_id=?", (history[0].revision_id,)
+                ).fetchone()
+            ):
+                raise ProfileFormatError("account_closure_guided_correction_required")
+        return self._append_account_lifecycle(
+            account_id,
+            state=state,
+            effective_date=effective_date,
+            reason=reason,
+            expected_version=expected_version,
+            expected_basis_sha256=expected_basis_sha256,
+        )
+
+    def _append_account_lifecycle(
+        self,
+        account_id: str,
+        *,
+        state: str,
+        effective_date: date,
+        reason: str,
+        expected_version: str | None,
+        expected_basis_sha256: str,
+    ) -> AccountLifecycleDecision:
+        """Validated append inside its service's already owned write transaction.
+
+        Guided closure saves use this private operation so their lifecycle and
+        terminal reference always change together, without a public bypass flag.
+        """
+        from parsetrail.core.transactions import TransactionOwnershipError, owns_write_transaction
+
+        if not owns_write_transaction(self.connection):
+            raise TransactionOwnershipError("account_lifecycle_write_transaction_required")
         self._anchor_write_start(reason)
         try:
             self._require_active_account_identity(account_id)

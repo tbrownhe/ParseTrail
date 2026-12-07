@@ -44,9 +44,9 @@ def test_genuine45_all_rows_hashes_revisions_triggers_and_fk_are_identical_then_
     with closing(sqlite3.connect(path)) as connection:
         objects = asset_objects(connection)
         counters = connection.execute("SELECT * FROM ProfileState").fetchall()
-    assert migrations.upgrade_profile(path) == "v2_0046"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     adopted = path.read_bytes()
-    assert migrations.upgrade_profile(path) == "v2_0046"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     assert path.read_bytes() == adopted
     with ProfileStore.open(path) as store:
         migrations._verify_protected_rows(store.connection, protected)
@@ -95,7 +95,7 @@ def test_cancelled_migration_preserves_exact_old45_bytes_and_reopens(tmp_path, m
 
         def cancel_after_ddl(connection, protected, **kwargs):
             verify(connection, protected, **kwargs)
-            assert connection.execute("PRAGMA user_version").fetchone() == (46,)
+            assert connection.execute("PRAGMA user_version").fetchone() == (migrations.REVISIONS[-1].schema_version,)
             cancelled[0] = True
 
         monkeypatch.setattr(migrations, "_verify_protected_rows", cancel_after_ddl)

@@ -122,6 +122,7 @@ READ_METHODS = frozenset(
     opening_review_snapshot opening_review_basis earliest_source_openings
     opening_decision opening_decision_history account_anchor_snapshot source_dated_value_snapshot
     account_positions account_overview_snapshot account_history_snapshot account_activity_page
+    account_closure_snapshot search_account_closure_evidence preview_account_closure
     financial_journal_summary reviewed_category_summary monthly_budget_summary
     reviewed_journal_export tangible_asset_values tangible_asset_value_history preview_tangible_asset_value
     category_budget_history category_budget_targets
@@ -155,6 +156,7 @@ WRITE_METHODS = frozenset(
     withdraw_tangible_asset_value save_reconciliation_decision
     record_statement_source_review record_opening_source_review record_reviewed_dated_value
     record_reviewed_source_value withdraw_reviewed_dated_value record_account_lifecycle
+    confirm_account_closure reopen_account_closure
     post_reviewed_opening correct_reviewed_opening withdraw_reviewed_opening post_reviewed_manual_opening
     add_financial_account update_financial_account add_category_account ensure_builtin_category
     rename_category_account set_category_budget_rate bind_source_account clear_source_account_binding
