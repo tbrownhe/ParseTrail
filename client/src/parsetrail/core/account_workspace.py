@@ -356,6 +356,85 @@ def _coverage(sections):
     return tuple(result)
 
 
+def _uncovered_intervals(ranges, start, end, kind="gap"):
+    """Complement inclusive source ranges in the requested half-open window."""
+    cursor = start
+    result = []
+    for first, last in sorted(ranges):
+        if first > last or last < start or first >= end:
+            continue
+        first = max(start, first)
+        after = end if last >= end else last + timedelta(days=1)
+        if first > cursor:
+            result.append(AccountWorkspaceInterval(cursor, first, kind))
+        cursor = max(cursor, after)
+    if cursor < end:
+        result.append(AccountWorkspaceInterval(cursor, end, kind))
+    return tuple(result)
+
+
+def _chart_source_coverage(store, scope, sections, start, end):
+    """Chart context only: inferred exports never become verified statements."""
+    intervals = [item for item in _coverage(sections) if item.kind != "gap"]
+    ranges = [
+        (date.fromisoformat(row[4]), date.fromisoformat(row[5]))
+        for row in sections
+        if row[4] and row[5] and row[6] in {"observed", "derived"} and row[7] in {"observed", "derived"}
+    ]
+    for row in sections:
+        if row[4] and row[5] and (row[6] not in {"observed", "derived"} or row[7] not in {"observed", "derived"}):
+            intervals.append(
+                AccountWorkspaceInterval(
+                    None, None, "unknown_coverage", (AccountWorkspaceReference("original", row[0], row[1]),)
+                )
+            )
+    for owner, source, first, last, unknown in store.connection.execute(
+        "SELECT MIN(a.key),lower(hex(s.sha256)),"
+        "MIN(CASE WHEN o.date_provenance IN ('observed','derived') THEN o.observed_date END),"
+        "MAX(CASE WHEN o.date_provenance IN ('observed','derived') THEN o.observed_date END),"
+        "SUM(CASE WHEN o.observed_date IS NULL OR o.date_provenance NOT IN ('observed','derived') THEN 1 ELSE 0 END)"
+        + _SOURCE_FROM
+        + " JOIN SourceFacts sf ON sf.extraction_id=x.id WHERE "
+        + _SOURCE_WHERE
+        + " AND sf.kind='activity_export' GROUP BY s.sha256",
+        (scope,),
+    ):
+        references = (AccountWorkspaceReference("original", owner, source),)
+        if first is not None and last is not None:
+            first, last = date.fromisoformat(first), date.fromisoformat(last)
+            ranges.append((first, last))
+            intervals.append(AccountWorkspaceInterval(first, last, "activity_span", references))
+        if unknown:
+            intervals.append(AccountWorkspaceInterval(None, None, "unknown_coverage", references))
+    for item in _uncovered_intervals(ranges, start, end):
+        intervals.append(AccountWorkspaceInterval(None if item.start == date.min else item.start, item.end, item.kind))
+    return intervals
+
+
+def _tangible_chart_intervals(facts, start, end, as_of):
+    """Evidence shading does not assert a new ownership or valuation fact."""
+    owned_start, owned_end = facts["ownership_start"], facts["ownership_end"]
+    first = owned_start
+    before_kind = "before_ownership_evidence"
+    if first is None and not facts["inactive_gift"]:
+        first = min(
+            (p.date for p in facts["observed"] if p.date <= as_of and (owned_end is None or p.date < owned_end)),
+            default=None,
+        )
+        before_kind = "before_asset_evidence"
+    result = [AccountWorkspaceInterval(owned_start, owned_end, "ownership")]
+    boundary = min(end, owned_end or end, first or end)
+    if start < boundary:
+        result.append(
+            AccountWorkspaceInterval(
+                None if start == date.min else start, boundary, before_kind if first else "ownership_unknown"
+            )
+        )
+    if owned_end is not None and max(start, owned_end) < end:
+        result.append(AccountWorkspaceInterval(max(start, owned_end), end, "ownership_ended"))
+    return result
+
+
 def _value_rows(store, members_json):
     # Admitted immutable decisions: routine projection does not re-admit a saved
     # source proof or reconstruct its location graph. Explicit editing still does.
@@ -1024,8 +1103,8 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
     _cancel(cancelled)
     account, members, scope = _scope(store, account_id)
     sections = _sections(store, scope)
-    intervals = list(_coverage(sections))
     upper = min(end, as_of + timedelta(days=1)) if as_of < date.max else end
+    intervals = []
     values, lifecycle = _value_rows(store, scope), _lifecycle_rows(store, scope)
     series = []
     reconstruction = None
@@ -1080,7 +1159,7 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
                     )
                 )
         series.append(_series("ownership", "Ownership events", ownership, point_budget))
-        intervals.append(AccountWorkspaceInterval(facts["ownership_start"], facts["ownership_end"], "ownership"))
+        intervals.extend(_tangible_chart_intervals(facts, start, upper, as_of))
         projections = _projection_points(facts, start, upper, cancelled, point_budget)
         series.append(
             _series(
@@ -1097,6 +1176,7 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
                 "A recorded purchase return requires explicit value review; the entered estimate may be stale"
             )
     else:
+        intervals.extend(_chart_source_coverage(store, scope, sections, start, upper))
         observed, unsupported = _observed(account, sections)
         series.append(
             _series(
