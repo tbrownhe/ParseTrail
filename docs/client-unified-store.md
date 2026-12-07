@@ -2076,6 +2076,23 @@ ownership; no shading changes costs, estimates, journals or audit observations.
 All-available bands are clipped to available visible data without inventing a
 year-one history boundary or expanding the plot.
 
+Unknown-start statements with known closing dates supply a separate recorded-history
+context envelope from exact captured activity/closing dates. Gaps inside that
+envelope use a lighter pattern, with unknown period starts and intervening gaps
+explicitly qualified. Established printed coverage takes precedence. The envelope
+does not establish monthly boundaries or change verification/source facts.
+
+The desktop requests at most 10,000 snapshot points. Exact right-step reconstruction
+retains every amount/status/segment transition, reference/comparison date and visible
+endpoint; previous-day endpoints are needed only at path breaks. Omitting repeated
+unchanged closes is exact geometry, not approximate downsampling. Excess essential
+boundaries still produce explicit limits. Reference guides are separate graphics:
+Y fit includes zero and a black zero line; X fit includes actual calendar Today with
+a green label. Historical series and source bands remain clipped to inspection;
+any added viewport through Today is separately marked not evaluated. Manual zoom
+is intentional and Fit restores reference visibility. Guides never create account
+values, journals or inferred coverage, including on an unknown/empty chart.
+
 `AccountDailyBalanceReconstruction` is a separate source-backed interpretation,
 independent of category posting and journal accounting-date corrections while its
 references remain eligible. Backdating activity can invalidate a manual opening

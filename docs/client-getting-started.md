@@ -166,8 +166,11 @@ with leap dates clamped to a valid day. Custom dates remain independent. Inspect
 covers history through today at the latest; saved future inspection dates reset
 to today. **Today** restores the current cutoff. Scrolling over the inspection or
 chart-start date leaves it unchanged; use typing, arrow keys or the calendar to edit.
-Chart ranges only change visible history, and the chart ends at the selected cutoff without
-future padding. Teal steps show reconstruction; observations are points
+Chart ranges only change inspected history. Balances and source shading stop at the
+selected cutoff. **Fit chart** includes a black zero reference and a green **Today**
+line. For a historical cutoff, the extra display through Today is labelled **Not
+evaluated**, without extending balances. Manual zoom can focus on another part of
+the history; Fit restores the references. Teal steps show reconstruction; observations are points
 and the optional reviewed-book series is separate. Use the table/details for exact
 values and supporting
 evidence. Scope/attention notices explain missing evidence, gaps and conflicts.
@@ -176,6 +179,11 @@ Grey bands mark dates where source coverage is not established, including before
 the first imported period and after the last. CSV spans are inferred from the
 earliest and latest captured transaction dates; they do not prove complete
 statement coverage. A carried-forward balance can continue through a grey band.
+Light patterned regions show recorded statement history whose period boundaries
+are unknown, such as Wells loan statements that print only a closing date. Their
+bounds come from captured activity/statement dates; monthly starts and complete
+coverage are not assumed. Exact EOD steps omit repeated unchanged daily values,
+while retaining every balance change and break in known history.
 
 **Activity** pages through this account's source activity, saved journal entries and
 applicable value or ownership history. Select a row to inspect its original or use
