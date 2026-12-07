@@ -230,11 +230,16 @@ def test_reconstruction_default_exact_residuals_and_reference_handoff(chart, qtb
 
 
 @pytest.mark.parametrize("status", ["missing", "conflict"])
-def test_unavailable_reconstruction_has_actionable_qualified_state(chart, status):
+def test_unavailable_reconstruction_has_actionable_qualified_state(chart, qtbot, status):
     metadata = AccountDailyBalanceReconstruction(status, date(2026, 11, 30), None)
     chart.set_snapshot(_snapshot(reconstruction=metadata))
     assert not chart.reconstruction_toggle.isEnabled()
-    assert not chart.plot.isVisible()
+    chart.show()
+    qtbot.wait(10)
+    assert chart.plot.isVisible()
+    assert chart.model.rowCount() == 0
+    assert chart.zero_line.value() == 0
+    assert chart.today_line.value() == date.today().toordinal()
     assert (
         "record a dated balance" if status == "missing" else "conflicting latest balance"
     ) in chart.status_label.text()
@@ -287,7 +292,9 @@ def test_source_balance_handoffs_are_separate_paths_with_exact_details(chart, qt
     assert "no ledger entry changed" in chart.details.toPlainText()
     chart.scope_details_button.click()
     assert "Balance reference update 2026-11-10" in chart.details.toPlainText()
-    assert chart.plot.getViewBox().viewRect().right() == pytest.approx(date(2026, 11, 30).toordinal(), rel=0, abs=1e-8)
+    assert chart.plot.getViewBox().viewRect().right() == pytest.approx(
+        max(date(2026, 11, 30), date.today()).toordinal(), rel=0, abs=1e-8
+    )
     assert chart.grab().save(str(journey_artifacts / f"source-balance-update-{width}.png"))
 
 
@@ -319,6 +326,35 @@ def test_calendar_axis_preserves_dates_and_no_intraday_labels(qapp):
         assert axis.tickStrings([ordinal, ordinal + 0.5, ordinal + 1], 1, 1) == ["2026-03-08", "", "2026-03-09"]
     finally:
         axis.deleteLater()
+
+
+@pytest.mark.parametrize("amount", [50000, -50000, 0, None])
+def test_zero_and_today_are_references_with_unknown_history_explicit(chart, qtbot, amount):
+    import pyqtgraph as pg
+
+    chart.set_snapshot(_snapshot(_series("source_observed", (_point("reference", amount=amount),))))
+    chart.show()
+    qtbot.wait(20)
+    low, high = chart.plot.viewRange()[1]
+    assert low <= 0 <= high
+    assert chart.zero_line.value() == 0 and chart.zero_line.pen.color().name() == "#000000"
+    assert chart.today_line.value() == date.today().toordinal()
+    assert chart.today_line.label.format == "Today"
+    assert chart.plot.getViewBox().viewRect().right() >= date.today().toordinal()
+    assert chart.model.rowCount() == 1
+    assert chart.model.rows[0].point.debit_minor == amount
+    assert all(max(item.xData) <= date(2026, 11, 30).toordinal() for item in chart.plot.listDataItems())
+    context = [
+        i
+        for i in chart.plot.getPlotItem().items
+        if isinstance(i, pg.LinearRegionItem) and i.data(0) == "outside_inspection"
+    ]
+    if date.today() > date(2026, 12, 1):
+        assert context and context[0].getRegion()[0] == date(2026, 12, 1).toordinal()
+        assert "not evaluated" in chart.scope_label.text()
+    if amount is None:
+        assert chart._empty_label is not None
+        assert chart.plot.isVisible()
 
 
 def test_unplottable_amount_remains_exact_and_scope_series_separate(chart):
@@ -356,7 +392,7 @@ def test_reduced_snapshot_retains_full_exact_extents(chart):
 
 
 @pytest.mark.parametrize("start", [date.min, date(2025, 12, 6), date(2026, 12, 6)])
-def test_actual_chart_viewport_ends_at_cutoff_after_render_fit_and_zoom(chart, qtbot, start):
+def test_actual_chart_viewport_includes_today_after_render_fit_and_zoom(chart, qtbot, start):
     cutoff = date(2026, 12, 6)
     early = replace(_point("early"), date=date(2015, 1, 1))
     latest = replace(_point("latest"), date=cutoff)
@@ -372,18 +408,19 @@ def test_actual_chart_viewport_ends_at_cutoff_after_render_fit_and_zoom(chart, q
     qtbot.wait(30)
     view = chart.plot.getViewBox()
     expected_left = early.date if start == date.min else start
-    expected_left_ordinal = min(expected_left.toordinal(), cutoff.toordinal() - 1)
+    expected_right = max(cutoff, date.today()).toordinal()
+    expected_left_ordinal = min(expected_left.toordinal(), expected_right - 1)
     for _ in range(2):
         chart.fit_to_data()
         qtbot.wait(10)
-        assert view.viewRect().right() == pytest.approx(cutoff.toordinal(), rel=0, abs=1e-8)
+        assert view.viewRect().right() == pytest.approx(expected_right, rel=0, abs=1e-8)
         assert view.viewRect().left() == pytest.approx(expected_left_ordinal, rel=0, abs=1e-8)
         # A zoom-out request cannot reveal a misleading future year either.
         view.setXRange(expected_left_ordinal - 100, cutoff.toordinal() + 365, padding=0)
-        assert view.viewRect().right() <= cutoff.toordinal() + 1e-8
+        assert view.viewRect().right() <= expected_right + 1e-8
     # Replacing a long history must clear its previous viewport constraints.
     chart.set_snapshot(replace(chart.snapshot, start=date(2026, 11, 1), end=date(2026, 12, 1)))
-    assert view.viewRect().right() == pytest.approx(date(2026, 11, 30).toordinal(), rel=0, abs=1e-8)
+    assert view.viewRect().right() == pytest.approx(max(date(2026, 11, 30), date.today()).toordinal(), rel=0, abs=1e-8)
     assert view.viewRect().left() == pytest.approx(date(2026, 11, 1).toordinal(), rel=0, abs=1e-8)
 
 
@@ -401,7 +438,11 @@ def test_coverage_bands_scope_detail_and_unknown_ownership(chart, qtbot):
             ),
         )
     )
-    bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
+    bands = [
+        item
+        for item in chart.plot.getPlotItem().items
+        if isinstance(item, pg.LinearRegionItem) and item.data(0) != "outside_inspection"
+    ]
     assert len(bands) == 1  # Unknown ownership start does not assert all-time ownership.
     assert "Grey: coverage not established" in chart.status_label.text()
     assert "boundaries are unknown" in chart.status_label.text()
@@ -433,7 +474,11 @@ def test_actual_asset_history_shades_before_and_after_ownership(
     chart.set_snapshot(snapshot)
     chart.show()
     qtbot.wait(50)
-    bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
+    bands = [
+        item
+        for item in chart.plot.getPlotItem().items
+        if isinstance(item, pg.LinearRegionItem) and item.data(0) != "outside_inspection"
+    ]
     assert sorted(item.getRegion() for item in bands) == [
         (date(2025, 12, 1).toordinal(), date(2026, 1, 1).toordinal()),
         (date(2026, 1, 1).toordinal(), date(2026, 1, 20).toordinal()),
@@ -441,7 +486,9 @@ def test_actual_asset_history_shades_before_and_after_ownership(
     ]
     assert "Grey: outside recorded ownership / evidence" in chart.status_label.text()
     assert chart.plot.getViewBox().viewRect().left() == pytest.approx(date(2025, 12, 1).toordinal(), rel=0, abs=1e-8)
-    assert chart.plot.getViewBox().viewRect().right() == pytest.approx(date(2026, 2, 28).toordinal(), rel=0, abs=1e-8)
+    assert chart.plot.getViewBox().viewRect().right() == pytest.approx(
+        max(date(2026, 2, 28), date.today()).toordinal(), rel=0, abs=1e-8
+    )
     assert all(p.debit_minor != 0 for s in snapshot.series for p in s.points if p.debit_minor is not None)
     chart.scope_details_button.click()
     assert "Ownership ended: 2026-01-20" in chart.details.toPlainText()
@@ -494,7 +541,11 @@ def test_actual_csv_history_shades_only_outside_captured_activity_span(
     chart.set_snapshot(snapshot)
     chart.show()
     qtbot.wait(50)
-    bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
+    bands = [
+        item
+        for item in chart.plot.getPlotItem().items
+        if isinstance(item, pg.LinearRegionItem) and item.data(0) != "outside_inspection"
+    ]
     assert sorted(item.getRegion() for item in bands) == [
         (date(2025, 12, 1).toordinal(), date(2026, 1, 10).toordinal()),
         (date(2026, 1, 21).toordinal(), date(2026, 3, 1).toordinal()),
@@ -503,6 +554,73 @@ def test_actual_csv_history_shades_only_outside_captured_activity_span(
     chart.scope_details_button.click()
     assert "inferred from captured transaction dates, completeness not established" in chart.details.toPlainText()
     assert chart.grab().save(str(journey_artifacts / f"csv-activity-bands-{width}.png"))
+
+
+@pytest.mark.parametrize("width,height", [(900, 700), (1280, 800)])
+def test_wells_statement_history_is_patterned_with_zero_and_today_guides(
+    chart, qtbot, tmp_path, journey_artifacts, width, height
+):
+    import pyqtgraph as pg
+    from parsetrail.core.profile_store import FinancialAccount, ProfileStore
+    from parsetrail.core.source_pipeline import build_source_evidence
+
+    from devtools.parser_engine_pilot.synthetic_family_sources import pdf_document, text_page
+    from devtools.parser_engine_pilot.test_wells_loan_lines import DEFINITION
+
+    with ProfileStore.create(tmp_path / "wf-chart.db") as store:
+        store.add_financial_account(
+            FinancialAccount(
+                "loan",
+                "Synthetic Wells loan",
+                "liability",
+                None,
+                product_type="loan",
+                tracking_scope="principal_component",
+            )
+        )
+        for close, payment, opening, ending in [
+            ("01/31/26", "01/15/26", "100.00", "80.00"),
+            ("11/30/26", "11/15/26", "80.00", "60.00"),
+        ]:
+            content = pdf_document(
+                (
+                    text_page(
+                        "Account Number 12345678901234",
+                        f"Statement Date {close}",
+                        f"Prior Principal Balance ${opening}",
+                        f"{payment} INTEREST PAYMENT $1.00",
+                        f"{payment} PRINCIPAL PAYMENT $20.00",
+                        f"{close} Ending Principal Balance ${ending}*",
+                    ),
+                )
+            )
+            evidence = build_source_evidence(content, DEFINITION, suffix=".pdf")
+            store.import_source(content, DEFINITION, evidence, suffix=".pdf")
+            section = evidence.payload.accounts[0]
+            store.bind_source_account(
+                evidence.source_sha256, section.source_identity, section.source_identity_form, "loan"
+            )
+        snapshot = store.account_history_snapshot(
+            "loan", start=date(2025, 12, 6), end=date(2026, 12, 7), as_of=date(2026, 12, 6), point_budget=10000
+        )
+        assert store.connection.execute("SELECT COUNT(*) FROM SourceFacts WHERE start_iso IS NULL").fetchone() == (2,)
+        assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+    chart.resize(width, height)
+    chart.set_snapshot(snapshot)
+    chart.show()
+    qtbot.wait(60)
+    assert any(item.series_id == "daily_reconstructed" and item.points for item in snapshot.series)
+    uncertain = [
+        i
+        for i in chart.plot.getPlotItem().items
+        if isinstance(i, pg.LinearRegionItem) and i.data(0) == "uncertain_coverage"
+    ]
+    assert len(uncertain) == 1
+    assert uncertain[0].getRegion() == (date(2026, 1, 15).toordinal(), date(2026, 12, 1).toordinal())
+    assert uncertain[0].brush.style() == Qt.BDiagPattern
+    assert chart.zero_line.value() == 0 and chart.today_line.value() == date.today().toordinal()
+    assert "statement bounds uncertain" in chart.status_label.text()
+    assert chart.grab().save(str(journey_artifacts / f"wells-guides-{width}.png"))
 
 
 def test_bounded_snapshot_render_and_replace_benchmark(chart, qtbot, journey_artifacts):

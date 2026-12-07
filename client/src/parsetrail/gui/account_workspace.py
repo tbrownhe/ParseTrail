@@ -401,7 +401,7 @@ class AccountWorkspace(QWidget):
                         CompoundCommand(
                             "account_workspace_overview",
                             (self.account_id,),
-                            {"as_of": cutoff, "start": start, "end": cutoff + timedelta(days=1), "point_budget": 1000},
+                            {"as_of": cutoff, "start": start, "end": cutoff + timedelta(days=1), "point_budget": 10000},
                         ),
                     )
                 return
@@ -415,7 +415,7 @@ class AccountWorkspace(QWidget):
                 StoreCommand(
                     "account_history_snapshot",
                     (self.account_id,),
-                    {"start": start, "end": cutoff + timedelta(days=1), "as_of": cutoff, "point_budget": 1000},
+                    {"start": start, "end": cutoff + timedelta(days=1), "as_of": cutoff, "point_budget": 10000},
                 ),
             )
         elif tab == self.ACTIVITY:

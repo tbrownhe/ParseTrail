@@ -51,13 +51,16 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
         assert view._overview.position_debit_minor is None
         assert snapshot.reconstruction.debit_minor == 19500
         daily = next(s for s in snapshot.series if s.series_id == "daily_reconstructed")
-        points = {p.date: p.debit_minor for p in daily.points}
-        assert points[date(2026, 1, 9)] == 20000
-        assert points[date(2026, 1, 10)] == 19500
+
+        def amount_at(day):
+            return max((p for p in daily.points if p.date <= day), key=lambda p: p.date).debit_minor
+
+        assert amount_at(date(2026, 1, 9)) == 20000
+        assert amount_at(date(2026, 1, 10)) == 19500
         for series in snapshot.series:
             if series.series_id == "source_observed":
                 for observation in series.points:
-                    assert points[observation.date] == observation.debit_minor
+                    assert amount_at(observation.date) == observation.debit_minor
         qtbot.wait(40)
         assert chart.plot.getViewBox().viewRect().right() == pytest.approx(
             date(2026, 12, 6).toordinal(), rel=0, abs=1e-8

@@ -269,6 +269,7 @@ class AccountHistoryChart(QWidget):
         self.snapshot = None
         self._extents = ()
         self.plot.clear()
+        self.zero_line = self.today_line = self._after_cutoff_label = self._empty_label = None
         self.plot.hide()
         self.scope_label.clear()
         self.status_label.setText("Select an account to inspect its history.")
@@ -319,8 +320,14 @@ class AccountHistoryChart(QWidget):
             f"{snapshot.account_name} · {snapshot.currency} {meaning} · {_scope(snapshot.tracking_scope)}\n"
             f"Chart: {range_label} to {snapshot.end.isoformat()} (end exclusive). "
             f"Inspection through {snapshot.as_of.isoformat()} inclusive."
+            + (
+                " Today is shown for reference; later dates are not evaluated."
+                if date.today() > min(snapshot.as_of, snapshot.end - timedelta(days=1))
+                else ""
+            )
         )
         self.plot.clear()
+        self.zero_line = self.today_line = self._after_cutoff_label = self._empty_label = None
         self.plot.setLabel("left", f"{snapshot.currency} · {meaning}")
         self.plot.setLabel("bottom", "Calendar date")
         rows, notes, extents = [], list(snapshot.qualifications), []
@@ -342,7 +349,7 @@ class AccountHistoryChart(QWidget):
         for interval in snapshot.intervals:
             # Core supplies interval meaning. Unknown boundaries are explained in
             # scope details, never converted into an all-time ownership claim.
-            if interval.kind not in grey_kinds | {"overlap", "ownership"}:
+            if interval.kind not in grey_kinds | {"overlap", "ownership", "uncertain_coverage"}:
                 continue
             if interval.start is None and interval.kind not in grey_kinds:
                 continue
@@ -356,15 +363,23 @@ class AccountHistoryChart(QWidget):
             color = (
                 (90, 90, 90, 35)
                 if interval.kind in grey_kinds
-                else {"overlap": (190, 125, 0, 35), "ownership": (45, 110, 180, 18)}[interval.kind]
+                else {
+                    "overlap": (190, 125, 0, 35),
+                    "ownership": (45, 110, 180, 18),
+                    "uncertain_coverage": (90, 125, 150, 45),
+                }[interval.kind]
             )
+            brush = pg.mkBrush(color)
+            if interval.kind == "uncertain_coverage":
+                brush.setStyle(Qt.BDiagPattern)
             band = pg.LinearRegionItem(
                 (start.toordinal(), end.toordinal()),
                 movable=False,
-                brush=pg.mkBrush(color),
+                brush=brush,
                 pen=pg.mkPen(None),
             )
             band.setZValue(-10)
+            band.setData(0, interval.kind)
             self.plot.addItem(band, ignoreBounds=True)
             bands.add(interval.kind)
         if bands:
@@ -376,6 +391,7 @@ class AccountHistoryChart(QWidget):
                 "before_asset_evidence": "grey before first asset evidence (ownership start unknown)",
                 "ownership_unknown": "grey where ownership evidence is unknown",
                 "ownership_ended": "grey after recorded ownership ended",
+                "uncertain_coverage": "light pattern: recorded statement history; period boundaries and gaps may be unknown",
             }
             notes.append("Shading: " + "; ".join(labels[kind] for kind in sorted(bands)) + ". See Scope details.")
         if any(interval.kind == "unknown_coverage" for interval in snapshot.intervals):
@@ -384,6 +400,11 @@ class AccountHistoryChart(QWidget):
             notes.append(
                 "CSV activity spans are inferred from the earliest/latest captured transaction dates; "
                 "they do not establish complete statement coverage."
+            )
+        if "uncertain_coverage" in bands:
+            notes.append(
+                "Recorded statement history is bounded by captured activity/closing dates; "
+                "no monthly period start or uninterrupted coverage is inferred."
             )
         plotted, omitted = 0, 0
         ownership_caption = 0
@@ -444,7 +465,18 @@ class AccountHistoryChart(QWidget):
                     index = self.proxy.mapFromSource(self.model.index(row_index, 0))
                     self.table.setCurrentIndex(index)
                     break
-        self.plot.setVisible(bool(plotted or any(s.series_id == "ownership" and s.points for s in snapshot.series)))
+        # Reference guides remain useful with unknown balances; they never become
+        # zero-valued account data. Keep an explicit empty-state message on plot.
+        self.plot.setVisible(True)
+        if not plotted:
+            self._empty_label = pg.TextItem(
+                "No plottable balance values in this range",
+                color="#6b4c00",
+                anchor=(0.5, 0.5),
+                fill=(255, 255, 255, 220),
+            )
+            self._empty_label.setZValue(5)
+            self.plot.addItem(self._empty_label, ignoreBounds=True)
         self.fit_button.setEnabled(self.plot.isVisibleTo(self))
         if not rows:
             notes.insert(
@@ -538,6 +570,8 @@ class AccountHistoryChart(QWidget):
             summary = "Dots: observations. Dashed: annual-rate estimates. ×: audit history."
         if "gap" in bands:
             summary += " Grey: coverage not established."
+        if "uncertain_coverage" in bands:
+            summary += " Pattern: statement bounds uncertain."
         if bands & (grey_kinds - {"gap"}):
             summary += " Grey: outside recorded ownership / evidence."
         if any(interval.kind == "activity_span" for interval in snapshot.intervals):
@@ -606,10 +640,12 @@ class AccountHistoryChart(QWidget):
             return
         # X padding over a long history can look like a year of future data.
         # Use the selected calendar window, independently of Y's visual padding.
-        cutoff = min(snapshot.as_of, snapshot.end - timedelta(days=1)).toordinal()
+        data_cutoff = min(snapshot.as_of, snapshot.end - timedelta(days=1)).toordinal()
+        today = date.today().toordinal()
+        cutoff = max(data_cutoff, today)
         start = snapshot.start.toordinal()
         if snapshot.start == date.min:
-            start = min((row.point.date.toordinal() for row in self.model.rows), default=cutoff)
+            start = min((row.point.date.toordinal() for row in self.model.rows), default=data_cutoff)
         # A single-day chart still needs width; blank space belongs before the
         # cutoff, including at the earliest representable calendar date.
         start = min(start, cutoff - 1)
@@ -617,9 +653,49 @@ class AccountHistoryChart(QWidget):
         self.plot.setLimits(xMin=start, xMax=cutoff, maxXRange=cutoff - start)
         self.plot.setXRange(start, cutoff, padding=0)
         if self._extents:
-            self.plot.setYRange(min(self._extents), max(self._extents), padding=0.08)
+            self.plot.setYRange(min(0, *self._extents), max(0, *self._extents), padding=0.08)
         else:
             self.plot.setYRange(-1, 1, padding=0)
+        if self.zero_line is None:
+            self.zero_line = pg.InfiniteLine(
+                0,
+                angle=0,
+                movable=False,
+                pen=pg.mkPen("#000000", width=1.25),
+                label="Zero reference",
+                labelOpts={"position": 0.06, "color": "#202020"},
+            )
+            self.today_line = pg.InfiniteLine(
+                today,
+                angle=90,
+                movable=False,
+                pen=pg.mkPen("#187a3c", width=1.5),
+                label="Today",
+                labelOpts={"position": 0.98, "color": "#156b35", "anchors": [(1, 0.5), (1, 0.5)]},
+            )
+            for guide in (self.zero_line, self.today_line):
+                guide.setZValue(-2)
+                self.plot.addItem(guide, ignoreBounds=True)
+            if data_cutoff + 1 < today:
+                band = pg.LinearRegionItem(
+                    (data_cutoff + 1, today), movable=False, brush=pg.mkBrush(145, 105, 160, 12), pen=pg.mkPen(None)
+                )
+                band.setZValue(-20)
+                band.setData(0, "outside_inspection")
+                self.plot.addItem(band, ignoreBounds=True)
+                self._after_cutoff_label = pg.TextItem(
+                    "After inspection cutoff\nNot evaluated",
+                    color="#685675",
+                    anchor=(0.5, 0.5),
+                    fill=(255, 255, 255, 200),
+                )
+                self.plot.addItem(self._after_cutoff_label, ignoreBounds=True)
+        self.today_line.setValue(today)
+        low, high = self.plot.viewRange()[1]
+        if self._empty_label is not None:
+            self._empty_label.setPos((start + cutoff) / 2, low + (high - low) * 0.6)
+        if self._after_cutoff_label is not None:
+            self._after_cutoff_label.setPos((data_cutoff + 1 + today) / 2, low + (high - low) * 0.9)
 
     def _selected_id(self):
         index = self.proxy.mapToSource(self.table.currentIndex())
@@ -668,6 +744,8 @@ class AccountHistoryChart(QWidget):
             convention = (
                 "endpoints inclusive; inferred from captured transaction dates, completeness not established"
                 if interval.kind == "activity_span"
+                else "bounds inclusive; recorded evidence only, period starts and intervening gaps may be unknown"
+                if interval.kind == "uncertain_statement_history"
                 else "end exclusive"
                 if interval.kind
                 in {
@@ -677,6 +755,7 @@ class AccountHistoryChart(QWidget):
                     "before_asset_evidence",
                     "ownership_unknown",
                     "ownership_ended",
+                    "uncertain_coverage",
                 }
                 else "printed endpoints inclusive"
             )
