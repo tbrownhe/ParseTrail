@@ -627,6 +627,22 @@ known in the past. Same-day date/key running order does not establish intraday
 source timing. Different-date transfers retain their clearing amount at interim
 cutoffs. These reads do not certify a bank balance or complete net worth.
 
+Accounts also offers a separately labelled reconstructed daily balance. It uses the
+latest eligible dated reference and exact reviewed non-opening daily changes, with
+end-of-day inclusion and carry-forward through gaps. A reference can roll backward
+over recorded history as well as forward; it does not invent a zero opening or create
+an opening journal. Valid opening cutoffs remain known-history boundaries. Opening
+entries and their retirement inverses are excluded from reconstructed changes to
+avoid applying the opening twice. Other ordinary corrections keep their exact
+original/inverse/replacement arithmetic.
+
+Reviewed reference interpretations take precedence over raw observations at the same
+latest date, with conflicts explicit and raw evidence retained. Missing references
+leave reconstruction unknown. Reference comparisons expose differences without
+balancing entries. This qualified derived view leaves `account_positions` and current
+net-worth totals unchanged; their opening requirements still apply. Reduced chart
+points are presentation only and cannot serve as exact cross-account report inputs.
+
 ## Profile lifecycle
 
 The authoritative profile carries forward through the sole-client source

@@ -279,8 +279,10 @@ Categories, monthly budget rates and transaction tags are local authored data.
 Tags organize/filter reviewed activity without changing its financial meaning.
 Budget and Reports include existing reviewed spending/income and account-position
 tables, with pending activity, coverage and dated/unknown values qualified.
-Accounts provides selected-account Overview, Activity and Documents. Observed
-statement values, reviewed books and dated values stay distinct; tangible charts
+Accounts provides selected-account Overview, Activity and Documents. Reconstructed
+daily balances carry an eligible dated reference through reviewed activity and gaps,
+with explicit basis/coverage qualifications. Missing references have a nonposting
+entry workflow; reviewed books and source observations stay distinct. Tangible charts
 separate observations, annual-rate estimates and ownership history. Exact tables
 and existing original/review/correction workflows remain available. Initial
 overview/chart reads share one verified snapshot; range-only changes read history

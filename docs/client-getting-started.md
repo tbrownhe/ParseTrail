@@ -142,14 +142,27 @@ assignment. Creating or assigning an account adds no spending.
 
 Use **Accounts** to inspect one account at a time. Find an account in the list or
 compact selector, then choose **Overview**, **Activity** or **Documents**. Overview
-keeps the latest supported statement observation separate from reviewed dated values
-and the reviewed book position. Each value has its own date and basis; an observation
-is not today's balance. An unknown book position can mean the opening still needs
-review. Pending activity counts include all saved dates.
+leads with **Reconstructed daily balance**, using a dated balance reference and
+reviewed daily changes. Days without recorded changes carry forward, including gaps
+in statement coverage. Reference dates and qualifications remain visible; a flat
+segment does not certify complete history. Observed balances and reviewed book
+positions remain separate. An unknown book position can mean the opening still needs
+review, even when reconstruction is available. Pending counts include all saved dates.
 
-**Inspect as of** sets the inclusive cutoff. Chart ranges only change the visible
-history. Observations are individual points; the optional reviewed-book series is
-separate. Use the table and details beneath the chart for exact values and supporting
+If the reference is missing, choose **Record balance reference…**. Enter the balance
+at the **end of the selected date**, an independent reference and a review reason,
+then inspect the confirmation. For a principal-only loan such as MOHELA, enter the
+positive remaining principal owed, excluding accrued interest/payoff fees. That date's
+activity is already included. This records a dated fact without posting money or
+creating/replacing an opening. **Show balance reference details** retains the basis
+and comparisons; disagreements do not silently adjust journals or the plotted curve.
+
+**Inspect as of** sets the inclusive cutoff. **Past year** starts on the same calendar
+date one year before that cutoff; other relative ranges use calendar offsets too,
+with leap dates clamped to a valid day. Custom dates remain independent. Chart ranges
+only change visible history. Teal steps show reconstruction; observations are points
+and the optional reviewed-book series is separate. Use the table/details for exact
+values and supporting
 evidence. Scope/attention notices explain missing evidence, gaps and conflicts.
 
 **Activity** pages through this account's source activity, saved journal entries and

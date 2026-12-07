@@ -6,10 +6,6 @@ queue position does not authorize a candidate. Keep it short and link details.
 
 ## Selected packet
 
-[Reconstructed daily balances](docs/work/2026-12-06-reconstructed-daily-balances.md):
-implement dated-reference daily carry-forward and correct relative chart ranges;
-preserve separate observations, reviewed books and explicit reference confirmation.
-
 [Zero capitalization notice review](docs/work/2026-12-03-zero-capitalization-review.md)
 is implemented and independently/native/fresh verified. Preserving schema-42 daily
 migration awaits explicit authorization; no notices will be acknowledged for the

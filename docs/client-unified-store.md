@@ -2059,6 +2059,34 @@ range, profile or writes invalidate presentation, and stale results cannot repla
 newer account data. Chart coordinates may use floats, but labels, details and sorting
 retain exact integers and calendar dates.
 
+`AccountDailyBalanceReconstruction` is a separate derived interpretation. It selects
+the latest eligible end-of-day reference through the inspection cutoff. At that date,
+active reviewed dated values and a valid opening take precedence over raw supported
+statement observations; reviewed candidates must agree. Otherwise raw candidates
+must agree. Later raw dates remain eligible ahead of older reviewed dates. A latest-date
+conflict yields unknown rather than an older fallback or an import/ID tie winner.
+Reviewed withdrawal/supersession suppresses raw fallback only for its exact source
+hash, identity/form, date and scope; source facts and comparison dots remain retained.
+
+Daily values equal the reference plus reviewed non-opening movements through the
+target day minus those through the reference day. Opening entries and their linked
+retirement inverses are excluded; ordinary correction/inverse/replacement arithmetic
+continues to restate current accounting-date history. Reference-day activity is
+already included. Days without recorded changes carry forward through coverage gaps,
+with pending/coverage/reference qualifications. This grants no claim of complete
+history or accrued interest; principal-only scope remains explicit. Before the first
+eligible reference/nonzero movement, or before a valid opening boundary, no arbitrary
+leading balance is fabricated. Other observations expose disagreement residuals;
+they do not silently reset the line or post balancing adjustments.
+
+The selected prefix model is shared within the verified snapshot. Daily samples are
+bounded before allocation and retain exact event boundaries/extents or explicitly
+refuse an over-budget curve. Comparison/anchor metadata retains at most 256 entries
+with qualified truncation, after complete agreement checks. No daily SQL table or
+per-day query is added. Reduced chart samples must not be used as exact reporting
+inputs. Existing `account_positions` and net-worth totals retain their opening-based
+meaning; reconstruction does not replace their unknowns or create journals/openings.
+
 ## Historical design
 
 <a id="collision-to-remove"></a>

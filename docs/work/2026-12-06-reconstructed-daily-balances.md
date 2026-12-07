@@ -3,7 +3,7 @@
 Date: 2026-12-06. Client only; branch `feature/client-financial-insights`.
 Owner approved reconstructed daily balances carried forward through activity/coverage
 gaps, together with the Past year selector correction. Source app confirmed closed
-before edits. Implementation pending; agent design review complete. No owner/release
+before edits. Implementation and agent verification complete. No owner/release
 acceptance is inferred.
 
 ## Scope and journey
@@ -55,9 +55,10 @@ account/range. No balance is recorded on the owner's behalf.
   Keep pending activity, missing coverage, reference date/origin and source timing
   qualifications visible: this is reconstruction under that assumption, not certification
   of complete bank/servicer history. Principal component is not total debt.
-- Backward reconstruction begins at the earliest eligible reference or reviewed movement;
-  do not draw an arbitrary flat history back to year 1. When an opening is selected as
-  anchor, its cutoff remains the earliest available balance date. Future references are
+- Backward reconstruction begins at the earliest eligible reference or nonzero net
+  reviewed movement. Do not draw an arbitrary flat history back to year 1. When a valid
+  opening exists, its cutoff remains the earliest available balance date even when a
+  later reference is selected. Future references are
   excluded. Incompatible-scope, withdrawn/corrected heads never establish a current anchor.
 - Other dated references remain independent comparison points with exact disagreement
   residuals. Do not splice/re-anchor the line at every observation or create hidden plugs.
@@ -114,5 +115,75 @@ Windows native evidence does not establish Intel macOS or installed acceptance.
 
 ## Results and remaining work
 
-Implementation and verification pending. This record owns subsequent findings/results;
-do not append the new task to the completed Accounts workspace record.
+Implemented in the existing account reader/DTOs, overview/chart and dated-value
+workflow. No schema, migration, posting or net-worth policy changed. A separately
+labelled reconstructed series is default-visible for financial accounts. The existing
+opening-based series remains independently available; tangibles retain their own
+valuation/ownership presentation. Calendar restoration now blocks control signals
+while loading and always derives active relative starts, including same-index presets,
+invalid/partial saved state, profile changes and leap dates.
+
+Core verification: 16 focused daily tests; final integrated run of daily/workspace/
+supported-family/positions/anchors/source-values suites **166 passed in 66.10 s**.
+Independent integrity review and additional synthetic counterexamples confirmed EOD
+math, latest-date/reviewed precedence, future exclusion, source-review suppression,
+exact overflow, opening/reversal exclusion, consolidation, correction restatement,
+unknowns and cache invalidation. A conflicting 601st reference still refuses a curve
+when metadata retains only 256 candidates; caps are applied after agreement checks.
+Anchor/comparison metadata caps are explicit. No material financial finding remains.
+
+The plotted-step implementation also needed a correction: PyQtGraph's `left` mode
+extends the next value into the preceding interval. Both new reconstruction and the
+existing reviewed-books curve now use `right` steps. Tests assert actual QPainterPath
+vertices hold the previous close until the actual change date. Chart checks: 16 pass,
+including exact liability residuals, evidence routes and toggle/legend consistency.
+Full qualifications remain in Scope details behind a compact visible summary.
+
+Populated measurement used a read-only SQLite backup into system temp, removed after
+the run. A deliberately synthetic principal reference was added only in the copy to
+exercise MOHELA's otherwise missing-reference branch. Missing-reference overview:
+21.7 ms/12 SELECTs; default combined overview/history: 16.2 ms first, 15.2 ms warm,
+20 SELECTs; all available dates: 46.6 ms at budget 1,000 and 63.4 ms at 10,000, both
+13 SELECTs. Zero original BLOB reads; default combined peak traced allocation 234 KB.
+These are admitted reader/DTO timings, excluding actor/startup/native painting.
+
+GUI focused tests verify cancellation, final confirmation No/Yes, no journal/opening
+creation, restored caller/range, stale preset recovery and keyboard navigation. Native
+Windows run: **52 passed in 31.66 s, raw exit 0**, at 900×700 and 1280×800. A first native
+run found a 3 px narrow-axis overflow; grouping dated-value actions with the other
+reference actions removed an unnecessary row without shrinking text/plot or weakening
+assertions. Final actual 900×700 reference form supports scroll-to-focus, keyboard
+amount/date/reference/reason/review/save and visible Close; final confirmation No
+retains the draft. UI/UX inspected final native captures and closed visual criteria.
+The known nonterminal Windows COM `0x8001010d` diagnostic remains in the raw test log;
+the process continued with normal GC/lifetime assertions and exited 0.
+
+Fresh uncoached stock `pythonw` discovery completed on a fully isolated synthetic
+loan profile. The reviewer found the reference action, cancelled a partial draft,
+then confirmed the one permitted nonposting principal observation. Keyboard entry,
+explicit EOD/principal/no-journal comprehension, backward steps, flat later gaps,
+unknown opening-based books, exact latest close and current/leap Past year ranges
+were verified. Actual 900×700 screenshots were dimension-checked. The brief supplied
+synthetic numeric/calendar expected results, so those checks were directed; task
+navigation itself was uncoached and the reviewer read no implementation or plan.
+
+Minor wording finding resolved: the secondary card now says **Latest statement
+balance / value** and **No imported statement balance**, distinguishing absent imported
+balances from the saved manual reference. Post-wording native workflow: 10 passed in
+7.68 s, raw exit 0. The stock process closed normally, raw exit 0, empty stderr. Its
+final explicit audit passed; journal/posting/fact/opening/source/account row digests
+match baseline and exactly the permitted manual principal reference exists. Initial
+fixture launch refused an incorrectly generated public-trust key ID; the synthetic
+harness was corrected to the existing public-trust format, without relaxing checks.
+
+Limits: no live balance reference was saved, no live profile/catalog/preferences or
+Originals were changed, and no reset/migration is required. Windows native/agent
+evidence does not attest human acceptance, another platform/DPI/screen reader,
+installed/offline behavior or signing/release. Reports/net worth remain separate
+follow-up scope. The completed Accounts workspace work record remains closed.
+
+Verified logical commits: `58f4b77` scope/design before runtime work; `102bbb3` exact
+core reconstruction; `6e87ca9` daily chart/step-direction correction; `36c697d`
+reference workflow and calendar presets. Applicable focused/native checks and all
+pre-commit hooks passed before each implementation hunk. Current guides/contracts
+and planning status are updated in the closeout documentation change.

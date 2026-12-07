@@ -47,6 +47,12 @@ exact queries and reusable charts precede broader Reports work. Independent
 financial review and native Windows checks pass; fresh discovery is recorded
 separately. Payoff estimates remain deferred and schema46 is preserved.
 
+[Reconstructed daily balances](docs/work/2026-12-06-reconstructed-daily-balances.md)
+adds explicit dated-reference reconstruction, carry-forward through gaps and corrected
+calendar presets. Its derived balance stays separate from source observations and
+opening-based books; no schema or net-worth reporting policy changed. Independent
+financial/design, native Windows and fresh discovery checks pass.
+
 [Tangible gifts given and retirement](docs/work/2026-12-05-tangible-gifts-and-retirement.md)
 is implemented and agent-verified: Gift given and Discarded / retired end tangible
 ownership without payment, extra budget spending or loan payoff. Inheritance/donation
