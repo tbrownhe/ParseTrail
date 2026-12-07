@@ -324,19 +324,40 @@ class AccountHistoryChart(QWidget):
         self.plot.setLabel("left", f"{snapshot.currency} · {meaning}")
         self.plot.setLabel("bottom", "Calendar date")
         rows, notes, extents = [], list(snapshot.qualifications), []
+        visible_series = tuple(self._visible_series(snapshot))
+        visible_start = snapshot.start
+        if visible_start == date.min:
+            visible_start = min(
+                (point.date for series in visible_series for point in series.points),
+                default=min(snapshot.as_of, snapshot.end - timedelta(days=1)),
+            )
         bands = set()
+        grey_kinds = {
+            "gap",
+            "before_ownership_evidence",
+            "before_asset_evidence",
+            "ownership_unknown",
+            "ownership_ended",
+        }
         for interval in snapshot.intervals:
             # Core supplies interval meaning. Unknown boundaries are explained in
             # scope details, never converted into an all-time ownership claim.
-            if interval.kind not in {"gap", "overlap", "ownership"} or interval.start is None:
+            if interval.kind not in grey_kinds | {"overlap", "ownership"}:
                 continue
-            start = max(snapshot.start, interval.start)
-            end = min(snapshot.end, interval.end or snapshot.end)
+            if interval.start is None and interval.kind not in grey_kinds:
+                continue
+            start = max(visible_start, interval.start or visible_start)
+            visible_end = (
+                min(snapshot.end, snapshot.as_of + timedelta(days=1)) if snapshot.as_of < date.max else snapshot.end
+            )
+            end = min(visible_end, interval.end or visible_end)
             if start >= end:
                 continue
-            color = {"gap": (90, 90, 90, 35), "overlap": (190, 125, 0, 35), "ownership": (45, 110, 180, 18)}[
-                interval.kind
-            ]
+            color = (
+                (90, 90, 90, 35)
+                if interval.kind in grey_kinds
+                else {"overlap": (190, 125, 0, 35), "ownership": (45, 110, 180, 18)}[interval.kind]
+            )
             band = pg.LinearRegionItem(
                 (start.toordinal(), end.toordinal()),
                 movable=False,
@@ -348,21 +369,25 @@ class AccountHistoryChart(QWidget):
             bands.add(interval.kind)
         if bands:
             labels = {
-                "gap": "grey coverage gaps",
+                "gap": "grey where source coverage is not established",
                 "overlap": "amber source overlaps",
                 "ownership": "blue ownership interval",
+                "before_ownership_evidence": "grey before first ownership evidence (actual start may be earlier)",
+                "before_asset_evidence": "grey before first asset evidence (ownership start unknown)",
+                "ownership_unknown": "grey where ownership evidence is unknown",
+                "ownership_ended": "grey after recorded ownership ended",
             }
             notes.append("Shading: " + "; ".join(labels[kind] for kind in sorted(bands)) + ". See Scope details.")
         if any(interval.kind == "unknown_coverage" for interval in snapshot.intervals):
             notes.append("Some source coverage boundaries are unknown; see Scope details.")
+        if any(interval.kind == "activity_span" for interval in snapshot.intervals):
+            notes.append(
+                "CSV activity spans are inferred from the earliest/latest captured transaction dates; "
+                "they do not establish complete statement coverage."
+            )
         plotted, omitted = 0, 0
-        for series in snapshot.series:
-            if series.series_id == "daily_reconstructed" and not self.reconstruction_toggle.isChecked():
-                continue
-            if series.series_id == "book" and not self.book_toggle.isChecked():
-                continue
-            if series.series_id == "tangible_audit" and not self.audit_toggle.isChecked():
-                continue
+        ownership_caption = 0
+        for series in visible_series:
             rows.extend(_Row(series.label, point, series.qualification) for point in series.points)
             for exact in (series.minimum_debit_minor, series.maximum_debit_minor):
                 if exact is not None:
@@ -393,9 +418,10 @@ class AccountHistoryChart(QWidget):
                                     angle=90,
                                     pen=pg.mkPen("#555555", style=Qt.DotLine),
                                     label=point.basis,
-                                    labelOpts={"position": 0.85, "color": "#333333"},
+                                    labelOpts={"position": 0.88 - 0.13 * (ownership_caption % 3), "color": "#333333"},
                                 )
                             )
+                            ownership_caption += 1
                         continue
                     try:
                         value = float(point.debit_minor * direction) / 100
@@ -511,7 +537,11 @@ class AccountHistoryChart(QWidget):
         else:
             summary = "Dots: observations. Dashed: annual-rate estimates. ×: audit history."
         if "gap" in bands:
-            summary += " Grey: coverage gaps."
+            summary += " Grey: coverage not established."
+        if bands & (grey_kinds - {"gap"}):
+            summary += " Grey: outside recorded ownership / evidence."
+        if any(interval.kind == "activity_span" for interval in snapshot.intervals):
+            summary += " CSV spans are inferred."
         if any(interval.kind == "unknown_coverage" for interval in snapshot.intervals):
             summary += " Some coverage boundaries are unknown."
         count = (
@@ -530,6 +560,16 @@ class AccountHistoryChart(QWidget):
         self.status_label.setText(summary + "\n" + detail)
         self._extents = tuple(extents)
         self.fit_to_data()
+
+    def _visible_series(self, snapshot):
+        for series in snapshot.series:
+            if series.series_id == "daily_reconstructed" and not self.reconstruction_toggle.isChecked():
+                continue
+            if series.series_id == "book" and not self.book_toggle.isChecked():
+                continue
+            if series.series_id == "tangible_audit" and not self.audit_toggle.isChecked():
+                continue
+            yield series
 
     def _plot_run(self, series_id, coordinates):
         x, y = zip(*coordinates, strict=True)
@@ -625,7 +665,21 @@ class AccountHistoryChart(QWidget):
         for interval in snapshot.intervals:
             start = interval.start.isoformat() if interval.start else "Unknown start"
             end = interval.end.isoformat() if interval.end else "Unknown / open end"
-            convention = "end exclusive" if interval.kind in {"gap", "ownership"} else "printed endpoints inclusive"
+            convention = (
+                "endpoints inclusive; inferred from captured transaction dates, completeness not established"
+                if interval.kind == "activity_span"
+                else "end exclusive"
+                if interval.kind
+                in {
+                    "gap",
+                    "ownership",
+                    "before_ownership_evidence",
+                    "before_asset_evidence",
+                    "ownership_unknown",
+                    "ownership_ended",
+                }
+                else "printed endpoints inclusive"
+            )
             lines.append(f"{_scope(interval.kind).capitalize()}: {start} to {end} ({convention}).")
             references.extend(interval.references)
         for series in snapshot.series:

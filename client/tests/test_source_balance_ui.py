@@ -68,6 +68,8 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
         view.range_preset.setCurrentIndex(view.range_preset.findData(365))
         settled(qtbot, view, "overview", "history")
         assert chart.snapshot.start == date(2025, 12, 6)
+        gaps = [(item.start, item.end) for item in chart.snapshot.intervals if item.kind == "gap"]
+        assert gaps == [(date(2025, 12, 6), date(2026, 1, 1)), (date(2026, 2, 1), date(2026, 12, 7))]
         assert chart.plot.getViewBox().viewRect().right() == pytest.approx(
             date(2026, 12, 6).toordinal(), rel=0, abs=1e-8
         )

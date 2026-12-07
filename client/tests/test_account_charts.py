@@ -403,7 +403,7 @@ def test_coverage_bands_scope_detail_and_unknown_ownership(chart, qtbot):
     )
     bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
     assert len(bands) == 1  # Unknown ownership start does not assert all-time ownership.
-    assert "Grey: coverage gaps" in chart.status_label.text()
+    assert "Grey: coverage not established" in chart.status_label.text()
     assert "boundaries are unknown" in chart.status_label.text()
     chart.scope_details_button.click()
     assert "2026-11-02 to 2026-11-05 (end exclusive)" in chart.details.toPlainText()
@@ -411,6 +411,98 @@ def test_coverage_bands_scope_detail_and_unknown_ownership(chart, qtbot):
     with qtbot.waitSignal(chart.routeRequested) as emitted:
         chart.open_button.click()
     assert emitted.args == [reference]
+
+
+@pytest.mark.parametrize("width,height", [(900, 700), (1280, 800)])
+def test_actual_asset_history_shades_before_and_after_ownership(
+    chart, qtbot, tmp_path, journey_artifacts, width, height
+):
+    import pyqtgraph as pg
+    from parsetrail.core.asset_disposition_types import AssetEventRequest
+    from parsetrail.core.profile_store import ProfileStore
+
+    from .test_asset_events import gift, save
+
+    with ProfileStore.create(tmp_path / "asset-bands.db") as store:
+        gift(store)
+        save(store, AssetEventRequest("gift_given", "Given away", date(2026, 1, 20), "Gifted", ("watch",)))
+        snapshot = store.account_history_snapshot(
+            "watch", start=date(2025, 12, 1), end=date(2026, 3, 1), as_of=date(2026, 2, 28)
+        )
+    chart.resize(width, height)
+    chart.set_snapshot(snapshot)
+    chart.show()
+    qtbot.wait(50)
+    bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
+    assert sorted(item.getRegion() for item in bands) == [
+        (date(2025, 12, 1).toordinal(), date(2026, 1, 1).toordinal()),
+        (date(2026, 1, 1).toordinal(), date(2026, 1, 20).toordinal()),
+        (date(2026, 1, 20).toordinal(), date(2026, 3, 1).toordinal()),
+    ]
+    assert "Grey: outside recorded ownership / evidence" in chart.status_label.text()
+    assert chart.plot.getViewBox().viewRect().left() == pytest.approx(date(2025, 12, 1).toordinal(), rel=0, abs=1e-8)
+    assert chart.plot.getViewBox().viewRect().right() == pytest.approx(date(2026, 2, 28).toordinal(), rel=0, abs=1e-8)
+    assert all(p.debit_minor != 0 for s in snapshot.series for p in s.points if p.debit_minor is not None)
+    chart.scope_details_button.click()
+    assert "Ownership ended: 2026-01-20" in chart.details.toPlainText()
+    assert chart.grab().save(str(journey_artifacts / f"asset-ownership-bands-{width}.png"))
+
+
+def test_all_available_gap_does_not_expand_plot_to_unknown_start(chart):
+    chart.set_snapshot(
+        _snapshot(
+            _series("source_observed", (_point("only", day=10),)),
+            start=date.min,
+            intervals=(
+                AccountWorkspaceInterval(None, date(2026, 11, 10), "gap"),
+                AccountWorkspaceInterval(date(2026, 11, 11), date(2026, 12, 1), "gap"),
+            ),
+        )
+    )
+    assert chart.plot.getViewBox().viewRect().left() == pytest.approx(date(2026, 11, 10).toordinal(), rel=0, abs=1e-8)
+    chart.scope_details_button.click()
+    assert "Gap: Unknown start" in chart.details.toPlainText()
+
+
+@pytest.mark.parametrize("width,height", [(900, 700), (1280, 800)])
+def test_actual_csv_history_shades_only_outside_captured_activity_span(
+    chart, qtbot, tmp_path, journey_artifacts, width, height
+):
+    import pyqtgraph as pg
+    from parsetrail.core.profile_store import ProfileStore
+    from parsetrail.core.source_pipeline import build_source_evidence
+
+    from .test_account_anchors import value
+    from .test_source_overlap import DEFINITION, account
+
+    content = (
+        b"Date,Account,Description,Amount,ReportedBalance\n"
+        b"01/10/2026,Checking A,First,-$4.00,$996.00\n"
+        b"01/20/2026,Checking A,Last,-$5.00,$991.00\n"
+    )
+    evidence = build_source_evidence(content, DEFINITION, suffix=".csv")
+    with ProfileStore.create(tmp_path / "csv-bands.db") as store:
+        account(store)
+        store.import_source(content, DEFINITION, evidence, suffix=".csv")
+        store.bind_source_account(evidence.source_sha256, "Checking A", "opaque", "cash")
+        value(store, amount=100000, day=date(2026, 1, 9))
+        snapshot = store.account_history_snapshot(
+            "cash", start=date(2025, 12, 1), end=date(2026, 3, 1), as_of=date(2026, 2, 28)
+        )
+        assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+    chart.resize(width, height)
+    chart.set_snapshot(snapshot)
+    chart.show()
+    qtbot.wait(50)
+    bands = [item for item in chart.plot.getPlotItem().items if isinstance(item, pg.LinearRegionItem)]
+    assert sorted(item.getRegion() for item in bands) == [
+        (date(2025, 12, 1).toordinal(), date(2026, 1, 10).toordinal()),
+        (date(2026, 1, 21).toordinal(), date(2026, 3, 1).toordinal()),
+    ]
+    assert "CSV spans are inferred" in chart.status_label.text()
+    chart.scope_details_button.click()
+    assert "inferred from captured transaction dates, completeness not established" in chart.details.toPlainText()
+    assert chart.grab().save(str(journey_artifacts / f"csv-activity-bands-{width}.png"))
 
 
 def test_bounded_snapshot_render_and_replace_benchmark(chart, qtbot, journey_artifacts):
