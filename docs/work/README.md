@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Chart evidence navigation](2026-12-07-chart-evidence-navigation.md) | Account chart evidence discovery | Planned: dot context menu to supporting Documents, compact Today/zero guides. |
 | [EOD chart availability and guides](2026-12-06-chart-availability-guides.md) | Reliable account chart presentation | Implemented and agent-verified: exact sparse EOD curves, Wells uncertain-period context, black zero and green Today guides; core/native/independent checks pass. |
 | [Complete account coverage bands](2026-12-06-account-coverage-bands.md) | Account chart source/ownership context | Implemented and agent-verified: leading/trailing gaps, inferred CSV spans and tangible ownership shading; core, native and independent checks pass. |
 | [Balance reference alignment](2026-12-06-balance-reference-alignment.md) | Reconstructed account history corrections | Implemented and agent-verified: source-backed daily balances independent of categorization, explicit reference updates, occurrence-aware exports and exact chart cutoff bounds. |
