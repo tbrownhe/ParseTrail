@@ -16,6 +16,11 @@ from .test_source_values import setup as family_profile
 from .test_transfers import _profile as transfer_profile
 
 
+def endings(store, account_id, *, start=date(2026, 1, 1), end=date(2026, 5, 1), as_of=date(2026, 4, 30)):
+    snapshot = store.account_history_snapshot(account_id, start=start, end=end, as_of=as_of)
+    return next(series for series in snapshot.series if series.series_id == "account_ending")
+
+
 def make(store):
     account(store, "old")
     account(store, "new")
@@ -94,6 +99,146 @@ def test_rank_save_retry_correction_reopen_preserves_journals_and_actual_history
     with ProfileStore.open(path, read_only=True) as store:
         store.audit_profile()
         assert len(store.account_closure_snapshot("old").history) == 2
+
+
+@pytest.mark.parametrize("basis", ["known", "inferred", "approximate"])
+def test_chart_closure_event_keeps_date_basis_provenance_and_no_balance_claim(tmp_path, basis):
+    from parsetrail.core.schema_migrations import _protected_rows
+
+    with ProfileStore.create(tmp_path / "chart.db") as store:
+        row = make(store)
+        saved = store.confirm_account_closure(
+            store.preview_account_closure(replace(request(row, choice="unknown"), date_basis=basis))
+        )
+        before = _protected_rows(store.connection)
+        series = endings(store, "old")
+        (point,) = series.points
+        assert point.date == date(2026, 2, 5) and point.debit_minor is None
+        assert point.basis == ("Closed" if basis == "known" else f"Closed ({basis})")
+        assert point.status == basis and point.references[0].route == "account_closure"
+        assert point.references[0].account_id == "old" and point.references[0].event_id == str(saved.revision_id)
+        assert series.minimum_debit_minor is None and "does not establish zero" in series.qualification
+        assert not endings(store, "old", as_of=date(2026, 2, 4)).points
+        assert not endings(store, "old", end=date(2026, 2, 5)).points
+        assert _protected_rows(store.connection) == before
+
+
+def test_chart_closure_corrections_and_reopened_historical_phases(tmp_path):
+    with ProfileStore.create(tmp_path / "phases.db") as store:
+        row = make(store)
+        store.confirm_account_closure(store.preview_account_closure(request(row, choice="unknown")))
+        corrected = store.confirm_account_closure(
+            store.preview_account_closure(request(row, choice="unknown", day=date(2026, 2, 4)))
+        )
+        frame = store.account_closure_snapshot("old")
+        store.reopen_account_closure(
+            "old",
+            effective_date=date(2026, 3, 1),
+            reason="Actually reopened",
+            expected_basis_sha256=frame.basis_sha256,
+        )
+        last = store.confirm_account_closure(
+            store.preview_account_closure(request(choice="unknown", day=date(2026, 4, 1)))
+        )
+        points = endings(store, "old").points
+        assert [(p.date, p.references[0].event_id) for p in points] == [
+            (date(2026, 2, 4), str(corrected.revision_id)),
+            (date(2026, 4, 1), str(last.revision_id)),
+        ]
+        assert len(endings(store, "old", as_of=date(2026, 3, 15)).points) == 1
+        store.audit_profile()
+
+
+def test_chart_generic_lifecycle_closure_uses_edit_provenance(tmp_path):
+    from .test_account_anchors import lifecycle
+
+    with ProfileStore.create(tmp_path / "generic.db") as store:
+        account(store)
+        lifecycle(store, day=date(2026, 1, 31))
+        corrected = lifecycle(store, day=date(2026, 1, 30))
+        lifecycle(store, state="open", day=date(2026, 3, 1))
+        (point,) = endings(store, "cash").points
+        assert point.date == date(2026, 1, 30) and point.basis == "Closed"
+        assert point.references[0].route == "account_edit"
+        assert point.references[0].event_id == str(corrected.revision_id)
+
+
+def test_chart_unknown_actual_date_marks_only_known_by_status_and_retains_reopened_phase(tmp_path, monkeypatch):
+    from parsetrail.core import account_closure
+
+    status_day = date(2026, 3, 10)
+    monkeypatch.setattr(account_closure, "_status_day", lambda: status_day)
+    with ProfileStore.create(tmp_path / "unknown-date-chart.db") as store:
+        account(store)
+        value(store, amount=0, day=date(2026, 1, 31))
+        saved = store.confirm_account_closure(
+            store.preview_account_closure(
+                ClosureRequest("cash", None, "unknown", "observed_zero", "Closed; actual date unknown")
+            )
+        )
+        before = _protected_rows(store.connection)
+        assert saved.effective_date is None and saved.status_as_of == status_day
+        assert not endings(store, "cash", as_of=date(2026, 3, 9)).points
+        (point,) = endings(store, "cash").points
+        assert point.date == status_day and point.debit_minor is None and point.status == "unknown"
+        assert point.basis == "Closed by 2026-03-10 · actual date unknown"
+        assert point.references[0].event_id == str(saved.revision_id)
+        assert _protected_rows(store.connection) == before
+        frame = store.account_closure_snapshot("cash")
+        store.reopen_account_closure(
+            "cash",
+            effective_date=date(2026, 4, 1),
+            reason="Actually reopened",
+            expected_basis_sha256=frame.basis_sha256,
+        )
+        assert endings(store, "cash").points == (point,)
+        assert store.account_overview_snapshot("cash", as_of=date(2026, 3, 9)).lifecycle_state == "unknown"
+        store.audit_profile()
+
+
+@pytest.mark.parametrize(
+    ("kind", "label"),
+    [
+        ("sale", "Sold"),
+        ("theft", "Theft"),
+        ("total_loss", "Total loss"),
+        ("gift_given", "Gift given"),
+        ("retirement", "Retired"),
+    ],
+)
+def test_tangible_ending_events_use_active_specific_kind_and_effective_date(tmp_path, kind, label):
+    from parsetrail.core.asset_disposition_types import AssetEventRequest
+
+    from .test_asset_events import current, gift, request_from, save
+
+    with ProfileStore.create(tmp_path / "tangible-chart.db") as store:
+        gift(store)
+        assert not endings(store, "watch").points  # Gift received begins ownership.
+        result = save(
+            store,
+            AssetEventRequest(
+                kind,
+                "Ownership ended",
+                date(2026, 1, 3),
+                "Confirmed ending",
+                ("watch",),
+                has_claim=False if kind in {"theft", "total_loss"} else None,
+                disposition_dates=(("watch", date(2026, 1, 4)),),
+            ),
+        )
+        (point,) = endings(store, "watch").points
+        assert point.date == date(2026, 1, 4) and point.basis == label
+        assert point.debit_minor is None and point.references[0].route == "asset_event"
+        assert point.references[0].event_id == str(result.event_id)
+        revised = replace(
+            request_from(current(store, result.event_id)),
+            disposition_dates=(("watch", date(2026, 1, 5)),),
+        )
+        save(store, revised)
+        assert [p.date for p in endings(store, "watch").points] == [date(2026, 1, 5)]
+        event = current(store, result.event_id)
+        store.withdraw_asset_event(event.event_id, event.version, "Ending was incorrect")
+        assert not endings(store, "watch").points
 
 
 def test_unknown_terminal_breaks_carry_forward_and_later_evidence_requires_review(tmp_path):

@@ -528,13 +528,55 @@ def _latest(points, as_of):
 def _lifecycle_rows(store, members_json):
     return tuple(
         store.connection.execute(
-            "SELECT v.revision_id,a.key,v.state,v.effective_date,v.reason,v.created_at "
-            "FROM AccountLifecycleDecisions v JOIN Accounts a ON a.id=v.account_id WHERE "
+            "SELECT v.revision_id,a.key,v.state,v.effective_date,v.reason,v.created_at,c.date_basis "
+            "FROM AccountLifecycleDecisions v JOIN Accounts a ON a.id=v.account_id "
+            "LEFT JOIN AccountClosureReviews c ON c.lifecycle_revision_id=v.revision_id WHERE "
             + _MEMBERS
             + " ORDER BY v.revision_id",
             (members_json,),
         )
     )
+
+
+def _financial_ending_points(lifecycle, start, end, tracking_scope):
+    """Restated lifecycle phases, including historical closures before reopening.
+
+    An unknown closure's stored lifecycle date is only its reported-status date;
+    it must never become an actual closure cutoff or a zero-valued observation.
+    """
+    phases = {}
+    for row in lifecycle:
+        account_phases = phases.setdefault(row[1], [])
+        if account_phases and account_phases[-1][2] == row[2]:
+            account_phases.pop()
+        account_phases.append(row)
+    for account_phases in phases.values():
+        for row in account_phases:
+            day = date.fromisoformat(row[3])
+            if row[2] != "closed" or not start <= day < end:
+                continue
+            basis = row[6] or "known"
+            label = (
+                f"Closed by {day.isoformat()} · actual date unknown"
+                if basis == "unknown"
+                else "Closed"
+                if basis == "known"
+                else f"Closed ({basis})"
+            )
+            yield AccountWorkspacePoint(
+                "account-ending:" + str(row[0]),
+                day,
+                None,
+                "account_ending",
+                label,
+                basis,
+                tracking_scope,
+                references=(
+                    AccountWorkspaceReference(
+                        "account_closure" if row[6] else "account_edit", row[1], event_id=str(row[0])
+                    ),
+                ),
+            )
 
 
 def _manual_conflict(store, owner, cutoff, sections, values, lifecycle):
@@ -1214,7 +1256,14 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
         series.append(
             _series("tangible_audit", "Valuation audit history (excluded from active curve)", audit, point_budget)
         )
-        ownership = []
+        ownership, endings = [], []
+        ending_labels = {
+            "sale": "Sold",
+            "theft": "Theft",
+            "total_loss": "Total loss",
+            "gift_given": "Gift given",
+            "retirement": "Retired",
+        }
         for event in facts["events"]:
             day = date.fromisoformat(event[10])
             if event[11] and event[6] == "active" and start <= day < upper:
@@ -1229,6 +1278,19 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
                         references=(AccountWorkspaceReference("asset_event", event[9], event_id=str(event[0])),),
                     )
                 )
+                if event[2] in ending_labels:
+                    endings.append(
+                        AccountWorkspacePoint(
+                            "asset-ending:" + str(event[1]) + ":" + event[9],
+                            day,
+                            None,
+                            "account_ending",
+                            ending_labels[event[2]],
+                            "known",
+                            references=(AccountWorkspaceReference("asset_event", event[9], event_id=str(event[0])),),
+                        )
+                    )
+        series.insert(0, _series("account_ending", "Account endings", endings, point_budget))
         series.append(_series("ownership", "Ownership events", ownership, point_budget))
         intervals.extend(_tangible_chart_intervals(facts, start, upper, as_of))
         projections = _projection_points(facts, start, upper, cancelled, point_budget)
@@ -1247,6 +1309,16 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
                 "A recorded purchase return requires explicit value review; the entered estimate may be stale"
             )
     else:
+        series.append(
+            _series(
+                "account_ending",
+                "Account endings",
+                _financial_ending_points(lifecycle, start, upper, account.tracking_scope),
+                point_budget,
+                "Closed status does not establish zero balance, settlement or complete history; "
+                "unknown actual dates mark reported status only",
+            )
+        )
         intervals.extend(_chart_source_coverage(store, scope, sections, start, upper))
         observed, unsupported = _observed(account, sections)
         series.append(
@@ -1348,8 +1420,8 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
         )
         reconstruction = daily.reconstruction
         daily_budget = max(point_budget // 2, point_budget - sum(len(item.points) for item in series))
-        series.insert(0, _daily_balance_series(daily, start, upper, daily_budget, cancelled))
-        series.insert(1, _daily_reference_update_series(daily, start, upper, point_budget, cancelled))
+        series.insert(1, _daily_balance_series(daily, start, upper, daily_budget, cancelled))
+        series.insert(2, _daily_reference_update_series(daily, start, upper, point_budget, cancelled))
     # point_budget is for the whole snapshot, not multiplied by series count.
     from dataclasses import replace
 
