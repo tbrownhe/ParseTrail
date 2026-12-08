@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Evidence selection and structured imports](2026-12-08-evidence-selection-structured-imports.md) | Safe overlapping evidence and local structured formats | Planned: typed effective evidence, preserved reviewed work, OFX/QFX plus Vanguard/Fidelity CSV, synthetic verification; grouped rollovers/live activation separate. |
 | [Scoped account identity continuity](2026-12-08-account-continuity.md) | Accounts identity and import | Implemented: preserving schema 49, typed exact-context authority, current import/matching/manual validation, portable metadata, native/fresh discovery and final audit pass. Owner acceptance pending. |
 | [Account comparison and existing-zero closure](2026-12-07-comparison-zero-closure.md) | Accounts investigation and simple closure | Implemented and native-tested: locked-date comparison, shared-gap shading, closure markers and supported-zero closure; fresh discovery and modal-evidence recheck passed. Owner reported the phase settled; identity proceeds separately. |
 | [Evidence-assisted account closure](2026-12-07-account-closure.md) | Financial-account lifecycle and evidence | Implemented and agent-verified: ranked evidence search, explicit zero/unknown terminal reference, preserving schema47, correction/reopening and later evidence notices; native, integrity and fresh discovery pass. |
