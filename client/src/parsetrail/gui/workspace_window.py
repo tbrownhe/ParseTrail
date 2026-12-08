@@ -389,6 +389,8 @@ class WorkspaceWindow(QMainWindow):
         self.export_account_setup_action.triggered.connect(self._export_account_setup)
         self.consolidate_accounts_action = accounts_menu.addAction("Consolidate accounts…")
         self.consolidate_accounts_action.triggered.connect(self._consolidate_accounts)
+        self.account_continuity_action = accounts_menu.addAction("Same account, different statement identity…")
+        self.account_continuity_action.triggered.connect(self._review_account_continuity)
         self.account_anchors_action = accounts_menu.addAction("Reviewed openings, dated values and closure…")
         self.account_anchors_action.triggered.connect(self._review_account_anchors)
         self.source_values_action = accounts_menu.addAction("Review statement closing values…")
@@ -821,6 +823,7 @@ class WorkspaceWindow(QMainWindow):
         self.account_more_menu.addAction(self.source_opening_action)
         self.account_more_menu.addAction(self.source_values_action)
         self.account_more_menu.addAction(self.consolidate_accounts_action)
+        self.account_more_menu.addAction(self.account_continuity_action)
         self.account_more_menu.addAction(self.import_account_setup_action)
         self.account_more_menu.addAction(self.export_account_setup_action)
         self.account_workspace.header_actions.addWidget(self.account_more)
@@ -2347,6 +2350,12 @@ class WorkspaceWindow(QMainWindow):
             and not self.inventory_pending
             and self.accounts_list.count() >= 2
         )
+        self.account_continuity_action.setEnabled(
+            batch_available
+            and not self.profile_jobs.pending
+            and not self.inventory_pending
+            and self.accounts_list.count() >= 1
+        )
         self.batch_accounts_button.setEnabled(batch_available)
         self.batch_accounts_action.setEnabled(batch_available)
         self.review_document_button.setEnabled(available)
@@ -3587,7 +3596,17 @@ class WorkspaceWindow(QMainWindow):
     def _review_source_account(self) -> None:
         source_id = self._selected_source()
         if source_id is not None:
-            SourceAccountReview(self.workspace, source_id, self).exec()
+            SourceAccountReview(
+                self.workspace,
+                source_id,
+                self,
+                workspace_config={
+                    "profile_path": self.workspace.profile_path,
+                    "catalog_cache_path": self.workspace.catalog_cache.root,
+                    "trusted_keys": self.workspace.catalog_cache.trusted_keys,
+                    "preferences_paths": self.workspace.preferences_paths,
+                },
+            ).exec()
             self._refresh_changed_profile()
 
     def _review_source_overlap(self) -> None:
@@ -3832,6 +3851,48 @@ class WorkspaceWindow(QMainWindow):
         self._inventory_account_selection = kept_id
         self.navigation.setCurrentRow(self.ACCOUNTS)
         self.status.setText("Account records consolidated. The kept account contains their saved history.")
+
+    def _review_account_continuity(self) -> None:
+        if (
+            self._closing
+            or self._consolidation_dialog is not None
+            or self._write_in_progress()
+            or self.profile_jobs.pending
+            or self.inventory_pending
+        ):
+            return
+        if not self._discard_review():
+            return
+        from parsetrail.gui.account_continuity import AccountContinuity
+
+        current = self.accounts_list.currentItem()
+        selected_id = current.data(Qt.UserRole) if current is not None else None
+        dialog = AccountContinuity(
+            self.workspace.profile_path,
+            selected_id,
+            self,
+            preferences_paths=self.workspace.preferences_paths,
+            workspace_config={
+                "profile_path": self.workspace.profile_path,
+                "catalog_cache_path": self.workspace.catalog_cache.root,
+                "trusted_keys": self.workspace.catalog_cache.trusted_keys,
+                "preferences_paths": self.workspace.preferences_paths,
+            },
+        )
+        dialog.continued.connect(self._accounts_continued)
+        dialog.jobs.busy_changed.connect(self._embedded_busy)
+        self._consolidation_dialog = dialog
+        try:
+            exec_disposable(dialog)
+        finally:
+            self._consolidation_dialog = None
+            self._update_controls()
+
+    def _accounts_continued(self, kept_id: str) -> None:
+        self._accounts_consolidated(kept_id)
+        self.status.setText(
+            "Same-account identities saved. Use the continuing account; prior statement identities remain available."
+        )
 
     def _edit_account(self, *_args) -> None:
         if self._account_edit_in_progress or self._closing:

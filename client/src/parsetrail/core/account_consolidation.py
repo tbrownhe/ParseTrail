@@ -55,7 +55,10 @@ class AccountConsolidationSnapshot:
 
 
 def history(store):
+    from parsetrail.core.account_continuity import validated_approvals
     from parsetrail.core.profile_store import ProfileFormatError
+
+    approvals = validated_approvals(store)
 
     accounts = {
         row[0]: row[1:]
@@ -82,7 +85,7 @@ def history(store):
                 or kept == absorbed
                 or kept in parents
                 or absorbed in parents
-                or accounts[kept] != accounts[absorbed]
+                or (accounts[kept] != accounts[absorbed] and identity not in approvals)
                 or members != expected_members
                 or not isinstance(reason, str)
                 or not 0 < len(reason.strip()) <= 500
@@ -143,6 +146,7 @@ def identity_map(store):
 class AccountLookup:
     numbers: Mapping[str, tuple[str, ...]]
     bindings: Mapping[tuple[str, str], tuple[tuple[str, str], ...]]
+    physical_bindings: Mapping[tuple[str, str], tuple[tuple[str, str, str], ...]]
 
 
 def account_lookup(store):
@@ -154,13 +158,14 @@ def account_lookup(store):
 
     def build():
         mapping = identity_map(store)
-        values, bindings = {}, {}
+        values, bindings, physical_bindings = {}, {}, {}
         for account in store.financial_accounts():
             if account.full_account_number:
                 values.setdefault(mapping[account.id], set()).add(account.full_account_number)
         for source, identity, form, bound in store._source_account_binding_rows():
             canonical = mapping.get(bound, bound)
             bindings.setdefault((identity, form), []).append((source, canonical))
+            physical_bindings.setdefault((identity, form), []).append((source, bound, canonical))
             if bound in mapping and form == "full" and identity:
                 values.setdefault(canonical, set()).add(identity)
         from parsetrail.core.account_setup import matching_identities
@@ -172,6 +177,7 @@ def account_lookup(store):
         return AccountLookup(
             MappingProxyType({key: tuple(sorted(value)) for key, value in values.items()}),
             MappingProxyType({key: tuple(value) for key, value in bindings.items()}),
+            MappingProxyType({key: tuple(value) for key, value in physical_bindings.items()}),
         )
 
     return store._read_snapshot_cached("account_identity_lookup", build)
@@ -200,6 +206,10 @@ def _basis(store):
 
 
 def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
+    return _snapshot(store, kept_account_id, absorbed_account_id, cancelled=cancelled)
+
+
+def _snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None, continuity=False, _preview_members=None):
     from parsetrail.core.journal_reads import read_journal_entries
     from parsetrail.core.profile_store import ProfileFormatError
     from parsetrail.core.source_overlap import NearbySourceIndex
@@ -211,26 +221,40 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
     mapping = identity_map(store)
     kept, absorbed = accounts[kept_account_id], accounts[absorbed_account_id]
     blockers, warnings = [], []
-    if kept.id == absorbed.id:
+    if kept.id == absorbed.id and _preview_members is None:
         blockers.append("Choose two different bookkeeping accounts")
     if mapping[kept.id] != kept.id or mapping[absorbed.id] != absorbed.id:
         blockers.append("An account has already been absorbed; choose its continuing account")
     members = tuple(
         sorted(account_id for account_id, canonical in mapping.items() if canonical in {kept.id, absorbed.id})
     )
+    if _preview_members is not None:
+        proposed = set(_preview_members)
+        roots = {mapping[key] for key in proposed if key in mapping}
+        complete = {key for key, canonical in mapping.items() if canonical in roots}
+        if proposed != complete or not {kept.id, absorbed.id} <= proposed:
+            raise ProfileFormatError("account_setup_continuity_context")
+        members = tuple(sorted(proposed))
     member_set = set(members)
     metadata = list(
         store.connection.execute(
             "SELECT a.key,a.kind,a.currency,i.key,a.tracking_scope,a.product_type FROM Accounts a LEFT JOIN Institutions i ON i.id=a.institution_id WHERE a.role='financial'"
         )
     )
-    signatures = {row[1:] for row in metadata if row[0] in member_set}
+    signatures = {
+        (row[1], row[2], row[4], row[5]) if continuity else row[1:] for row in metadata if row[0] in member_set
+    }
     if (
         len(signatures) != 1
         or kept.institution_key is None
         or any(row[2] != "USD" for row in metadata if row[0] in member_set)
+        or any(row[3] is None for row in metadata if row[0] in member_set)
     ):
-        blockers.append("Accounts must have the same known institution, currency, kind, product and tracking scope")
+        blockers.append(
+            "Accounts must have known institutions and the same currency, kind, product and tracking scope"
+            if continuity
+            else "Accounts must have the same known institution, currency, kind, product and tracking scope"
+        )
     if kept.tracking_scope != "account_total" or kept.product_type in {
         "tangible_asset",
         "loan",
@@ -395,6 +419,52 @@ def snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None):
     )
 
 
+def _insert(store, kept_account_id, absorbed_account_id, preview, reason, reference):
+    identity = store.connection.execute(
+        "SELECT coalesce(max(consolidation_id),0)+1 FROM AccountConsolidations"
+    ).fetchone()[0]
+    created = datetime.now(timezone.utc).isoformat()
+    fields = (
+        identity,
+        kept_account_id,
+        absorbed_account_id,
+        json.dumps(preview.member_account_ids, separators=(",", ":")),
+        preview.basis_sha256,
+        preview.profile_sha256,
+        reason.strip(),
+        reference.strip(),
+    )
+    checksum = _digest(fields + (created,))
+    accounts = entity_ids(store.connection, "account", (kept_account_id, absorbed_account_id))
+    store.connection.execute(
+        "INSERT INTO AccountConsolidations VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (
+            identity,
+            accounts[kept_account_id],
+            accounts[absorbed_account_id],
+            fields[3],
+            preview.basis_sha256,
+            digest_bytes(preview.profile_sha256),
+            reason.strip(),
+            reference.strip(),
+            digest_bytes(checksum),
+            created,
+        ),
+    )
+    return AccountConsolidation(
+        identity,
+        kept_account_id,
+        absorbed_account_id,
+        preview.member_account_ids,
+        preview.basis_sha256,
+        preview.profile_sha256,
+        reason.strip(),
+        reference.strip(),
+        checksum,
+        created,
+    )
+
+
 def consolidate(
     store,
     kept_account_id,
@@ -442,36 +512,7 @@ def consolidate(
             if before_write is not None:
                 before_write()
             _cancel(cancelled)
-            identity = store.connection.execute(
-                "SELECT coalesce(max(consolidation_id),0)+1 FROM AccountConsolidations"
-            ).fetchone()[0]
-            created = datetime.now(timezone.utc).isoformat()
-            fields = (
-                identity,
-                kept_account_id,
-                absorbed_account_id,
-                json.dumps(preview.member_account_ids, separators=(",", ":")),
-                expected_basis_sha256,
-                preview.profile_sha256,
-                reason.strip(),
-                reference.strip(),
-            )
-            accounts = entity_ids(store.connection, "account", (kept_account_id, absorbed_account_id))
-            store.connection.execute(
-                "INSERT INTO AccountConsolidations VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (
-                    identity,
-                    accounts[kept_account_id],
-                    accounts[absorbed_account_id],
-                    fields[3],
-                    expected_basis_sha256,
-                    digest_bytes(preview.profile_sha256),
-                    reason.strip(),
-                    reference.strip(),
-                    digest_bytes(_digest(fields + (created,))),
-                    created,
-                ),
-            )
+            _insert(store, kept_account_id, absorbed_account_id, preview, reason, reference)
             _cancel(cancelled)
             result = history(store)[-1]
             store._validate_common_journal_read()

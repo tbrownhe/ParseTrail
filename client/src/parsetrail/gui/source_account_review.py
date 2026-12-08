@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.account_creation import suggest_account_from_facts
-from parsetrail.core.account_matching import LedgerAccountCandidate, match_verified_account_facts
+from parsetrail.core.account_matching import match_verified_account_facts, source_account_assignment_options
 from parsetrail.core.cash_movement import cash_account_labels
 from parsetrail.core.profile_commands import CompoundCommand, StoreCommand
 from parsetrail.core.profile_store import (
@@ -39,10 +39,11 @@ from parsetrail.gui.profile_jobs import ProfileJobs
 class SourceAccountReview(QDialog):
     """Bind each printed source identity through an explicit user assertion."""
 
-    def __init__(self, workspace: Workspace, source_sha256: str, parent=None):
+    def __init__(self, workspace: Workspace, source_sha256: str, parent=None, *, workspace_config=None):
         super().__init__(parent)
         install_form_styles(self)
         self.workspace = workspace
+        self.workspace_config = dict(workspace_config) if workspace_config is not None else None
         self.profile = workspace.profile_path
         self.source_sha256 = source_sha256
         self.jobs = ProfileJobs(self, self.profile, preferences_paths=workspace.preferences_paths)
@@ -53,6 +54,9 @@ class SourceAccountReview(QDialog):
         self._pending_account_id = None
         self._saved_notice = ""
         self._has_snapshot = False
+        self._assignment_options = {}
+        self._assignment_names = {}
+        self._canonical_accounts = {}
         self.bindings: tuple[SourceAccountBinding, ...] = ()
         self.setWindowTitle("source account review")
         self.resize(780, 520)
@@ -133,7 +137,12 @@ class SourceAccountReview(QDialog):
 
     def _reload_current(self) -> None:
         prior = self._selected_key()
-        self.jobs.submit(("snapshot", prior), CompoundCommand("source_binding_workspace", (self.source_sha256,)))
+        self.jobs.submit(
+            ("snapshot", prior),
+            CompoundCommand(
+                "source_binding_workspace", (self.source_sha256, self.workspace.catalog_cache.load_current())
+            ),
+        )
 
     def _loaded(self, key, result):
         if key == "write":
@@ -146,7 +155,7 @@ class SourceAccountReview(QDialog):
             self.bindings,
             accounts,
             self._canonical_accounts,
-            aliases,
+            matching_snapshot,
             posted_rows,
             overlap_rows,
             blockers,
@@ -167,11 +176,22 @@ class SourceAccountReview(QDialog):
             if preferences.allow_abbreviated_account_matching
             else "Allow abbreviated account numbers to automatically match to ledger"
         )
-        candidates = tuple(
-            LedgerAccountCandidate(account.id, account.institution_key, account.kind, number)
-            for account in accounts
-            for number in aliases[account.id] or (None,)
-        )
+        candidates, approved_aliases = matching_snapshot
+        self._assignment_names = cash_account_labels(accounts, institutions)
+        self._assignment_options = {
+            (binding.source_identity, binding.source_identity_form): source_account_assignment_options(
+                facts,
+                sections,
+                rows,
+                dispositions,
+                binding.source_identity,
+                binding.source_identity_form,
+                catalog=catalog,
+                accounts=accounts,
+                continuity_aliases=approved_aliases,
+            )
+            for binding in self.bindings
+        }
         self.matches = tuple(
             match_verified_account_facts(
                 facts,
@@ -183,6 +203,7 @@ class SourceAccountReview(QDialog):
                 catalog=catalog,
                 candidates=candidates,
                 preferences=preferences,
+                continuity_aliases=approved_aliases,
             )
             for binding in self.bindings
         )
@@ -195,11 +216,7 @@ class SourceAccountReview(QDialog):
             | self.overlap_locked_keys
             | {key for key, blockers in self.ordinary_blockers.items() if blockers}
         )
-        names = cash_account_labels(accounts, institutions)
-        self.account_combo.clear()
-        self.account_combo.addItem("Choose a ledger account…", None)
-        for account in accounts:
-            self.account_combo.addItem(names[account.id], account.id)
+        names = self._assignment_names
         self.identities.clear()
         for binding, match in zip(self.bindings, self.matches, strict=True):
             count = counts[(binding.source_identity, binding.source_identity_form)]
@@ -250,6 +267,10 @@ class SourceAccountReview(QDialog):
 
     def _identity_changed(self, *_args) -> None:
         index = self.identities.currentRow()
+        self.account_combo.clear()
+        self.account_combo.addItem("Choose a ledger account…", None)
+        for option in self._assignment_options.get(self._selected_key(), ()):
+            self.account_combo.addItem(self._assignment_names[option.account_id], option.account_id)
         account_id = None
         if 0 <= index < len(self.bindings):
             binding, match = self.bindings[index], self.matches[index]
@@ -290,7 +311,8 @@ class SourceAccountReview(QDialog):
         index = self.identities.currentRow()
         selected = 0 <= index < len(self.bindings)
         locked = selected and self._selected_key() in self.locked_keys
-        self.assign_button.setEnabled(selected and not locked and self.account_combo.currentData() is not None)
+        eligible_ids = {option.account_id for option in self._assignment_options.get(self._selected_key(), ())}
+        self.assign_button.setEnabled(selected and not locked and self.account_combo.currentData() in eligible_ids)
         self.new_account_button.setEnabled(selected)
         self.clear_button.setEnabled(selected and not locked and self.bindings[index].ledger_account_id is not None)
         self.correction_button.setEnabled(selected)
@@ -387,7 +409,24 @@ class SourceAccountReview(QDialog):
         key = self._selected_key()
         account_id = self.account_combo.currentData()
         if key is not None and account_id is not None:
-            self._write(StoreCommand("bind_source_account", (self.source_sha256, *key, account_id), {}))
+            option = next(
+                (item for item in self._assignment_options.get(key, ()) if item.account_id == account_id), None
+            )
+            if option is None or key in self.locked_keys:
+                return
+            self._write(
+                CompoundCommand(
+                    "source_account_assignment_save",
+                    (
+                        self.source_sha256,
+                        *key,
+                        account_id,
+                        self.workspace.catalog_cache.load_current(),
+                        option.continuity_authority,
+                    ),
+                    {"workspace": self.workspace_config} if self.workspace_config is not None else {},
+                )
+            )
 
     def _new_account(self) -> None:
         key = self._selected_key()

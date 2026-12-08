@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from parsetrail.core.account_products import ACCOUNT_PRODUCTS
+from parsetrail.core.account_setup_continuity import SetupContinuity
 from parsetrail.core.institutions import Institution, merge_institutions, validate_institution
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
 from parsetrail.core.transactions import transaction_scope
@@ -37,6 +38,7 @@ class AccountSetupAccount:
 class AccountSetupDocument:
     institutions: tuple[Institution, ...]
     accounts: tuple[AccountSetupAccount, ...]
+    continuities: tuple[SetupContinuity, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,7 +116,7 @@ def _unique_object(pairs):
 
 
 def parse_setup(content: bytes) -> AccountSetupDocument:
-    """Validate the entire bounded version-one document without filesystem access."""
+    """Validate bounded metadata; continuity declarations are explicit local claims."""
     if type(content) is not bytes or not 0 < len(content) <= MAX_SETUP_BYTES:
         raise _error("account_setup_size")
     try:
@@ -123,10 +125,14 @@ def parse_setup(content: bytes) -> AccountSetupDocument:
             object_pairs_hook=_unique_object,
             parse_constant=lambda _constant: (_ for _ in ()).throw(ValueError("nonfinite JSON")),
         )
-        if type(value) is not dict or set(value) != {"format", "version", "institutions", "accounts"}:
+        if type(value) is not dict:
             raise ValueError
-        if value["format"] != FORMAT or type(value["version"]) is not int or value["version"] != VERSION:
+        if value.get("format") != FORMAT or type(value.get("version")) is not int or value["version"] not in {1, 2}:
             raise _error("account_setup_version_unsupported")
+        if set(value) != {"format", "version", "institutions", "accounts"} | (
+            {"continuities"} if value["version"] == 2 else set()
+        ):
+            raise ValueError
         if (
             type(value["institutions"]) is not list
             or len(value["institutions"]) > MAX_INSTITUTIONS
@@ -187,7 +193,16 @@ def parse_setup(content: bytes) -> AccountSetupDocument:
             accounts.append(AccountSetupAccount(account, tuple(sorted(identities))))
         if len({item.account.id for item in accounts}) != len(accounts):
             raise ValueError
-        return AccountSetupDocument(tuple(institutions), tuple(sorted(accounts, key=lambda item: item.account.id)))
+        from parsetrail.core.account_setup_continuity import decode, mapping
+
+        links = decode(value["continuities"]) if value["version"] == 2 else ()
+        if value["version"] == 2 and not links:
+            raise ValueError
+        document = AccountSetupDocument(
+            tuple(institutions), tuple(sorted(accounts, key=lambda item: item.account.id)), links
+        )
+        mapping(document)
+        return document
     except ProfileFormatError:
         raise
     except (UnicodeError, ValueError, TypeError, KeyError, RecursionError):
@@ -200,7 +215,7 @@ def setup_bytes(document: AccountSetupDocument) -> bytes:
         raise _error()
     value = {
         "format": FORMAT,
-        "version": VERSION,
+        "version": 2 if document.continuities else VERSION,
         "institutions": [{"id": item.id, "name": item.name} for item in document.institutions],
         "accounts": [
             {
@@ -219,6 +234,10 @@ def setup_bytes(document: AccountSetupDocument) -> bytes:
             for item in document.accounts
         ],
     }
+    if document.continuities:
+        from parsetrail.core.account_setup_continuity import encode
+
+        value["continuities"] = encode(document.continuities)
     try:
         encoded = (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
         checked = parse_setup(encoded)
@@ -296,12 +315,22 @@ def _matching_identities(store):
     return MappingProxyType({key: tuple(sorted(values)) for key, values in result.items()})
 
 
-def _export_aliases(store, accounts):
+def _export_aliases(store, accounts, *, physical=False):
     """Project existing configuration, never promote a generic CSV association."""
     from parsetrail.core.account_consolidation import identity_map
 
-    mapping = identity_map(store)
-    result = {key: set(value) for key, value in matching_identities(store).items()}
+    mapping = {} if physical else identity_map(store)
+    result = {key: set(value) for key, value in matching_identities(store).items()} if not physical else {}
+    if physical:
+        for key, form, value, institution, kind, scope, product in _validated_alias_rows(store, accounts):
+            account = accounts[key]
+            if (institution, kind, scope, product) == (
+                account.institution_key,
+                account.kind,
+                account.tracking_scope,
+                account.product_type,
+            ):
+                result.setdefault(key, set()).add(AccountMatchingIdentity(form, value))
     # Full numbers on consolidated member accounts are authored account metadata.
     for member in store.financial_accounts():
         target = mapping.get(member.id, member.id)
@@ -315,9 +344,10 @@ def _export_aliases(store, accounts):
             result.setdefault(target, set()).add(alias)
     # Retained PDF identities are exported only in their already-established
     # imported institution/product/parser context, not generic table context.
-    for bound, form, value in store.connection.execute(
-        "SELECT a.key,b.source_identity_form,b.source_identity "
+    for bound, form, value, institution, kind, scope, product in store.connection.execute(
+        "SELECT a.key,b.source_identity_form,b.source_identity,i.key,a.kind,a.tracking_scope,a.product_type "
         "FROM SourceAccountBindings b JOIN Accounts a ON a.id=b.ledger_account_id "
+        "LEFT JOIN Institutions i ON i.id=a.institution_id "
         "JOIN SourceExtractions x ON x.id=b.extraction_id "
         "JOIN Sources source ON source.id=x.source_id "
         "JOIN CurrentExtractions h ON h.source_id=x.source_id AND h.extraction_id=x.id "
@@ -332,7 +362,13 @@ def _export_aliases(store, accounts):
     ):
         target = mapping.get(bound, bound)
         account = accounts.get(target)
-        if account is None or account.institution_key is None or account.product_type == "tangible_asset":
+        if (
+            account is None
+            or account.institution_key is None
+            or account.product_type == "tangible_asset"
+            or (institution, kind, scope, product)
+            != (account.institution_key, account.kind, account.tracking_scope, account.product_type)
+        ):
             continue
         alias = AccountMatchingIdentity(form, value)
         try:
@@ -348,14 +384,21 @@ def _export_aliases(store, accounts):
 def export_setup(store) -> bytes:
     with transaction_scope(store):
         validate_matching_identities(store)
-        accounts = {account.id: account for account in store.active_financial_accounts()}
-        aliases = _export_aliases(store, accounts)
+        from parsetrail.core.account_setup_continuity import current_links
+
+        links = current_links(store)
+        accounts = {
+            account.id: account
+            for account in (store.financial_accounts() if links else store.active_financial_accounts())
+        }
+        aliases = _export_aliases(store, accounts, physical=bool(links))
         document = AccountSetupDocument(
             tuple(sorted(store.institutions(), key=lambda item: (item.name.casefold(), item.id))),
             tuple(
                 AccountSetupAccount(account, tuple(sorted(aliases.get(key, ()))))
                 for key, account in sorted(accounts.items())
             ),
+            links,
         )
         return setup_bytes(document)
 
@@ -373,6 +416,9 @@ def _masked(account):
 
 
 def _preview(store, document):
+    from parsetrail.core.account_setup_continuity import mapping
+
+    configured_mapping = mapping(document)
     existing = {account.id: account for account in store.financial_accounts()}
     occupied_keys = dict(store.connection.execute("SELECT key,role FROM Accounts"))
     canonical = {account.id for account in store.active_financial_accounts()}
@@ -402,6 +448,7 @@ def _preview(store, document):
             imported_numbers.setdefault((context, number), set()).add(account.id)
     for item in document.accounts:
         account, reasons = item.account, []
+        context = (account.institution_key, account.kind, account.tracking_scope, account.product_type)
         previous = existing.get(account.id)
         if account.id in occupied_keys and previous is None:
             reasons.append("Account key already belongs to a nonfinancial account")
@@ -411,10 +458,20 @@ def _preview(store, document):
             reasons.append(
                 "Account key already exists with different metadata; existing account will not be overwritten"
             )
-        if previous is not None and account.id not in canonical:
+        if (
+            previous is not None
+            and account.id not in canonical
+            and (not document.continuities or configured_mapping[account.id] != store.canonical_account_id(account.id))
+        ):
             reasons.append("Account key belongs to an absorbed account")
         additions = tuple(
-            alias for alias in item.matching_identities if alias not in current_aliases.get(account.id, ())
+            alias
+            for alias in item.matching_identities
+            if (
+                stored_aliases.get((account.id, alias.form, alias.value)) != context
+                if document.continuities
+                else alias not in current_aliases.get(account.id, ())
+            )
         )
         for alias in additions:
             previous_context = stored_aliases.get((account.id, alias.form, alias.value))
@@ -432,11 +489,20 @@ def _preview(store, document):
             incoming_numbers.add(account.full_account_number)
         context = (account.institution_key, account.kind, account.tracking_scope, account.product_type)
         if account.institution_key is not None and any(
-            len(imported_numbers[(context, number)]) > 1 for number in incoming_numbers
+            len({configured_mapping[key] for key in imported_numbers[(context, number)]}) > 1
+            for number in incoming_numbers
         ):
             reasons.append("File assigns the same full account identity to different account keys")
         for other in existing.values():
-            if other.id == account.id or other.id not in canonical:
+            if (
+                other.id == account.id
+                or other.id not in canonical
+                or (
+                    document.continuities
+                    and other.id in configured_mapping
+                    and configured_mapping[other.id] == configured_mapping[account.id]
+                )
+            ):
                 continue
             if account.institution_key is None:
                 continue
@@ -467,6 +533,27 @@ def _preview(store, document):
                 additions,
             )
         )
+    if document.continuities:
+        from dataclasses import replace
+
+        from parsetrail.core.account_setup_continuity import link_conflicts
+
+        conflicts = link_conflicts(store, document)
+        for entry in entries:
+            if entry.status == "conflict":
+                conflicts.setdefault(configured_mapping[entry.account.id], []).append(
+                    "A linked account has conflicting metadata; the whole continuity group must be skipped"
+                )
+        entries = [
+            replace(
+                entry,
+                status="conflict",
+                reasons=tuple(dict.fromkeys(entry.reasons + tuple(conflicts[configured_mapping[entry.account.id]]))),
+            )
+            if configured_mapping[entry.account.id] in conflicts
+            else entry
+            for entry in entries
+        ]
     encoded = setup_bytes(document)
     return AccountSetupPreview(
         document,
@@ -486,11 +573,15 @@ def preview_setup_import(store, content: bytes) -> AccountSetupPreview:
         return _preview(store, document)
 
 
-def apply_setup_import(store, preview: AccountSetupPreview, *, skip_account_ids=()) -> AccountSetupImportResult:
+def apply_setup_import(
+    store, preview: AccountSetupPreview, *, skip_account_ids=(), confirm_continuities=False
+) -> AccountSetupImportResult:
     if type(preview) is not AccountSetupPreview or type(skip_account_ids) is not tuple:
         raise _error("account_setup_preview_invalid")
     if any(type(value) is not str for value in skip_account_ids) or len(set(skip_account_ids)) != len(skip_account_ids):
         raise _error("account_setup_skip_invalid")
+    if type(confirm_continuities) is not bool or preview.document.continuities and not confirm_continuities:
+        raise _error("account_setup_continuity_confirmation_required")
     store._require_writable()
     with transaction_scope(store, write=True):
         fresh = _preview(store, parse_setup(setup_bytes(preview.document)))
@@ -500,6 +591,13 @@ def apply_setup_import(store, preview: AccountSetupPreview, *, skip_account_ids=
         if not set(skip_account_ids) <= incoming:
             raise _error("account_setup_skip_invalid")
         selected = tuple(item for item in fresh.accounts if item.account.id not in skip_account_ids)
+        if fresh.document.continuities:
+            from parsetrail.core.account_setup_continuity import mapping
+
+            groups = mapping(fresh.document)
+            skipped_groups = {groups[key] for key in skip_account_ids}
+            if any(groups[item.account.id] in skipped_groups for item in selected):
+                raise _error("account_setup_continuity_skip_group")
         if any(item.status == "conflict" for item in selected):
             raise _error("account_setup_conflicts")
         registered = {item.id: item for item in store.institutions()}
@@ -537,6 +635,10 @@ def apply_setup_import(store, preview: AccountSetupPreview, *, skip_account_ids=
             aliases,
         )
         validate_matching_identities(store)
+        if fresh.document.continuities:
+            from parsetrail.core.account_setup_continuity import apply_links
+
+            apply_links(store, fresh.document, set(skip_account_ids))
         return AccountSetupImportResult(
             tuple(added),
             tuple(item.account.id for item in selected if item.status == "already_present"),

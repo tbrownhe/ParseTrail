@@ -12,7 +12,9 @@ from pathlib import Path
 from parsetrail.core.account_creation import AccountCreationDraft
 from parsetrail.core.account_matching import (
     LedgerAccountCandidate,
-    match_source_account,
+    contextual_account_candidates,
+    match_with_continuity,
+    matching_continuity_aliases,
     requires_full_source_identity,
     valid_full_source_identity,
 )
@@ -63,6 +65,7 @@ class ImportAccountReview:
     operation_id: str | None = None
     show_original_for_new_accounts: bool = True
     review_rows: tuple[FormatReviewRows, ...] = ()
+    continuity_aliases: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +131,10 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
     )
 
     account_ids = {account.id for account in eligible}
-    expected = (candidate.institution_key, candidate.account_kind, section.source_scope)
+    product = _matching_product(candidate, section)
+    if product is None:
+        return ()
+    expected = (candidate.institution_key, candidate.account_kind, section.source_scope, product)
     from parsetrail.core.account_setup import matching_identities
 
     authored = matching_identities(store)
@@ -139,12 +145,17 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
         and account.kind == candidate.account_kind
         and account.tracking_scope == section.source_scope
         and account.product_type is not None
+        and account.product_type == product
         and any(alias.form == form and alias.value == identity for alias in authored.get(account.id, ()))
     }
     from parsetrail.core.account_consolidation import account_lookup
 
-    for source, account_id in account_lookup(store).bindings.get((identity, form), ()):
+    physical_accounts = {account.id: account for account in store.financial_accounts()}
+    for source, physical_id, account_id in account_lookup(store).physical_bindings.get((identity, form), ()):
         if account_id not in account_ids or account_id in found:
+            continue
+        owner = physical_accounts.get(physical_id)
+        if owner is None or (owner.institution_key, owner.kind, owner.tracking_scope, owner.product_type) != expected:
             continue
         facts = read_source_facts(store.connection, source)
         sections = read_source_sections(store.connection, source)
@@ -157,7 +168,10 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
             source_identity=identity,
             source_form=form,
         )
-        if not draft.verified_context or (draft.institution_key, draft.kind, draft.tracking_scope) != expected:
+        if (
+            not draft.verified_context
+            or (draft.institution_key, draft.kind, draft.tracking_scope, draft.product_type) != expected
+        ):
             continue
         if facts.kind == "statement" and any(
             item.source_identity == identity
@@ -181,7 +195,11 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
     from parsetrail.core.transactions import transaction_scope
 
     with transaction_scope(store):
+        from parsetrail.core.account_continuity import continuity_aliases
+
         accounts = store.active_financial_accounts()
+        approved_aliases = continuity_aliases(store)
+        number_candidates = contextual_account_candidates(store, catalog=catalog)
         institutions = merge_institutions(store.institutions(), catalog_institutions(catalog))
         grouped = {}
         for candidate in recognition.candidates:
@@ -197,19 +215,23 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
                 candidate, _section = occurrences[0]
                 full_required = requires_full_source_identity(candidate.parser_id)
                 if identity is not None and form in {"full", "last_four", "opaque"} and candidate.institution_key:
-                    eligible = tuple(account for account in accounts if _compatible(candidate, _section, account))
-                    match = match_source_account(
+                    eligible = tuple(
+                        account for account in accounts if _compatible(candidate, _section, account, approved_aliases)
+                    )
+                    product = _matching_product(candidate, _section)
+                    match = match_with_continuity(
                         identity,
                         form,
                         institution_key=candidate.institution_key,
                         kind=candidate.account_kind,
                         candidates=tuple(
-                            LedgerAccountCandidate(a.id, a.institution_key, a.kind, number)
-                            for a in eligible
-                            for number in (store.account_numbers(a.id) or (None,))
+                            value for value in number_candidates if value.ledger_account_id in {a.id for a in eligible}
                         ),
                         preferences=preferences,
                         require_full_identity=full_required,
+                        product_type=_source_product(candidate, _section),
+                        tracking_scope=_section.source_scope,
+                        continuity_aliases=approved_aliases,
                     )
                     suggested = match.ledger_account_id or (
                         match.suggestions[0] if len(match.suggestions) == 1 else None
@@ -232,6 +254,8 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
                             bool(remembered) and (form != "last_four" or preferences.allow_abbreviated_account_matching)
                         )
                         offer_abbreviated = form == "last_four" and not full_required
+                    if product is None:
+                        suggested, automatic, offer_abbreviated = None, False, False
             first = occurrences[0][1]
             groups.append(
                 ImportAccountGroup(
@@ -260,10 +284,47 @@ def build_import_account_review(store, recognition, catalog, preferences=None):
             allow_abbreviated_account_matching=preferences.allow_abbreviated_account_matching,
             import_preview_mode=preferences.import_preview_mode,
             show_original_for_new_accounts=preferences.show_original_for_new_accounts,
+            continuity_aliases=approved_aliases,
         )
 
 
-def _compatible(candidate, section, account):
+def _source_product(candidate, section):
+    return section.identifying_product_type or candidate.identifying_product_type
+
+
+def _matching_product(candidate, section):
+    identified = _source_product(candidate, section)
+    products = {profile.product_type for profile in candidate.account_profiles}
+    return identified or (next(iter(products)) if len(products) == 1 else None)
+
+
+def _approved_aliases(candidate, section, account, aliases):
+    matching = matching_continuity_aliases(
+        aliases,
+        section.source_identity,
+        section.source_form,
+        institution_key=candidate.institution_key,
+        kind=candidate.account_kind,
+        product_type=_source_product(candidate, section),
+        tracking_scope=section.source_scope,
+        candidates=tuple(
+            LedgerAccountCandidate(
+                alias.canonical_account_id,
+                None,
+                alias.kind,
+                None,
+                alias.product_type,
+                alias.tracking_scope,
+            )
+            for alias in aliases
+        ),
+    )
+    if {alias.canonical_account_id for alias in matching} != {account.id}:
+        return ()
+    return matching
+
+
+def _compatible(candidate, section, account, aliases=()):
     if account.product_type == "tangible_asset":
         return False
     return any(
@@ -276,6 +337,7 @@ def _compatible(candidate, section, account):
             account.institution_key is None
             or profile.institution_key is None
             or account.institution_key == profile.institution_key
+            or bool(_approved_aliases(candidate, section, account, aliases))
         )
         for profile in candidate.account_profiles
     )
@@ -312,7 +374,9 @@ def matching_import_candidates(review, choices=(), new_accounts=()):
         if all(
             choice.group_id in sections
             and choice.account_id in accounts
-            and _compatible(candidate, sections[choice.group_id], accounts[choice.account_id])
+            and _compatible(
+                candidate, sections[choice.group_id], accounts[choice.account_id], review.continuity_aliases
+            )
             for choice in choices
         ):
             result.append(candidate)
@@ -357,7 +421,7 @@ def compatible_import_accounts(review, group_id, parser_id=None, *, new_accounts
         for account in _accounts_by_id(review, new_accounts).values()
         if any(
             _group_id(section.source_identity, section.source_form) == group_id
-            and _compatible(candidate, section, account)
+            and _compatible(candidate, section, account, review.continuity_aliases)
             for candidate in candidates
             for section in candidate.source_accounts
         )
@@ -601,8 +665,17 @@ def _commit_import_accounts(
             check_cancelled()
             section = sections[choice.group_id]
             if section.source_identity is not None:
+                account = next(item for item in (*review.accounts, *plan.new_accounts) if item.id == choice.account_id)
+                authorities = _approved_aliases(candidate, section, account, review.continuity_aliases)
+                authority = (
+                    authorities[0] if authorities and account.institution_key != candidate.institution_key else None
+                )
                 store.bind_source_account(
-                    plan.selection.source_sha256, section.source_identity, section.source_form, choice.account_id
+                    plan.selection.source_sha256,
+                    section.source_identity,
+                    section.source_form,
+                    choice.account_id,
+                    **({"continuity_authority": authority, "catalog": catalog} if authority is not None else {}),
                 )
             else:
                 from parsetrail.core.source_evidence import ActivityExportPayload

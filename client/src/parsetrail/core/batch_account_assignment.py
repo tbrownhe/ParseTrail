@@ -17,7 +17,14 @@ from pathlib import Path
 from typing import Literal
 
 from parsetrail.core.account_creation import AccountCreationDraft, suggest_account_from_facts
-from parsetrail.core.account_matching import LedgerAccountCandidate, match_source_account
+from parsetrail.core.account_matching import (
+    LedgerAccountCandidate,
+    contextual_account_candidates,
+    match_with_continuity,
+    matching_continuity_aliases,
+    requires_full_source_identity,
+    valid_full_source_identity,
+)
 from parsetrail.core.data_catalog import VerifiedCatalog
 from parsetrail.core.preferences import Preferences
 from parsetrail.core.profile_store import FinancialAccount, ProfileFormatError, ProfileStore
@@ -69,6 +76,7 @@ class AccountAssignmentGroup:
     reason: str
     suggested_account_id: str | None
     eligible_account_ids: tuple[str, ...]
+    continuity_aliases: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -181,12 +189,34 @@ def _binding_guards(store, accounts):
     return corrections, blocked_rows, source_review_accounts, source_openings, values
 
 
-def _compatible(account, key):
-    institution, kind, scope, _identity, _form = key
+def _continuity_for(account, key, aliases):
+    institution, kind, scope, identity, form, product = key
+    matches = matching_continuity_aliases(
+        aliases,
+        identity,
+        form,
+        institution_key=institution,
+        kind=kind,
+        product_type=product,
+        tracking_scope=scope,
+        candidates=tuple(
+            LedgerAccountCandidate(
+                alias.canonical_account_id, None, alias.kind, None, alias.product_type, alias.tracking_scope
+            )
+            for alias in aliases
+        ),
+    )
+    return matches if {alias.canonical_account_id for alias in matches} == {account.id} else ()
+
+
+def _compatible(account, key, aliases=()):
+    institution, kind, scope, _identity, _form, product = key
     return (
         institution is not None
         and account.institution_key is not None
-        and (account.institution_key, account.kind, account.tracking_scope) == (institution, kind, scope)
+        and (account.kind, account.tracking_scope) == (kind, scope)
+        and (product is None or account.product_type in {None, product})
+        and (account.institution_key == institution or bool(_continuity_for(account, key, aliases)))
     )
 
 
@@ -204,14 +234,21 @@ def account_compatible(group: AccountAssignmentGroup, account: FinancialAccount)
                 group.tracking_scope,
                 group.source_identity,
                 group.source_identity_form,
+                group.draft.product_type,
             ),
+            group.continuity_aliases,
         )
     )
 
 
 def _build_plan(store, catalog, preferences, cancelled=None):
+    from parsetrail.core.account_continuity import continuity_aliases
+
     authority = _authority(catalog, preferences)
     accounts = store.active_financial_accounts()
+    physical_accounts = {account.id: account for account in store.financial_accounts()}
+    approved_aliases = continuity_aliases(store)
+    number_candidates = contextual_account_candidates(store, catalog=catalog)
     account_by_id = {account.id: account for account in accounts}
     corrections, blocked_rows, review_accounts, source_openings, values = _binding_guards(
         store, store.financial_accounts()
@@ -288,7 +325,7 @@ def _build_plan(store, catalog, preferences, cancelled=None):
                 end.provenance,
                 draft,
             )
-            key = (draft.institution_key or None, draft.kind, draft.tracking_scope, identity, form)
+            key = (draft.institution_key or None, draft.kind, draft.tracking_scope, identity, form, draft.product_type)
             assigned = assignments.get((source_id, identity, form))
             sections[source_id, identity, form] = (target, key, assigned)
             trusted = (
@@ -299,7 +336,12 @@ def _build_plan(store, catalog, preferences, cancelled=None):
                 and identity is not None
             )
             if assigned is not None:
-                if trusted:
+                owner = physical_accounts.get(assigned)
+                if (
+                    trusted
+                    and owner is not None
+                    and (_compatible(owner, key) or store.canonical_account_id(assigned) == assigned)
+                ):
                     seeds.setdefault(key, set()).add(assigned)
                 continue
             if identity is None:
@@ -356,13 +398,17 @@ def _build_plan(store, catalog, preferences, cancelled=None):
     groups = []
     for grouping, value in pending.items():
         key, draft = value["key"], value["draft"]
-        eligible = tuple(account.id for account in accounts if _compatible(account, key))
+        eligible = tuple(account.id for account in accounts if _compatible(account, key, approved_aliases))
         prior = {store.canonical_account_id(identity) for identity in seeds.get(key, set())}
         suggested = None
         reason = next(iter(sorted(value["reasons"])), "")
         status = "manual" if reason else "choose_account"
-        if not reason and any(
-            account_id not in account_by_id or not _compatible(account_by_id[account_id], key) for account_id in prior
+        full_required = any(requires_full_source_identity(target.parser_id) for target in value["targets"])
+        if not reason and (key[5] is None or (full_required and not valid_full_source_identity(key[3], key[4]))):
+            reason = "source_product_requires_review" if key[5] is None else "source_full_identity_requires_review"
+        elif not reason and any(
+            account_id not in account_by_id or not _compatible(account_by_id[account_id], key, approved_aliases)
+            for account_id in prior
         ):
             status, reason = "manual", "prior_assignment_incompatible"
         elif not reason and len(prior) > 1:
@@ -370,18 +416,17 @@ def _build_plan(store, catalog, preferences, cancelled=None):
         elif not reason and len(prior) == 1:
             status, reason, suggested = "suggested", "prior_explicit_identity_assignment", next(iter(prior))
         elif not reason:
-            match = match_source_account(
+            match = match_with_continuity(
                 key[3],
                 key[4],
                 institution_key=key[0],
                 kind=key[1],
-                candidates=tuple(
-                    LedgerAccountCandidate(account.id, account.institution_key, account.kind, number)
-                    for account in accounts
-                    if account.id in eligible
-                    for number in (store.account_numbers(account.id) or (None,))
-                ),
+                candidates=tuple(item for item in number_candidates if item.ledger_account_id in eligible),
                 preferences=preferences,
+                product_type=key[5],
+                tracking_scope=key[2],
+                continuity_aliases=approved_aliases,
+                require_full_identity=full_required,
             )
             if match.status == "automatic":
                 status, reason, suggested = (
@@ -407,6 +452,7 @@ def _build_plan(store, catalog, preferences, cancelled=None):
                 reason,
                 suggested,
                 eligible,
+                approved_aliases,
             )
         )
     groups.sort(key=lambda group: (group.institution_key or "", group.source_identity or "", group.group_id))
@@ -474,6 +520,7 @@ def apply_account_assignments(
         supplied_groups = {group.group_id: group for group in plan.groups}
         current_groups = {group.group_id: group for group in current.groups}
         selected_targets = []
+        target_authorities = {}
         for choice in choices:
             group = supplied_groups.get(choice.group_id)
             if group is None or group.status == "manual":
@@ -485,6 +532,7 @@ def apply_account_assignments(
                 group.tracking_scope,
                 group.source_identity,
                 group.source_identity_form,
+                group.draft.product_type,
             )
             if account is None or not account_compatible(group, account):
                 raise ProfileFormatError("batch_assignment_account_incompatible")
@@ -493,6 +541,9 @@ def apply_account_assignments(
                 if found is None or found[0] != target or found[1] != key:
                     raise ProfileFormatError("batch_assignment_plan_stale")
                 selected_targets.append((target, choice.account_id, found[2]))
+                target_authorities[target.source_sha256, target.source_identity, target.source_identity_form] = (
+                    _continuity_for(account, key, group.continuity_aliases)
+                )
         if current.basis_sha256 != plan.basis_sha256:
             if all(existing == account_id for _target, account_id, existing in selected_targets) and all(
                 account_id not in staged or accounts.get(account_id) == staged[account_id]
@@ -522,6 +573,23 @@ def apply_account_assignments(
         }
         for target, account_id, _existing in selected_targets:
             _cancel(cancelled)
+            found = sections[target.source_sha256, target.source_identity, target.source_identity_form]
+            account = accounts.get(account_id) or staged[account_id]
+            if account.institution_key != found[1][0]:
+                from parsetrail.core.account_continuity import validate_source_continuity_authority
+
+                aliases = target_authorities[target.source_sha256, target.source_identity, target.source_identity_form]
+                if not aliases:
+                    raise ProfileFormatError("batch_assignment_account_incompatible")
+                validate_source_continuity_authority(
+                    store,
+                    target.source_sha256,
+                    target.source_identity,
+                    target.source_identity_form,
+                    account_id,
+                    aliases[0],
+                    catalog=catalog,
+                )
             store.connection.execute(
                 "INSERT INTO SourceAccountBindings VALUES (?,?,?,?)",
                 (

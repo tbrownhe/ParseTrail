@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from parsetrail.core.managed_originals import Discovery, ManagedOriginalOutcome
 
-from parsetrail.core.account_matching import LedgerAccountCandidate, match_verified_account_facts
+from parsetrail.core.account_matching import contextual_account_candidates, match_verified_account_facts
 from parsetrail.core.catalog_admission import admit_pilot_definition
 from parsetrail.core.data_catalog import CatalogCache, VerifiedCatalog, load_trusted_catalog_keys
 from parsetrail.core.format_recognition import FormatRecognition, FormatSelection
@@ -342,9 +342,11 @@ class Workspace:
 
     def account_bindings(self, source_sha256: str) -> tuple[AccountBinding, ...]:
         """Resolve automatic suggestions at read time; explicit decisions win."""
+        from parsetrail.core.transactions import transaction_scope
+
         catalog = self.catalog_cache.load_current()
         preferences = self.preferences()
-        with ProfileStore.open(self.profile_path, read_only=True) as store:
+        with ProfileStore.open(self.profile_path, read_only=True) as store, transaction_scope(store):
             from parsetrail.core.source_facts import (
                 read_source_dispositions,
                 read_source_facts,
@@ -357,12 +359,10 @@ class Workspace:
             rows = read_source_observations(store.connection, source_sha256)
             dispositions = read_source_dispositions(store.connection, source_sha256)
             bindings = store.account_bindings(source_sha256)
-            accounts = store.active_financial_accounts()
-            candidates = tuple(
-                LedgerAccountCandidate(account.id, account.institution_key, account.kind, number)
-                for account in accounts
-                for number in store.account_numbers(account.id) or (None,)
-            )
+            from parsetrail.core.account_continuity import continuity_aliases
+
+            candidates = contextual_account_candidates(store, catalog=catalog)
+            approved_aliases = continuity_aliases(store)
         matches = {}
         resolved = []
         for row, binding in zip(rows, bindings, strict=True):
@@ -381,6 +381,7 @@ class Workspace:
                     catalog=catalog,
                     candidates=candidates,
                     preferences=preferences,
+                    continuity_aliases=approved_aliases,
                 )
             match = matches[key]
             resolved.append(

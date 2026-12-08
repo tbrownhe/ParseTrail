@@ -31,6 +31,8 @@ RECONCILIATION_INPUT_TABLES = (
             "Accounts",
             "Institutions",
             "AccountConsolidations",
+            "AccountContinuityApprovals",
+            "AccountContinuityAliases",
             "SourceAccountBindings",
             "FileAccountAssertions",
             "RowAccountAssignments",

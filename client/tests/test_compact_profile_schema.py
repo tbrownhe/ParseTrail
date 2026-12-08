@@ -23,7 +23,7 @@ def schema():
 
 
 def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema):
-    assert SCHEMA_VERSION == 46
+    assert SCHEMA_VERSION == 49
     assert migrations.BASELINE_REVISION == "v2_0034"
     assert migrations.BASELINE.schema_sha256 == "d7fd87c42455f9cf97ea6f60740744fc58cec43af90b014ad91fe397d6519993"
     assert migrations.REVISIONS[1] == migrations.SchemaRevision(
@@ -41,8 +41,8 @@ def test_fresh_ddl_matches_independently_frozen_head_and_retains_baseline(schema
     assert migrations.REVISIONS[5] == migrations.SchemaRevision(
         "v2_0039", 39, "39e64a1404f59ec6421b892a7617f42077a26a7a68ed8611faf631c45fb506b9"
     )
-    expected = "7b6ec734d4df742c640ff39e2a33f548ff51c75dbf0194de8065afb1bd148e28"
-    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0046", 46, expected)
+    expected = "8198ab18e035b4932cbfdee0d50737afd7f1ea02411fa96f6c7e6b65c9dc9448"
+    assert migrations.REVISIONS[-1] == migrations.SchemaRevision("v2_0049", 49, expected)
     assert migrations.schema_fingerprint(schema) == expected
     # Unstamped current-shaped files are not admitted as the historical baseline.
     with pytest.raises(ProfileFormatError, match="unsupported_profile_format"):
@@ -90,6 +90,9 @@ def test_historical_baseline_is_not_an_active_migration_branch():
         "revision_0044",
         "revision_0045",
         "revision_0046",
+        "revision_0047",
+        "revision_0048",
+        "revision_0049",
     ]
 
 
@@ -102,6 +105,8 @@ def test_import_account_revision_covers_all_binding_and_extraction_dependencies(
         "Accounts",
         "Institutions",
         "AccountConsolidations",
+        "AccountContinuityApprovals",
+        "AccountContinuityAliases",
         "SourceAccountBindings",
         "FileAccountAssertions",
         "RowAccountAssignments",

@@ -115,6 +115,7 @@ READ_METHODS = frozenset(
     source_overlap_inventory source_overlap_pair preview_source_overlap_batch
     source_overlap_history_row_ids journal_history_row_ids
     account_consolidation_snapshot account_consolidation_history account_members
+    account_continuity_snapshot account_continuity_history account_continuity_aliases
     canonical_account_id account_numbers account_source_identities
     statement_summary_snapshot statement_coverage statement_journal_comparisons
     statement_reconciliation_checks reconciliation_snapshot reconciliation_history
@@ -151,7 +152,7 @@ WRITE_METHODS = frozenset(
     post_reviewed_settlement replace_reviewed_settlement post_reviewed_transfer_batch
     post_reviewed_transfer_selection post_reviewed_transfer record_transfer_pair_review
     withdraw_reviewed_transfer replace_reviewed_transfer post_unresolved_transfer
-    record_source_overlap_review post_source_overlap_batch consolidate_accounts
+    record_source_overlap_review post_source_overlap_batch consolidate_accounts approve_account_continuity
     create_tangible_asset set_tangible_asset_value add_tangible_asset_value correct_tangible_asset_value
     withdraw_tangible_asset_value save_reconciliation_decision
     record_statement_source_review record_opening_source_review record_reviewed_dated_value
@@ -188,12 +189,58 @@ def write_store(store, command, cancelled):
 
 
 def write_compound(store, command, cancelled):
+    if type(command) is CompoundCommand and command.name == "source_account_assignment_save":
+        from parsetrail.core.account_continuity import continuity_aliases
+        from parsetrail.core.account_matching import source_account_assignment_options
+        from parsetrail.core.source_import import ImportCancelled
+        from parsetrail.core.transactions import transaction_scope
+
+        if set(command.kwargs) - {"workspace"} or len(command.args) != 6:
+            raise ProfileServiceError("profile_compound_command_invalid")
+        source, identity, form, account_id, catalog, authority = command.args
+        with transaction_scope(store, write=True):
+            if cancelled():
+                raise ImportCancelled()
+            if command.kwargs.get("workspace") is not None:
+                from parsetrail.core.workspace import Workspace
+
+                catalog = Workspace(**command.kwargs["workspace"]).catalog_cache.load_current()
+            context = read_compound(store, CompoundCommand("source_facts", (source,)), cancelled)
+            options = source_account_assignment_options(
+                *context,
+                identity,
+                form,
+                catalog=catalog,
+                accounts=store.active_financial_accounts(),
+                continuity_aliases=continuity_aliases(store),
+            )
+            selected = next((option for option in options if option.account_id == account_id), None)
+            if selected is None or selected.continuity_authority != authority:
+                raise ProfileServiceError("source_account_assignment_context_changed")
+            result = store.bind_source_account(
+                source, identity, form, account_id, continuity_authority=authority, catalog=catalog
+            )
+            if cancelled():
+                raise ImportCancelled()
+            return result
+    if type(command) is CompoundCommand and command.name == "approve_account_continuity":
+        from parsetrail.core.workspace import Workspace
+
+        kwargs = dict(command.kwargs)
+        workspace = kwargs.pop("workspace", None)
+        catalog = Workspace(**workspace).catalog_cache.load_current() if workspace is not None else None
+        return store.approve_account_continuity(*command.args, catalog=catalog, cancelled=cancelled, **kwargs)
     if type(command) is CompoundCommand and command.name == "account_setup_apply":
         from parsetrail.core.account_setup import apply_setup_import
 
-        if command.kwargs or len(command.args) != 2:
+        if command.kwargs or len(command.args) not in {2, 3}:
             raise ProfileServiceError("profile_compound_command_invalid")
-        return apply_setup_import(store, command.args[0], skip_account_ids=command.args[1])
+        return apply_setup_import(
+            store,
+            command.args[0],
+            skip_account_ids=command.args[1],
+            confirm_continuities=command.args[2] if len(command.args) == 3 else False,
+        )
     if type(command) is CompoundCommand and command.name == "catalog_install":
         from parsetrail.core.workspace import Workspace
 
@@ -311,14 +358,17 @@ def read_compound(store, command, cancelled):
             read_source_dispositions(store.connection, source),
         )
     if command.name == "source_binding_workspace":
+        from parsetrail.core.account_continuity import continuity_aliases
+        from parsetrail.core.account_matching import contextual_account_candidates
         from parsetrail.core.profile_store import BindingCorrectionTarget
 
         source = command.args[0]
+        catalog = command.args[1] if len(command.args) > 1 else None
         context = read_compound(store, CompoundCommand("source_facts", (source,)), cancelled)
         bindings = store.source_account_bindings(source)
         accounts = store.active_financial_accounts()
         canonical = {a.id: store.canonical_account_id(a.id) for a in store.financial_accounts()}
-        aliases = {a.id: store.account_numbers(a.id) for a in accounts}
+        aliases = (contextual_account_candidates(store, catalog=catalog), continuity_aliases(store))
         posted = store.journal_history_row_ids(source)
         overlap = store.source_overlap_history_row_ids(source)
         blockers = tuple(
@@ -414,6 +464,20 @@ def read_compound(store, command, cancelled):
     if command.name == "consolidation_accounts":
         selected = command.args[0]
         return store.active_financial_accounts(), store.canonical_account_id(selected) if selected is not None else None
+    if command.name == "account_continuity_accounts":
+        selected = command.args[0]
+        return (
+            store.active_financial_accounts(),
+            store.canonical_account_id(selected) if selected is not None else None,
+            store.account_continuity_history(),
+            store.account_continuity_aliases(),
+        )
+    if command.name == "account_continuity_snapshot":
+        from parsetrail.core.workspace import Workspace
+
+        workspace = command.kwargs.get("workspace")
+        catalog = Workspace(**workspace).catalog_cache.load_current() if workspace is not None else None
+        return store.account_continuity_snapshot(*command.args, catalog=catalog, cancelled=cancelled)
     if command.name == "loan_disbursement_workspace":
         from parsetrail.core.clearing_allocations import capacities
         from parsetrail.core.storage_event_sides import read_origination_items
@@ -580,7 +644,15 @@ def command_operation(command, *, write=False):
     if (
         type(command) is CompoundCommand
         and write
-        and command.name in {"category_change", "account_assignment_save", "catalog_install", "account_setup_apply"}
+        and command.name
+        in {
+            "category_change",
+            "account_assignment_save",
+            "source_account_assignment_save",
+            "catalog_install",
+            "account_setup_apply",
+            "approve_account_continuity",
+        }
     ):
         return "compound.write"
     if type(command) is ExternalCommand and command.name in EXTERNAL_METHODS:

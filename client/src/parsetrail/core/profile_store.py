@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 48
+SCHEMA_VERSION = 49
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -2282,6 +2282,17 @@ class ProfileStore:
     def account_consolidation_history(self):
         return consolidation.history(self)
 
+    def account_continuity_aliases(self):
+        from parsetrail.core.account_continuity import continuity_aliases
+
+        return continuity_aliases(self)
+
+    def account_continuity_history(self):
+        from parsetrail.core.account_continuity import validated_approvals
+
+        approvals = validated_approvals(self)
+        return tuple(item for item in consolidation.history(self) if item.consolidation_id in approvals)
+
     def canonical_account_id(self, account_id):
         return consolidation.identity_map(self).get(account_id, account_id)
 
@@ -2335,6 +2346,18 @@ class ProfileStore:
     @_store_transaction(write=True)
     def consolidate_accounts(self, kept_account_id, absorbed_account_id, **kwargs):
         return consolidation.consolidate(self, kept_account_id, absorbed_account_id, **kwargs)
+
+    @_store_transaction(write=False)
+    def account_continuity_snapshot(self, kept_account_id, absorbed_account_id, *, cancelled=None, **kwargs):
+        from parsetrail.core.account_continuity import snapshot
+
+        return snapshot(self, kept_account_id, absorbed_account_id, cancelled=cancelled, **kwargs)
+
+    @_store_transaction(write=True)
+    def approve_account_continuity(self, kept_account_id, absorbed_account_id, *, cancelled=None, **kwargs):
+        from parsetrail.core.account_continuity import approve
+
+        return approve(self, kept_account_id, absorbed_account_id, cancelled=cancelled, **kwargs)
 
     def _require_active_account_identity(self, account_id):
         if self.canonical_account_id(account_id) != account_id:
@@ -10345,7 +10368,14 @@ class ProfileStore:
 
     @_store_transaction(write=True)
     def bind_source_account(
-        self, source_sha256: str, source_identity: str, source_identity_form: str, account_id: str
+        self,
+        source_sha256: str,
+        source_identity: str,
+        source_identity_form: str,
+        account_id: str,
+        *,
+        continuity_authority=None,
+        catalog=None,
     ) -> None:
         self._require_writable()
         if (source_identity, source_identity_form) not in {
@@ -10354,6 +10384,18 @@ class ProfileStore:
             raise ProfileFormatError("source_account_missing")
         self._require_statement_account(account_id)
         self._require_active_account_identity(account_id)
+        if continuity_authority is not None:
+            from parsetrail.core.account_continuity import validate_source_continuity_authority
+
+            validate_source_continuity_authority(
+                self,
+                source_sha256,
+                source_identity,
+                source_identity_form,
+                account_id,
+                continuity_authority,
+                catalog=catalog,
+            )
         with self._atomic_write("bind_source_account"):
             self._require_active_account_identity(account_id)
             extraction = self._current_extraction_id(source_sha256)

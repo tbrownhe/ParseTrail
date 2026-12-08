@@ -26,6 +26,8 @@ def frozen47(path):
         value(store, "old", amount=0, day=date(2026, 3, 1))
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("DROP TABLE AccountContinuityAliases")
+        connection.execute("DROP TABLE AccountContinuityApprovals")
         reviews = connection.execute("SELECT * FROM AccountClosureReviews").fetchall()
         evidence = connection.execute("SELECT * FROM AccountClosureEvidence").fetchall()
         connection.execute("DROP TABLE AccountClosureZeroReferences")
@@ -53,9 +55,9 @@ def frozen47(path):
 def test_existing_closure_bytes_and_all_rows_preserved_then_observed_zero_restore(tmp_path):
     path = tmp_path / "saved47.db"
     before, reviews, record = frozen47(path)
-    assert migrations.upgrade_profile(path) == "v2_0048"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     raw = path.read_bytes()
-    assert migrations.upgrade_profile(path) == "v2_0048" and path.read_bytes() == raw
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision and path.read_bytes() == raw
     with ProfileStore.open(path) as store:
         migrations._verify_protected_rows(store.connection, before)
         assert store.connection.execute("SELECT * FROM AccountClosureReviews").fetchall() == reviews

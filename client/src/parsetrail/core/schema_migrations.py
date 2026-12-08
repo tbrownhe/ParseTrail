@@ -53,6 +53,7 @@ REVISIONS = (
     SchemaRevision("v2_0046", 46, "7b6ec734d4df742c640ff39e2a33f548ff51c75dbf0194de8065afb1bd148e28"),
     SchemaRevision("v2_0047", 47, "ca9ec4ec2ab7e11b981fe7b493b802a15b1e79f1db452d40e778993f5ebd8980"),
     SchemaRevision("v2_0048", 48, "c1d0b68cea329fbc1b1b0bb854825ffc935bf7cd14fe9294d79bda49bf63390b"),
+    SchemaRevision("v2_0049", 49, "8198ab18e035b4932cbfdee0d50737afd7f1ea02411fa96f6c7e6b65c9dc9448"),
 )
 
 
