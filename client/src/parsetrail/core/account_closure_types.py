@@ -5,6 +5,17 @@ from datetime import date
 
 
 @dataclass(frozen=True)
+class ClosureZeroReference:
+    date: date
+    tracking_scope: str
+    origin: str
+    reference: object
+    source_section_id: int | None = None
+    value_id: int | None = None
+    basis: str = ""
+
+
+@dataclass(frozen=True)
 class ClosureEvidence:
     row_id: str
     source_sha256: str
@@ -23,7 +34,7 @@ class ClosureEvidence:
 class ClosureRecord:
     revision_id: int
     account_id: str
-    effective_date: date
+    effective_date: date | None
     date_basis: str
     balance_choice: str
     reason: str
@@ -36,6 +47,8 @@ class ClosureRecord:
     version: str
     request_sha256: str
     terminal_value_active: bool = True
+    status_as_of: date | None = None
+    zero_reference: ClosureZeroReference | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +68,7 @@ class ClosureSnapshot:
     position_debit_minor: int | None
     opening_status: str
     currency: str = "USD"
+    zero_reference: ClosureZeroReference | None = None
 
 
 @dataclass(frozen=True)
@@ -71,7 +85,7 @@ class ClosureSearchResult:
 @dataclass(frozen=True)
 class ClosureRequest:
     account_id: str
-    effective_date: date
+    effective_date: date | None
     date_basis: str
     balance_choice: str
     reason: str
@@ -88,3 +102,4 @@ class ClosurePreview:
     linked_total_minor: int
     gap_minor: int | None
     notes: tuple[str, ...]
+    status_as_of: date | None = None

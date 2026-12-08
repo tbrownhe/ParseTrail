@@ -864,10 +864,13 @@ def overview(store, account_id, *, as_of):
             store, account, scope, sections, values, as_of, opening_status, opening, pending=pending
         ).reconstruction
         from parsetrail.core.account_closure import attention as closure_attention
-        from parsetrail.core.account_closure import current_record
+        from parsetrail.core.account_closure import current_record, unknown_date_notice
 
         closure = current_record(store, account.id, as_of=as_of)
-        closure_notes = closure_attention(store, account.id, closure, as_of=as_of)
+        unknown_closure_date = unknown_date_notice(store, account.id, as_of)
+        closure_notes = closure_attention(store, account.id, closure, as_of=as_of) + unknown_closure_date
+        if unknown_closure_date:
+            state = "unknown"
         attention.extend(
             AccountWorkspaceAttention("account_closure", note, AccountWorkspaceReference("account_closure", account.id))
             for note in closure_notes
@@ -1506,11 +1509,12 @@ def _activity_queries(scope, tangible):
             + _MEMBERS
         )
         add(
-            "SELECT 'lifecycle:'||v.revision_id,v.effective_date,'lifecycle',v.state||': '||v.reason,NULL,"
+            "SELECT 'lifecycle:'||v.revision_id,CASE WHEN c.date_basis='unknown' THEN NULL ELSE v.effective_date END,"
+            "'lifecycle',v.state||CASE WHEN c.date_basis='unknown' THEN ' (date unknown; status reported '||v.effective_date||')' ELSE '' END||': '||v.reason,NULL,"
             "CASE WHEN EXISTS(SELECT 1 FROM AccountLifecycleDecisions n WHERE n.account_id=v.account_id "
-            "AND n.revision_id>v.revision_id) THEN 'historical' ELSE 'current' END,a.key,NULL,NULL,NULL,NULL,NULL,"
-            "v.created_at,NULL,a.tracking_scope FROM AccountLifecycleDecisions v JOIN Accounts a ON a.id=v.account_id WHERE "
-            + _MEMBERS
+            "AND n.revision_id>v.revision_id) THEN 'historical' ELSE 'current' END,a.key,NULL,NULL,NULL,NULL,CAST(c.lifecycle_revision_id AS TEXT),"
+            "v.created_at,NULL,a.tracking_scope FROM AccountLifecycleDecisions v JOIN Accounts a ON a.id=v.account_id "
+            "LEFT JOIN AccountClosureReviews c ON c.lifecycle_revision_id=v.revision_id WHERE " + _MEMBERS
         )
         add(
             "SELECT 'opening:'||a.key||':'||v.revision_id,v.cutoff_date,'opening',v.reason,v.amount_minor,"
@@ -1659,6 +1663,8 @@ def activity_page(
             references.append(AccountWorkspaceReference("review", owner, source, source_row, entry))
         elif kind in {"dated_value", "opening", "lifecycle", "valuation", "ownership"}:
             route = {"ownership": "asset_event", "lifecycle": "account_edit"}.get(kind, kind)
+            if kind == "lifecycle" and event is not None:
+                route = "account_closure"
             references.append(AccountWorkspaceReference(route, owner, source, source_row, entry, value, event))
         elif kind in {"journal", "acquisition"}:
             references.append(AccountWorkspaceReference("review", owner, source, source_row, entry))

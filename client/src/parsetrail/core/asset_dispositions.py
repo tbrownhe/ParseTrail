@@ -1715,10 +1715,23 @@ def estimated_net_worth(store, *, as_of, account_ids=None):
                 closure = current_record(store, account.id, as_of=as_of)
                 if closure is not None:
                     closure_notes = closure_attention(store, account.id, closure, as_of=as_of)
-                    if closure.balance_choice == "zero" and closure.terminal_value_active and not closure_notes:
-                        amount, basis = 0, "closure_inferred"
+                    if (
+                        closure.balance_choice in {"zero", "observed_zero"}
+                        and closure.terminal_value_active
+                        and not closure_notes
+                    ):
+                        amount, basis = (
+                            0,
+                            "closure_observed_zero"
+                            if closure.balance_choice == "observed_zero"
+                            else "closure_inferred",
+                        )
                         limitations.append(
-                            "User-inferred zero remaining at closure for "
+                            (
+                                f"Reuses {closure.zero_reference.origin} zero dated {closure.zero_reference.date} for "
+                                if closure.zero_reference
+                                else "User-inferred zero remaining at closure for "
+                            )
                             + closure.tracking_scope.replace("_", " ")
                             + "; no journal settlement inferred"
                         )

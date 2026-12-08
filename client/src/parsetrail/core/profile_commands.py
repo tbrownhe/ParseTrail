@@ -121,7 +121,7 @@ READ_METHODS = frozenset(
     statement_source_reviews statement_source_review_history statement_source_review_snapshot
     opening_review_snapshot opening_review_basis earliest_source_openings
     opening_decision opening_decision_history account_anchor_snapshot source_dated_value_snapshot
-    account_positions account_overview_snapshot account_history_snapshot account_activity_page
+    account_positions account_overview_snapshot account_history_snapshot account_activity_page account_comparison_snapshot
     account_closure_snapshot search_account_closure_evidence preview_account_closure
     financial_journal_summary reviewed_category_summary monthly_budget_summary
     reviewed_journal_export tangible_asset_values tangible_asset_value_history preview_tangible_asset_value

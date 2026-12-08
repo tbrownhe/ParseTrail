@@ -50,6 +50,16 @@ def _basis(store, account_id):
     return _digest("account-closure-1", store.profile_identity(), store.profile_revision(), account_id)
 
 
+def _request_digest(request, basis, status_as_of=None):
+    if request.date_basis == "unknown":
+        return _digest(asdict(request), basis, "closed_status_as_of", status_as_of)
+    return _digest(asdict(request), basis)
+
+
+def _status_day():
+    return date.today()
+
+
 def _source_state(store, account, scope):
     from parsetrail.core.account_source_balances import source_daily_model
     from parsetrail.core.account_workspace import _SOURCE_FROM, _SOURCE_WHERE, _observed, _sections, _value_rows
@@ -244,12 +254,30 @@ def records(store, account_id=None):
             (json.dumps(value_ids),),
         )
     }
+    from parsetrail.core.account_closure_zero import facts as zero_facts
+    from parsetrail.core.account_closure_zero import read as read_zero_references
+
+    zero_references = read_zero_references(store, tuple(row[0] for row in rows))
     result = []
     for row in rows:
         selected = tuple(sorted(grouped.get(row[0], ()), key=lambda item: item.row_id))
-        if row[15] != "closed" or row[13] != _digest(
-            *row[:13], row[14], tuple((item.row_id, item.account_id) for item in selected)
-        ):
+        proof = (*row[:13], row[14], tuple((item.row_id, item.account_id) for item in selected))
+        zero, active = zero_references.get(row[0], (None, True))
+        if row[4] == "observed_zero":
+            if (
+                zero is None
+                or row[6] is not None
+                or row[9] != 0
+                or row[8] != zero.date.isoformat()
+                or row[10] != zero.tracking_scope
+            ):
+                raise _error("account_closure_zero_history_integrity")
+            if row[3] == "unknown" and zero.date > date.fromisoformat(row[2]):
+                raise _error("account_closure_zero_history_integrity")
+            proof = (*proof, zero_facts(zero))
+        elif zero is not None or row[3] == "unknown":
+            raise _error("account_closure_zero_history_integrity")
+        if row[15] != "closed" or row[13] != _digest(*proof):
             raise _error("account_closure_history_integrity")
         if row[6] is not None:
             value = value_facts.get(row[6])
@@ -259,7 +287,7 @@ def records(store, account_id=None):
             ClosureRecord(
                 row[0],
                 row[1],
-                date.fromisoformat(row[2]),
+                None if row[3] == "unknown" else date.fromisoformat(row[2]),
                 row[3],
                 row[4],
                 row[5],
@@ -271,7 +299,9 @@ def records(store, account_id=None):
                 row[10],
                 row[11],
                 row[12],
-                bool(value_facts[row[6]][5]) if row[6] is not None else True,
+                bool(value_facts[row[6]][5]) if row[6] is not None else active,
+                status_as_of=date.fromisoformat(row[2]),
+                zero_reference=zero,
             )
         )
     return tuple(result)
@@ -285,6 +315,20 @@ def current_record(store, account_id, *, as_of=None):
     return next((item for item in records(store, account_id) if item.revision_id == lifecycle.revision_id), None)
 
 
+def unknown_date_notice(store, account_id, as_of):
+    """A reported closed status must not imply a known historical closing date."""
+    phases = store._account_lifecycle_phases(account_id)
+    reviewed = {item.revision_id: item for item in records(store, account_id)}
+    for index, phase in enumerate(phases):
+        record = reviewed.get(phase.revision_id)
+        lower = phases[index - 1].effective_date if index else date.min
+        if record and record.effective_date is None and lower <= as_of < record.status_as_of:
+            return (
+                f"Actual closure date is unknown; closed status was reported on {record.status_as_of}. No historical closure date is assumed.",
+            )
+    return ()
+
+
 def attention(store, account_id, record, *, as_of=None):
     if record is None:
         return ()
@@ -292,6 +336,7 @@ def attention(store, account_id, record, *, as_of=None):
     from parsetrail.core.account_workspace import _SOURCE_FROM, _SOURCE_WHERE, _observed, _sections
 
     scope = json.dumps(store.account_members(account_id))
+    boundary = record.zero_reference.date if record.zero_reference else record.effective_date
     source_day = (
         "CASE WHEN o.date_provenance IN ('observed','derived') THEN o.observed_date "
         "WHEN o.transaction_date_provenance IN ('observed','derived') THEN o.transaction_date_iso END"
@@ -303,14 +348,16 @@ def attention(store, account_id, record, *, as_of=None):
         + _SOURCE_WHERE
         + "AND o.amount_minor<>0 AND o.amount_provenance IN ('observed','derived') "
         "AND " + source_day + ">? AND " + source_day + "<=? LIMIT 1",
-        (scope, record.effective_date.isoformat(), as_of.isoformat()),
+        (scope, boundary.isoformat(), as_of.isoformat()),
     ).fetchone()
     account = store._financial_account_index()[account_id]
     observed, _ = _observed(account, _sections(store, scope))
     notes = []
-    if later or any(
-        p.date > record.effective_date and p.date <= as_of and p.debit_minor not in (None, 0) for p in observed
-    ):
+    if record.zero_reference is not None and record.zero_reference.date > as_of:
+        notes.append(
+            "The retained zero observation is later than this inspection date; no earlier zero balance is asserted."
+        )
+    if later or any(p.date > boundary and p.date <= as_of and p.debit_minor not in (None, 0) for p in observed):
         notes.append(
             "Later source evidence conflicts with this closure. Review the inferred closure; it has not been changed automatically."
         )
@@ -318,13 +365,17 @@ def attention(store, account_id, record, *, as_of=None):
         notes.append(
             "The closure's zero-balance assertion was corrected or withdrawn separately. Review closure before relying on its terminal balance."
         )
+    if record.balance_choice == "observed_zero" and not record.terminal_value_active:
+        notes.append(
+            "The retained zero observation was superseded, withdrawn or rebound. Review closure before relying on it."
+        )
     independent_later = store.connection.execute(
         "SELECT 1 FROM AccountDatedValues v JOIN Accounts a ON a.id=v.account_id "
         "WHERE a.key IN (SELECT value FROM json_each(?)) AND v.value_date>=? AND v.value_date<=? "
         "AND v.amount_minor<>0 AND NOT EXISTS(SELECT 1 FROM AccountClosureReviews c WHERE c.terminal_value_id=v.value_id) "
         "AND NOT EXISTS(SELECT 1 FROM DatedValueWithdrawals w WHERE w.value_id=v.value_id) "
         "AND NOT EXISTS(SELECT 1 FROM AccountDatedValues n WHERE n.corrects_value_id=v.value_id) LIMIT 1",
-        (scope, record.effective_date.isoformat(), as_of.isoformat()),
+        (scope, boundary.isoformat(), as_of.isoformat()),
     ).fetchone()
     if independent_later:
         notes.append(
@@ -367,6 +418,31 @@ def snapshot(store, account_id):
         store, account, members, scope, sections, _value_rows(store, scope), _lifecycle_rows(store, scope), date.today()
     )
     recorded = _totals(store, scope)
+    from parsetrail.core.account_closure_zero import eligible
+
+    zero_reference = eligible(store, account, scope, balance_day, balance)
+    if zero_reference is not None:
+        # An independent zero predating later actual movements is not a final
+        # zero observation, even if later source arithmetic happens to net to0.
+        candidate = ClosureRecord(
+            0,
+            account.id,
+            zero_reference.date,
+            "known",
+            "observed_zero",
+            "",
+            (),
+            None,
+            last,
+            balance_day,
+            0,
+            account.tracking_scope,
+            "",
+            "",
+            zero_reference=zero_reference,
+        )
+        if attention(store, account.id, candidate):
+            zero_reference = None
     return ClosureSnapshot(
         account,
         last,
@@ -382,6 +458,7 @@ def snapshot(store, account_id):
         recorded,
         recorded if status == "valid" else None,
         status,
+        zero_reference=zero_reference,
     )
 
 
@@ -452,12 +529,17 @@ def search(
 def _request(store, request):
     if (
         type(request) is not ClosureRequest
-        or type(request.effective_date) is not date
-        or request.effective_date > date.today()
+        or (request.effective_date is not None and type(request.effective_date) is not date)
+        or (request.effective_date is not None and request.effective_date > date.today())
         or type(request.date_basis) is not str
-        or request.date_basis not in {"known", "inferred", "approximate"}
+        or request.date_basis not in {"known", "inferred", "approximate", "unknown"}
         or type(request.balance_choice) is not str
-        or request.balance_choice not in {"zero", "unknown"}
+        or request.balance_choice not in {"zero", "unknown", "observed_zero"}
+        or (request.date_basis == "unknown") != (request.effective_date is None)
+        or request.date_basis == "unknown"
+        and request.balance_choice != "observed_zero"
+        or request.balance_choice == "observed_zero"
+        and bool(request.evidence_row_ids)
         or type(request.reason) is not str
         or not 0 < len(request.reason.strip()) <= 500
         or type(request.evidence_row_ids) is not tuple
@@ -480,6 +562,8 @@ def _request(store, request):
 def preview(store, request):
     request = _request(store, request)
     state = snapshot(store, request.account_id)
+    if request.balance_choice == "observed_zero" and state.zero_reference is None:
+        raise _error("account_closure_zero_unavailable")
     selected, _ = _evidence_rows(store, request.evidence_row_ids, account_id=request.account_id)
     by_key = {item.row_id: item for item in selected}
     if set(by_key) != set(request.evidence_row_ids):
@@ -507,13 +591,23 @@ def preview(store, request):
     notes = [
         "Evidence links do not classify transactions, consume them again, post transfers, or change reviewed book balances."
     ]
-    if request.date_basis != "known":
+    status_as_of = _status_day() if request.date_basis == "unknown" else None
+    if request.date_basis == "unknown":
+        notes.append(
+            f"Actual closure date is unknown. Closed status is reported as of {status_as_of}; no historical closing date is assumed."
+        )
+    elif request.date_basis != "known":
         notes.append("Closure date is a user-reviewed inference/estimate, not a date printed by the institution.")
     if request.balance_choice == "zero":
         notes.append(
             "Records a user-inferred zero dated balance for "
             + state.tracking_scope.replace("_", " ")
             + "; no journal is posted."
+        )
+    elif request.balance_choice == "observed_zero":
+        reference = state.zero_reference
+        notes.append(
+            f"Reuses the {reference.origin} zero observation dated {reference.date}; no new balance value or journal is created."
         )
     else:
         notes.append("Remaining balance is unknown. The last carried source balance is not asserted after closure.")
@@ -530,12 +624,13 @@ def preview(store, request):
     return ClosurePreview(
         request,
         state.basis_sha256,
-        _digest(asdict(request), state.basis_sha256),
+        _request_digest(request, state.basis_sha256, status_as_of),
         selected,
         state,
         total,
         gap,
         tuple(notes),
+        status_as_of=status_as_of,
     )
 
 
@@ -543,7 +638,12 @@ def confirm(store, prepared):
     if type(prepared) is not ClosurePreview:
         raise _error("account_closure_preview_required")
     request = _request(store, prepared.request)
-    if prepared.request != request or prepared.request_sha256 != _digest(asdict(request), prepared.basis_sha256):
+    if (
+        prepared.request != request
+        or request.date_basis == "unknown"
+        and type(prepared.status_as_of) is not date
+        or prepared.request_sha256 != _request_digest(request, prepared.basis_sha256, prepared.status_as_of)
+    ):
         raise _error("account_closure_changed_since_preview")
     prior_receipt = store.connection.execute(
         "SELECT lifecycle_revision_id FROM AccountClosureReviews WHERE request_sha256=?",
@@ -561,6 +661,7 @@ def confirm(store, prepared):
     if actual != prepared or actual.basis_sha256 != _basis(store, prepared.request.account_id):
         raise _error("account_closure_changed_since_preview")
     request, state = actual.request, actual.snapshot
+    effective_date = actual.status_as_of if request.date_basis == "unknown" else request.effective_date
     store._anchor_write_start(request.reason)
     if state.current and state.current.terminal_value_id is not None:
         old = next(
@@ -589,17 +690,18 @@ def confirm(store, prepared):
     lifecycle = store._append_account_lifecycle(
         request.account_id,
         state="closed",
-        effective_date=request.effective_date,
+        effective_date=effective_date,
         reason=request.reason,
         expected_version=state.lifecycle.version if state.lifecycle else None,
         expected_basis_sha256=store._account_anchor_basis(),
     )
-    source = state.balance_reference.source_sha256 if state.balance_reference else None
+    reference = state.zero_reference.reference if request.balance_choice == "observed_zero" else state.balance_reference
+    source = reference.source_sha256 if reference else None
     source_id = archive_ids(store.connection, "source", (source,))[source] if source else None
     fields = (
         lifecycle.revision_id,
         request.account_id,
-        request.effective_date.isoformat(),
+        effective_date.isoformat(),
         request.date_basis,
         request.balance_choice,
         request.reason,
@@ -611,7 +713,12 @@ def confirm(store, prepared):
         lifecycle.version,
         actual.request_sha256,
     )
-    checksum = _digest(*fields, source_id, tuple((item.row_id, item.account_id) for item in actual.selected_evidence))
+    proof = (*fields, source_id, tuple((item.row_id, item.account_id) for item in actual.selected_evidence))
+    if request.balance_choice == "observed_zero":
+        from parsetrail.core.account_closure_zero import facts as zero_facts
+
+        proof = (*proof, zero_facts(state.zero_reference))
+    checksum = _digest(*proof)
     store.connection.execute(
         "INSERT INTO AccountClosureReviews VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (
@@ -641,6 +748,19 @@ def confirm(store, prepared):
         "INSERT INTO AccountClosureEvidence VALUES (?,?,?)",
         ((lifecycle.revision_id, storage_ids[key], account_ids[owners[key]]) for key in request.evidence_row_ids),
     )
+    if request.balance_choice == "observed_zero":
+        zero = state.zero_reference
+        store.connection.execute(
+            "INSERT INTO AccountClosureZeroReferences VALUES (?,?,?,?,?,?)",
+            (
+                lifecycle.revision_id,
+                zero.source_section_id,
+                zero.value_id,
+                zero.date.isoformat(),
+                zero.tracking_scope,
+                zero.origin,
+            ),
+        )
     return next(item for item in records(store, request.account_id) if item.revision_id == lifecycle.revision_id)
 
 

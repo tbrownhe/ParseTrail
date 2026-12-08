@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 47
+SCHEMA_VERSION = 48
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -599,6 +599,7 @@ class AccountAnchorSnapshot:
     value_status: Literal["missing", "known", "conflict"] = "missing"
     conflicting_dated_values: tuple[ReviewedDatedValue, ...] = ()
     current_dated_values: tuple[ReviewedDatedValue, ...] = ()
+    closure_dates: tuple[tuple[int, str, date | None, date], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -8037,6 +8038,14 @@ class ProfileStore:
         )
 
     @_store_transaction(write=False, source_scope=False)
+    def account_comparison_snapshot(self, account_ids, *, start, end, as_of, point_budget=40000, cancelled=None):
+        from parsetrail.core.account_comparison import snapshot
+
+        return snapshot(
+            self, account_ids, start=start, end=end, as_of=as_of, point_budget=point_budget, cancelled=cancelled
+        )
+
+    @_store_transaction(write=False, source_scope=False)
     def account_overview_snapshot(self, account_id: str, *, as_of: date):
         from parsetrail.core.account_workspace import overview
 
@@ -12915,6 +12924,15 @@ class ProfileStore:
             value_status,
             current_values if value_status == "conflict" else (),
             current_values,
+            tuple(
+                (number, basis, None if basis == "unknown" else date.fromisoformat(day), date.fromisoformat(day))
+                for number, basis, day in self.connection.execute(
+                    "SELECT l.revision_id,c.date_basis,l.effective_date FROM AccountClosureReviews c "
+                    "JOIN AccountLifecycleDecisions l ON l.revision_id=c.lifecycle_revision_id "
+                    "JOIN Accounts a ON a.id=l.account_id WHERE a.key IN (SELECT value FROM json_each(?))",
+                    (json.dumps(members),),
+                )
+            ),
         )
 
     @_store_transaction(write=True)

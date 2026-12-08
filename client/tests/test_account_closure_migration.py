@@ -19,22 +19,25 @@ def frozen46(path):
         make(store)
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("DROP TABLE AccountClosureZeroReferences")
         connection.execute("DROP TABLE AccountClosureEvidence")
         connection.execute("DROP TABLE AccountClosureReviews")
         connection.execute("PRAGMA user_version=46")
         connection.execute("UPDATE v2_alembic_version SET version_num='v2_0046'")
         connection.commit()
         assert migrations.inspect_revision(connection) == "v2_0046"
-        assert migrations.schema_fingerprint(connection) == migrations.REVISIONS[-2].schema_sha256
+        assert migrations.schema_fingerprint(connection) == next(
+            r.schema_sha256 for r in migrations.REVISIONS if r.schema_version == 46
+        )
         return migrations._protected_rows(connection)
 
 
 def test_exact46_adopts_without_changing_rows_then_closure_restore_audits(tmp_path):
     path = tmp_path / "old46.db"
     before = frozen46(path)
-    assert migrations.upgrade_profile(path) == "v2_0047"
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision
     raw = path.read_bytes()
-    assert migrations.upgrade_profile(path) == "v2_0047" and path.read_bytes() == raw
+    assert migrations.upgrade_profile(path) == migrations.REVISIONS[-1].revision and path.read_bytes() == raw
     with ProfileStore.open(path) as store:
         migrations._verify_protected_rows(store.connection, before)
         assert not store.connection.execute("PRAGMA foreign_key_check").fetchall()
