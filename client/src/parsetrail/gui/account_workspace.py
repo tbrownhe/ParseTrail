@@ -8,17 +8,23 @@ import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QItemSelectionModel, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QCompleter,
     QDateEdit,
+    QDialog,
+    QDialogButtonBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -39,14 +45,83 @@ class _ScrollSafeDateEdit(QDateEdit):
         event.ignore()
 
 
+class AccountList(QListWidget):
+    """Programmatic single-account navigation is explicit; native Ctrl/Shift works.
+
+    QListWidget's default setCurrentRow selection command adds a row in Extended
+    mode. Existing navigation callers intend to open one account. Native event
+    handling still follows Qt's usual extended-selection interaction.
+    """
+
+    def setCurrentRow(self, row, command=QItemSelectionModel.ClearAndSelect):  # noqa: N802
+        super().setCurrentRow(row, command)
+
+    def setCurrentItem(self, item, command=QItemSelectionModel.ClearAndSelect):  # noqa: N802
+        super().setCurrentItem(item, command)
+
+
+class _AccountPicker(QDialog):
+    def __init__(self, accounts, selected, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Select accounts to compare")
+        self.resize(520, 460)
+        layout = QVBoxLayout(self)
+        self.search = QLineEdit(self)
+        self.search.setPlaceholderText("Find accounts; checked choices are retained")
+        self.search.textChanged.connect(self._filter)
+        layout.addWidget(self.search)
+        self.list = QListWidget(self)
+        self.list.setAccessibleName("Accounts to include in comparison")
+        for key, label in accounts:
+            item = QListWidgetItem(label, self.list)
+            item.setData(Qt.UserRole, key)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if key in selected else Qt.Unchecked)
+        layout.addWidget(self.list, 1)
+        self.note = QLabel("Choose up to 12 accounts. One account opens its detailed workspace.", self)
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected_ids(self):
+        return tuple(
+            self.list.item(i).data(Qt.UserRole)
+            for i in range(self.list.count())
+            if self.list.item(i).checkState() == Qt.Checked
+        )
+
+    def _accept(self):
+        if len(self.selected_ids()) > 12:
+            self.note.setText("Choose at most 12 accounts; all checked choices are retained while you adjust them.")
+        else:
+            self.accept()
+
+    def _filter(self, text):
+        words = text.casefold().split()
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            item.setHidden(not all(word in item.text().casefold() for word in words))
+
+
 class AccountWorkspace(QWidget):
     routeRequested = Signal(object)
+    selectionChanged = Signal()
     OVERVIEW, ACTIVITY, DOCUMENTS = range(3)
 
     def __init__(self, workspace, accounts_list, browser, parent=None):
         super().__init__(parent)
         self.workspace, self.accounts_list, self.browser = workspace, accounts_list, browser
         self.account_id = None
+        self.selected_ids = ()
+        self._selection_initialized = False
+        self._refreshing_accounts = False
+        self._comparison = None
+        self._return_comparison = None
+        self._comparison_window = None
+        self._comparison_mode = "overlay"
         self._active = False
         self._generation = 0
         self._syncing = False
@@ -64,6 +139,21 @@ class AccountWorkspace(QWidget):
         self._make_jobs()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        selection = QHBoxLayout()
+        self.select_accounts = QPushButton("Select accounts…", self)
+        self.select_accounts.setAccessibleName("Select one or more accounts to compare")
+        self.select_accounts.clicked.connect(self._pick_accounts)
+        selection.addWidget(self.select_accounts)
+        self.selection_count = QLabel("Select an account", self)
+        selection.addWidget(self.selection_count, 1)
+        self.clear_selection = QPushButton("Clear selection", self)
+        self.clear_selection.clicked.connect(self._clear_selection)
+        selection.addWidget(self.clear_selection)
+        self.back_comparison = QPushButton("Back to comparison", self)
+        self.back_comparison.clicked.connect(self._back_to_comparison)
+        self.back_comparison.hide()
+        selection.addWidget(self.back_comparison)
+        layout.addLayout(selection)
         self.compact_row = QWidget(self)
         compact = QHBoxLayout(self.compact_row)
         compact.setContentsMargins(0, 0, 0, 0)
@@ -79,7 +169,7 @@ class AccountWorkspace(QWidget):
         self.selector.setMinimumContentsLength(15)
         self.selector.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         compact.addWidget(self.selector, 1)
-        layout.addWidget(self.compact_row)
+        selection.insertWidget(0, self.compact_row, 1)
         self.splitter = QSplitter(Qt.Horizontal, self)
         self.account_pane = QWidget(self.splitter)
         account_layout = QVBoxLayout(self.account_pane)
@@ -147,7 +237,7 @@ class AccountWorkspace(QWidget):
             self.range_preset.addItem(label, days)
         range_row.addWidget(self.range_preset)
         range_row.addStretch()
-        self.overview_layout.addLayout(range_row)
+        content.addLayout(range_row)
         self.chart_host = QVBoxLayout()
         self.overview_layout.addLayout(self.chart_host)
         self.overview.layout.removeWidget(self.overview.attention)
@@ -157,7 +247,9 @@ class AccountWorkspace(QWidget):
         self.tabs.addTab(self.overview_scroll, "Overview")
         self.tabs.addTab(self.activity, "Activity")
         self.tabs.addTab(browser, "Documents")
-        content.addWidget(self.tabs, 1)
+        self.view_stack = QStackedWidget(self.content)
+        self.view_stack.addWidget(self.tabs)
+        content.addWidget(self.view_stack, 1)
         self.splitter.addWidget(self.account_pane)
         self.splitter.addWidget(self.content)
         self.splitter.setStretchFactor(1, 1)
@@ -170,6 +262,8 @@ class AccountWorkspace(QWidget):
         self._read_timer.setSingleShot(True)
         self._read_timer.timeout.connect(self._load_active)
         self.selector.currentIndexChanged.connect(self._selected)
+        accounts_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        accounts_list.itemSelectionChanged.connect(self._selection_changed)
         accounts_list.currentItemChanged.connect(self._sync_selector)
         self.search.textChanged.connect(self._filter_accounts)
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -184,7 +278,7 @@ class AccountWorkspace(QWidget):
 
     def _make_jobs(self):
         self.jobs = {}
-        for kind in ("overview", "history", "activity"):
+        for kind in ("overview", "history", "activity", "comparison"):
             controller = ProfileJobs(
                 self, self.workspace.profile_path, preferences_paths=self.workspace.preferences_paths
             )
@@ -194,24 +288,178 @@ class AccountWorkspace(QWidget):
 
     def sync_accounts(self):
         item = self.accounts_list.currentItem()
-        selected = item.data(Qt.UserRole) if item else self._saved_selection
+        selected = (
+            self.selected_ids
+            if self._selection_initialized
+            else ((item.data(Qt.UserRole),) if item else (self._saved_selection,) if self._saved_selection else ())
+        )
+        if not self._selection_initialized and not selected and self.accounts_list.count():
+            selected = (self.accounts_list.item(0).data(Qt.UserRole),)
         self._syncing = True
         self.selector.clear()
         for row in range(self.accounts_list.count()):
             item = self.accounts_list.item(row)
             self.selector.addItem(item.text().replace("\n", " · "), item.data(Qt.UserRole))
-        index = self.selector.findData(selected)
-        self.selector.setCurrentIndex(max(0, index) if self.selector.count() else -1)
+            item.setSelected(item.data(Qt.UserRole) in selected)
+            if selected and item.data(Qt.UserRole) == selected[0]:
+                self.accounts_list.setCurrentItem(item, QItemSelectionModel.NoUpdate)
+        index = self.selector.findData(selected[0] if len(selected) == 1 else None)
+        self.selector.setCurrentIndex(index)
+        if not selected:
+            self.accounts_list.setCurrentRow(-1, QItemSelectionModel.NoUpdate)
         self._syncing = False
-        if self.selector.currentIndex() >= 0:
-            self._selected(self.selector.currentIndex())
+        self._refreshing_accounts = False
+        self._apply_selection(tuple(selected), force=True)
         self._filter_accounts()
+
+    def begin_account_refresh(self):
+        self._refreshing_accounts = True
+
+    def _account_names(self):
+        return {
+            self.accounts_list.item(i).data(Qt.UserRole): self.accounts_list.item(i).text().replace("\n", " · ")
+            for i in range(self.accounts_list.count())
+        }
+
+    def _selection_changed(self):
+        if not self._syncing and not self._refreshing_accounts:
+            ids = tuple(
+                self.accounts_list.item(i).data(Qt.UserRole)
+                for i in range(self.accounts_list.count())
+                if self.accounts_list.item(i).isSelected()
+            )
+            self._return_comparison = None
+            self._apply_selection(ids)
+
+    def set_selected_ids(self, identities, *, remember=False):
+        self._syncing = True
+        try:
+            for i in range(self.accounts_list.count()):
+                item = self.accounts_list.item(i)
+                item.setSelected(item.data(Qt.UserRole) in identities)
+                if identities and item.data(Qt.UserRole) == identities[0]:
+                    self.accounts_list.setCurrentItem(item, QItemSelectionModel.NoUpdate)
+            if not identities:
+                self.accounts_list.setCurrentRow(-1)
+        finally:
+            self._syncing = False
+        if not remember:
+            self._return_comparison = None
+        self._apply_selection(tuple(identities))
+
+    def _clear_selection(self):
+        self.set_selected_ids(())
+
+    def _pick_accounts(self):
+        names = self._account_names()
+        for key in self.selected_ids:
+            names.setdefault(key, key + " · currently unavailable")
+        dialog = _AccountPicker(tuple(names.items()), self.selected_ids, self)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self.set_selected_ids(dialog.selected_ids())
+        finally:
+            dialog.deleteLater()
+
+    def _apply_selection(self, identities, *, force=False):
+        if identities == self.selected_ids and not force:
+            return
+        self.selected_ids = identities
+        self._selection_initialized = True
+        self.selection_count.setText(
+            f"{len(identities)} account(s) selected"
+            + (" · Ctrl/Shift-click to compare" if self.width() >= 1000 else "")
+        )
+        self.clear_selection.setEnabled(bool(identities))
+        self.back_comparison.setVisible(self._return_comparison is not None)
+        if len(identities) <= 1:
+            self.view_stack.setCurrentWidget(self.tabs)
+            if self._comparison is not None:
+                self._comparison.dismiss_point_actions()
+            item = next(
+                (
+                    self.accounts_list.item(i)
+                    for i in range(self.accounts_list.count())
+                    if identities and self.accounts_list.item(i).data(Qt.UserRole) == identities[0]
+                ),
+                None,
+            )
+            self._select_single_account(item)
+        else:
+            self.account_id = None
+            self._generation += 1
+            self._loaded.clear()
+            self._requested_keys.clear()
+            self.browser.set_active(False)
+            if self._chart is not None:
+                self._chart.dismiss_point_actions()
+            for controller in self.jobs.values():
+                controller.cancel_reads()
+            comparison = self._ensure_comparison()
+            comparison.set_loading(identities, self._account_names())
+            self.identity.setText(f"Compare {len(identities)} accounts")
+            self.view_stack.setCurrentWidget(comparison)
+            self._schedule()
+        self.selector.setEnabled(len(identities) <= 1)
+        self.compact_row.setVisible(self.width() < 1000 and len(identities) <= 1)
+        self.selectionChanged.emit()
+        self._save_timer.start(250)
+
+    def _ensure_comparison(self):
+        if self._comparison is None:
+            from parsetrail.gui.account_comparison import AccountComparison
+
+            self._comparison = AccountComparison(self.view_stack)
+            self._comparison.mode.setCurrentIndex(self._comparison.mode.findData(self._comparison_mode))
+            self._comparison.routeRequested.connect(self.routeRequested)
+            self._comparison.openAccountRequested.connect(self._open_comparison_account)
+            self._comparison.presentationChanged.connect(self._comparison_presentation_changed)
+            self.view_stack.addWidget(self._comparison)
+        return self._comparison
+
+    def _comparison_presentation_changed(self):
+        self._comparison_window = self._comparison.visible_window()
+        self._comparison_mode = self._comparison.mode.currentData()
+        self._save_timer.start(250)
+
+    def _open_comparison_account(self, identity):
+        self._return_comparison = (
+            self.selected_ids,
+            self._comparison.visible_window(),
+            self._comparison.mode.currentData(),
+            self.as_of.date(),
+            self.range_start.date(),
+            self.range_preset.currentData(),
+        )
+        self.set_selected_ids((identity,), remember=True)
+        self.tabs.setCurrentIndex(self.OVERVIEW)
+
+    def _back_to_comparison(self):
+        if self._return_comparison is None:
+            return
+        identities, window, mode, cutoff, start, preset = self._return_comparison
+        controls = (self.as_of, self.range_start, self.range_preset)
+        blocked = [control.blockSignals(True) for control in controls]
+        try:
+            self.as_of.setDate(cutoff)
+            self.range_start.setDate(start)
+            self.range_preset.setCurrentIndex(self.range_preset.findData(preset))
+        finally:
+            for control, previous in zip(controls, blocked, strict=True):
+                control.blockSignals(previous)
+        self._range_changed(custom=False)
+        self._comparison_window, self._comparison_mode = window, mode
+        self._return_comparison = None
+        self.set_selected_ids(identities, remember=True)
 
     def _sync_selector(self, *_args):
         item = self.accounts_list.currentItem()
+        previous = self._syncing
         self._syncing = True
-        self.selector.setCurrentIndex(self.selector.findData(item.data(Qt.UserRole) if item else None))
-        self._syncing = False
+        try:
+            self.selector.setCurrentIndex(self.selector.findData(item.data(Qt.UserRole) if item else None))
+        finally:
+            self._syncing = previous
 
     def _selected(self, index):
         if self._syncing:
@@ -219,7 +467,7 @@ class AccountWorkspace(QWidget):
         identity = self.selector.itemData(index)
         for row in range(self.accounts_list.count()):
             if self.accounts_list.item(row).data(Qt.UserRole) == identity:
-                self.accounts_list.setCurrentRow(row)
+                self.set_selected_ids((identity,))
                 break
 
     def _filter_accounts(self, *_args):
@@ -230,8 +478,18 @@ class AccountWorkspace(QWidget):
             item.setHidden(not all(word in item.text().casefold() for word in words))
 
     def select_account(self, item):
+        if self._syncing or self._refreshing_accounts:
+            return
+        selected = tuple(
+            self.accounts_list.item(i).data(Qt.UserRole)
+            for i in range(self.accounts_list.count())
+            if self.accounts_list.item(i).isSelected()
+        )
+        self._apply_selection(selected)
+
+    def _select_single_account(self, item):
         identity = item.data(Qt.UserRole) if item else None
-        if identity == self.account_id:
+        if item is not None and identity == self.account_id:
             tangible = item is not None and item.data(Qt.UserRole + 1) == "tangible_asset"
             self.browser.set_account(identity if not tangible else None, item.text().split("\n", 1)[0] if item else "")
             return
@@ -269,18 +527,22 @@ class AccountWorkspace(QWidget):
 
     def set_active(self, active):
         self._active = active
-        self.browser.set_active(active and self.tabs.currentIndex() == self.DOCUMENTS)
+        self.browser.set_active(active and len(self.selected_ids) <= 1 and self.tabs.currentIndex() == self.DOCUMENTS)
         if active:
             self._schedule()
         else:
             if self._chart is not None:
                 self._chart.dismiss_point_actions()
+            if self._comparison is not None:
+                self._comparison.dismiss_point_actions()
             self._read_timer.stop()
             self._requested_keys.clear()
             for controller in self.jobs.values():
                 controller.cancel_reads()
 
     def invalidate(self):
+        if self._comparison is not None:
+            self._comparison.set_loading(self.selected_ids, self._account_names())
         if self._chart is not None:
             self._chart.set_loading()
         self._generation += 1
@@ -300,7 +562,9 @@ class AccountWorkspace(QWidget):
     def _tab_changed(self, *_args):
         if self._chart is not None and self.tabs.currentIndex() != self.OVERVIEW:
             self._chart.dismiss_point_actions()
-        self.browser.set_active(self._active and self.tabs.currentIndex() == self.DOCUMENTS)
+        self.browser.set_active(
+            self._active and len(self.selected_ids) <= 1 and self.tabs.currentIndex() == self.DOCUMENTS
+        )
         self._schedule()
         self._save_timer.start(250)
 
@@ -341,6 +605,12 @@ class AccountWorkspace(QWidget):
         self.range_start.setVisible(not all_available)
         self.range_label.setText("Chart range" if all_available else "Chart from")
         self._loaded.pop("history", None)
+        self._loaded.pop("comparison", None)
+        self._requested_keys.pop("comparison", None)
+        self._comparison_window = None
+        if self._comparison is not None:
+            self._comparison.set_loading(self.selected_ids, self._account_names())
+        self.jobs["comparison"].cancel_reads()
         self._requested_keys.pop("history", None)
         if self._requested_keys.pop("bundle", None) is not None:
             self.jobs["overview"].cancel_reads()
@@ -361,9 +631,9 @@ class AccountWorkspace(QWidget):
         return (
             kind,
             self._generation,
-            self.account_id,
+            self.selected_ids if kind == "comparison" else self.account_id,
             self.as_of.date().toPython(),
-            self._history_start() if kind in ("history", "bundle") else None,
+            self._history_start() if kind in ("history", "bundle", "comparison") else None,
             self._offset if kind == "activity" else None,
             self.activity.kind.currentData() if kind == "activity" else None,
         )
@@ -378,9 +648,37 @@ class AccountWorkspace(QWidget):
         self.jobs[kind].submit(key, command)
 
     def _load_active(self):
-        if not self._active or self.account_id is None or self._closed:
+        if not self._active or self._closed:
             return
         cutoff = self.as_of.date().toPython()
+        if len(self.selected_ids) > 1:
+            comparison = self._ensure_comparison()
+            if len(self.selected_ids) > 12:
+                comparison.set_error(
+                    "Choose at most 12 accounts for a readable comparison.", self.selected_ids, self._account_names()
+                )
+                return
+            if self._history_start() > cutoff:
+                comparison.set_error(
+                    "Choose a chart start on or before the inspection cutoff.", self.selected_ids, self._account_names()
+                )
+                return
+            self._submit(
+                "comparison",
+                StoreCommand(
+                    "account_comparison_snapshot",
+                    (self.selected_ids,),
+                    {
+                        "start": self._history_start(),
+                        "end": cutoff + timedelta(days=1),
+                        "as_of": cutoff,
+                        "point_budget": 40000,
+                    },
+                ),
+            )
+            return
+        if self.account_id is None:
+            return
         tab = self.tabs.currentIndex()
         if tab == self.OVERVIEW:
             chart = self._ensure_chart()
@@ -468,7 +766,12 @@ class AccountWorkspace(QWidget):
             self._completed(self._key("history"), history)
             return
         self._loaded[kind] = key
-        if kind == "overview":
+        if kind == "comparison":
+            self._ensure_comparison().mode.blockSignals(True)
+            self._comparison.mode.setCurrentIndex(self._comparison.mode.findData(self._comparison_mode))
+            self._comparison.mode.blockSignals(False)
+            self._ensure_comparison().set_snapshot(result, window=self._comparison_window)
+        elif kind == "overview":
             self._overview = result
             self.overview.set_snapshot(result)
             account = result.account
@@ -494,6 +797,11 @@ class AccountWorkspace(QWidget):
             return
         self._loaded.pop(kind, None)
         self._requested_keys.pop(kind, None)
+        if kind == "comparison":
+            self._ensure_comparison().set_error(
+                "Comparison unavailable: " + str(error), self.selected_ids, self._account_names()
+            )
+            return
         if kind == "bundle":
             self._bundle_failed_key = key
             self.overview.set_message("Loading account facts; optional history is unavailable…")
@@ -531,6 +839,25 @@ class AccountWorkspace(QWidget):
         try:
             self.as_of.setMaximumDate(QDate.currentDate())
             self._saved_selection = state.get("account") if isinstance(state.get("account"), str) else None
+            identities = state.get("accounts")
+            if (
+                isinstance(identities, list)
+                and len(identities) <= 100
+                and all(isinstance(key, str) and key for key in identities)
+            ):
+                self.selected_ids = tuple(dict.fromkeys(identities))
+                self._selection_initialized = True
+            self._comparison_mode = (
+                state.get("comparison_mode") if state.get("comparison_mode") in {"overlay", "stacked"} else "overlay"
+            )
+            window = state.get("comparison_window")
+            if (
+                isinstance(window, list)
+                and len(window) == 2
+                and all(type(n) in (float, int) for n in window)
+                and window[0] < window[1]
+            ):
+                self._comparison_window = tuple(window)
             tab = state.get("tab", 0)
             self.tabs.setCurrentIndex(tab if type(tab) is int and 0 <= tab <= 2 else 0)
             for key, control in (("as_of", self.as_of), ("start", self.range_start)):
@@ -545,7 +872,9 @@ class AccountWorkspace(QWidget):
         finally:
             for control, was_blocked in zip(controls, blocked, strict=True):
                 control.blockSignals(was_blocked)
+        saved_window = self._comparison_window
         self._preset_changed()
+        self._comparison_window = saved_window
 
     def _save_presentation(self):
         path = Path(self._presentation_path)
@@ -559,6 +888,13 @@ class AccountWorkspace(QWidget):
                 json.dump(
                     {
                         "account": self.account_id,
+                        "accounts": self.selected_ids,
+                        "comparison_mode": self._comparison.mode.currentData()
+                        if self._comparison
+                        else self._comparison_mode,
+                        "comparison_window": self._comparison.visible_window()
+                        if self._comparison
+                        else self._comparison_window,
                         "tab": self.tabs.currentIndex(),
                         "start": self.range_start.date().toPython().isoformat(),
                         "preset": self.range_preset.currentData(),
@@ -576,6 +912,8 @@ class AccountWorkspace(QWidget):
     def shutdown(self):
         if self._chart is not None:
             self._chart.dismiss_point_actions()
+        if self._comparison is not None:
+            self._comparison.dismiss_point_actions()
         self._closed = True
         self._active = False
         self._read_timer.stop()
@@ -587,6 +925,8 @@ class AccountWorkspace(QWidget):
     def set_workspace(self, workspace):
         if self._chart is not None:
             self._chart.clear()
+        if self._comparison is not None:
+            self._comparison.set_loading()
         for controller in self.jobs.values():
             controller.close()
             controller.deleteLater()
@@ -594,6 +934,10 @@ class AccountWorkspace(QWidget):
         self._presentation_path = workspace.presentation_path("accounts-workspace.json")
         self._closed = False
         self.account_id = self._saved_selection = None
+        self.selected_ids = ()
+        self._selection_initialized = False
+        self._return_comparison = None
+        self._comparison_window = None
         self._generation += 1
         self._loaded.clear()
         self._requested_keys.clear()
@@ -614,7 +958,7 @@ class AccountWorkspace(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         stacked = self.width() < 1000
-        self.compact_row.setVisible(stacked)
+        self.compact_row.setVisible(stacked and len(self.selected_ids) <= 1)
         self.account_pane.setVisible(not stacked)
         self.browser.set_stacked(self.width() < 700)
         if self._chart is not None:

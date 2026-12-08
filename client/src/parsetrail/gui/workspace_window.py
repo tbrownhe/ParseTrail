@@ -55,7 +55,7 @@ from parsetrail.core.statement_summary_review import SUMMARY_VALUE_PARSERS
 from parsetrail.core.workspace import ImportSkipped, Workspace, WorkspaceError, normalize_import_paths
 from parsetrail.gui.account_binding_review import AccountBindingReview
 from parsetrail.gui.account_consolidation import AccountConsolidation
-from parsetrail.gui.account_workspace import AccountWorkspace
+from parsetrail.gui.account_workspace import AccountList, AccountWorkspace
 from parsetrail.gui.batch_account_assignment import BatchAccountAssignment
 from parsetrail.gui.batch_import import (
     BatchImportReport,
@@ -781,7 +781,7 @@ class WorkspaceWindow(QMainWindow):
         accounts = QWidget()
         accounts_layout = QVBoxLayout(accounts)
         self.pages.addWidget(accounts)
-        self.accounts_list = QListWidget()
+        self.accounts_list = AccountList()
         self.accounts_list.setAccessibleName("Your accounts")
         self.accounts_list.setWordWrap(True)
         self.account_documents_browser = StatementBrowser(
@@ -794,6 +794,7 @@ class WorkspaceWindow(QMainWindow):
         self.account_documents_browser.import_requested.connect(self._choose_import)
         self.account_workspace = AccountWorkspace(workspace, self.accounts_list, self.account_documents_browser, self)
         self.account_workspace.routeRequested.connect(self._account_workspace_route)
+        self.account_workspace.selectionChanged.connect(self._update_tangible_value_action)
         accounts_layout.addWidget(self.account_workspace, 1)
         self.accounts_list.currentItemChanged.connect(self._account_document_selected)
         self.accounts_list.itemDoubleClicked.connect(self._edit_selected_account)
@@ -1116,11 +1117,33 @@ class WorkspaceWindow(QMainWindow):
         tangible = item is not None and item.data(Qt.UserRole + 1) == "tangible_asset"
         self.account_primary.setText("Value / annual change…" if tangible else "Review openings / values…")
         self.account_primary.setEnabled(
-            item is not None and not self.inventory_pending and not self._write_in_progress()
+            item is not None
+            and len(self.account_workspace.selected_ids) <= 1
+            and not self.inventory_pending
+            and not self._write_in_progress()
         )
+        self.account_more.setEnabled(len(self.account_workspace.selected_ids) <= 1)
+        if hasattr(self, "close_account_action"):
+            single = len(self.account_workspace.selected_ids) <= 1
+            available = (
+                self.import_worker is None
+                and not self._closing
+                and not self.inventory_pending
+                and not self._write_in_progress()
+            )
+            for action in (
+                self.edit_financial_account_action,
+                self.close_account_action,
+                self.account_anchors_action,
+                self.source_values_action,
+                self.source_opening_action,
+            ):
+                action.setEnabled(single and available)
         self.asset_history_action.setVisible(tangible)
 
     def _edit_selected_account(self, *_args):
+        if len(self.account_workspace.selected_ids) > 1:
+            return
         item = self.accounts_list.currentItem()
         if item is not None and item.data(Qt.UserRole + 1) == "tangible_asset":
             self._review_selected_tangible_asset()
@@ -1128,6 +1151,8 @@ class WorkspaceWindow(QMainWindow):
             self._edit_account()
 
     def _review_selected_account_values(self):
+        if len(self.account_workspace.selected_ids) > 1:
+            return
         item = self.accounts_list.currentItem()
         if item is None:
             return
@@ -2013,6 +2038,7 @@ class WorkspaceWindow(QMainWindow):
             self._inventory_account_selection = current_account.data(Qt.UserRole)
         self._inventory_account_document_selection = self.account_documents_browser.selected_source
         self._account_browser_refreshing = True
+        self.account_workspace.begin_account_refresh()
         self.accounts_list.clear()
         self.accounts_status.setText("Loading accounts…")
         if self._inventory_profile != self.workspace.profile_path:
@@ -3948,7 +3974,11 @@ class WorkspaceWindow(QMainWindow):
             return
         self.navigation.setCurrentRow(self.ACCOUNTS)
         item = self.accounts_list.currentItem()
-        if item is None or item.data(Qt.UserRole + 1) == "tangible_asset":
+        if (
+            item is None
+            or len(self.account_workspace.selected_ids) > 1
+            or item.data(Qt.UserRole + 1) == "tangible_asset"
+        ):
             QMessageBox.information(
                 self,
                 "Select a financial account",
