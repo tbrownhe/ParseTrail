@@ -25,7 +25,7 @@ STALE_AFTER_SECONDS = 24 * 60 * 60
 MAX_SESSION_FILES = 128
 MAX_SESSION_BYTES = 256 * 1024 * 1024
 _SESSION_NAME = re.compile(r"session-[0-9a-f]{32}\Z")
-_FILE_NAME = re.compile(r"(?:original-[0-9a-f]{32}\.(?:pdf|csv)|partial-[0-9a-f]{32})\Z")
+_FILE_NAME = re.compile(r"(?:original-[0-9a-f]{32}\.(?:pdf|csv|ofx|qfx)|partial-[0-9a-f]{32})\Z")
 _LEASE_CONTENT = b"ParseTrail local originals v1\n"
 
 
@@ -34,10 +34,10 @@ class OriginalDocumentError(ValueError):
 
 
 def read_selected_original(path: Path, expected_sha256: str, *, cancelled=lambda: False) -> OriginalDocumentBytes:
-    """Read a selected PDF/CSV without writes, bounded by the import source limit."""
+    """Read a selected supported original without writes, within import limits."""
     path = Path(path)
     suffix = path.suffix.lower()
-    if suffix not in {".pdf", ".csv"} or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
+    if suffix not in {".pdf", ".csv", ".ofx", ".qfx"} or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
         raise OriginalDocumentError("selected_original_identity_invalid")
     if cancelled():
         raise OriginalDocumentError("original_open_cancelled")
@@ -75,6 +75,17 @@ def read_selected_original(path: Path, expected_sha256: str, *, cancelled=lambda
         raise OriginalDocumentError("selected_original_changed")
     if cancelled():
         raise OriginalDocumentError("original_open_cancelled")
+    if suffix in {".ofx", ".qfx"}:
+        from parsetrail.core.structured_text import decode_original_text, source_encoding
+
+        try:
+            text = decode_original_text(source, suffix)
+            encoding = source_encoding(source, suffix)
+        except (ValueError, UnicodeError):
+            raise OriginalDocumentError("selected_original_text_encoding") from None
+        if cancelled():
+            raise OriginalDocumentError("original_open_cancelled")
+        return OriginalDocumentBytes(source, suffix, expected_sha256, text, (), encoding)
     return OriginalDocumentBytes(source, suffix, expected_sha256)
 
 
@@ -291,7 +302,7 @@ class OriginalDocumentSession:
     def materialize(self, saved: OriginalDocumentBytes) -> Path:
         if (
             type(saved) is not OriginalDocumentBytes
-            or saved.suffix not in {".pdf", ".csv"}
+            or saved.suffix not in {".pdf", ".csv", ".ofx", ".qfx"}
             or type(saved.source) is not bytes
             or not 0 < len(saved.source) <= MAX_SOURCE_BYTES
             or hashlib.sha256(saved.source).hexdigest() != saved.source_sha256

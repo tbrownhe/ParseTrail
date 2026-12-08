@@ -88,7 +88,7 @@ def test_register_expense_and_repayment_keep_cash_spending_and_whole_liability_d
     assert "Settlement Events" not in workbook.sheetnames  # Existing whole-pair exports use raw allocation provenance.
     assert any(payment.row_id in row and "2000" in row for row in list(workbook["Source Allocations"].values)[1:])
     entries = list(workbook["Reviewed Entries"].values)
-    expense_column = entries[0].index("Net expense minor units")
+    expense_column = entries[0].index("Ordinary expense minor units")
     assert sum(int(row[expense_column]) for row in entries[1:]) == 1000
     assert workbook["Source Allocations"].max_row == 4  # Charge, observed cash outflow and whole liability receipt.
     workbook.close()

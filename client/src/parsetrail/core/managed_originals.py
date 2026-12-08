@@ -28,8 +28,8 @@ from parsetrail.core.managed_originals_io import (
 )
 from parsetrail.core.source_evidence import SourceEvidence
 
-_SUFFIXES = {".csv", ".pdf"}
-_HASH_NAME = re.compile(r"-([0-9a-f]{16})(?:-\d+)?\.(?:csv|pdf)$", re.IGNORECASE)
+_SUFFIXES = {".csv", ".pdf", ".ofx", ".qfx"}
+_HASH_NAME = re.compile(r"-([0-9a-f]{16})(?:-\d+)?\.(?:csv|pdf|ofx|qfx)$", re.IGNORECASE)
 
 
 def supports_intake_removal() -> bool:

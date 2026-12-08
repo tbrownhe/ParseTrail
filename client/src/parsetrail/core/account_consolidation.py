@@ -221,6 +221,14 @@ def _snapshot(store, kept_account_id, absorbed_account_id, *, cancelled=None, co
     mapping = identity_map(store)
     kept, absorbed = accounts[kept_account_id], accounts[absorbed_account_id]
     blockers, warnings = [], []
+    from parsetrail.core.evidence_authority_reads import guard_scope_change
+
+    try:
+        guard_scope_change(store, account_ids=(kept_account_id, absorbed_account_id))
+    except ProfileFormatError:
+        blockers.append(
+            "An active evidence choice depends on this account scope; review that choice before changing account continuity."
+        )
     if kept.id == absorbed.id and _preview_members is None:
         blockers.append("Choose two different bookkeeping accounts")
     if mapping[kept.id] != kept.id or mapping[absorbed.id] != absorbed.id:

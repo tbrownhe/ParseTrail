@@ -129,7 +129,7 @@ def _read_source(path: Path) -> tuple[bytes, str]:
 
     path = filesystem_path(path.expanduser())
     suffix = path.suffix.lower()
-    if suffix not in {".csv", ".pdf"}:
+    if suffix not in {".csv", ".pdf", ".ofx", ".qfx"}:
         raise WorkspaceError("unsupported_source_type")
     try:
         if path.is_symlink() or not path.is_file():

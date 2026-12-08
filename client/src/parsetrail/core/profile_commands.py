@@ -97,6 +97,7 @@ def preferences_command(context, command, _cancelled):
 READ_METHODS = frozenset(
     """
     profile_review_snapshot preview_profile_review_batch ordinary_change_snapshot preview_ordinary_changes
+    evidence_authority_snapshot preview_evidence_authority evidence_authority_history
     prepare_transfer_resolutions preview_transfer_resolutions preview_transfer_resolution_changes transfer_resolution_decision_history
     financial_accounts active_financial_accounts effective_account_name
     category_accounts loan_setup_tasks loan_document_snapshot loan_review_snapshot
@@ -139,6 +140,7 @@ READ_METHODS = frozenset(
 WRITE_METHODS = frozenset(
     """
     post_profile_review_batch post_ordinary_changes post_transfer_resolutions post_transfer_resolution_changes resolve_transfer
+    apply_evidence_authority refresh_evidence_authority
     withdraw_transfer_resolution withdraw_unresolved_transfer
     post_reviewed_ordinary_batch post_reviewed_cash_category post_reviewed_card_purchase
     post_reviewed_register_category correct_reviewed_cash_category correct_reviewed_card_purchase
@@ -343,16 +345,24 @@ def read_compound(store, command, cancelled):
         )
         return SourceOrdinaryChangeFrame(source_review, changes)
     if command.name == "source_facts":
+        from dataclasses import replace as replace_facts_header
+
         from parsetrail.core.source_facts import (
             read_source_dispositions,
             read_source_facts,
             read_source_observations,
             read_source_sections,
+            read_source_structured_account_claims,
         )
 
         source = command.args[0]
+        header = read_source_facts(store.connection, source)
+        if header.kind == "structured_export":
+            header = replace_facts_header(
+                header, structured_accounts=read_source_structured_account_claims(store.connection, source)
+            )
         return (
-            read_source_facts(store.connection, source),
+            header,
             read_source_sections(store.connection, source),
             read_source_observations(store.connection, source),
             read_source_dispositions(store.connection, source),

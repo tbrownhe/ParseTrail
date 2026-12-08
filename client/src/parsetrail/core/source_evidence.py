@@ -127,8 +127,33 @@ class XlsxRow(EvidenceModel):
     row: int = Field(ge=1, le=100_000)
 
 
+class StructuredSpan(EvidenceModel):
+    """Exact half-open byte span in the immutable original; ordinal is a record."""
+
+    kind: Literal["structured_span"]
+    start: int = Field(ge=0, le=16 * 1024 * 1024)
+    end: int = Field(gt=0, le=16 * 1024 * 1024)
+    ordinal: int = Field(ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.end <= self.start:
+            raise ValueError("invalid structured byte span")
+        return self
+
+
 SourceLocation = Annotated[
-    PdfLine | PdfTableRow | PdfChars | PdfAnnotation | PdfRegion | PdfImage | CsvCell | CsvRow | XlsxCell | XlsxRow,
+    PdfLine
+    | PdfTableRow
+    | PdfChars
+    | PdfAnnotation
+    | PdfRegion
+    | PdfImage
+    | CsvCell
+    | CsvRow
+    | XlsxCell
+    | XlsxRow
+    | StructuredSpan,
     Field(discriminator="kind"),
 ]
 
@@ -364,11 +389,90 @@ class ActivityExportPayload(EvidenceModel):
         return self
 
 
-SourcePayload = Annotated[StatementPayload | ActivityExportPayload, Field(discriminator="kind")]
+class StructuredFieldEvidence(EvidenceModel):
+    role: str = Field(pattern=IDENTIFIER)
+    source_name: str = Field(min_length=1, max_length=1024)
+    value_kind: Literal["text", "decimal", "date"]
+    raw: str = Field(max_length=4096)
+    text: str | None = Field(default=None, max_length=4096)
+    decimal: str | None = Field(default=None, max_length=80)
+    iso: str | None = Field(default=None, max_length=10)
+    locations: tuple[SourceLocation, ...] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def typed_value(self):
+        import re
+
+        values = {"text": self.text, "decimal": self.decimal, "date": self.iso}
+        if values[self.value_kind] is None or any(v is not None for k, v in values.items() if k != self.value_kind):
+            raise ValueError("structured field type")
+        if self.decimal is not None and re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", self.decimal) is None:
+            raise ValueError("structured decimal")
+        if self.iso is not None and date.fromisoformat(self.iso).isoformat() != self.iso:
+            raise ValueError("structured date")
+        return self
+
+
+class StructuredFactEvidence(EvidenceModel):
+    fact_id: str = Field(pattern=SHA256)
+    occurrence: int = Field(ge=0, le=100_000)
+    fact_kind: Literal[
+        "monetary_activity",
+        "security_activity",
+        "position",
+        "control_balance",
+        "account_value_movement",
+        "security_metadata",
+        "unsupported",
+    ]
+    record_type: str = Field(min_length=1, max_length=80)
+    source_account: str | None = Field(default=None, min_length=1, max_length=4096)
+    source_account_form: Literal["full", "last_four", "opaque"] | None = None
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    fields: tuple[StructuredFieldEvidence, ...] = Field(min_length=1, max_length=256)
+    observation_row_id: str | None = Field(default=None, pattern=SHA256)
+    noncandidate_reason: str | None = Field(default=None, pattern=IDENTIFIER)
+
+    @model_validator(mode="after")
+    def account_pair(self):
+        if (self.source_account is None) != (self.source_account_form is None):
+            raise ValueError("structured account identity pair")
+        if self.observation_row_id is not None and (
+            self.fact_kind != "monetary_activity"
+            or self.currency != "USD"
+            or self.noncandidate_reason != "projected_cash_observation"
+        ):
+            raise ValueError("structured cash projection")
+        return self
+
+
+class StructuredExportPayload(EvidenceModel):
+    kind: Literal["structured_export"]
+    activity_start: DateValue
+    activity_end: DateValue
+    rows: tuple[ObservationEvidence, ...] = Field(max_length=100_000)
+    facts: tuple[StructuredFactEvidence, ...] = Field(max_length=100_000)
+    dispositions: tuple[SourceDisposition, ...] = Field(max_length=100_000)
+    coverage_verified: Literal[False] = False
+
+    @model_validator(mode="after")
+    def links(self):
+        identifiers = [fact.fact_id for fact in self.facts]
+        projected = [fact.observation_row_id for fact in self.facts if fact.observation_row_id is not None]
+        if len(set(identifiers)) != len(identifiers) or len(set(projected)) != len(projected):
+            raise ValueError("duplicate structured identity")
+        if set(projected) != {row.row_id for row in self.rows}:
+            raise ValueError("structured cash link inventory")
+        return self
+
+
+SourcePayload = Annotated[
+    StatementPayload | ActivityExportPayload | StructuredExportPayload, Field(discriminator="kind")
+]
 
 
 class SourceEvidence(EvidenceModel):
-    schema_version: Literal[3]
+    schema_version: Literal[3, 4]
     source_sha256: str = Field(pattern=SHA256)
     definition_sha256: str = Field(pattern=SHA256)
     parser_id: str = Field(pattern=IDENTIFIER)
@@ -379,6 +483,8 @@ class SourceEvidence(EvidenceModel):
 
     @model_validator(mode="after")
     def unique_rows(self) -> SourceEvidence:
+        if (self.schema_version == 4) != isinstance(self.payload, StructuredExportPayload):
+            raise ValueError("evidence schema payload")
         if isinstance(self.payload, StatementPayload):
             rows = (row for account in self.payload.accounts for row in account.rows)
         else:

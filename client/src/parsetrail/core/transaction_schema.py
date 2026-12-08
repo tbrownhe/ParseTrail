@@ -65,6 +65,12 @@ RECONCILIATION_INPUT_TABLES = (
             "SourceInterpretationActions",
             "PostedRepeatRepairs",
             "SourceOverlapReviews",
+            "EvidenceAuthoritySets",
+            "EvidenceAuthorityRequests",
+            "EvidenceAuthorityRevisions",
+            "EvidenceAuthorityMembers",
+            "EvidenceAuthorityRequestProtections",
+            "CurrentEvidenceAuthorityRows",
         }
     )
     | FINANCIAL_INPUT_TABLES

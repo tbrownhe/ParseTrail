@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -33,6 +33,7 @@ from parsetrail.core.source_facts import (
     read_source_headers,
     read_source_observations,
     read_source_sections,
+    read_source_structured_account_claims,
 )
 from parsetrail.core.storage_ids import entity_ids
 from parsetrail.core.transactions import transaction_scope
@@ -280,7 +281,9 @@ def _build_plan(store, catalog, preferences, cancelled=None):
     pending = {}
     seeds = {}
     sections = {}
-    section_groups, row_groups, disposition_groups = {}, {}, {}
+    section_groups, row_groups, disposition_groups, structured_groups = {}, {}, {}, {}
+    for claim in read_source_structured_account_claims(store.connection):
+        structured_groups.setdefault(claim.source_sha256, []).append(claim)
     for item in read_source_sections(store.connection):
         section_groups.setdefault(item.source_sha256, []).append(item)
     for item in read_source_observations(store.connection):
@@ -290,12 +293,16 @@ def _build_plan(store, catalog, preferences, cancelled=None):
     for facts in read_source_headers(store.connection):
         _cancel(cancelled)
         source_id = facts.source_sha256
+        if facts.kind == "structured_export":
+            facts = replace(facts, structured_accounts=tuple(structured_groups.get(source_id, ())))
         source_sections = tuple(section_groups.get(source_id, ()))
         rows = tuple(row_groups.get(source_id, ()))
         dispositions = tuple(disposition_groups.get(source_id, ()))
         identities = (
             tuple((section.source_identity, section.source_identity_form) for section in source_sections)
             if facts.kind == "statement"
+            else tuple((claim.source_identity, claim.source_identity_form) for claim in facts.structured_accounts)
+            if facts.kind == "structured_export"
             else tuple(dict.fromkeys((row.source_account, row.source_account_form) for row in rows))
         )
         start, end = facts.start, facts.end
@@ -318,7 +325,14 @@ def _build_plan(store, catalog, preferences, cancelled=None):
                 form,
                 facts.parser_id,
                 facts.kind,
-                len(selected_rows),
+                next(
+                    (
+                        claim.fact_count
+                        for claim in facts.structured_accounts
+                        if (claim.source_identity, claim.source_identity_form) == (identity, form)
+                    ),
+                    len(selected_rows),
+                ),
                 date.fromisoformat(start.iso) if start.iso else None,
                 date.fromisoformat(end.iso) if end.iso else None,
                 start.provenance,

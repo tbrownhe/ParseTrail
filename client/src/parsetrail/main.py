@@ -198,6 +198,10 @@ def run_workspace(argv: list[str]) -> int:
 def main() -> int:
     args = sys.argv[1:]
     if args[:1] == ["--parser-worker"]:
+        if args[1:2] == ["structured-source"]:
+            from parsetrail.core.structured_worker import main as worker_main
+
+            return worker_main(args[2:])
         # Keep imports explicit so frozen analysis includes every worker entry.
         if args[1:2] == ["annotation-period"]:
             from parsetrail.core.pdf_annotation_worker import main as worker_main

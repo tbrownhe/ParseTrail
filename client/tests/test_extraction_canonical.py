@@ -296,9 +296,9 @@ def test_full_audit_snapshot_uses_fixed_query_count_and_rejects_stale_state(sour
             assert snapshot.evidence_for(item.source_sha256) == item
             snapshot.audit_verified(item)
         snapshot.finish()
-        # Twelve model-read queries, nine inventory tables, four assessment
+        # Twelve model-read queries, eleven inventory tables, four assessment
         # queries and four source/head/extraction/activation inventory queries.
-        assert len(queries) == 29
+        assert len(queries) == 31
         connection.execute("UPDATE SourceObservations SET occurrence=occurrence+1")
         with pytest.raises(facts.SourceFactError, match="snapshot_changed"):
             snapshot.evidence_for(original.source_sha256)

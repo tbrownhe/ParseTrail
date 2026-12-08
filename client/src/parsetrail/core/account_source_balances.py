@@ -123,7 +123,7 @@ def _export_union(store, curves, source_rows, export_rows, movement_rows, accoun
         prior = changes.get(day, 0)
         changes[day] = None if prior is None or amount is None else prior + amount
         references.extend(curves[key].references)
-    export_curves = [curve for curve in curves.values() if curve.kind == "activity_export"]
+    export_curves = [curve for curve in curves.values() if curve.kind in {"activity_export", "structured_export"}]
     if not changes:
         return None, unresolved, bounded
     return (
@@ -138,6 +138,118 @@ def _export_union(store, curves, source_rows, export_rows, movement_rows, accoun
         unresolved,
         bounded,
     )
+
+
+def _balance_evidence_policy(store, projected_rows, account, structured_scopes):
+    """Keep observed statement alternatives until an explicit authority choice.
+
+    Posting ambiguity does not invalidate an agreeing statement-local balance
+    curve. Existing export identity checks own same-day occurrence ambiguity;
+    only new set/changed-value alternatives need the additional uncertainty here.
+    """
+    from collections import defaultdict
+
+    from parsetrail.core.evidence_authority_reads import explicit_supporting_local_ids, groups
+    from parsetrail.core.profile_store import BANK_CASH_STATEMENT_PARSERS, CARD_STATEMENT_PARSERS
+
+    excluded = explicit_supporting_local_ids(store) & {row[24] for row in projected_rows}
+    has_exports = any(row[5] in {"activity_export", "structured_export"} for row in projected_rows)
+    if not excluded and not has_exports:
+        return frozenset(), frozenset(), frozenset()
+    by_reference = {row[25]: row for row in projected_rows}
+    authority = (
+        store._read_snapshot_cached(
+            "balance_authority_roles",
+            lambda: {
+                identifier: (revision, role)
+                for identifier, revision, role in store.connection.execute(
+                    "SELECT fact_id,revision_id,role FROM CurrentEvidenceAuthorityRows"
+                )
+            },
+        )
+        if excluded
+        else {}
+    )
+    effective_members = defaultdict(set)
+    effective_movements = defaultdict(Counter)
+    statement_movements = defaultdict(Counter)
+    supported_statement_rows = []
+    for identifier, (revision, role) in authority.items():
+        if role == "effective":
+            effective_members[revision].add(identifier)
+    admitted_members = defaultdict(set)
+    for row in projected_rows:
+        selected = authority.get(row[24])
+        if (
+            selected is None
+            or row[11] is None
+            or row[12] not in {"observed", "derived"}
+            or row[16] is None
+            or row[17] not in {"observed", "derived"}
+            or account.tracking_scope != "account_total"
+            or row[8] not in {None, "account_total"}
+        ):
+            continue
+        cash = account.kind == "asset" and (
+            row[5] == "activity_export"
+            and row[13] == "posting_date"
+            and not row[23]
+            or row[5] == "structured_export"
+            and row[13] == "posting_date"
+            and structured_scopes.get(row[25]) == "cash"
+            or row[5] == "statement"
+            and row[4] in BANK_CASH_STATEMENT_PARSERS
+        )
+        card = account.kind == "liability" and (
+            row[5] == "structured_export"
+            and row[13] == "posting_date"
+            and structured_scopes.get(row[25]) == "card"
+            or row[5] == "statement"
+            and row[4] in CARD_STATEMENT_PARSERS
+        )
+        if cash or card:
+            revision, role = selected
+            movement = row[11], row[16]
+            if role == "effective":
+                effective_movements[revision][movement] += 1
+                admitted_members[revision].add(row[24])
+            if row[5] == "statement":
+                statement_key = row[0], row[3], revision
+                statement_movements[statement_key][movement] += 1
+                if role == "supporting":
+                    supported_statement_rows.append((row[24], statement_key, revision))
+    # A curve may retain its original statement proof only when the complete
+    # selected set has the same dated occurrences, including multiplicity. This
+    # grants no financial capacity and does not claim 3-to-11 correspondence.
+    curve_only_support = frozenset(
+        identifier
+        for identifier, statement_key, revision in supported_statement_rows
+        if admitted_members[revision] == effective_members[revision]
+        and statement_movements[statement_key] == effective_movements[revision]
+    )
+    unknown = set()
+    for group in groups(store) if has_exports else ():
+        if group.fact_kind != "monetary_activity" or group.state in {"resolved", "automatic", "legacy"}:
+            continue
+        facts = tuple(
+            fact
+            for fact in group.facts
+            if fact.fact_id in by_reference and by_reference[fact.fact_id][24] not in excluded
+        )
+        if not any(by_reference[fact.fact_id][5] in {"activity_export", "structured_export"} for fact in facts):
+            continue
+        peers = defaultdict(set)
+        for fact in facts:
+            peers[fact.date, fact.amount_minor].add(fact.source_sha256)
+        if all(
+            fact.date is not None and fact.amount_minor is not None and len(peers[fact.date, fact.amount_minor]) > 1
+            for fact in facts
+        ):
+            # Preserve _export_union's exact legacy decisions, bounded fallback
+            # dates and actionable source-overlap reference.
+            continue
+        unknown.update(by_reference[fact.fact_id][24] for fact in facts)
+    return excluded, frozenset(unknown), curve_only_support
 
 
 def source_daily_model(
@@ -255,8 +367,21 @@ def source_daily_model(
     curves = {}
     section_keys = {}
     source_rows, export_rows, movement_rows = {}, {}, {}
+    projected_rows = store.connection.execute(query, (scope,)).fetchall()
+    from parsetrail.core.evidence_authority_reads import structured_financial_scopes
+
+    structured_scopes = (
+        structured_financial_scopes(store) if any(r[5] == "structured_export" for r in projected_rows) else {}
+    )
+    authority_excluded, authority_unknown, curve_only_support = (
+        _balance_evidence_policy(store, projected_rows, account, structured_scopes)
+        if len({r[0] for r in projected_rows}) > 1
+        else (frozenset(), frozenset(), frozenset())
+    )
+    authority_excluded_sources = set()
+    authority_ambiguity_days = set()
     assumed_dates = transaction_dates = header_charges = unsupported_rows = 0
-    for row in store.connection.execute(query, (scope,)):
+    for row in projected_rows:
         check()
         (
             source,
@@ -286,9 +411,15 @@ def source_daily_model(
             storage_id,
             portable_id,
         ) = row
-        source_rows[storage_id] = source, day, date_role, provenance, amount, portable_id
+        if storage_id in authority_excluded:
+            authority_excluded_sources.add(source)
+            if storage_id not in curve_only_support:
+                continue
+        if storage_id not in curve_only_support:
+            source_rows[storage_id] = source, day, date_role, provenance, amount, portable_id
         cash_export = (
-            kind == "activity_export"
+            kind in {"activity_export", "structured_export"}
+            and (kind != "structured_export" or structured_scopes.get(portable_id) == "cash")
             and account.kind == "asset"
             and account.tracking_scope == "account_total"
             and date_role == "posting_date"
@@ -350,6 +481,15 @@ def source_daily_model(
         elif cash_export:
             if amount is not None and amount_provenance in {"observed", "derived"}:
                 normalized = amount
+        elif (
+            kind == "structured_export"
+            and structured_scopes.get(portable_id) == "card"
+            and account.kind == "liability"
+            and account.tracking_scope == "account_total"
+            and amount is not None
+            and amount_provenance == "observed"
+        ):
+            normalized = amount
         elif parser in transaction_parsers:
             rule = SOURCE_VALUE_RULES.get(parser)
             if (
@@ -361,8 +501,12 @@ def source_daily_model(
                     normalized = amount
         if normalized is None:
             unsupported_rows += 1
+        if storage_id in authority_unknown:
+            authority_ambiguity_days.add(day)
+            if kind in {"activity_export", "structured_export"}:
+                normalized = None
         movement_rows[storage_id] = key, day, normalized
-        if kind == "activity_export":
+        if kind in {"activity_export", "structured_export"}:
             export_rows[storage_id] = key, day, normalized
         prior = curve.changes.get(day, 0)
         curve.changes[day] = None if prior is None or normalized is None else prior + normalized
@@ -372,7 +516,7 @@ def source_daily_model(
     export_curve, unresolved, bounded = _export_union(
         store, curves, source_rows, export_rows, movement_rows, account, check
     )
-    curves = {key: curve for key, curve in curves.items() if curve.kind != "activity_export"}
+    curves = {key: curve for key, curve in curves.items() if curve.kind not in {"activity_export", "structured_export"}}
     if export_curve is not None:
         curves[export_curve.key] = export_curve
     ambiguity_days = {day: source_rows[identifier][5] for identifier, day in unresolved.items()}
@@ -385,6 +529,16 @@ def source_daily_model(
         qualifications.append(
             f"Source identity comparison exceeded its {MAX_EXPORT_IDENTITY_EDGES}-edge resource budget; affected movements are unknown; saved identity decisions are retained"
         )
+    if authority_ambiguity_days:
+        qualifications.append(
+            "Overlapping activity differs in amount, date or detail; review evidence choices. "
+            "Affected intervals remain unknown; independent dated balances remain available"
+        )
+    if curve_only_support:
+        qualifications.append(
+            "Statement balance proofs retain source rows with exactly equivalent selected activity; "
+            "supporting rows provide no independent posting capacity"
+        )
 
     # Add statement curves, including empty but explicitly captured statements.
     # Summary/market-value families only provide dated closings: their missing
@@ -394,6 +548,10 @@ def source_daily_model(
         check()
         owner, source, parser, source_scope, start, end = section[:6]
         anchor = raw_by_key.get((source, section[13], section[14]))
+        if source in authority_excluded_sources and (source, section[13], section[14]) not in section_keys:
+            # All of this activity is represented by other effective evidence.
+            # Retain its raw observed endpoint, not an invented empty curve.
+            continue
         if parser not in transaction_parsers | principal_parsers:
             if anchor is not None:
                 market_closings += 1
@@ -622,10 +780,15 @@ def source_daily_model(
             basis = "Carry forward dated reference plus captured source changes; no journal movements"
             if delta is None:
                 blocked = True
+        if day in authority_ambiguity_days and not points:
+            amount, blocked, manual_override = None, True, False
+            basis = "Unknown: overlapping activity needs an evidence choice; next resolved reference required"
         if day in ambiguity_days and amount is None:
             uncertainty = AccountWorkspaceReference("source_overlap", account.id, row_id=ambiguity_days[day])
         elif day in bounded_days and amount is None:
             uncertainty = AccountWorkspaceReference("activity", account.id)
+        elif day in authority_ambiguity_days and amount is None:
+            uncertainty = AccountWorkspaceReference("evidence_choices", account.id)
         if opening_day is not None and day < opening_day:
             previous = None
             blocked = False

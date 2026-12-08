@@ -81,7 +81,7 @@ class CatalogDefinition(BaseModel):
 
     parser_id: str = Field(pattern=IDENTIFIER)
     revision: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")
-    suffix: Literal[".csv", ".pdf", ".xlsx"]
+    suffix: Literal[".csv", ".pdf", ".xlsx", ".ofx", ".qfx"]
     size: int = Field(gt=0, le=MAX_DEFINITION_BYTES)
     sha256: str = Field(pattern=SHA256)
     content_base64: str = Field(min_length=1, max_length=MAX_DEFINITION_BYTES * 2)
@@ -118,7 +118,7 @@ class CatalogEnvelope(BaseModel):
 class DefinitionIdentity:
     parser_id: str
     revision: str
-    suffix: Literal[".csv", ".pdf", ".xlsx"]
+    suffix: Literal[".csv", ".pdf", ".xlsx", ".ofx", ".qfx"]
 
 
 @dataclass(frozen=True, slots=True)

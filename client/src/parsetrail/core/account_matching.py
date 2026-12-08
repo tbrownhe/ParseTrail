@@ -62,6 +62,7 @@ def source_account_assignment_options(
     catalog,
     accounts,
     continuity_aliases=(),
+    structured_accounts=None,
 ):
     """Scope explicit statement choices without changing generic export assertions.
 
@@ -93,8 +94,18 @@ def source_account_assignment_options(
         catalog=catalog,
         source_identity=source_identity,
         source_form=source_form,
+        structured_accounts=structured_accounts,
     )
     if facts.kind != "statement":
+        if facts.kind == "structured_export":
+            return tuple(
+                SourceAccountAssignmentOption(account.id)
+                for account in accounts
+                if (draft.kind is None or account.kind == draft.kind)
+                and (draft.product_type is None or account.product_type in {None, draft.product_type})
+                and (draft.tracking_scope is None or account.tracking_scope == draft.tracking_scope)
+                and account.product_type != "tangible_asset"
+            )
         return tuple(SourceAccountAssignmentOption(account.id) for account in accounts)
     if not draft.verified_context or draft.institution_key is None:
         return ()
@@ -306,12 +317,15 @@ def contextual_account_candidates(store, *, catalog=None):
             if target in numbers:
                 numbers[target].update(alias.value for alias in identities if alias.form == "full")
         drafts = {}
+        untrusted_structured_sources = set()
         bindings = (
             (source, identity, form, bound, canonical)
             for (identity, form), values in account_lookup(store).physical_bindings.items()
             for source, bound, canonical in values
         )
         for source, identity, form, bound, canonical in bindings:
+            if source in untrusted_structured_sources:
+                continue
             target = active.get(canonical)
             owner = accounts.get(bound)
             if target is None or owner is None or context(owner) != context(target) or form != "full" or not identity:
@@ -319,6 +333,11 @@ def contextual_account_candidates(store, *, catalog=None):
             key = source, identity, form
             if key not in drafts:
                 facts = read_source_facts(store.connection, source)
+                if facts.kind == "structured_export":
+                    # Generic provider/account claims have no signed managed
+                    # institution authority, even after explicit association.
+                    untrusted_structured_sources.add(source)
+                    continue
                 drafts[key] = suggest_account_from_facts(
                     facts,
                     read_source_sections(store.connection, source),

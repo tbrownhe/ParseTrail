@@ -22,6 +22,7 @@ from parsetrail.core.source_evidence import (
     SourceEvidence,
     SourceLocation,
     StatementPayload,
+    StructuredExportPayload,
     TextValue,
 )
 from parsetrail.core.wells_products import retained_wells_product, retained_wells_product_from_facts
@@ -62,6 +63,47 @@ def suggest_account_creation(
 ) -> AccountCreationDraft:
     """Import/detail adapter for selected printed facts and signed context."""
     payload = evidence.payload
+    if isinstance(payload, StructuredExportPayload):
+        from parsetrail.core.source_fact_models import SourceStructuredAccountClaim
+        from parsetrail.core.structured_values import fact_product
+
+        grouped = {}
+        for fact in payload.facts:
+            key = fact.source_account, fact.source_account_form
+            grouped.setdefault(key, []).append(fact)
+        claims = []
+        for (identity, form), facts in grouped.items():
+            products = {product for fact in facts if (product := fact_product(fact))}
+            currencies = {fact.currency for fact in facts}
+            identity_field = next(
+                (
+                    field
+                    for fact in facts
+                    for field in fact.fields
+                    if field.role in {"account_id", "plan_id", "plan_wrapper_id"}
+                ),
+                None,
+            )
+            claims.append(
+                SourceStructuredAccountClaim(
+                    evidence.source_sha256,
+                    0,
+                    identity,
+                    form,
+                    len(facts),
+                    next(iter(currencies)) if len(currencies) == 1 else None,
+                    next(iter(products)) if len(products) == 1 else None,
+                    identity_field.locations if identity_field else (),
+                )
+            )
+        return _structured_draft(
+            evidence.source_sha256,
+            payload.activity_start,
+            payload.activity_end,
+            tuple(claims),
+            source_identity,
+            source_form,
+        )
     statement = isinstance(payload, StatementPayload)
     return _creation_draft(
         evidence.parser_id,
@@ -89,8 +131,18 @@ def suggest_account_from_facts(
     catalog: VerifiedCatalog | None,
     source_identity: str | None = None,
     source_form: str | None = None,
+    structured_accounts=None,
 ) -> AccountCreationDraft:
     """Normal account review uses admitted typed facts without archive access."""
+    if facts.kind == "structured_export":
+        return _structured_draft(
+            facts.source_sha256,
+            facts.start,
+            facts.end,
+            facts.structured_accounts if structured_accounts is None else structured_accounts,
+            source_identity,
+            source_form,
+        )
     return _creation_draft(
         facts.parser_id,
         facts.source_sha256,
@@ -105,6 +157,33 @@ def suggest_account_from_facts(
         retained_wells_product_from_facts(facts, sections, dispositions),
         source_identity,
         source_form,
+    )
+
+
+def _structured_draft(source_sha256, start, end, claims, identity, form):
+    from parsetrail.core.account_products import account_product
+
+    selected = tuple(
+        claim for claim in claims if (claim.source_identity, claim.source_identity_form) == (identity, form)
+    )
+    if len(selected) != 1:
+        raise ValueError("selected_source_account_missing")
+    claim = selected[0]
+    product = account_product(claim.product_type) if claim.product_type else None
+    return AccountCreationDraft(
+        source_sha256=source_sha256,
+        source_identity=identity,
+        source_form=form,
+        source_locations=claim.source_locations,
+        period_start=start,
+        period_end=end,
+        product_type=claim.product_type,
+        kind=product.kind if product else None,
+        tracking_scope="account_total" if product else None,
+        # Source ACCTID/plan wrappers never become managed bank-number proof.
+        institution_key=None,
+        full_account_number=None,
+        verified_context=False,
     )
 
 

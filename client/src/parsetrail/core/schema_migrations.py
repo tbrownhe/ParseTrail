@@ -54,6 +54,7 @@ REVISIONS = (
     SchemaRevision("v2_0047", 47, "ca9ec4ec2ab7e11b981fe7b493b802a15b1e79f1db452d40e778993f5ebd8980"),
     SchemaRevision("v2_0048", 48, "c1d0b68cea329fbc1b1b0bb854825ffc935bf7cd14fe9294d79bda49bf63390b"),
     SchemaRevision("v2_0049", 49, "8198ab18e035b4932cbfdee0d50737afd7f1ea02411fa96f6c7e6b65c9dc9448"),
+    SchemaRevision("v2_0050", 50, "ac74398bc0b40acd3b80eb18a41fd5c4ce8d658da0f61aab47f43c556cf9b105"),
 )
 
 
@@ -319,6 +320,10 @@ def upgrade_profile(path: Path, *, cancelled=None, _created=None):
                         raise _error("profile_integrity")
                 protected = _protected_rows(raw)
                 conversions = frozenset()
+                # v50 widens four source CHECK constraints without changing any
+                # original column/value/type. Parent identities are restored in
+                # the same transaction and the complete FK graph is checked.
+                raw.execute("PRAGMA defer_foreign_keys=ON")
                 if (
                     _created is None
                     and raw.execute("SELECT 1 FROM pragma_table_info('JournalEntries') WHERE name='payload'").fetchone()

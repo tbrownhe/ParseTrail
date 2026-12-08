@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "parser_id": "qfx_local_file",
+  "revision": "1",
+  "suffix": ".qfx",
+  "operation": "ofx_statement_file_v1"
+}

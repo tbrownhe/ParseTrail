@@ -533,7 +533,9 @@ def test_populated_valid_books_bounded_queries_limits_and_exact_extents(tmp_path
                 assert book.points[-1].debit_minor == count * amount + 100
         _current, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
-        assert query_counts[0] == query_counts[1] <= 20
+        # Continuity adds three fixed identity reads (already present at schema
+        # 49). The bound remains independent of journal rows and point budget.
+        assert query_counts[0] == query_counts[1] <= 23
         print(
             {"synthetic_journal_days": count, "history_ms": timings, "query_counts": query_counts, "peak_bytes": peak}
         )

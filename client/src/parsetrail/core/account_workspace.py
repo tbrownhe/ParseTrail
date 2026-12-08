@@ -217,7 +217,10 @@ _SOURCE_FROM = (
     "JOIN Accounts a ON a.id=COALESCE(r.ledger_account_id,b.ledger_account_id,"
     "CASE WHEN o.source_account IS NULL THEN f.ledger_account_id END) "
 )
-_SOURCE_WHERE = " a.key IN (SELECT value FROM json_each(?)) AND o.row_role='activity' "
+_SOURCE_WHERE = (
+    " a.key IN (SELECT value FROM json_each(?)) AND o.row_role='activity' "
+    "AND NOT EXISTS(SELECT 1 FROM CurrentEvidenceAuthorityRows ea WHERE ea.fact_id=o.row_id AND ea.role='supporting') "
+)
 # Correlated indexed source uses keep unrelated accounts out of routine reads.
 # These signed sums are bounded by the admitted unique-consumption invariant.
 _PENDING = (

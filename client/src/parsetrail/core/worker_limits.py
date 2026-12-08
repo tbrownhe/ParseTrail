@@ -24,6 +24,7 @@ WorkerModule = Literal[
     "pdf_wells_table",
     "pdf_citi_table",
     "pdf_citi_benefits",
+    "structured_source",
 ]
 PDF_TEXT_LAYOUTS = {
     "pdf_text_simple": "simple",
@@ -31,6 +32,7 @@ PDF_TEXT_LAYOUTS = {
     "pdf_text_default": "default",
 }
 FIXED_WORKERS = {
+    "structured_source": ("structured-source", "parsetrail.core.structured_worker"),
     "pdf_annotation_period": ("annotation-period", "parsetrail.core.pdf_annotation_worker"),
     "xlsx_evidence": ("xlsx-evidence", "parsetrail.core.xlsx_worker"),
     "pdf_anchored_table": ("anchored-table", "parsetrail.core.anchored_table_worker"),

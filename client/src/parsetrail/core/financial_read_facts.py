@@ -93,11 +93,14 @@ class ReportObservation:
             raise ValueError("financial_report_components_invalid")
 
 
-def read_report_observations(connection):
+def read_report_observations(connection, *, excluded_row_ids=(), unknown_row_ids=()):
     """Two explicit SQL projections; no fragment/location or retained blob read."""
     if not connection.in_transaction:
         raise ValueError("financial_report_requires_snapshot")
+    import json
+
     components = {}
+    unknown_row_ids = frozenset(unknown_row_ids)
     for row_id, role, raw, minor, provenance in connection.execute(
         "SELECT c.row_id,c.role,c.amount_raw,c.amount_minor,c.amount_provenance "
         "FROM SourceObservationComponents c JOIN CurrentExtractions h ON h.extraction_id=c.extraction_id "
@@ -118,7 +121,9 @@ def read_report_observations(connection):
         "JOIN SourceFactNodes n ON n.node_id=o.row_id JOIN SourceFactNodes z ON z.node_id=s.section_id "
         "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN Sources b ON b.id=x.source_id "
         "JOIN CurrentExtractions h ON h.extraction_id=x.id AND h.source_id=x.source_id "
-        "ORDER BY b.sha256,s.ordinal,o.ordinal"
+        "WHERE o.row_id NOT IN (SELECT value FROM json_each(?)) "
+        "ORDER BY b.sha256,s.ordinal,o.ordinal",
+        (json.dumps(tuple(excluded_row_ids)),),
     ):
         row_id, source, section, role, date_role, *values, storage_row_id = row
         (
@@ -148,7 +153,9 @@ def read_report_observations(connection):
             ReportDate(day_raw, day, day_provenance),
             ReportDate(actual_raw, actual, actual_provenance) if actual_present else None,
             ReportDate(guess_raw, guess, guess_provenance) if guess_present else None,
-            ReportMoney(amount_raw, amount, amount_provenance),
+            ReportMoney(None, None, "unknown")
+            if storage_row_id in unknown_row_ids
+            else ReportMoney(amount_raw, amount, amount_provenance),
             tuple(components.get(storage_row_id, ())),
         )
         result.setdefault(source, []).append(observation)

@@ -9,6 +9,7 @@ from parsetrail.core.source_originals import (
     SourceOriginalError,
     read_profile_original,
     read_source_original,
+    read_structured_original,
 )
 
 
@@ -41,6 +42,43 @@ def test_reads_original_without_any_extraction_tables_or_writes(source_db):
     assert value == OriginalDocumentBytes(content, ".pdf", digest)
     assert reads == {"Sources", "SourceOriginals"}
     assert connection.total_changes == before
+
+
+def test_optional_parsed_failure_is_explicit_and_does_not_require_extraction_tables(source_db):
+    connection, content, digest = source_db
+    before = connection.total_changes
+    value = read_structured_original(connection, digest)
+    assert value.source == content and value.parsed_records == ()
+    assert value.parsed_records_unavailable and connection.total_changes == before
+
+
+def test_optional_parsed_failure_does_not_swallow_cancellation(source_db, monkeypatch):
+    from parsetrail.core import extraction_storage
+
+    connection, _, digest = source_db
+    cancelled = [False]
+
+    def fail(*_args, **_kwargs):
+        cancelled[0] = True
+        raise extraction_storage.SourceFactError("synthetic_projection_error")
+
+    monkeypatch.setattr(extraction_storage, "read_source_structured_facts", fail)
+    with pytest.raises(SourceOriginalError, match="original_open_cancelled"):
+        read_structured_original(connection, digest, cancelled=lambda: cancelled[0])
+
+
+def test_optional_parsed_failure_never_bypasses_original_digest(source_db, monkeypatch):
+    from parsetrail.core import extraction_storage
+
+    connection, _, digest = source_db
+    connection.execute("UPDATE SourceOriginals SET content=CAST(replace(content,'synthetic','synthEtic') AS BLOB)")
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Invalid original must fail before optional parsed reads")
+
+    monkeypatch.setattr(extraction_storage, "read_source_structured_facts", forbidden)
+    with pytest.raises(SourceOriginalError, match="saved_original_integrity"):
+        read_structured_original(connection, digest)
 
 
 @pytest.mark.parametrize("mutation", ["missing", "wrong_hash", "wrong_size", "empty", "text", "suffix", "oversized"])

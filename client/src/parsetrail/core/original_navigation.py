@@ -71,6 +71,7 @@ class OriginalTarget:
     printed_amount_minor: int | None = None
     qualifications: tuple[str, ...] = ()
     primary_location: SourceLocation | None = None
+    whole_document: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +110,8 @@ def _locations(suffix, locations):
                 and location.kind.startswith("pdf_")
                 or suffix == ".csv"
                 and location.kind.startswith("csv_")
+                or suffix in {".ofx", ".qfx"}
+                and location.kind == "structured_span"
                 or suffix == ".xlsx"
                 and location.kind.startswith("xlsx_")
             )
@@ -122,7 +125,7 @@ def _locations(suffix, locations):
             qualifications.append("A retained location is invalid or does not match the document format.")
     if not valid:
         qualifications.append("No usable recorded location; showing the full original document.")
-    if suffix not in {".pdf", ".csv"}:
+    if suffix not in {".pdf", ".csv", ".ofx", ".qfx"}:
         qualifications.append("This document format has no in-app location viewer.")
     return tuple(valid) or (None,), tuple(dict.fromkeys(qualifications))
 
@@ -143,7 +146,7 @@ def original_document_targets(source_sha256, suffix, locations, *, context="", p
     """
     _digest(source_sha256)
     _context(context)
-    if type(suffix) is not str or suffix not in {".pdf", ".csv", ".xlsx"}:
+    if type(suffix) is not str or suffix not in {".pdf", ".csv", ".xlsx", ".ofx", ".qfx"}:
         raise OriginalNavigationError("original_navigation_invalid_suffix")
     if type(locations) is not tuple or len(locations) > MAX_TARGETS:
         raise OriginalNavigationError("original_navigation_location_limit")
@@ -317,13 +320,19 @@ def transaction_original_targets(store, requests, *, cancelled=None):
                 cancelled=cancelled,
             ):
                 facts[row["node_id"]] = row
+            structured_members = (
+                " UNION ALL SELECT s.node_id,f.field_id,3,f.ordinal FROM selected s "
+                "JOIN SourceStructuredFields f ON f.fact_id=s.node_id"
+                if any(value["kind"] == "structured_fact" for value in facts.values())
+                else ""
+            )
             for row in _read(
                 connection,
                 "WITH selected(node_id) AS (SELECT value FROM json_each(?)), members(parent,node_id,kind_order,ordinal) AS "
                 "(SELECT node_id,node_id,0,0 FROM selected UNION ALL "
                 "SELECT s.node_id,f.fragment_id,1,f.ordinal FROM selected s JOIN SourceObservationFragments f ON f.row_id=s.node_id "
                 "UNION ALL SELECT s.node_id,c.component_id,2,c.ordinal FROM selected s "
-                "JOIN SourceObservationComponents c ON c.row_id=s.node_id) "
+                "JOIN SourceObservationComponents c ON c.row_id=s.node_id" + structured_members + ") "
                 "SELECT m.parent,m.kind_order,l.* FROM members m JOIN SourceFactLocations l ON l.node_id=m.node_id "
                 "ORDER BY m.parent,m.kind_order,m.ordinal,l.field_code,l.ordinal",
                 (selected,),
@@ -377,7 +386,7 @@ def transaction_original_targets(store, requests, *, cancelled=None):
                 if row is None or not row["has_original"]:
                     unavailable.append("The retained original document is unavailable.")
                     continue
-                append(OriginalTarget(source, row["suffix"], context=request.context))
+                append(OriginalTarget(source, row["suffix"], context=request.context, whole_document=True))
             for node in nodes.get(i, ()):
                 row = facts.get(node)
                 if row is None or not row["has_original"]:

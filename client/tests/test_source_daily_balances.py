@@ -143,6 +143,131 @@ def test_disagreeing_overlap_is_unknown_until_resolved_close(tmp_path):
         assert snapshot.reconstruction.status == "known"
 
 
+def test_changed_export_amount_preserves_earlier_curve_and_next_observed_balance(tmp_path):
+    from parsetrail.core.extraction_canonical import source_observation_reference
+
+    from .test_evidence_authority import amount_source, choice
+
+    path = tmp_path / "changed-export.db"
+    evidence = _profile(path)
+    captured = evidence.payload.accounts[0].rows[0]
+    old = source_observation_reference(evidence, captured.row_id)
+    with ProfileStore.open(path) as store:
+        _export, new = amount_source(
+            store,
+            "Changed bank export",
+            ((captured.date.iso, captured.amount.minor + 100, captured.description.text),),
+        )
+        unresolved = history(store, as_of=date(2026, 1, 15))
+        actual = points(unresolved)
+        assert actual[date(2026, 1, 4)].debit_minor == 10000
+        assert actual[date(2026, 1, 5)].debit_minor is None
+        assert unresolved.reconstruction.uncertainty_reference.route == "evidence_choices"
+        assert "review evidence choices" in " ".join(unresolved.reconstruction.qualifications)
+
+        # The independently printed ending balance remains a dated observation.
+        later = history(store)
+        assert points(later)[date(2026, 1, 30)].debit_minor is None
+        assert points(later)[date(2026, 1, 31)].debit_minor == 9000
+
+        store.apply_evidence_authority(choice(store, (old,), new), request_id="retain-statement-basis")
+        resolved = history(store, as_of=date(2026, 1, 15))
+        assert points(resolved)[date(2026, 1, 5)].debit_minor == 11000
+        assert resolved.reconstruction.debit_minor == 9000
+        assert resolved.reconstruction.uncertainty_reference is None
+
+
+def test_pending_aggregate_detail_balance_links_evidence_choices_and_sums_selected_once(tmp_path):
+    from .test_evidence_authority import aggregate_detail, choice
+    from .test_source_overlap import setup as setup_export
+
+    with ProfileStore.create(tmp_path / "aggregate-detail.db") as store:
+        setup_export(store)
+        value(store, amount=0, day=date(2026, 9, 30))
+        _original, old, _detailed, new, _keys = aggregate_detail(store)
+
+        def account_history():
+            return store.account_history_snapshot(
+                "cash", start=date(2026, 9, 30), end=date(2026, 10, 4), as_of=date(2026, 10, 3)
+            )
+
+        pending = account_history()
+        assert pending.reconstruction.debit_minor is None
+        assert pending.reconstruction.uncertainty_reference.route == "evidence_choices"
+        assert points(pending)[date(2026, 9, 30)].debit_minor == 0
+        store.apply_evidence_authority(choice(store, new, old), request_id="selected-detail-balance")
+        selected = account_history()
+        assert selected.reconstruction.debit_minor == -100000
+        assert selected.reconstruction.uncertainty_reference is None
+
+
+def test_exact_partial_source_replacement_retains_statement_balance_proof(tmp_path):
+    from parsetrail.core.extraction_canonical import source_observation_reference
+
+    from .test_evidence_authority import amount_source, choice
+
+    path = tmp_path / "exact-partial.db"
+    evidence = _profile(path)
+    captured = evidence.payload.accounts[0].rows[0]
+    original_row = source_observation_reference(evidence, captured.row_id)
+    with ProfileStore.open(path) as store:
+        _export, new = amount_source(
+            store,
+            "Equivalent bank export",
+            ((captured.date.iso, captured.amount.minor, captured.description.text),),
+        )
+        store.apply_evidence_authority(choice(store, new, (original_row,)), request_id="equivalent-partial")
+        snapshot = history(store, as_of=date(2026, 1, 15))
+        actual = points(snapshot)
+        assert actual[date(2026, 1, 4)].debit_minor == 10000
+        assert actual[date(2026, 1, 5)].debit_minor == 11000
+        assert snapshot.reconstruction.debit_minor == 9000
+        assert snapshot.reconstruction.uncertainty_reference is None
+        assert "exactly equivalent selected activity" in " ".join(snapshot.reconstruction.qualifications)
+        assert original_row in store.source_overlap_posting_blocks((original_row,))
+        assert not store.source_overlap_posting_blocks(new)
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)
+
+
+def test_partial_curve_equivalence_requires_exact_occurrence_multiplicity(tmp_path):
+    from parsetrail.core.extraction_canonical import source_observation_reference
+
+    from .test_evidence_authority import amount_source, choice
+
+    seed = tmp_path / "seed.db"
+    original = _profile(seed)
+    with ProfileStore.open(seed, read_only=True) as store:
+        declaration = store.load_import(original.source_sha256).definition
+    content = b"%PDF-two-separate-captured-credits"
+    evidence = _variant(original, content)
+    section = evidence.payload.accounts[0]
+    first, last = section.rows
+    duplicate = first.model_copy(
+        update={"row_id": hashlib.sha256(b"second-captured-credit").hexdigest(), "occurrence": 1}
+    )
+    section = section.model_copy(
+        update={
+            "rows": (first, duplicate, last),
+            "closing": section.closing.model_copy(update={"minor": 10000}),
+        }
+    )
+    evidence = evidence.model_copy(update={"payload": evidence.payload.model_copy(update={"accounts": (section,)})})
+    with ProfileStore.create(tmp_path / "multiplicity.db") as store:
+        store.add_financial_account(FinancialAccount("cash", "Cash", "asset", None, product_type="checking"))
+        store.import_source(content, declaration, evidence, suffix=".pdf")
+        store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "cash")
+        _export, new = amount_source(
+            store,
+            "Single selected credit",
+            ((first.date.iso, first.amount.minor, first.description.text),),
+        )
+        old = tuple(source_observation_reference(evidence, row.row_id) for row in (first, duplicate))
+        store.apply_evidence_authority(choice(store, new, old), request_id="one-selected-credit")
+        snapshot = history(store, as_of=date(2026, 1, 15))
+        assert snapshot.reconstruction.debit_minor is None
+        assert "exactly equivalent selected activity" not in " ".join(snapshot.reconstruction.qualifications)
+
+
 def test_new_statement_preserves_earlier_history_and_exposes_reference_update(tmp_path):
     path = tmp_path / "new-period.db"
     evidence = _profile(path)

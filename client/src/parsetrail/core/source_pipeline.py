@@ -13,6 +13,7 @@ from parsetrail.core.bounded_anchored_table import extract_bounded_anchored_tabl
 from parsetrail.core.bounded_citi_benefits import decode_citi_benefits
 from parsetrail.core.bounded_pdf_annotations import decode_pdf_period_annotations
 from parsetrail.core.bounded_pdf_text import decode_pdf, decode_pdf_default_layout, decode_pdf_layout
+from parsetrail.core.bounded_structured import decode_structured
 from parsetrail.core.bounded_wells import extract_bounded_wells
 from parsetrail.core.card_lines import parse_card_lines
 from parsetrail.core.card_source_output import from_card
@@ -34,6 +35,7 @@ from parsetrail.core.pdf_lines import page_lines
 from parsetrail.core.savings_lines import parse_savings_lines, parse_summary_savings_lines
 from parsetrail.core.single_column_summary import parse_plan_label_summary, parse_single_column_summary
 from parsetrail.core.source_evidence import SourceEvidence
+from parsetrail.core.structured_import import OPERATIONS
 from parsetrail.core.synchrony_source_output import from_synchrony_table
 from parsetrail.core.table_bank_source_output import from_anchored_bank
 from parsetrail.core.table_card_source_output import from_anchored_card
@@ -72,7 +74,7 @@ def build_source_evidence(
     source: bytes,
     definition: bytes,
     *,
-    suffix: Literal[".csv", ".pdf"],
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
     cancelled: Callable[[], bool] | None = None,
 ) -> SourceEvidence:
     """Build strict, hash-bound evidence without source/profile writes."""
@@ -80,7 +82,7 @@ def build_source_evidence(
         raise SourcePipelineError("source_size")
     if type(definition) is not bytes or not 0 < len(definition) <= MAX_DEFINITION_BYTES:
         raise SourcePipelineError("definition_size")
-    if suffix not in {".csv", ".pdf"}:
+    if suffix not in {".csv", ".pdf", ".ofx", ".qfx"}:
         raise SourcePipelineError("unsupported_source_kind")
     if cancelled is not None and cancelled():
         raise SourcePipelineError("cancelled")
@@ -88,7 +90,12 @@ def build_source_evidence(
         identity = admit_pilot_definition(definition)
         if identity.suffix != suffix:
             raise SourcePipelineError("definition_source_kind_mismatch")
-        if suffix == ".csv":
+        import json
+
+        operation = json.loads(definition).get("operation")
+        if operation in OPERATIONS:
+            output = decode_structured(source, definition, suffix=suffix, cancelled=cancelled)
+        elif suffix == ".csv":
             output = from_table(parse_csv(definition, source, cancelled=cancelled))
         else:
             parser_id = identity.parser_id

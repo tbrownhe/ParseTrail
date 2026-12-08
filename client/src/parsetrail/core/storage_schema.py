@@ -15,6 +15,7 @@ from parsetrail.core.asset_claim_schema import SQL as ASSET_CLAIM_SQL
 from parsetrail.core.asset_disposition_schema import SQL as ASSET_DISPOSITION_SQL
 from parsetrail.core.asset_value_schema import SQL as ASSET_VALUE_SQL
 from parsetrail.core.compact_receipt_schema import COMPACT_RECEIPTS_SQL
+from parsetrail.core.evidence_authority_schema import SQL as EVIDENCE_AUTHORITY_SQL
 from parsetrail.core.loan_notice_schema import SQL as LOAN_NOTICE_SQL
 from parsetrail.core.loan_resolution_schema import SQL as LOAN_RESOLUTION_SQL
 from parsetrail.core.resolution_change_schema import SQL as RESOLUTION_CHANGES_SQL
@@ -24,7 +25,7 @@ ARCHIVE_SQL = """
 CREATE TABLE Sources (
     id INTEGER PRIMARY KEY,
     sha256 BLOB NOT NULL UNIQUE CHECK(typeof(sha256)='blob' AND length(sha256)=32),
-    suffix TEXT NOT NULL CHECK(suffix IN ('.csv','.pdf')),
+    suffix TEXT NOT NULL CHECK(suffix IN ('.csv','.pdf','.ofx','.qfx')),
     size INTEGER NOT NULL CHECK(typeof(size)='integer' AND size>0 AND size<=16777216)
 );
 CREATE TABLE SourceOriginals (
@@ -651,6 +652,7 @@ SQL = (
     + ASSET_VALUE_SQL
     + ACCOUNT_CLOSURE_SQL
     + ACCOUNT_CONTINUITY_SQL
+    + EVIDENCE_AUTHORITY_SQL
 )
 TABLES, FOREIGN_KEYS, OBJECTS = metadata(SQL)
 MUTABLE_TABLES = frozenset(
@@ -671,6 +673,7 @@ MUTABLE_TABLES = frozenset(
         "ReviewPresentationState",
         "ReviewColumnLayouts",
         "TagKindColorOverrides",
+        "CurrentEvidenceAuthorityRows",
     }
 )
 IMMUTABLE_TABLES = tuple(name for name in TABLES if name not in MUTABLE_TABLES)

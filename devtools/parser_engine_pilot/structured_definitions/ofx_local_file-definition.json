@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "parser_id": "ofx_local_file",
+  "revision": "1",
+  "suffix": ".ofx",
+  "operation": "ofx_statement_file_v1"
+}

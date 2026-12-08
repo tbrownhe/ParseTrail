@@ -16,6 +16,8 @@ from parsetrail.core.extraction_storage import (  # noqa: F401
     read_source_headers,
     read_source_observations,
     read_source_sections,
+    read_source_structured_account_claims,
+    read_source_structured_facts,
 )
 from parsetrail.core.source_assessments import read_source_qualifications  # noqa: F401
 from parsetrail.core.source_fact_models import (  # noqa: F401
@@ -26,5 +28,7 @@ from parsetrail.core.source_fact_models import (  # noqa: F401
     SourceObservationFacts,
     SourceQualificationFacts,
     SourceSectionFacts,
+    SourceStructuredAccountClaim,
+    SourceStructuredFacts,
 )
 from parsetrail.core.source_fact_schema import FOREIGN_KEYS, OBJECTS, SQL, TABLES  # noqa: F401

@@ -15,7 +15,7 @@ from parsetrail.core.account_products import AccountProductProfile, account_prod
 from parsetrail.core.data_catalog import CatalogAccountContext, VerifiedCatalog
 from parsetrail.core.occu_products import retained_occu_product, retained_occu_product_from_facts
 from parsetrail.core.parser_engine import ENGINE_VERSION, Definition, load_definition
-from parsetrail.core.source_evidence import ActivityExportPayload, SourceEvidence
+from parsetrail.core.source_evidence import ActivityExportPayload, SourceEvidence, StructuredExportPayload
 from parsetrail.core.wells_products import retained_wells_product, retained_wells_product_from_facts
 
 _MOHELA_HEADERS = {
@@ -260,6 +260,16 @@ def _verified_context(
 
 def source_account_product_type(evidence, catalog, source_identity, source_form):
     """Identify a product at the selected section, never another account's title."""
+    if isinstance(evidence.payload, StructuredExportPayload):
+        from parsetrail.core.structured_values import fact_product
+
+        products = {
+            product
+            for fact in evidence.payload.facts
+            if (fact.source_account, fact.source_account_form) == (source_identity, source_form)
+            and (product := fact_product(fact))
+        }
+        return next(iter(products)) if len(products) == 1 else None
     context = verified_source_account_context(evidence, catalog)
     if context is None:
         return None
@@ -309,6 +319,11 @@ def source_account_profiles(evidence: SourceEvidence, catalog: VerifiedCatalog) 
     if len(entries) != 1:
         return ()
     entry = entries[0]
+    if isinstance(evidence.payload, StructuredExportPayload):
+        from parsetrail.core.structured_values import fact_product
+
+        products = tuple(dict.fromkeys(product for fact in evidence.payload.facts if (product := fact_product(fact))))
+        return tuple(AccountProductProfile(None, product, "account_total") for product in products)
     context = verified_source_account_context(evidence, catalog)
     if entry.account_profiles:
         profiles = entry.account_profiles

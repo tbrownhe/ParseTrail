@@ -30,6 +30,7 @@ from parsetrail.core.source_evidence import (
     SourceEvidence,
     SourceLocation,
     StatementPayload,
+    StructuredExportPayload,
 )
 from parsetrail.core.source_pipeline import MAX_SOURCE_BYTES, SourcePipelineError, build_source_evidence
 from parsetrail.core.worker_limits import WorkerError
@@ -54,7 +55,7 @@ class CatalogParser(Protocol):
         source: bytes,
         definition: bytes,
         *,
-        suffix: Literal[".csv", ".pdf"],
+        suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
         cancelled: Callable[[], bool] | None = None,
     ) -> SourceEvidence: ...
 
@@ -70,6 +71,49 @@ class FormatPreviewRow:
     components: tuple[ComponentEvidence, ...]
     source_account: str | None
     locations: tuple[SourceLocation, ...]
+    fact_kind: str | None = None
+    amount_decimal: str | None = None
+    currency: str | None = None
+    noncandidate_reason: str | None = None
+
+
+def _structured_preview(fact):
+    from parsetrail.core.structured_values import fact_projections, unique_field
+
+    projection = fact_projections(fact)
+    date = unique_field(fact, projection["primary_date_role"], "date") if projection["primary_date_role"] else None
+    description = next(
+        (
+            field
+            for role in ("description", "transaction_type", "security_name")
+            for field in fact.fields
+            if field.role == role and field.text
+        ),
+        None,
+    )
+    amount = unique_field(fact, "amount", "decimal")
+    return FormatPreviewRow(
+        fact.fact_id,
+        DateValue(raw=date.raw, iso=date.iso, provenance="observed", locations=date.locations)
+        if date
+        else DateValue(raw=None, iso=None, provenance="unknown", locations=()),
+        projection["primary_date_role"] or "unknown",
+        description.text if description else fact.record_type,
+        MoneyValue(
+            raw=amount.raw if amount else None,
+            minor=None,
+            provenance="unknown",
+            locations=amount.locations if amount else (),
+        ),
+        None,
+        (),
+        fact.source_account,
+        tuple(location for field in fact.fields for location in field.locations)[:16],
+        fact.fact_kind,
+        projection["amount_decimal"],
+        fact.currency,
+        fact.noncandidate_reason,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +140,16 @@ def review_rows_from_evidence(
     """
     _check_cancelled(cancelled)
     payload = evidence.payload
+    if isinstance(payload, StructuredExportPayload):
+        return FormatReviewRows(
+            evidence.source_sha256,
+            evidence.parser_id,
+            evidence.definition_revision,
+            evidence.definition_sha256,
+            evidence.engine_version,
+            evidence.extractor_version,
+            tuple(_structured_preview(fact) for fact in payload.facts),
+        )
     source_rows = (
         (row for account in payload.accounts for row in account.rows)
         if isinstance(payload, StatementPayload)
@@ -169,7 +223,7 @@ class FormatCandidate:
 @dataclass(frozen=True, slots=True)
 class FormatSelection:
     source_sha256: str
-    suffix: Literal[".csv", ".pdf"]
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"]
     catalog_sha256: str
     parser_id: str
     revision: str
@@ -179,7 +233,7 @@ class FormatSelection:
 @dataclass(frozen=True, slots=True)
 class FormatRecognition:
     source_sha256: str
-    suffix: Literal[".csv", ".pdf"]
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"]
     catalog_sha256: str
     candidates: tuple[FormatCandidate, ...]
 
@@ -223,7 +277,7 @@ def selected_definition(
     source: bytes,
     *,
     catalog: VerifiedCatalog,
-    suffix: Literal[".csv", ".pdf"],
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
     selection: FormatSelection,
 ) -> VerifiedDefinition:
     """Reject changed source/catalog/definition rather than reusing an old preview."""
@@ -252,6 +306,33 @@ def _excerpt(value: str, limit: int) -> str:
 
 def _source_accounts(evidence: SourceEvidence, profiles, catalog=None) -> tuple[FormatSourceAccount, ...]:
     payload = evidence.payload
+    if isinstance(payload, StructuredExportPayload):
+        from parsetrail.core.structured_values import fact_product
+
+        counts, locations, products = {}, {}, {}
+        for fact in payload.facts:
+            key = (fact.source_account, fact.source_account_form)
+            counts[key] = counts.get(key, 0) + 1
+            if len(counts) > MAX_SOURCE_ACCOUNTS:
+                raise SourcePipelineError("source_account_group_limit")
+            locations.setdefault(key, tuple(location for field in fact.fields for location in field.locations)[:16])
+            product = fact_product(fact)
+            if product:
+                products.setdefault(key, set()).add(product)
+        return tuple(
+            FormatSourceAccount(
+                identity,
+                form,
+                count,
+                locations[identity, form],
+                source_label="Source plan wrapper" if form == "opaque" else "Source account",
+                source_scope="account_total",
+                identifying_product_type=next(iter(products[identity, form]))
+                if len(products.get((identity, form), ())) == 1
+                else None,
+            )
+            for (identity, form), count in counts.items()
+        )
     if isinstance(payload, StatementPayload):
         return tuple(
             FormatSourceAccount(
@@ -302,6 +383,10 @@ def candidate_from_evidence(
         rows = payload.rows
         start, end = payload.activity_start, payload.activity_end
     preview = []
+    if isinstance(payload, StructuredExportPayload):
+        row_count = len(payload.facts)
+        preview = [_structured_preview(fact) for fact in payload.facts[:PREVIEW_ROWS]]
+        rows = ()
     for row in rows:
         if len(preview) == PREVIEW_ROWS:
             break
@@ -333,6 +418,27 @@ def candidate_from_evidence(
         dict.fromkeys(warning.code for warning in warnings if warning.classification == "requires_review")
     )
     source_accounts = _source_accounts(evidence, profiles, catalog)
+    if isinstance(payload, StructuredExportPayload):
+        drafts = tuple(
+            AccountCreationDraft(
+                source_identity=account.source_identity,
+                source_form=account.source_form,
+                source_sha256=evidence.source_sha256,
+                source_locations=account.locations,
+                product_type=account.identifying_product_type,
+                tracking_scope=account.source_scope,
+                period_start=start,
+                period_end=end,
+            )
+            for account in source_accounts
+        )
+    else:
+        drafts = tuple(
+            suggest_account_creation(
+                evidence, catalog=catalog, source_identity=account.source_identity, source_form=account.source_form
+            )
+            for account in source_accounts
+        )
     return FormatCandidate(
         item.identity.parser_id,
         item.identity.revision,
@@ -355,12 +461,7 @@ def candidate_from_evidence(
         context.product_type if context is not None else None,
         attention,
         warnings,
-        tuple(
-            suggest_account_creation(
-                evidence, catalog=catalog, source_identity=account.source_identity, source_form=account.source_form
-            )
-            for account in source_accounts
-        ),
+        drafts,
     )
 
 
@@ -368,7 +469,7 @@ def recognize_catalog_source(
     source: bytes,
     *,
     catalog: VerifiedCatalog,
-    suffix: Literal[".csv", ".pdf"],
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
     parse: CatalogParser = build_source_evidence,
     cancelled: Callable[[], bool] | None = None,
 ) -> FormatRecognition:
@@ -386,7 +487,7 @@ def _recognize_catalog_source(
     source: bytes,
     *,
     catalog: VerifiedCatalog,
-    suffix: Literal[".csv", ".pdf"],
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
     parse: CatalogParser = build_source_evidence,
     cancelled: Callable[[], bool] | None = None,
     collect: Callable[[VerifiedDefinition, SourceEvidence], None] | None = None,
@@ -395,7 +496,7 @@ def _recognize_catalog_source(
     _check_cancelled(cancelled)
     if type(source) is not bytes or not 0 < len(source) <= MAX_SOURCE_BYTES:
         raise SourcePipelineError("source_size")
-    if suffix not in {".csv", ".pdf"}:
+    if suffix not in {".csv", ".pdf", ".ofx", ".qfx"}:
         raise SourcePipelineError("unsupported_source_kind")
     source_hash = hashlib.sha256(source).hexdigest()
     definitions = tuple(item for item in catalog.definitions if item.identity.suffix == suffix)

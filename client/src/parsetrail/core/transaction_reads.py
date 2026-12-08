@@ -108,7 +108,10 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
         "o.description_text,o.transaction_date_present,o.transaction_date_iso,o.transaction_date_provenance,"
         "o.posting_date_guess_present,o.posting_date_guess_iso,o.posting_date_guess_provenance,"
         "(SELECT count(*) FROM SourceObservationComponents c WHERE c.row_id=o.row_id) "
-        "FROM SourceObservations o" + OBSERVATION_JOINS + "JOIN SourceFacts f ON f.extraction_id=x.id "
+        "FROM SourceObservations o"
+        + OBSERVATION_JOINS
+        + "JOIN CurrentEffectiveOccurrences ea ON ea.row_id=o.row_id AND ea.authority_role='effective' "
+        "JOIN SourceFacts f ON f.extraction_id=x.id "
         "JOIN SourceSections z ON z.section_id=o.section_id" + where + " ORDER BY s.sha256,z.ordinal,o.ordinal",
         args,
     ).fetchall()
@@ -208,6 +211,9 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
     category_names = {key: item[0] for key, item in accounts.items()}
     result = []
     excluded = 0
+    from parsetrail.core.evidence_authority_reads import structured_financial_scopes
+
+    structured_scopes = structured_financial_scopes(store) if any(r[2] == "structured_export" for r in rows) else {}
     for raw in rows:
         (
             row_id,
@@ -231,7 +237,9 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             components,
         ) = raw
         row_kind = (
-            "cash"
+            structured_scopes.get(row_id)
+            if source_kind == "structured_export"
+            else "cash"
             if source_kind == "activity_export" or parser in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER}
             else "card"
             if parser in CARD_STATEMENT_PARSERS
@@ -239,7 +247,7 @@ def ordinary_review_rows(store, *, preferences, source_sha256=None, overlap_bloc
             if parser == REGISTER_PARSER
             else None
         )
-        supported_scope = source_kind == "activity_export" or scope == (
+        supported_scope = source_kind in {"activity_export", "structured_export"} or scope == (
             cash_tracking_scope(parser) if row_kind == "cash" else "account_total"
         )
         if role != "activity" or row_kind is None or not supported_scope or kind is not None and row_kind != kind:

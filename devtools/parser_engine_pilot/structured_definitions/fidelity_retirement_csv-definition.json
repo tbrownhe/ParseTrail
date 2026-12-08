@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "parser_id": "fidelity_retirement_csv",
+  "revision": "1",
+  "suffix": ".csv",
+  "operation": "fidelity_activity_csv_v1"
+}

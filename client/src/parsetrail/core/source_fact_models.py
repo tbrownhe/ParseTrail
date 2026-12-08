@@ -12,7 +12,7 @@ class SourceFacts:
     definition_sha256: str
     evidence_sha256: str
     schema_version: int
-    kind: Literal["statement", "activity_export"]
+    kind: Literal["statement", "activity_export", "structured_export"]
     suffix: str
     parser_id: str
     definition_revision: str
@@ -26,14 +26,15 @@ class SourceFacts:
     end: DateValue
     extraction_id: int = 0
     canonical_version: str = ""
+    structured_accounts: tuple = ()
 
     @property
     def activity_start(self):
-        return self.start if self.kind == "activity_export" else None
+        return self.start if self.kind in {"activity_export", "structured_export"} else None
 
     @property
     def activity_end(self):
-        return self.end if self.kind == "activity_export" else None
+        return self.end if self.kind in {"activity_export", "structured_export"} else None
 
     @property
     def extraction_sha256(self):
@@ -127,3 +128,43 @@ class SourceDispositionFacts:
     location: SourceLocation
     raw_values: tuple[str, ...]
     supporting_locations: tuple[SourceLocation, ...]
+
+
+@dataclass(frozen=True)
+class SourceStructuredFacts:
+    fact_id: str
+    logical_id: str
+    source_sha256: str
+    extraction_id: int
+    extraction_sha256: str
+    ordinal: int
+    occurrence: int
+    fact_kind: str
+    record_type: str
+    source_account: str | None
+    source_account_form: str | None
+    currency: str | None
+    primary_date: str | None
+    primary_date_role: str | None
+    amount_decimal: str | None
+    amount_minor: int | None
+    period_start: str | None
+    period_end: str | None
+    external_identity_key: str | None
+    observation_row_id: str | None
+    noncandidate_reason: str | None
+    fields: tuple
+
+
+@dataclass(frozen=True)
+class SourceStructuredAccountClaim:
+    """Located account compatibility claims, without managed identity authority."""
+
+    source_sha256: str
+    extraction_id: int
+    source_identity: str | None
+    source_identity_form: str | None
+    fact_count: int
+    currency: str | None
+    product_type: str | None
+    source_locations: tuple[SourceLocation, ...]

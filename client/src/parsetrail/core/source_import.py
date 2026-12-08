@@ -48,7 +48,7 @@ class PreparedSourceImport:
     source: bytes
     definition: bytes
     evidence: SourceEvidence
-    suffix: Literal[".csv", ".pdf"]
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"]
     candidate: FormatCandidate
 
 
@@ -57,7 +57,7 @@ def prepare_catalog_source(
     source: bytes,
     *,
     catalog: VerifiedCatalog,
-    suffix: Literal[".csv", ".pdf"],
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
     selection: FormatSelection,
     cancelled: Callable[[], bool] | None = None,
     parse: CatalogParser = build_source_evidence,
@@ -154,7 +154,7 @@ def import_source(
     source: bytes,
     definition: bytes,
     *,
-    suffix: Literal[".csv", ".pdf"],
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
     parse: Parser,
     cancelled: Callable[[], bool] | None = None,
 ) -> SourceImportResult:
@@ -181,7 +181,7 @@ def import_catalog_source(
     catalog: VerifiedCatalog,
     parser_id: str | None = None,
     selection: FormatSelection | None = None,
-    suffix: Literal[".csv", ".pdf"],
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
     parse: CatalogParser = build_source_evidence,
     cancelled: Callable[[], bool] | None = None,
 ) -> SourceImportResult:
@@ -217,7 +217,7 @@ def import_catalog_source(
     if parser_id is None:
         matches = []
         for item in catalog.definitions:
-            if item.identity.suffix != ".csv":
+            if item.identity.suffix != suffix:
                 continue
             if cancelled is not None and cancelled():
                 raise ImportCancelled("cancelled")

@@ -113,6 +113,51 @@ _MODEL_TAGS = {
     models.XlsxRow: "xlsx-row",
 }
 
+_FIELDS.update(
+    {
+        models.StructuredSpan: ("kind", "start", "end", "ordinal"),
+        models.StructuredFieldEvidence: (
+            "role",
+            "source_name",
+            "value_kind",
+            "raw",
+            "text",
+            "decimal",
+            "iso",
+            "locations",
+        ),
+        models.StructuredFactEvidence: (
+            "fact_id",
+            "occurrence",
+            "fact_kind",
+            "record_type",
+            "source_account",
+            "source_account_form",
+            "currency",
+            "fields",
+            "observation_row_id",
+            "noncandidate_reason",
+        ),
+        models.StructuredExportPayload: (
+            "kind",
+            "activity_start",
+            "activity_end",
+            "rows",
+            "facts",
+            "dispositions",
+            "coverage_verified",
+        ),
+    }
+)
+_MODEL_TAGS.update(
+    {
+        models.StructuredSpan: "structured-span",
+        models.StructuredFieldEvidence: "structured-field",
+        models.StructuredFactEvidence: "structured-fact",
+        models.StructuredExportPayload: "structured-export",
+    }
+)
+
 
 def canonical_bytes(value) -> bytes:
     """Encode a supported typed value under the finite v1 grammar."""
@@ -151,7 +196,7 @@ _MODEL_ENCODING = {
 
 
 def extraction_fingerprint(evidence: models.SourceEvidence) -> bytes:
-    if type(evidence) is not models.SourceEvidence or evidence.schema_version != 3:
+    if type(evidence) is not models.SourceEvidence or evidence.schema_version not in {3, 4}:
         raise ValueError("unsupported_canonical_extraction")
     return hashlib.sha256(CANONICAL_VERSION.encode("ascii") + b"\0" + canonical_bytes(evidence)).digest()
 

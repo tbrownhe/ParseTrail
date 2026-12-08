@@ -22,6 +22,8 @@ from parsetrail.core.source_fact_models import (
     SourceFragmentFacts,
     SourceObservationFacts,
     SourceSectionFacts,
+    SourceStructuredAccountClaim,
+    SourceStructuredFacts,
 )
 from parsetrail.core.source_fact_schema import LOCATION_COLUMNS, TABLES
 
@@ -60,6 +62,8 @@ _KEYS = {
     "SourceObservationComponents": "component_id",
     "SourceObservationFragments": "fragment_id",
     "SourceDispositions": "disposition_id",
+    "SourceStructuredFacts": "fact_id",
+    "SourceStructuredFields": "field_id",
 }
 
 
@@ -134,17 +138,23 @@ def _entities(connection, table, source=None, *, extraction_id=None, current=Tru
         if table == "SourceObservations"
         else "t.row_id"
         if table in {"SourceObservationComponents", "SourceObservationFragments"}
+        else "t.fact_id"
+        if table == "SourceStructuredFields"
         else "t." + key
     )
     order = "s.sha256,t.ordinal" if "ordinal" in {column[0] for column in TABLES[table]} else "s.sha256"
     if table == "SourceObservations":
         order = "s.sha256,z.ordinal,t.ordinal"
     extra = " JOIN SourceSections z ON z.section_id=t.section_id" if table == "SourceObservations" else ""
+    projection = ""
+    if table == "SourceStructuredFacts":
+        extra += " LEFT JOIN SourceFactNodes o ON o.node_id=t.observation_row_id"
+        projection = ",o.logical_id AS observation_logical_id"
     return _rows(
         connection,
-        f"SELECT t.*,n.logical_id,p.logical_id AS parent_logical_id,s.sha256 AS source_sha256,s.suffix,"
+        "SELECT t.*,n.logical_id,p.logical_id AS parent_logical_id,s.sha256 AS source_sha256,s.suffix,"
         "d.sha256 AS definition_sha256,e.canonical_sha256 AS evidence_sha256,e.canonical_version,"
-        "e.schema_version,e.parser_id,e.definition_revision,e.engine_version,e.extractor_version "
+        "e.schema_version,e.parser_id,e.definition_revision,e.engine_version,e.extractor_version " + projection + " "
         f"FROM {table} t JOIN SourceFactNodes n ON n.node_id=t.{key} "
         f"JOIN SourceFactNodes p ON p.node_id={parent} "
         "JOIN SourceExtractions e ON e.id=t.extraction_id JOIN Sources s ON s.id=e.source_id "
@@ -256,7 +266,11 @@ def read_source_headers(connection, *, _extraction_id=None, _current=True, _sour
 
 
 def _header(row, locations):
-    values = {name: row[name] for name in SourceFacts.__dataclass_fields__ if name not in {"start", "end"}}
+    values = {
+        name: row[name]
+        for name in SourceFacts.__dataclass_fields__
+        if name not in {"start", "end", "structured_accounts"}
+    }
     for field in ("source_sha256", "definition_sha256", "evidence_sha256"):
         values[field] = values[field].hex()
     for field in ("capture_verified", "independent_balance_verified", "coverage_verified"):
@@ -405,6 +419,132 @@ def _insert(connection, table, values):
     ).lastrowid
 
 
+def read_source_structured_facts(connection, source_sha256=None, *, _extraction_id=None, _current=True):
+    from parsetrail.core.structured_values import fact_projections
+
+    options = {"extraction_id": _extraction_id, "current": _current}
+    locations = _read_locations(connection, source_sha256, node_kinds=("structured_field",), **options)
+    fields = {}
+    for row in _entities(connection, "SourceStructuredFields", source_sha256, **options):
+        group = fields.setdefault(row["fact_id"], [])
+        if row["ordinal"] != len(group):
+            raise SourceFactError("structured_field_order")
+        group.append(
+            m.StructuredFieldEvidence(
+                role=row["role"],
+                source_name=row["source_name"],
+                value_kind=row["value_kind"],
+                raw=row["raw"],
+                text=row["value_text"],
+                decimal=row["value_decimal"],
+                iso=row["value_iso"],
+                locations=locations.get((row["field_id"], "location"), ()),
+            )
+        )
+    result = []
+    for row in _entities(connection, "SourceStructuredFacts", source_sha256, **options):
+        model = m.StructuredFactEvidence(
+            fact_id=row["logical_id"].hex(),
+            occurrence=row["occurrence"],
+            fact_kind=row["fact_kind"],
+            record_type=row["record_type"],
+            source_account=row["source_account"],
+            source_account_form=row["source_account_form"],
+            currency=row["currency"],
+            fields=tuple(fields.pop(row["fact_id"], ())),
+            observation_row_id=row["observation_logical_id"].hex() if row["observation_logical_id"] else None,
+            noncandidate_reason=row["noncandidate_reason"],
+        )
+        projections = fact_projections(model)
+        if any(row[name] != value for name, value in projections.items()):
+            raise SourceFactError("structured_fact_projection")
+        result.append(
+            SourceStructuredFacts(
+                fact_id=_reference(row),
+                logical_id=model.fact_id,
+                source_sha256=row["source_sha256"].hex(),
+                extraction_id=row["extraction_id"],
+                extraction_sha256=row["evidence_sha256"].hex(),
+                ordinal=row["ordinal"],
+                occurrence=model.occurrence,
+                fact_kind=model.fact_kind,
+                record_type=model.record_type,
+                source_account=model.source_account,
+                source_account_form=model.source_account_form,
+                currency=model.currency,
+                **{
+                    **projections,
+                    "external_identity_key": projections["external_identity_key"].hex()
+                    if projections["external_identity_key"]
+                    else None,
+                },
+                observation_row_id=model.observation_row_id,
+                noncandidate_reason=model.noncandidate_reason,
+                fields=model.fields,
+            )
+        )
+    if fields:
+        raise SourceFactError("structured_fact_field_inventory")
+    return tuple(result)
+
+
+def read_source_structured_account_claims(connection, source_sha256=None):
+    """One grouped SQL projection; no originals, fields graphs or model replay."""
+    head, where, parameters = _scope(source_sha256)
+    product = (
+        "CASE WHEN f.record_type IN ('csv_position','csv_investment_activity') "
+        "OR p.source_name LIKE '/INVACCTFROM/%' THEN 'investment' "
+        "WHEN p.source_name LIKE '/CCACCTFROM/%' THEN 'credit_card' "
+        "WHEN p.role='account_type' AND p.value_text='CHECKING' THEN 'checking' "
+        "WHEN p.role='account_type' AND p.value_text IN ('SAVINGS','MONEYMRKT') THEN 'savings' "
+        "WHEN p.role='account_type' AND p.value_text='CREDITLINE' THEN 'loan' END"
+    )
+    rows = _rows(
+        connection,
+        "WITH claims AS (SELECT s.sha256 AS source_sha256,e.id AS extraction_id,"
+        "f.source_account,f.source_account_form,COUNT(DISTINCT f.fact_id) AS fact_count,"
+        "CASE WHEN COUNT(f.currency)=COUNT(*) AND MIN(f.currency)=MAX(f.currency) THEN MIN(f.currency) END AS currency,"
+        "CASE WHEN MIN(" + product + ")=MAX(" + product + ") THEN MIN(" + product + ") END AS product_type,"
+        "COALESCE(MIN(CASE WHEN p.role IN ('account_id','plan_id','plan_wrapper_id') THEN p.field_id END),MIN(p.field_id)) AS identity_field "
+        "FROM SourceStructuredFacts f JOIN SourceExtractions e ON e.id=f.extraction_id "
+        "JOIN Sources s ON s.id=e.source_id LEFT JOIN SourceStructuredFields p ON p.fact_id=f.fact_id"
+        + head
+        + where
+        + " GROUP BY s.sha256,e.id,f.source_account,f.source_account_form) "
+        "SELECT c.*,l.* FROM claims c LEFT JOIN SourceFactLocations l ON l.node_id=c.identity_field AND l.field_code=? "
+        "ORDER BY c.source_sha256,c.source_account,c.source_account_form,l.ordinal",
+        (*parameters, FIELD_CODES["location"]),
+    )
+    grouped = {}
+    for row in rows:
+        key = row["source_sha256"], row["extraction_id"], row["source_account"], row["source_account_form"]
+        claim, locations = grouped.setdefault(key, (row, []))
+        if row["node_id"] is not None:
+            locations.append(decode_location(row))
+    return tuple(
+        SourceStructuredAccountClaim(
+            source_sha256=row["source_sha256"].hex(),
+            extraction_id=row["extraction_id"],
+            source_identity=row["source_account"],
+            source_identity_form=row["source_account_form"],
+            fact_count=row["fact_count"],
+            currency=row["currency"],
+            product_type=row["product_type"],
+            source_locations=tuple(locations),
+        )
+        for row, locations in grouped.values()
+    )
+
+
+def _structured_model(row):
+    return m.StructuredFactEvidence(
+        **{
+            "fact_id": row.logical_id,
+            **{field: getattr(row, field) for field in m.StructuredFactEvidence.model_fields if field != "fact_id"},
+        }
+    )
+
+
 def _node_specs(evidence):
     """Ordered finite graph, separate from canonical field encoding."""
     source, payload = evidence.source_sha256, evidence.payload
@@ -433,6 +573,18 @@ def _node_specs(evidence):
                 )
     for ordinal, disposition in enumerate(payload.dispositions):
         yield _id(source, f"disposition:{ordinal}"), "disposition", disposition, None, ordinal
+    if isinstance(payload, m.StructuredExportPayload):
+        for ordinal, fact in enumerate(payload.facts):
+            key = digest_bytes(fact.fact_id)
+            yield key, "structured_fact", fact, None, ordinal
+            for field_ordinal, field in enumerate(fact.fields):
+                yield (
+                    _id(source, f"fact:{fact.fact_id}:field:{field_ordinal}"),
+                    "structured_field",
+                    field,
+                    key,
+                    field_ordinal,
+                )
 
 
 def _proof_fields(kind, item):
@@ -459,13 +611,15 @@ def _proof_locations(kind, item):
         result.append(("location", (item.location,)))
     if kind == "disposition":
         result.append(("supporting", item.supporting_locations))
+    if kind == "structured_field":
+        result.append(("location", item.locations))
     return result
 
 
 def insert_source_facts(connection, evidence, suffix, *, cancelled=None):
     if not connection.in_transaction:
         raise SourceFactError("source_fact_transaction_required")
-    if suffix not in {".pdf", ".csv", ".xlsx"}:
+    if suffix not in {".pdf", ".csv", ".xlsx", ".ofx", ".qfx"}:
         raise SourceFactError("invalid_source_suffix")
     evidence = _validated(evidence)
     fingerprint = extraction_fingerprint(evidence)  # Independent, before SQL projection.
@@ -557,6 +711,44 @@ def insert_source_facts(connection, evidence, suffix, *, cancelled=None):
                         if kind == "component"
                         else item.channel,
                     }
+                )
+            elif kind == "structured_fact":
+                from parsetrail.core.structured_values import fact_projections
+
+                table = "SourceStructuredFacts"
+                fields.update(
+                    fact_id=node,
+                    ordinal=ordinal,
+                    **{
+                        name: getattr(item, name)
+                        for name in (
+                            "occurrence",
+                            "fact_kind",
+                            "record_type",
+                            "source_account",
+                            "source_account_form",
+                            "currency",
+                            "noncandidate_reason",
+                        )
+                    },
+                    **fact_projections(item),
+                    observation_row_id=nodes[digest_bytes(item.observation_row_id)]
+                    if item.observation_row_id
+                    else None,
+                )
+            elif kind == "structured_field":
+                table = "SourceStructuredFields"
+                fields.update(
+                    field_id=node,
+                    fact_id=nodes[parent_key],
+                    ordinal=ordinal,
+                    role=item.role,
+                    source_name=item.source_name,
+                    value_kind=item.value_kind,
+                    raw=item.raw,
+                    value_text=item.text,
+                    value_decimal=item.decimal,
+                    value_iso=item.iso,
                 )
             else:
                 table = "SourceDispositions"
@@ -692,6 +884,8 @@ def _assert_inventory(connection, extraction, evidence, *, records=None):
         "component": "SourceObservationComponents",
         "fragment": "SourceObservationFragments",
         "disposition": "SourceDispositions",
+        "structured_fact": "SourceStructuredFacts",
+        "structured_field": "SourceStructuredFields",
     }
     for kind, table in by_kind.items():
         rows = (
@@ -707,7 +901,13 @@ def _assert_inventory(connection, extraction, evidence, *, records=None):
             (logical, ordinal, parent) for logical, expected_kind, _, parent, ordinal in specs if expected_kind == kind
         ]
         parent_field = (
-            "section_id" if kind == "observation" else "row_id" if kind in {"component", "fragment"} else None
+            "section_id"
+            if kind == "observation"
+            else "row_id"
+            if kind in {"component", "fragment"}
+            else "fact_id"
+            if kind == "structured_field"
+            else None
         )
         if (
             {
@@ -721,7 +921,7 @@ def _assert_inventory(connection, extraction, evidence, *, records=None):
             raise SourceFactError("source_fact_entity_inventory:" + table)
 
 
-def _assemble_evidence(header, sections, observations, dispositions):
+def _assemble_evidence(header, sections, observations, dispositions, structured=()):
     expected_kind = "statement_account" if header.kind == "statement" else "activity_export"
     if any(section.kind != expected_kind for section in sections):
         raise SourceFactError("source_fact_section_kind")
@@ -767,13 +967,19 @@ def _assemble_evidence(header, sections, observations, dispositions):
             raise SourceFactError("source_fact_activity_section")
         if header.capture_verified is not None or header.independent_balance_verified is not None:
             raise SourceFactError("source_fact_payload_flags")
-        payload = m.ActivityExportPayload(
-            kind="activity_export",
+        payload_type = m.StructuredExportPayload if header.kind == "structured_export" else m.ActivityExportPayload
+        payload = payload_type(
+            kind=header.kind,
             activity_start=header.start,
             activity_end=header.end,
             rows=tuple(_observation_model(row) for row in observations),
             dispositions=dispositions,
             coverage_verified=header.coverage_verified,
+            **(
+                {"facts": tuple(_structured_model(row) for row in structured)}
+                if header.kind == "structured_export"
+                else {}
+            ),
         )
     evidence = m.SourceEvidence(
         **{
@@ -815,7 +1021,8 @@ def read_extraction_evidence(connection, extraction_id, *, cancelled=None, verif
             )
             for item in read_source_dispositions(connection, **options)
         )
-        evidence = _assemble_evidence(header, sections, observations, dispositions)
+        structured = read_source_structured_facts(connection, **options) if header.kind == "structured_export" else ()
+        evidence = _assemble_evidence(header, sections, observations, dispositions, structured)
         _check(cancelled)
         if verify:
             if extraction_fingerprint(evidence).hex() != header.evidence_sha256:
@@ -887,7 +1094,10 @@ class _SourceFactAuditSnapshot:
 
         connection = self.connection
         headers = read_source_headers(connection, _current=False)
-        sections, observations, dispositions = {}, {}, {}
+        sections, observations, dispositions, structured = {}, {}, {}, {}
+        if any(header.kind == "structured_export" for header in headers):
+            for row in read_source_structured_facts(connection, _current=False):
+                structured.setdefault(row.extraction_id, []).append(row)
         for row in read_source_sections(connection, _current=False):
             sections.setdefault(row.extraction_id, []).append(row)
         for row in read_source_observations(connection, _current=False):
@@ -931,6 +1141,7 @@ class _SourceFactAuditSnapshot:
                 sections.pop(header.extraction_id, ()),
                 observations.pop(header.extraction_id, ()),
                 tuple(dispositions.pop((header.source_sha256, header.evidence_sha256), ())),
+                structured.pop(header.extraction_id, ()),
             )
             fingerprint = extraction_fingerprint(evidence)
             if fingerprint.hex() != header.evidence_sha256:
@@ -942,7 +1153,7 @@ class _SourceFactAuditSnapshot:
             if active.get(header.source_sha256) == header.extraction_id:
                 self.evidence[header.source_sha256] = evidence
                 self.fingerprints[header.source_sha256] = fingerprint
-        if sections or observations or dispositions or records or set(self.evidence) != self.source_ids:
+        if sections or observations or dispositions or structured or records or set(self.evidence) != self.source_ids:
             raise SourceFactError("source_fact_extraction_inventory")
         if audit_all_assessments(connection, cancelled=self.cancelled) != declared:
             raise SourceFactError("source_assessment_inventory")

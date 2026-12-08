@@ -547,7 +547,9 @@ def test_one_source_preflight_scales_by_phase_not_rows(tmp_path, count):
         elapsed = perf_counter() - started
         store.connection.set_trace_callback(None)
         selects = [query for query in queries if query.startswith("SELECT")]
-        assert len(selects) < 300, (count, len(selects))
+        # Schema-49 continuity identity reads raised the fixed baseline to
+        # 301 (302 with the 400-row IN chunk). Authority adds no extra reads.
+        assert len(selects) <= 302, (count, len(selects))
         assert len(corrected.entry_keys) == 2 * count
         assert len(store._active_consumed()) == count
         print(f"ordinary_changes reviewed {count}: snapshot+preview+save {elapsed:.4f}s, SELECTs={len(selects)}")

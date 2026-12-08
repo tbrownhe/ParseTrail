@@ -158,6 +158,9 @@ def _remembered_accounts(store, catalog, identity, form, eligible, candidate, se
         if owner is None or (owner.institution_key, owner.kind, owner.tracking_scope, owner.product_type) != expected:
             continue
         facts = read_source_facts(store.connection, source)
+        if facts.kind == "structured_export":
+            # Generic source claims cannot seed managed institution matching.
+            continue
         sections = read_source_sections(store.connection, source)
         draft = suggest_account_from_facts(
             facts,
@@ -678,10 +681,10 @@ def _commit_import_accounts(
                     **({"continuity_authority": authority, "catalog": catalog} if authority is not None else {}),
                 )
             else:
-                from parsetrail.core.source_evidence import ActivityExportPayload
+                from parsetrail.core.source_evidence import ActivityExportPayload, StructuredExportPayload
 
                 payload = prepared.evidence.payload
-                if not isinstance(payload, ActivityExportPayload):
+                if not isinstance(payload, (ActivityExportPayload, StructuredExportPayload)):
                     raise ProfileFormatError("import_account_unknown_statement_identity")
                 if all(row.source_account is None for row in payload.rows):
                     store.assert_file_account(plan.selection.source_sha256, choice.account_id)

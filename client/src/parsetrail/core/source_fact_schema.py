@@ -1,5 +1,7 @@
 """Compact immutable extraction DDL and exact SQLite metadata."""
 
+from parsetrail.core.structured_facts_schema import install as _install_structured
+
 TABLES = {}
 FOREIGN_KEYS = {}
 OBJECTS = {}
@@ -68,7 +70,7 @@ table(
         *columns("parser_id", "definition_revision", "engine_version", "extractor_version"),
     ),
     (("source_id", "Sources", "id"), ("definition_id", "Definitions", "id")),
-    (BLOB_CHECK.format("canonical_sha256"), "schema_version=3"),
+    (BLOB_CHECK.format("canonical_sha256"), "schema_version IN (3,4)"),
     (("id", "source_id"), ("source_id", "canonical_sha256")),
 )
 table(
@@ -100,7 +102,7 @@ table(
     (EXTRACTION_REF,),
     (
         BLOB_CHECK.format("logical_id"),
-        "kind IN ('source','section','observation','component','fragment','disposition')",
+        "kind IN ('source','section','observation','component','fragment','disposition','structured_fact','structured_field')",
     ),
     (("extraction_id", "logical_id"), ("node_id", "extraction_id")),
 )
@@ -118,7 +120,7 @@ table(
         *value_columns("end", "date"),
     ),
     (EXTRACTION_REF, NODE_REF),
-    ("kind IN ('statement','activity_export')", "currency IS NULL"),
+    ("kind IN ('statement','activity_export','structured_export')", "currency IS NULL"),
     (("node_id",),),
 )
 table(
@@ -253,10 +255,14 @@ table(
     without_rowid=True,
 )
 
+_install_structured(table)
+
 _INDEXES = (
     "CREATE INDEX source_observation_extraction ON SourceObservations(extraction_id,row_id)",
     "CREATE INDEX source_observation_date ON SourceObservations(observed_date,row_id)",
     "CREATE INDEX source_assessment_extraction ON SourceAssessmentRuns(extraction_id,id)",
+    "CREATE INDEX source_structured_date ON SourceStructuredFacts(primary_date,fact_id)",
+    "CREATE INDEX source_structured_external ON SourceStructuredFacts(external_identity_key,fact_id)",
 )
 for sql in _INDEXES:
     OBJECTS[sql.split("INDEX ", 1)[1].split(" ", 1)[0]] = sql

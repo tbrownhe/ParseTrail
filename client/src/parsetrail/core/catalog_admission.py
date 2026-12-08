@@ -22,6 +22,7 @@ from parsetrail.core import occu_card_lines as occu_card_lines
 from parsetrail.core import parser_engine as engine
 from parsetrail.core import savings_lines as savings_lines
 from parsetrail.core import single_column_summary as single_column_summary
+from parsetrail.core import structured_import
 from parsetrail.core import transamerica_summary_lines as transamerica_summary_lines
 from parsetrail.core import two_date_card_lines as two_date_card_lines
 from parsetrail.core import wells_loan_lines as wells_loan_lines
@@ -76,7 +77,9 @@ def admit_pilot_definition(content: bytes) -> DefinitionIdentity:
     if type(raw) is not dict:
         raise ValueError("invalid_definition_shape")
     suffix, parser_id, operation = raw.get("suffix"), raw.get("parser_id"), raw.get("operation")
-    if type(suffix) is str and suffix in {".csv", ".xlsx"}:
+    if type(operation) is str and operation in structured_import.OPERATIONS:
+        loader = structured_import.load_definition
+    elif type(suffix) is str and suffix in {".csv", ".xlsx"}:
         loader = engine.load_definition
     elif suffix == ".pdf" and type(operation) is str:
         loader = _OPERATIONS.get(operation)

@@ -111,7 +111,7 @@ from parsetrail.core.source_evidence import (
     StatementAccount,
     StatementPayload,
 )
-from parsetrail.core.source_originals import SourceOriginalError, read_source_original
+from parsetrail.core.source_originals import SourceOriginalError
 from parsetrail.core.source_overlap import (
     OVERLAP_RULE,
     NearbySourceIndex,
@@ -152,7 +152,7 @@ from parsetrail.core.transactions import (
 )
 
 APPLICATION_ID = 0x50543230  # PT20
-SCHEMA_VERSION = 49
+SCHEMA_VERSION = 50
 TRACKING_SCOPES = {"account_total", "principal_component", "cash_component"}
 CategoryPurpose = Literal["expense", "expense_refund", "income", "income_adjustment"]
 CATEGORY_PURPOSE_KINDS = {
@@ -232,7 +232,16 @@ def _store_transaction(*, write=False, source_scope=True):
             with transaction_scope(self, write=write):
                 if source_scope:
                     with self._verified_source_operation():
-                        return method(self, *args, **kwargs)
+                        result = method(self, *args, **kwargs)
+                        if write and method.__name__ in {
+                            "bind_source_account",
+                            "assert_file_account",
+                            "assign_rows_account",
+                        }:
+                            from parsetrail.core.evidence_authority import automatic_choices
+
+                            automatic_choices(self)
+                        return result
                 return method(self, *args, **kwargs)
 
         return call
@@ -256,7 +265,7 @@ class SavedImport:
     source: bytes
     definition: bytes
     evidence: SourceEvidence
-    suffix: Literal[".csv", ".pdf"]
+    suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"]
 
 
 @dataclass(frozen=True)
@@ -270,7 +279,7 @@ class DocumentSummary:
 
     source_sha256: str
     parser_id: str
-    document_kind: Literal["statement", "activity_export"]
+    document_kind: Literal["statement", "activity_export", "structured_export"]
     institution_key: str | None
     source_accounts: tuple[str, ...]
     bound_account_names: tuple[str, ...]
@@ -1546,6 +1555,53 @@ class ProfileStore:
         return transaction_tags.snapshot(self, source_sha256=source_sha256)
 
     @_store_transaction(write=False)
+    def evidence_authority_snapshot(self, *, account_id=None, source_sha256=None):
+        from parsetrail.core.evidence_authority_reads import snapshot
+
+        return snapshot(self, account_id=account_id, source_sha256=source_sha256)
+
+    @_store_transaction(write=False)
+    def preview_evidence_authority(
+        self,
+        selections,
+        *,
+        reason,
+        expected_basis_sha256,
+        expected_profile_sha256,
+        cancelled=None,
+        ui_protected_fact_ids=(),
+    ):
+        from parsetrail.core.evidence_authority import preview
+
+        return preview(
+            self,
+            selections,
+            reason=reason,
+            expected_basis_sha256=expected_basis_sha256,
+            expected_profile_sha256=expected_profile_sha256,
+            cancelled=cancelled,
+            ui_protected_fact_ids=ui_protected_fact_ids,
+        )
+
+    @_store_transaction(write=True)
+    def apply_evidence_authority(self, preview, *, request_id, cancelled=None):
+        from parsetrail.core.evidence_authority import apply
+
+        return apply(self, preview, request_id=request_id, cancelled=cancelled)
+
+    @_store_transaction(write=False)
+    def evidence_authority_history(self, group_id=None):
+        from parsetrail.core.evidence_authority import history
+
+        return history(self, group_id)
+
+    @_store_transaction(write=True)
+    def refresh_evidence_authority(self, *, cancelled=None):
+        from parsetrail.core.evidence_authority import automatic_choices
+
+        return automatic_choices(self, cancelled=cancelled)
+
+    @_store_transaction(write=False)
     def preview_transaction_tags(self, transaction_ids, *, add_tag_ids=(), remove_tag_ids=(), expected_basis_sha256):
         return transaction_tags.preview_assignments(
             self,
@@ -1748,6 +1804,7 @@ class ProfileStore:
                         lambda: audit_transaction_records(self.connection, _decode_journal),
                         lambda: audit_side_facts(self.connection),
                         lambda: transaction_tags.audit(self),
+                        lambda: __import__("parsetrail.core.evidence_authority", fromlist=["validate"]).validate(self),
                         lambda: review_presentation.snapshot(self),
                         lambda: self._validate_guided_loan_records(deep=True),
                     ):
@@ -2747,6 +2804,10 @@ class ProfileStore:
         self._require_financial_account(account_id)
         physical_account = entity_ids(self.connection, "account", (account_id,))[account_id]
         if self.connection.execute(
+            "SELECT 1 FROM EvidenceAuthoritySets WHERE account_id=? LIMIT 1", (physical_account,)
+        ).fetchone():
+            return True
+        if self.connection.execute(
             "SELECT 1 FROM JournalPostings WHERE account_id=? LIMIT 1", (physical_account,)
         ).fetchone():
             return True
@@ -3331,6 +3392,9 @@ class ProfileStore:
         )
 
     def _require_ordinary_binding_change(self, target: BindingCorrectionTarget) -> None:
+        from parsetrail.core.evidence_authority_reads import guard_scope_change
+
+        guard_scope_change(self, source_sha256=target.source_sha256)
         _evidence, rows = self._binding_target_rows(target)
         if self._binding_loan_setup_anchor(target):
             raise ProfileFormatError("account_binding_source_backed_borrowing_anchor")
@@ -3437,8 +3501,12 @@ class ProfileStore:
                 "SELECT "
                 + financial_bindings.REFERENCE_SQL
                 + ",lower(hex(s.sha256)),o.row_role,o.observed_date,o.date_role,o.date_provenance,"
-                "o.amount_minor,o.description_text FROM SourceObservations o" + financial_bindings.OBSERVATION_JOINS
+                "o.amount_minor,o.description_text,EXISTS(SELECT 1 FROM CurrentExtractions LIMIT 1 OFFSET 1) "
+                "FROM SourceObservations o" + financial_bindings.OBSERVATION_JOINS
             ).fetchall()
+            multiple_sources = bool(projected and projected[0][-1])
+            self._read_snapshot_cached("authority_multi_source", lambda: multiple_sources)
+            projected = [row[:-1] for row in projected]
             all_row_ids = {row[0] for row in projected}
         else:
             all_facts = {row.row_id: row for row in source_facts.read_source_observations(self.connection)}
@@ -3657,7 +3725,12 @@ class ProfileStore:
         supporters = {}
         for excluded, (root, _revision) in aliases.items():
             supporters.setdefault(root, []).append(excluded)
-        blocks = {}
+        from parsetrail.core.evidence_authority_reads import has_multiple_sources, posting_blocks
+        from parsetrail.core.evidence_authority_reads import records as authority_records
+
+        multiple_sources = has_multiple_sources(self)
+        blocks = posting_blocks(self, row_ids) if multiple_sources else {}
+        authority = authority_records(self) if multiple_sources else {}
         for row_id in row_ids:
             if row_id in aliases:
                 blocks[row_id] = "Repeated supporting evidence; post the retained row"
@@ -3670,6 +3743,17 @@ class ProfileStore:
             members = (row_id, *supporters.get(row_id, ()))
             if any(
                 other_id not in members
+                and not (
+                    authority.get(row_id) is not None
+                    and authority[row_id]["fact"].pinned
+                    and authority.get(other_id) is not None
+                    and not authority[other_id]["fact"].pinned
+                )
+                and not (
+                    authority.get(member, {}).get("revision") is not None
+                    and authority.get(member, {}).get("revision") == authority.get(other_id, {}).get("revision")
+                    and authority.get(other_id, {}).get("fact").current_role == "supporting"
+                )
                 and reviews.get(tuple(sorted((member, other_id))), (None, "pending", None))[1] != "distinct"
                 for member in members
                 for other_id in index.iter_neighbors(member)
@@ -4970,10 +5054,20 @@ class ProfileStore:
             amount,
             description,
         ) in projected:
-            cash_allowed = source_kind == "activity_export" or (
-                parser_id in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER} and scope == cash_tracking_scope(parser_id)
+            structured_scope = None
+            if source_kind == "structured_export":
+                from parsetrail.core.evidence_authority_reads import structured_financial_scopes
+
+                structured_scope = structured_financial_scopes(self).get(row_id)
+            cash_allowed = (
+                source_kind == "activity_export"
+                or structured_scope == "cash"
+                or (
+                    parser_id in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER}
+                    and scope == cash_tracking_scope(parser_id)
+                )
             )
-            card_allowed = (
+            card_allowed = structured_scope == "card" or (
                 source_kind == "statement"
                 and parser_id in CARD_STATEMENT_PARSERS | {REGISTER_PARSER}
                 and scope == "account_total"
@@ -5338,7 +5432,13 @@ class ProfileStore:
         sections = {section.section_id: section for section in all_sections.get(source_sha256, ())}
         bindings = {binding.row_id: binding.ledger_account_id for binding in all_bindings.get(source_sha256, ())}
         cash, card, register = {}, {}, {}
-        if header.kind == "activity_export":
+        if header.kind == "structured_export":
+            from parsetrail.core.evidence_authority_reads import structured_financial_scopes
+
+            scopes = structured_financial_scopes(self)
+            cash = {row_id: scopes.get(row_id) == "cash" for row_id in rows}
+            card = {row_id: scopes.get(row_id) == "card" for row_id in rows}
+        elif header.kind == "activity_export":
             cash = dict.fromkeys(rows, True)
         elif header.kind == "statement":
             for row_id, row in rows.items():
@@ -5419,7 +5519,13 @@ class ProfileStore:
                 header, _rows, _bindings, cash, card, register = sources[source_id]
                 row_sources[row_id] = source_id
                 raw_sources.setdefault(source_id, {})[row_id] = values, tuple(components.get(row_id, ()))
-                if header.kind == "activity_export":
+                if header.kind == "structured_export":
+                    from parsetrail.core.evidence_authority_reads import structured_financial_scopes
+
+                    structured_scope = structured_financial_scopes(self).get(row_id)
+                    cash[row_id] = structured_scope == "cash"
+                    card[row_id] = structured_scope == "card"
+                elif header.kind == "activity_export":
                     cash[row_id] = True
                 elif header.kind == "statement":
                     if header.parser_id in BANK_CASH_STATEMENT_PARSERS | {HSA_CASH_PARSER}:
@@ -7821,7 +7927,9 @@ class ProfileStore:
             "SELECT count(*),count(DISTINCT x.source_id) FROM SourceObservations o "
             "JOIN SourceExtractions x ON x.id=o.extraction_id JOIN CurrentExtractions h ON h.source_id=x.source_id AND h.extraction_id=x.id "
             "LEFT JOIN CurrentSourceConsumption c ON c.row_id=o.row_id "
-            "WHERE o.row_role='activity' AND (o.amount_minor IS NULL OR coalesce(c.amount_minor,0)<>o.amount_minor)"
+            "WHERE o.row_role='activity' AND NOT EXISTS(SELECT 1 FROM CurrentEvidenceAuthorityRows ea "
+            "WHERE ea.fact_id=o.row_id AND ea.role='supporting') "
+            "AND (o.amount_minor IS NULL OR coalesce(c.amount_minor,0)<>o.amount_minor)"
         ).fetchone()
 
     @snapshot_read
@@ -9828,6 +9936,12 @@ class ProfileStore:
                 }
             else:
                 identities = {(r.source_account, r.source_account_form) for r in rows if r.source_account is not None}
+                if evidence.kind == "structured_export":
+                    identities.update(
+                        (r.source_account, r.source_account_form)
+                        for r in source_facts.read_source_structured_facts(self.connection, target.source_sha256)
+                        if r.source_account is not None
+                    )
             if target.row_ids or (target.source_identity, target.source_identity_form) not in identities:
                 raise ProfileFormatError("binding_correction_target_invalid")
             selected = tuple(
@@ -10063,6 +10177,12 @@ class ProfileStore:
         bindings = tuple(b for b in self.account_bindings(target.source_sha256) if b.row_id in set(rows))
         bindings = tuple(sorted(bindings, key=lambda b: b.row_id))
         blockers = []
+        from parsetrail.core.evidence_authority_reads import guard_scope_change
+
+        try:
+            guard_scope_change(self, source_sha256=target.source_sha256)
+        except ProfileFormatError:
+            blockers.append("evidence_choice_requires_review")
         if (
             destination_account_id is not None
             and self.canonical_account_id(destination_account_id) != destination_account_id
@@ -10123,6 +10243,7 @@ class ProfileStore:
                 "account_binding_source_backed_opening_anchor",
                 "account_binding_source_backed_dated_value_anchor",
                 "account_binding_source_backed_borrowing_anchor",
+                "evidence_authority_scope_change_requires_review",
             }:
                 raise
             ordinary_blockers = (str(exc),)
@@ -10357,6 +10478,19 @@ class ProfileStore:
                     if row.source_account is not None
                 )
             )
+            if header.kind == "structured_export":
+                identities = tuple(
+                    dict.fromkeys(
+                        (
+                            *identities,
+                            *(
+                                (row.source_account, row.source_account_form)
+                                for row in source_facts.read_source_structured_facts(self.connection, source_sha256)
+                                if row.source_account is not None
+                            ),
+                        )
+                    )
+                )
         saved = {
             (identity, form): account
             for identity, form, account in self.connection.execute(
@@ -10901,6 +11035,15 @@ class ProfileStore:
         periods = {}
         summary_indexes = None
         headers, fact_sections, fact_rows, fact_bindings, shape_blockers = self._document_summary_inputs()
+        structured_identities = {}
+        if any(header.kind == "structured_export" for header in headers.values()):
+            for source, identity, form in self.connection.execute(
+                "SELECT DISTINCT lower(hex(s.sha256)),f.source_account,f.source_account_form "
+                "FROM SourceStructuredFacts f JOIN CurrentExtractions h ON h.extraction_id=f.extraction_id "
+                "JOIN Sources s ON s.id=h.source_id WHERE f.source_account IS NOT NULL "
+                "ORDER BY 1,2,3"
+            ):
+                structured_identities.setdefault(source, []).append((identity, form))
         summary_digests = {source: header.evidence_sha256 for source, header in headers.items()}
         for source_id in self.source_ids():
             evidence = headers[source_id]
@@ -10914,6 +11057,8 @@ class ProfileStore:
                     for section in fact_sections.get(source_id, ())
                 )
                 if payload.kind == "statement"
+                else tuple(structured_identities.get(source_id, ()))
+                if payload.kind == "structured_export"
                 else tuple(dict.fromkeys((row.source_account, row.source_account_form) for row in rows))
             )
             source_account_ids = tuple(
@@ -11009,7 +11154,7 @@ class ProfileStore:
                 ),
                 sum(assigned.get(row.row_id) is None for row in activity),
                 any(row.source_account is None for row in activity),
-                payload.kind == "statement" or any(row.source_account is not None for row in rows),
+                payload.kind == "statement" or any(identity is not None for identity, _form in identities),
                 unassigned_source_accounts=unassigned_identities,
                 associated_account_ids=tuple(
                     dict.fromkeys(self.canonical_account_id(account.id) for account in bound_accounts)
@@ -14019,7 +14164,7 @@ class ProfileStore:
         definition: bytes,
         evidence: SourceEvidence,
         *,
-        suffix: Literal[".csv", ".pdf"],
+        suffix: Literal[".csv", ".pdf", ".ofx", ".qfx"],
         cancelled=None,
     ) -> bool:
         """Atomically admit the first SQL extraction; exact retries never supersede it."""
@@ -14035,7 +14180,7 @@ class ProfileStore:
             or not 0 < len(source) <= MAX_SOURCE_BYTES
             or type(definition) is not bytes
             or not 0 < len(definition) <= MAX_DEFINITION_BYTES
-            or suffix not in {".csv", ".pdf"}
+            or suffix not in {".csv", ".pdf", ".ofx", ".qfx"}
         ):
             raise ProfileFormatError("source_or_definition_size")
         try:
@@ -14043,7 +14188,7 @@ class ProfileStore:
             if not 0 < len(transient) <= MAX_EVIDENCE_BYTES:
                 raise ProfileFormatError("evidence_size")
             evidence = SourceEvidence.model_validate_json(transient)
-            if evidence.schema_version != 3:
+            if evidence.schema_version not in {3, 4}:
                 raise ProfileFormatError("unsupported_evidence_format")
             fingerprint = extraction_fingerprint(evidence)
         except (AttributeError, TypeError, ValidationError, ValueError):
@@ -14101,7 +14246,9 @@ class ProfileStore:
     def load_original(self, source_sha256: str, *, cancelled=None):
         """Verify an intact embedded original without touching extraction facts."""
         try:
-            return read_source_original(self.connection, source_sha256, cancelled=cancelled)
+            from parsetrail.core.source_originals import read_structured_original
+
+            return read_structured_original(self.connection, source_sha256, cancelled=cancelled)
         except SourceOriginalError as exc:
             raise ProfileFormatError(str(exc)) from None
 
@@ -14179,7 +14326,7 @@ class ProfileStore:
             or len(definition) != definition_size
             or type(definition_hash) is not bytes
             or len(definition_hash) != 32
-            or suffix not in {".csv", ".pdf"}
+            or suffix not in {".csv", ".pdf", ".ofx", ".qfx"}
             or type(extraction_id) is not int
             or _digest(source) != source_sha256
             or hashlib.sha256(definition).digest() != definition_hash

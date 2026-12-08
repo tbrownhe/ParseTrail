@@ -63,6 +63,15 @@ def evidence_import_warnings(evidence: SourceEvidence) -> tuple[ImportWarning, .
         )
 
     for finding in source_quality_findings(evidence):
+        if evidence.payload.kind == "structured_export" and finding.code == "no_activity_captured":
+            add(
+                replace(
+                    finding,
+                    classification="informational",
+                    message="No ordinary cash/card rows are eligible for review; other parsed source records are retained",
+                )
+            )
+            continue
         # The shared conservative guard combines optional running balances and
         # required financial amounts. Preview distinguishes them below.
         if finding.code == "source_amount_unknown":
