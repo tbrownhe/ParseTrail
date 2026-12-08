@@ -85,6 +85,8 @@ class OriginalNavigationManager(QObject):
         self._closed = False
         self.operations = {}
         self.choices = set()
+        self._presented_windows = weakref.WeakSet()
+        self._foreground_window = lambda: None
         self._origin = lambda: None
         self._navigation_generation = 0
         self._profile_scope = None
@@ -115,7 +117,13 @@ class OriginalNavigationManager(QObject):
             self._modal_timer.start(0)
         return False
 
+    def _schedule_refresh_transients(self, *_args):
+        if not self._closed:
+            self._modal_timer.start(0)
+
     def _refresh_transients(self):
+        if self._closed:
+            return
         # Native transient ancestry permits input while an ApplicationModal
         # origin is executing, without giving that origin QObject ownership.
         modal = QApplication.activeModalWidget()
@@ -127,14 +135,40 @@ class OriginalNavigationManager(QObject):
         for operation in tuple(self.operations.values()):
             viewer = operation.viewer if isValid(operation) else None
             if viewer is not None and isValid(viewer):
-                viewer.winId()
-                if viewer.windowHandle().transientParent() is not handle:
-                    viewer.windowHandle().setTransientParent(handle)
+                self._refresh_window(viewer, handle)
         for choice in tuple(self.choices):
             if isValid(choice):
-                choice.winId()
-                if choice.windowHandle().transientParent() is not handle:
-                    choice.windowHandle().setTransientParent(handle)
+                self._refresh_window(choice, handle)
+        self._foreground_window = lambda: None
+
+    def _refresh_window(self, window, handle):
+        foreground = window not in self._presented_windows or window is self._foreground_window()
+        self._presented_windows.add(window)
+        self._set_transient(window, handle, foreground=foreground)
+        if foreground and window.isVisible():
+            window.raise_()
+            window.activateWindow()
+
+    @staticmethod
+    def _set_transient(window, handle, *, foreground=False):
+        window.winId()
+        native = window.windowHandle()
+        if native.transientParent() is handle:
+            return
+        visible = window.isVisible()
+        # Qt's Windows plugin applies the native owner when showing a window.
+        # Changing only QWindow.transientParent after show updates Qt's input
+        # checks but leaves Windows stacking/activation with the previous owner.
+        # Hide/show keeps the widget, document and session lifetime intact.
+        if visible:
+            window.hide()
+        native.setTransientParent(handle)
+        if visible:
+            without_activation = window.testAttribute(Qt.WA_ShowWithoutActivating)
+            if not foreground:
+                window.setAttribute(Qt.WA_ShowWithoutActivating)
+            window.show()
+            window.setAttribute(Qt.WA_ShowWithoutActivating, without_activation)
 
     def navigate(self, owner, requests, *, selected_path=None, expected_sha256=None, saved=None):
         if self._closed:
@@ -344,7 +378,8 @@ class OriginalNavigationManager(QObject):
 
         dialog.finished.connect(finished)
         dialog.show()
-        self._refresh_transients()
+        self._foreground_window = weakref.ref(dialog)
+        self._schedule_refresh_transients()
 
     def _open(self, target, selected_path=None, expected_sha256=None, saved=None):
         if self._closed:
@@ -377,9 +412,8 @@ class OriginalNavigationManager(QObject):
             operation.navigate_target(target)
             if operation.viewer is not None:
                 operation.viewer.show()
-                self._refresh_transients()
-                operation.viewer.raise_()
-                operation.viewer.activateWindow()
+                self._foreground_window = weakref.ref(operation.viewer)
+                self._schedule_refresh_transients()
             return
         if len(self.operations) >= MAX_ORIGINAL_WINDOWS:
             self._notice(
@@ -397,7 +431,7 @@ class OriginalNavigationManager(QObject):
         )
         self.operations[key] = operation
         operation_ref = weakref.ref(operation)
-        operation.status_changed.connect(self._refresh_transients)
+        operation.status_changed.connect(self._schedule_refresh_transients)
         operation.profile_read_scope.connect(self._original_read_scope)
         operation.finished.connect(lambda success: self._open_finished(operation_ref, success))
         operation.destroyed.connect(lambda *_args: self._operation_destroyed(key, operation_ref))
@@ -425,7 +459,8 @@ class OriginalNavigationManager(QObject):
         # Retain Python wrappers without assigning the origin ownership.
         self.choices.add(notice)
         notice.finished.connect(lambda _result: self.choices.discard(notice))
-        self._refresh_transients()
+        self._foreground_window = weakref.ref(notice)
+        self._schedule_refresh_transients()
 
     def close(self):
         if self._closed:

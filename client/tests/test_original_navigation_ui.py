@@ -957,14 +957,15 @@ def test_retired_chooser_cannot_accept_again_with_same_navigation_generation(mon
     assert not opened and not manager.choices
 
 
-def test_native_modal_origin_accepts_input_and_raw_shutdown(tmp_path):
-    """Run without offscreen: a real mouse click must change the page under exec()."""
+def test_native_modal_origin_accepts_input_and_raw_shutdown(tmp_path, journey_artifacts):
+    """Check native ownership/hit testing, not only synthetic widget events."""
     script = textwrap.dedent("""
-        import gc,hashlib,sys,time
+        import ctypes,gc,hashlib,sys
+        from ctypes import wintypes
         from pathlib import Path
         from PySide6.QtCore import QTimer,Qt,QEvent,QCoreApplication
         from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QApplication,QDialog
+        from PySide6.QtWidgets import QApplication,QDialog,QLineEdit,QVBoxLayout
         from shiboken6 import isValid
         from parsetrail.core.source_evidence import PdfLine
         from parsetrail.core.original_navigation import OriginalTarget
@@ -975,18 +976,37 @@ def test_native_modal_origin_accepts_input_and_raw_shutdown(tmp_path):
         source=synthetic_pdf(); path=Path(sys.argv[1]);path.write_bytes(source)
         digest=hashlib.sha256(source).hexdigest()
         manager=OriginalNavigationManager(None)
-        origin=QDialog();origin.setWindowModality(Qt.ApplicationModal);origin.resize(400,250)
         errors=[]; observations=[]
+        artifacts=Path(sys.argv[2])
+        if sys.platform=='win32':
+            user32=ctypes.WinDLL('user32',use_last_error=True)
+            user32.GetWindow.argtypes=[wintypes.HWND,wintypes.UINT]
+            user32.GetWindow.restype=wintypes.HWND
+            user32.GetAncestor.argtypes=[wintypes.HWND,wintypes.UINT]
+            user32.GetAncestor.restype=wintypes.HWND
+            user32.WindowFromPoint.argtypes=[wintypes.POINT]
+            user32.WindowFromPoint.restype=wintypes.HWND
+        def native_check(viewer,origin):
+            assert viewer.parent() is None
+            assert viewer.windowHandle().transientParent() is origin.windowHandle()
+            if sys.platform=='win32':
+                assert user32.GetWindow(int(viewer.winId()),4)==int(origin.winId()), 'Native owner still wrong'
+                point=viewer.next_page.mapToGlobal(viewer.next_page.rect().center())
+                hit=user32.WindowFromPoint(wintypes.POINT(point.x(),point.y()))
+                assert user32.GetAncestor(hit,2)==int(viewer.winId()), 'Viewer covered by modal origin'
         def check():
             try:
                 op=manager.operations[digest]
                 if op.pending: QTimer.singleShot(10,check);return
                 viewer=op.viewer
                 assert viewer.ready and origin.isVisible()
-                manager._refresh_transients()
-                assert viewer.windowHandle().transientParent() is origin.windowHandle()
+                if manager._modal_timer.isActive(): QTimer.singleShot(10,check);return
+                native_check(viewer,origin)
                 QTest.mouseClick(viewer.next_page,Qt.LeftButton)
                 assert viewer.page.value()==2, 'Modal origin blocked page input'
+                assert draft.text()=='Retained closure draft'
+                assert viewer.grab().save(str(artifacts/f'modal-original-{cycle}.png'))
+                assert origin.grab().save(str(artifacts/f'retained-origin-{cycle}.png'))
                 origin.accept()
                 QTest.mouseClick(viewer.previous_page,Qt.LeftButton)
                 assert viewer.page.value()==1 and viewer.isVisible()
@@ -995,16 +1015,31 @@ def test_native_modal_origin_accepts_input_and_raw_shutdown(tmp_path):
         def start():
             manager.navigate(origin,OriginalTarget(digest,'.pdf',PdfLine(kind='pdf_line',page=1,line=1)),selected_path=path,expected_sha256=digest)
             QTimer.singleShot(10,check)
-        QTimer.singleShot(0,start)
-        QTimer.singleShot(10000,origin.reject)
-        origin.exec()
-        assert not errors, errors
-        assert observations,'No native observation'
-        viewer=observations[0]
-        origin.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
-        assert isValid(viewer) and viewer.isVisible()
-        QTest.mouseClick(viewer.next_page,Qt.LeftButton)
-        assert viewer.page.value()==2
+        for cycle in range(3):
+            origin=QDialog();origin.setWindowTitle('Synthetic account closure draft')
+            origin.setWindowModality(Qt.ApplicationModal);origin.resize(900,700)
+            layout=QVBoxLayout(origin);draft=QLineEdit('Retained closure draft');layout.addWidget(draft)
+            QTimer.singleShot(0,start)
+            deadline=QTimer(origin);deadline.setSingleShot(True);deadline.timeout.connect(origin.reject);deadline.start(10000)
+            origin.exec()
+            assert not errors, errors
+            assert len(observations)==cycle+1,'No native observation'
+            viewer=observations[-1]
+            assert all(item is viewer for item in observations), 'Reopen lost the session viewer'
+            origin.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
+            app.processEvents()
+            assert isValid(viewer) and viewer.isVisible()
+            assert viewer.windowHandle().transientParent() is None
+            if sys.platform=='win32': assert not user32.GetWindow(int(viewer.winId()),4)
+            QTest.mouseClick(viewer.next_page,Qt.LeftButton)
+            assert viewer.page.value()==2
+        viewer.close();QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
+        assert not isValid(viewer)
+        manager.navigate(None,OriginalTarget(digest,'.pdf',PdfLine(kind='pdf_line',page=1,line=1)),selected_path=path,expected_sha256=digest)
+        from client.tests.test_document_viewer import wait_until
+        wait_until(lambda: not manager.operations[digest].pending)
+        viewer=manager.operations[digest].viewer
+        assert viewer.ready and viewer.isVisible()
         manager.close();QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
         assert not isValid(viewer)
         gc.collect();print('native modal input and destruction passed',flush=True)
@@ -1014,12 +1049,12 @@ def test_native_modal_origin_accepts_input_and_raw_shutdown(tmp_path):
     env["PYTHONPATH"] = os.pathsep.join((str(root), str(root / "client/src"), str(root / "client")))
     env.pop("QT_QPA_PLATFORM", None)
     result = subprocess.run(
-        [sys.executable, "-c", script, str(tmp_path / "native-synthetic.pdf")],
+        [sys.executable, "-c", script, str(tmp_path / "native-synthetic.pdf"), str(journey_artifacts)],
         cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=40,
     )
     assert result.returncode == 0, result.stderr + result.stdout
     assert "native modal input and destruction passed" in result.stdout
