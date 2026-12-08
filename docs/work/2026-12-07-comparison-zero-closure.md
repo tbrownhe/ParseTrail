@@ -314,3 +314,28 @@ region bounds and brush patterns, including leading/trailing gaps and coverage
 from another account. Inspect native 900x700 and 1280x800 results and raw process
 completion. Use proportionate independent review; this is a presentation correction
 to the already-discovered journey, not a new workflow or schema change.
+
+Correction completed: both on-plot cutoff captions/state/positioning code are
+removed; cutoff bands and adjacent inspection-date qualifications remain. Stacked
+charts now match the single chart's solid gray gaps and blue-gray diagonal history
+pattern. Overlay intersects true gaps separately from combined unestablished
+ranges, subtracting the shared gaps to obtain the hatched regions. Summary rows
+and captions preserve the uncertainty qualification. No core, schema, original or
+query behavior changed.
+
+Verification: actual synthetic Wells Fargo PDFs and an explicitly bounded OCCU
+March statement are parsed/imported/bound before real snapshots are rendered.
+Tests compare exact regions, RGBA and brush styles in single/stacked/overlay views,
+including leading/trailing gaps and clearing both aggregate treatments during the
+OCCU period. Null loan period starts remain null and no journals are created.
+Independent review passed 8 focused cases in 5.23s plus 10,000 deterministic range
+checks against integer-day set arithmetic; no actionable findings remain.
+
+Final Windows native chart/comparison/workspace/closure/zero suite: **80 passed in
+40.49s, raw exit 0**; changed-file Ruff and diff checks pass. The previously recorded
+COM startup diagnostic persists without suppressed GC/assertions. Native images
+at 900x700 and 1280x800 are under `scratch/comparison-wells-coverage-final`.
+Primary inspected the 900px overlay/stacked images: pattern, gray tails, clear
+March coverage and unobscured Today are visible. This targeted visual/functional
+regression supplements the prior fresh discovery; no new owner/platform acceptance
+is inferred. All test apps and writers stopped before commit hooks.

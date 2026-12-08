@@ -8,6 +8,7 @@ import pyqtgraph as pg
 import pytest
 from parsetrail.core.account_comparison import ComparisonItem, ComparisonSnapshot
 from parsetrail.core.account_workspace import AccountWorkspaceInterval, AccountWorkspaceReference
+from parsetrail.gui.account_charts import AccountHistoryChart
 from parsetrail.gui.account_comparison import AccountComparison
 from parsetrail.gui.account_workspace import _AccountPicker
 from parsetrail.gui.workspace_window import WorkspaceWindow
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox
 from shiboken6 import isValid
 
 from .qt_journey_helpers import JourneyArtifacts, ModalSteps
-from .test_account_charts import _point, _series, _snapshot
+from .test_account_charts import _import_wells_history, _point, _series, _snapshot
 from .test_account_documents_browser import select_account
 from .test_account_workspace_ui import dispose, settled
 from .test_document_browser import wait_for_inventory
@@ -95,7 +96,7 @@ def test_all_date_axes_lock_from_nonfirst_panel_and_mode_switch_keeps_window(com
     assert all(p.viewRange()[0] == pytest.approx(other) for p in comparison.plots)
     comparison.mode.setCurrentIndex(comparison.mode.findData("overlay"))
     assert comparison.plots[0].viewRange()[0] == pytest.approx(other)
-    assert "any selected account" in comparison.coverage.text()
+    assert "all selected accounts have coverage gaps" in comparison.coverage.text()
     first = tuple(band.getRegion() for _, band in comparison._bands)
     assert first == ((date(2026, 11, 8).toordinal(), date(2026, 11, 10).toordinal()),)
     comparison.table.selectRow(2)
@@ -128,6 +129,140 @@ def test_overlay_intersects_merged_gaps_but_stacked_retains_each_account(compari
     comparison.set_snapshot(replace(snapshot, account_ids=(first.account_id, second.account_id), items=(first, second)))
     assert not regions()
     assert "unavailable" in comparison.coverage.text().lower()
+
+
+def test_gap_and_uncertain_adjacent_boundaries_remain_separate(comparison):
+    snapshot = comparison.snapshot
+    first, second = snapshot.items[:2]
+
+    def interval(a, b, kind):
+        return AccountWorkspaceInterval(date(2026, 11, a), date(2026, 11, b), kind)
+
+    first = replace(
+        first, history=replace(first.history, intervals=(interval(1, 5, "gap"), interval(5, 10, "uncertain_coverage")))
+    )
+    second = replace(
+        second,
+        history=replace(second.history, intervals=(interval(1, 7, "gap"), interval(7, 12, "uncertain_coverage"))),
+    )
+    comparison.set_snapshot(replace(snapshot, account_ids=(first.account_id, second.account_id), items=(first, second)))
+    regions = {band.data(0): band.getRegion() for _, band in comparison._bands}
+    assert regions == {
+        "gap": (date(2026, 11, 1).toordinal(), date(2026, 11, 5).toordinal()),
+        "uncertain_coverage": (date(2026, 11, 5).toordinal(), date(2026, 11, 10).toordinal()),
+    }
+    assert all(
+        band.brush.style() == (Qt.BDiagPattern if band.data(0) == "uncertain_coverage" else Qt.SolidPattern)
+        for _, band in comparison._bands
+    )
+
+
+@pytest.mark.parametrize("size", [(900, 700), (1280, 800)])
+def test_parsed_wells_history_matches_single_and_stacked_and_known_statement_clears_overlay(
+    comparison, qtbot, qapp, tmp_path, journey_artifacts, size
+):
+    from pathlib import Path
+
+    from parsetrail.core.profile_store import FinancialAccount, ProfileStore
+    from parsetrail.core.source_pipeline import build_source_evidence
+
+    from devtools.parser_engine_pilot.synthetic_family_sources import pdf_document, text_page
+
+    profile = tmp_path / "parsed-coverage.db"
+    definition = (
+        Path(__file__).parents[2] / "devtools/parser_engine_pilot/occu-bank-pilot-definition.json"
+    ).read_bytes()
+    content = pdf_document(
+        (
+            text_page(
+                "Oregon Community Credit Union MemberNumber",
+                "FROM 03/01/26",
+                "TO 03/31/26",
+                "XXXXXX1234 - PRIMARY SAVINGS .",
+                "Previous Balance.................... $100.00",
+                "Ending Balance...................... $100.00",
+                "XXXXXX5678 - REMARKABLE CHECKING .",
+                "Previous Balance.................... $200.00",
+                "Ending Balance...................... $195.00",
+                "03/10 # Payment ($5.00) $195.00",
+            ),
+        )
+    )
+    with ProfileStore.create(profile) as store:
+        _import_wells_history(store)
+        store.add_financial_account(
+            FinancialAccount("cash", "Covered checking", "asset", None, product_type="checking")
+        )
+        evidence = build_source_evidence(content, definition, suffix=".pdf")
+        store.import_source(content, definition, evidence, suffix=".pdf")
+        section = next(item for item in evidence.payload.accounts if item.source_identity == "5678")
+        store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "cash")
+        scope = {"start": date(2025, 12, 6), "end": date(2026, 12, 7), "as_of": date(2026, 12, 6)}
+        snapshot = store.account_comparison_snapshot(("loan", "cash"), **scope)
+        single_snapshot = store.account_history_snapshot("loan", point_budget=10000, **scope)
+        assert store.connection.execute("SELECT COUNT(*) FROM SourceFacts WHERE start_iso IS NULL").fetchone() == (2,)
+        assert store.connection.execute("SELECT COUNT(*) FROM SourceFacts WHERE start_iso IS NOT NULL").fetchone() == (
+            1,
+        )
+        assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
+
+    def bands(plot):
+        return sorted(
+            (band.data(0), band.getRegion(), band.brush.style(), band.brush.color().getRgb())
+            for band in plot.getPlotItem().items
+            if isinstance(band, pg.LinearRegionItem) and band.data(0) in {"gap", "uncertain_coverage"}
+        )
+
+    def days(a, b):
+        return (date.fromisoformat(a).toordinal(), date.fromisoformat(b).toordinal())
+
+    single = AccountHistoryChart()
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    try:
+        single.resize(*size)
+        single.set_snapshot(single_snapshot)
+        single.show()
+        qtbot.wait(30)
+        expected_single = [
+            ("gap", days("2025-12-06", "2026-01-15"), Qt.SolidPattern, (90, 90, 90, 35)),
+            ("gap", days("2026-12-01", "2026-12-07"), Qt.SolidPattern, (90, 90, 90, 35)),
+            ("uncertain_coverage", days("2026-01-15", "2026-12-01"), Qt.BDiagPattern, (90, 125, 150, 45)),
+        ]
+        assert bands(single.plot) == expected_single
+        artifacts.capture("01-parsed-wells-single", single)
+        single.hide()
+        comparison.resize(*size)
+        comparison.set_snapshot(snapshot)
+        assert bands(comparison.plots[0]) == [
+            *expected_single[:2],
+            ("uncertain_coverage", days("2026-01-15", "2026-03-01"), Qt.BDiagPattern, (90, 125, 150, 45)),
+            ("uncertain_coverage", days("2026-04-01", "2026-12-01"), Qt.BDiagPattern, (90, 125, 150, 45)),
+        ]
+        assert "statement periods uncertain" in comparison.table.item(0, 4).text()
+        assert "Hatched" in comparison.coverage.text()
+        artifacts.capture("02-parsed-wells-overlay", comparison)
+        comparison.mode.setCurrentIndex(comparison.mode.findData("stacked"))
+        qtbot.wait(30)
+        assert bands(comparison.plots[0]) == expected_single
+        assert bands(comparison.plots[1]) == [
+            ("gap", days("2025-12-06", "2026-03-01"), Qt.SolidPattern, (90, 90, 90, 35)),
+            ("gap", days("2026-04-01", "2026-12-07"), Qt.SolidPattern, (90, 90, 90, 35)),
+        ]
+        artifacts.capture("03-parsed-wells-stacked", comparison)
+        for plot in (single.plot, *comparison.plots):
+            assert not any(
+                isinstance(i, pg.TextItem) and "Not evaluated" in i.toPlainText() for i in plot.getPlotItem().items
+            )
+            assert any(
+                isinstance(i, pg.LinearRegionItem) and i.data(0) == "outside_inspection"
+                for i in plot.getPlotItem().items
+            )
+        assert "not evaluated" in single.scope_label.text() and "not evaluated" in comparison.status.text()
+    finally:
+        single.close()
+        single.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        assert not isValid(single)
 
 
 @pytest.mark.parametrize("size", [(900, 700), (1280, 800)])
@@ -228,26 +363,23 @@ def test_near_today_endings_reserve_visible_pixels_through_zoom_resize_and_mode_
 
 
 @pytest.mark.parametrize("mode", ["overlay", "stacked"])
-def test_historical_cutoff_label_stays_inside_visible_band(comparison, qtbot, mode):
+def test_historical_cutoff_band_retains_persistent_qualification_without_plot_label(comparison, qtbot, mode):
     comparison.mode.setCurrentIndex(comparison.mode.findData(mode))
     cutoff = comparison.snapshot.as_of.toordinal() + 1
     today = date.today().toordinal()
     assert "Data through 2026-11-30; later dates not evaluated" in comparison.status.text()
     comparison.set_visible_window((cutoff - 1, today))
     qtbot.wait(20)
-    for plot, label, start, _end in comparison._cutoff_labels:
-        assert label.isVisible()
-        assert label.toPlainText() == "After cutoff\nNot evaluated"
-        rectangle = label.mapRectToScene(label.boundingRect())
-        viewport = plot.getViewBox().sceneBoundingRect()
-        band_left = plot.getViewBox().mapViewToScene(QPointF(start, 0)).x()
-        assert rectangle.left() >= band_left
-        assert rectangle.right() < viewport.right()
-        assert rectangle.top() >= viewport.top()
-    comparison.set_visible_window((cutoff - 20, cutoff - 1))
-    assert all(not label.isVisible() for _, label, _, _ in comparison._cutoff_labels)
-    comparison.set_visible_window((cutoff - 1000, cutoff + 0.01))
-    assert all(not label.isVisible() for _, label, _, _ in comparison._cutoff_labels)
+    for plot in comparison.plots:
+        bands = [
+            i
+            for i in plot.getPlotItem().items
+            if isinstance(i, pg.LinearRegionItem) and i.data(0) == "outside_inspection"
+        ]
+        assert len(bands) == 1 and bands[0].getRegion() == (cutoff, today)
+        assert not any(
+            isinstance(i, pg.TextItem) and "Not evaluated" in i.toPlainText() for i in plot.getPlotItem().items
+        )
     assert "later dates not evaluated" in comparison.status.text()
 
 

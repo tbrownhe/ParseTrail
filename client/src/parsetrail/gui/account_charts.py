@@ -347,7 +347,7 @@ class AccountHistoryChart(QWidget):
         self.snapshot = None
         self._extents = ()
         self.plot.clear()
-        self.zero_line = self.today_line = self._after_cutoff_label = self._empty_label = None
+        self.zero_line = self.today_line = self._empty_label = None
         self.plot.hide()
         self.scope_label.clear()
         self.status_label.setText("Select an account to inspect its history.")
@@ -408,7 +408,7 @@ class AccountHistoryChart(QWidget):
             )
         )
         self.plot.clear()
-        self.zero_line = self.today_line = self._after_cutoff_label = self._empty_label = None
+        self.zero_line = self.today_line = self._empty_label = None
         self.plot.setLabel("left", f"{snapshot.currency} · {meaning}")
         self.plot.setLabel("bottom", "Calendar date")
         rows, notes, extents = [], list(snapshot.qualifications), []
@@ -865,19 +865,10 @@ class AccountHistoryChart(QWidget):
                 band.setZValue(-20)
                 band.setData(0, "outside_inspection")
                 self.plot.addItem(band, ignoreBounds=True)
-                self._after_cutoff_label = pg.TextItem(
-                    "After inspection cutoff\nNot evaluated",
-                    color="#685675",
-                    anchor=(0.5, 0.5),
-                    fill=(255, 255, 255, 200),
-                )
-                self.plot.addItem(self._after_cutoff_label, ignoreBounds=True)
         self.today_line.setValue(today)
         low, high = self.plot.viewRange()[1]
         if self._empty_label is not None:
             self._empty_label.setPos((start + cutoff) / 2, low + (high - low) * 0.6)
-        if self._after_cutoff_label is not None:
-            self._after_cutoff_label.setPos((data_cutoff + 1 + today) / 2, low + (high - low) * 0.9)
         self._position_event_labels()
 
     def _position_event_labels(self, *_args):

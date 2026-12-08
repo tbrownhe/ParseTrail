@@ -644,50 +644,54 @@ def test_actual_csv_history_shades_only_outside_captured_activity_span(
     assert chart.grab().save(str(journey_artifacts / f"csv-activity-bands-{width}.png"))
 
 
-@pytest.mark.parametrize("width,height", [(900, 700), (1280, 800)])
-def test_wells_statement_history_is_patterned_with_zero_and_today_guides(
-    chart, qtbot, tmp_path, journey_artifacts, width, height
-):
-    import pyqtgraph as pg
-    from parsetrail.core.profile_store import FinancialAccount, ProfileStore
+def _import_wells_history(store):
+    """Real synthetic PDFs admitted through the Wells parser and source store."""
+    from parsetrail.core.profile_store import FinancialAccount
     from parsetrail.core.source_pipeline import build_source_evidence
 
     from devtools.parser_engine_pilot.synthetic_family_sources import pdf_document, text_page
     from devtools.parser_engine_pilot.test_wells_loan_lines import DEFINITION
 
-    with ProfileStore.create(tmp_path / "wf-chart.db") as store:
-        store.add_financial_account(
-            FinancialAccount(
-                "loan",
-                "Synthetic Wells loan",
-                "liability",
-                None,
-                product_type="loan",
-                tracking_scope="principal_component",
+    store.add_financial_account(
+        FinancialAccount(
+            "loan",
+            "Synthetic Wells loan",
+            "liability",
+            None,
+            product_type="loan",
+            tracking_scope="principal_component",
+        )
+    )
+    for close, payment, opening, ending in [
+        ("01/31/26", "01/15/26", "100.00", "80.00"),
+        ("11/30/26", "11/15/26", "80.00", "60.00"),
+    ]:
+        content = pdf_document(
+            (
+                text_page(
+                    "Account Number 12345678901234",
+                    f"Statement Date {close}",
+                    f"Prior Principal Balance ${opening}",
+                    f"{payment} INTEREST PAYMENT $1.00",
+                    f"{payment} PRINCIPAL PAYMENT $20.00",
+                    f"{close} Ending Principal Balance ${ending}*",
+                ),
             )
         )
-        for close, payment, opening, ending in [
-            ("01/31/26", "01/15/26", "100.00", "80.00"),
-            ("11/30/26", "11/15/26", "80.00", "60.00"),
-        ]:
-            content = pdf_document(
-                (
-                    text_page(
-                        "Account Number 12345678901234",
-                        f"Statement Date {close}",
-                        f"Prior Principal Balance ${opening}",
-                        f"{payment} INTEREST PAYMENT $1.00",
-                        f"{payment} PRINCIPAL PAYMENT $20.00",
-                        f"{close} Ending Principal Balance ${ending}*",
-                    ),
-                )
-            )
-            evidence = build_source_evidence(content, DEFINITION, suffix=".pdf")
-            store.import_source(content, DEFINITION, evidence, suffix=".pdf")
-            section = evidence.payload.accounts[0]
-            store.bind_source_account(
-                evidence.source_sha256, section.source_identity, section.source_identity_form, "loan"
-            )
+        evidence = build_source_evidence(content, DEFINITION, suffix=".pdf")
+        store.import_source(content, DEFINITION, evidence, suffix=".pdf")
+        section = evidence.payload.accounts[0]
+        store.bind_source_account(evidence.source_sha256, section.source_identity, section.source_identity_form, "loan")
+
+
+@pytest.mark.parametrize("width,height", [(900, 700), (1280, 800)])
+def test_wells_statement_history_is_patterned_with_zero_and_today_guides(
+    chart, qtbot, tmp_path, journey_artifacts, width, height
+):
+    from parsetrail.core.profile_store import ProfileStore
+
+    with ProfileStore.create(tmp_path / "wf-chart.db") as store:
+        _import_wells_history(store)
         snapshot = store.account_history_snapshot(
             "loan", start=date(2025, 12, 6), end=date(2026, 12, 7), as_of=date(2026, 12, 6), point_budget=10000
         )
@@ -708,6 +712,10 @@ def test_wells_statement_history_is_patterned_with_zero_and_today_guides(
     assert uncertain[0].brush.style() == Qt.BDiagPattern
     assert chart.zero_line.value() == 0 and chart.today_line.value() == date.today().toordinal()
     assert "statement bounds uncertain" in chart.status_label.text()
+    assert not any(
+        isinstance(item, pg.TextItem) and "Not evaluated" in item.toPlainText()
+        for item in chart.plot.getPlotItem().items
+    )
     assert chart.grab().save(str(journey_artifacts / f"wells-guides-{width}.png"))
 
 

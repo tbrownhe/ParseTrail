@@ -62,9 +62,51 @@ GAPS = frozenset(
         "before_asset_evidence",
         "ownership_unknown",
         "ownership_ended",
-        "uncertain_coverage",
     }
 )
+
+
+def _merge_ranges(ranges):
+    merged = []
+    for lo, hi in sorted(ranges):
+        if merged and lo <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
+def _intersect_ranges(first, second):
+    result = []
+    i = j = 0
+    while i < len(first) and j < len(second):
+        lo, hi = max(first[i][0], second[j][0]), min(first[i][1], second[j][1])
+        if lo < hi:
+            result.append((lo, hi))
+        if first[i][1] <= second[j][1]:
+            i += 1
+        else:
+            j += 1
+    return result
+
+
+def _subtract_ranges(ranges, removed):
+    result = []
+    j = 0
+    for lo, hi in ranges:
+        while j < len(removed) and removed[j][1] <= lo:
+            j += 1
+        k = j
+        while k < len(removed) and removed[k][0] < hi:
+            if lo < removed[k][0]:
+                result.append((lo, removed[k][0]))
+            lo = max(lo, removed[k][1])
+            if lo >= hi:
+                break
+            k += 1
+        if lo < hi:
+            result.append((lo, hi))
+    return result
 
 
 def measure(history):
@@ -96,7 +138,6 @@ class AccountComparison(QWidget):
         self._panels = []
         self._markers = []
         self._bands = []
-        self._cutoff_labels = []
         self._submenus = []
         self._colors = {}
         self._pending_route = None
@@ -239,9 +280,11 @@ class AccountComparison(QWidget):
                 provider = overview.institution_name or "Institution unspecified"
                 warnings = [*history.qualifications, *(a.message for a in overview.attention)]
                 gap = any(i.kind in GAPS for i in history.intervals)
+                uncertain = any(i.kind == "uncertain_coverage" for i in history.intervals)
                 status = (
                     overview.lifecycle_state
                     + (" · coverage gaps" if gap else "")
+                    + (" · statement periods uncertain" if uncertain else "")
                     + (" · limited" if history.limited else "")
                 )
                 values = (
@@ -303,7 +346,6 @@ class AccountComparison(QWidget):
     def _clear_plots(self):
         self._markers = []
         self._bands = []
-        self._cutoff_labels = []
         self._plots = []
         for panel in self._panels:
             self.charts_layout.removeWidget(panel)
@@ -386,10 +428,8 @@ class AccountComparison(QWidget):
                         pen=pg.mkPen(None),
                     )
                     after.setZValue(-12)
+                    after.setData(0, "outside_inspection")
                     plot.addItem(after, ignoreBounds=True)
-                    label = pg.TextItem("After cutoff\nNot evaluated", color="#685675", anchor=(1, 0))
-                    plot.addItem(label, ignoreBounds=True)
-                    self._cutoff_labels.append((plot, label, cutoff.toordinal() + 1, date.today().toordinal()))
                 layout.addWidget(plot)
                 self.charts_layout.addWidget(panel, 1 if not stacked else 0)
                 self._panels.append(panel)
@@ -477,7 +517,11 @@ class AccountComparison(QWidget):
         stacked = self.mode.currentData() == "stacked"
         if stacked:
             groups = [
-                (plot, self._uncovered_ranges(item.history))
+                (
+                    plot,
+                    self._interval_ranges(item.history, GAPS),
+                    self._interval_ranges(item.history, {"uncertain_coverage"}),
+                )
                 for plot, item in zip(self._plots, self.snapshot.items, strict=True)
             ]
         elif any(item.history is None for item in self.snapshot.items):
@@ -485,44 +529,40 @@ class AccountComparison(QWidget):
             # none of the selected accounts has coverage in a particular region.
             groups = []
         else:
-            ranges = None
+            solid = unestablished = None
             for item in self.snapshot.items:
-                uncovered = self._uncovered_ranges(item.history)
-                ranges = (
-                    uncovered
-                    if ranges is None
-                    else [(max(a, c), min(b, d)) for a, b in ranges for c, d in uncovered if max(a, c) < min(b, d)]
-                )
-            groups = [(self._plots[0], ranges or [])]
-        for plot, ranges in groups:
-            for lo, hi in ranges:
-                band = pg.LinearRegionItem(
-                    (lo, hi), movable=False, brush=pg.mkBrush(90, 90, 90, 30), pen=pg.mkPen(None)
-                )
-                band.setZValue(-10)
-                plot.addItem(band, ignoreBounds=True)
-                self._bands.append((plot, band))
+                gaps = self._interval_ranges(item.history, GAPS)
+                uncertain = self._interval_ranges(item.history, {"uncertain_coverage"})
+                absent = _merge_ranges([*gaps, *uncertain])
+                solid = gaps if solid is None else _intersect_ranges(solid, gaps)
+                unestablished = absent if unestablished is None else _intersect_ranges(unestablished, absent)
+            groups = [(self._plots[0], solid or [], _subtract_ranges(unestablished or [], solid or []))]
+        for plot, solid, uncertain in groups:
+            for kind, ranges in (("gap", solid), ("uncertain_coverage", uncertain)):
+                for lo, hi in ranges:
+                    brush = pg.mkBrush((90, 125, 150, 45) if kind == "uncertain_coverage" else (90, 90, 90, 35))
+                    if kind == "uncertain_coverage":
+                        brush.setStyle(Qt.BDiagPattern)
+                    band = pg.LinearRegionItem((lo, hi), movable=False, brush=brush, pen=pg.mkPen(None))
+                    band.setZValue(-10)
+                    band.setData(0, kind)
+                    plot.addItem(band, ignoreBounds=True)
+                    self._bands.append((plot, band))
 
-    def _uncovered_ranges(self, history):
+    def _interval_ranges(self, history, kinds):
         if history is None:
             return []
         start = self._bounds()[0]
         end = min(self.snapshot.end.toordinal(), self.snapshot.as_of.toordinal() + 1)
         ranges = []
         for interval in history.intervals:
-            if interval.kind not in GAPS:
+            if interval.kind not in kinds:
                 continue
             lo = max(start, interval.start.toordinal() if interval.start else start)
             hi = min(end, interval.end.toordinal() if interval.end else end)
             if lo < hi:
                 ranges.append((lo, hi))
-        merged = []
-        for lo, hi in sorted(ranges):
-            if merged and lo <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
-            else:
-                merged.append((lo, hi))
-        return merged
+        return _merge_ranges(ranges)
 
     def _bounds(self):
         if self.snapshot is None:
@@ -560,15 +600,6 @@ class AccountComparison(QWidget):
     def _position_plot_labels(self, *_args):
         for plot in self._plots:
             _position_event_labels(plot)
-        for plot, label, start, end in self._cutoff_labels:
-            view = plot.getViewBox()
-            (left, right), (_, top) = view.viewRange()
-            visible_left, visible_right = max(left, start), min(right, end)
-            pixel_x, pixel_y = view.viewPixelSize()
-            # Leave space for the rotated Today label at the band's right edge.
-            required = (label.boundingRect().width() + 28) * abs(pixel_x)
-            label.setVisible(visible_right - visible_left >= required)
-            label.setPos(visible_right - 22 * abs(pixel_x), top - 6 * abs(pixel_y))
 
     def _x_changed(self, _view, window):
         if self._syncing_range:
@@ -595,7 +626,7 @@ class AccountComparison(QWidget):
             self.coverage.setText(
                 "Coverage unavailable for a selected account; overlay shading omitted."
                 if unavailable
-                else "Shaded: coverage is not established for any selected account."
+                else "Gray: all selected accounts have coverage gaps. Hatched: coverage remains uncertain for every account."
                 + (
                     " Assets use ownership/value evidence; other accounts use source coverage."
                     if self.snapshot
@@ -604,7 +635,7 @@ class AccountComparison(QWidget):
                 )
             )
         else:
-            self.coverage.setText("Each chart retains its own coverage. Right-click a dot for evidence.")
+            self.coverage.setText("Each chart retains its own coverage. Hatched: statement bounds uncertain.")
         self._coverage_bands()
 
     def _open_account(self, *_args):

@@ -204,8 +204,10 @@ Use **Fit charts** to restore the common range. There is no combined total.
 Account filtering preserves selected IDs. **Open account** drills into one account;
 **Back to comparison** restores the prior selection, layout and date context. Source
 dots retain right-click evidence access, and **View evidence** supports the selected
-summary row. Overlay shading marks dates where none of the selected accounts has
-coverage; stacked panels show their own coverage. Comparisons are limited to 12 canonical accounts
+summary row. Overlay gray marks shared coverage gaps; diagonal hatching marks
+recorded statement history with uncertain period boundaries when no selected
+account supplies established coverage. Stacked panels retain each account's gray
+gaps and hatched history. Comparisons are limited to 12 canonical accounts
 and 40,000 total points, at most 10,000 per account; material limits stay visible.
 No account is merged or financially reclassified by comparison.
 
