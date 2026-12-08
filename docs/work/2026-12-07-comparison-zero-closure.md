@@ -289,3 +289,28 @@ December 8 commits: plan `a551f3c`, ending facts `4925f44`, chart/coverage/navig
 hunks, with all writers, tests and source clients stopped for commit hooks. No live
 database migration or mutation was needed. The owner can review these refinements
 before any deferred identity, provider-continuity, rollover or settlement work.
+
+## Coverage presentation correction
+
+Owner reports that the cutoff caption clips/obscures Today and that Wells Fargo
+loan history is hatched individually but solid gray in comparison. ParseTrail
+closed confirmation received before editing. Root cause: comparison includes
+`uncertain_coverage` in its generic gap set, merging bounded statement history
+with genuinely uncovered dates.
+
+Remove the on-plot cutoff captions from both views; retain the subtle cutoff band
+and persistent inspected-date qualification. Preserve separate gray gap and
+diagonal uncertain-history treatments in stacked charts. In Overlay, gray requires
+all accounts to have an ordinary gap. Hatched regions require every account to
+lack established coverage but at least one to have uncertain recorded history.
+Any established coverage removes both aggregate gap treatments. Unavailable
+history keeps the existing explicit refusal to assert shared gaps. Do not change
+source period facts, infer full statement boundaries, read original blobs or add
+queries during rendering.
+
+Desktop owns both renderers and their focused tests; root owns docs/integration.
+Verify synthetic parsed Wells Fargo loan documents against single/stacked/overlay
+region bounds and brush patterns, including leading/trailing gaps and coverage
+from another account. Inspect native 900x700 and 1280x800 results and raw process
+completion. Use proportionate independent review; this is a presentation correction
+to the already-discovered journey, not a new workflow or schema change.
