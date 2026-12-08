@@ -1,8 +1,10 @@
 """Locked comparison axes, exact evidence routing and selection context."""
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from types import SimpleNamespace
 
+import pyqtgraph as pg
 import pytest
 from parsetrail.core.account_comparison import ComparisonItem, ComparisonSnapshot
 from parsetrail.core.account_workspace import AccountWorkspaceInterval, AccountWorkspaceReference
@@ -93,10 +95,136 @@ def test_all_date_axes_lock_from_nonfirst_panel_and_mode_switch_keeps_window(com
     assert all(p.viewRange()[0] == pytest.approx(other) for p in comparison.plots)
     comparison.mode.setCurrentIndex(comparison.mode.findData("overlay"))
     assert comparison.plots[0].viewRange()[0] == pytest.approx(other)
-    assert "only" in comparison.coverage.text()
+    assert "any selected account" in comparison.coverage.text()
     first = tuple(band.getRegion() for _, band in comparison._bands)
+    assert first == ((date(2026, 11, 8).toordinal(), date(2026, 11, 10).toordinal()),)
     comparison.table.selectRow(2)
-    assert first != tuple(band.getRegion() for _, band in comparison._bands)
+    assert first == tuple(band.getRegion() for _, band in comparison._bands)
+
+
+def test_overlay_intersects_merged_gaps_but_stacked_retains_each_account(comparison):
+    snapshot = comparison.snapshot
+    first, second = snapshot.items[:2]
+
+    def gap(a, b):
+        return AccountWorkspaceInterval(date(2026, 11, a), date(2026, 11, b), "gap")
+
+    first = replace(first, history=replace(first.history, intervals=(gap(1, 5), gap(5, 10), gap(20, 25))))
+    second = replace(second, history=replace(second.history, intervals=(gap(3, 7), gap(8, 22))))
+    comparison.set_snapshot(replace(snapshot, account_ids=(first.account_id, second.account_id), items=(first, second)))
+
+    def regions():
+        return tuple(tuple(band.getRegion()) for _, band in comparison._bands)
+
+    expected = ((3, 7), (8, 10), (20, 22))
+    assert regions() == tuple(tuple(date(2026, 11, day).toordinal() for day in pair) for pair in expected)
+    comparison.mode.setCurrentIndex(comparison.mode.findData("stacked"))
+    assert len(regions()) == 4
+    comparison.mode.setCurrentIndex(comparison.mode.findData("overlay"))
+    second = replace(second, history=replace(second.history, intervals=()))
+    comparison.set_snapshot(replace(snapshot, account_ids=(first.account_id, second.account_id), items=(first, second)))
+    assert not regions()
+    second = replace(second, history=None, error="Unavailable")
+    comparison.set_snapshot(replace(snapshot, account_ids=(first.account_id, second.account_id), items=(first, second)))
+    assert not regions()
+    assert "unavailable" in comparison.coverage.text().lower()
+
+
+@pytest.mark.parametrize("size", [(900, 700), (1280, 800)])
+def test_ending_markers_same_date_keep_accounts_and_date_basis_visible(
+    comparison, qtbot, qapp, journey_artifacts, size
+):
+    comparison.resize(*size)
+    snapshot = comparison.snapshot
+    labels = ("Closed", "Closed (inferred)", "Sold", "Closed by 2026-11-20 · actual date unknown")
+    items = []
+    for item, label in zip(snapshot.items, labels, strict=True):
+        point = _point("ending", day=20, amount=None, series="account_ending", basis=label)
+        items.append(
+            replace(
+                item, history=replace(item.history, series=(*item.history.series, _series("account_ending", (point,))))
+            )
+        )
+    comparison.set_snapshot(replace(snapshot, items=tuple(items)))
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    for mode in ("overlay", "stacked"):
+        comparison.mode.setCurrentIndex(comparison.mode.findData(mode))
+        comparison.set_visible_window((date(2026, 11, 10).toordinal(), date(2026, 11, 20).toordinal()))
+        qtbot.wait(20)
+        rectangles = []
+        for plot in comparison.plots:
+            lines = [i for i in plot.items() if isinstance(i, pg.InfiniteLine) and i.data(0)]
+            assert len(lines) == (4 if mode == "overlay" else 1)
+            for line in lines:
+                rectangle = line.label.mapRectToScene(line.label.boundingRect())
+                viewport = plot.getViewBox().sceneBoundingRect()
+                assert rectangle.right() <= viewport.right() + 1
+                assert rectangle.top() >= viewport.top() - 1
+                assert rectangle.bottom() <= viewport.bottom() + 1
+                assert line.label.angle == 90 and line.pen.style() == Qt.DotLine
+                rectangles.append(rectangle)
+        if mode == "overlay":
+            assert all(not a.intersects(b) for i, a in enumerate(rectangles) for b in rectangles[i + 1 :]), rectangles
+        else:
+            comparison.scroll.ensureWidgetVisible(comparison.plots[-1])
+        artifacts.capture(f"endings-{mode}", comparison)
+
+
+@pytest.mark.parametrize("size", [(900, 700), (1280, 800)])
+def test_near_today_endings_reserve_visible_pixels_through_zoom_resize_and_mode_changes(
+    comparison, qtbot, qapp, journey_artifacts, size
+):
+    today = date.today()
+    comparison.resize(*size)
+    snapshot = comparison.snapshot
+    items = []
+    for index, item in enumerate(snapshot.items):
+        day = today - timedelta(days=index + 1)
+        label = f"Closed by {day} · actual date unknown" if index == 0 else "Closed (inferred)"
+        point = replace(_point("ending", amount=None, series="account_ending", basis=label), date=day)
+        items.append(
+            replace(
+                item, history=replace(item.history, series=(*item.history.series, _series("account_ending", (point,))))
+            )
+        )
+    comparison.set_snapshot(
+        replace(snapshot, start=date(2018, 1, 1), end=today + timedelta(days=1), as_of=today, items=tuple(items))
+    )
+    artifacts = JourneyArtifacts(journey_artifacts, qapp, size)
+    for mode in ("overlay", "stacked", "overlay"):
+        comparison.mode.setCurrentIndex(comparison.mode.findData(mode))
+        for days in (None, 14):
+            target = (
+                (today - timedelta(days=days)).toordinal() if days else date(2018, 1, 1).toordinal(),
+                today.toordinal(),
+            )
+            comparison.set_visible_window(target)
+            qtbot.wait(20)
+            for plot in comparison.plots:
+                guides = [
+                    i
+                    for i in plot.getPlotItem().items
+                    if isinstance(i, pg.InfiniteLine) and getattr(i, "label", None) is not None
+                ]
+                assert any(i.label.toPlainText() == "Today" for i in guides)
+                rectangles = [i.label.mapRectToScene(i.label.boundingRect()) for i in guides]
+                assert all(
+                    not a.intersects(b) for index, a in enumerate(rectangles) for b in rectangles[index + 1 :]
+                ), (
+                    mode,
+                    days,
+                    [
+                        (i.label.toPlainText(), i.label.anchors, i.label.mapRectToScene(i.label.boundingRect()))
+                        for i in guides
+                    ],
+                )
+                assert all(i.value() == i.data(0).date.toordinal() for i in guides if i.data(0))
+                assert all(
+                    rectangle.right() <= plot.getViewBox().sceneBoundingRect().right() + 1 for rectangle in rectangles
+                )
+            if days is None:
+                artifacts.capture(f"near-today-{mode}", comparison)
+        comparison.resize(1280 if comparison.width() == 900 else 900, size[1])
 
 
 @pytest.mark.parametrize("mode", ["overlay", "stacked"])
@@ -183,7 +311,9 @@ def test_stacked_actual_dot_routes_only_its_account_and_stale_action_is_cancelle
 
 
 @pytest.mark.parametrize("size", [(900, 700), (1280, 800)])
-def test_comparison_real_sources_picker_filter_drilldown_and_return(qtbot, qapp, tmp_path, journey_artifacts, size):
+def test_comparison_real_sources_picker_filter_drilldown_and_return(
+    qtbot, qapp, tmp_path, journey_artifacts, size, monkeypatch
+):
     workspace, paths = occu_workspace(tmp_path, inactive_savings=True, count=1)
     assert workspace.import_files(paths, review_import=choose_occu).files[0].status == "imported"
     window = WorkspaceWindow(workspace)
@@ -259,6 +389,21 @@ def test_comparison_real_sources_picker_filter_drilldown_and_return(qtbot, qapp,
         settled(qtbot, view, "comparison")
         assert view.selected_ids == identities and comparison.visible_window() == pytest.approx(target)
         assert original_controls == (view.as_of.date(), view.range_start.date(), view.range_preset.currentData())
+        for route, method in (("account_closure", "_close_account"), ("account_edit", "_edit_selected_account")):
+            inspected = []
+            monkeypatch.setattr(window, method, lambda inspected=inspected: inspected.append(view.account_id))
+            # The linked account differs from the current list row; hidden
+            # selection must still target the reference and preserve Back.
+            target_account = identities[-1]
+            view.search.setText("no visible matches")
+            window._account_workspace_route(AccountWorkspaceReference(route, target_account, event_id="test-ending"))
+            assert inspected == [target_account]
+            assert view.selected_ids == (target_account,) and view.back_comparison.isVisible()
+            view.back_comparison.click()
+            settled(qtbot, view, "comparison")
+            assert view.selected_ids == identities and comparison.visible_window() == pytest.approx(target)
+            assert original_controls == (view.as_of.date(), view.range_start.date(), view.range_preset.currentData())
+            view.search.clear()
         view._save_presentation()
         window.refresh()
         wait_for_inventory(window)

@@ -1,8 +1,9 @@
 """Exact, accessible account-history presentation against synthetic DTOs."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 
+import pyqtgraph as pg
 import pytest
 from parsetrail.core.account_workspace import (
     AccountDailyBalanceReconstruction,
@@ -14,7 +15,7 @@ from parsetrail.core.account_workspace import (
     AccountWorkspaceReference,
     AccountWorkspaceSeries,
 )
-from parsetrail.gui.account_charts import AccountHistoryChart, CalendarAxis
+from parsetrail.gui.account_charts import AccountHistoryChart, CalendarAxis, _event_line
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from shiboken6 import isValid
 
@@ -165,6 +166,93 @@ def test_tangible_segments_audit_and_ownership_never_fabricate_zero(chart):
     assert len(chart.plot.listDataItems()) == 3
     assert chart.plot.listDataItems()[-1].opts["pen"] is None
     assert chart.plot.listDataItems()[-1].opts["symbol"] == "x"
+
+
+@pytest.mark.parametrize("width,height", [(900, 700), (1280, 800)])
+def test_ending_lines_have_rotated_date_basis_labels_and_exact_unknown_status_date(
+    chart, qtbot, journey_artifacts, width, height
+):
+    ref = AccountWorkspaceReference("asset_event", "cash", event_id="sale-1")
+    sold = _point("sold", day=13, amount=None, series="account_ending", basis="Sold", references=(ref,))
+    unknown = _point(
+        "closed",
+        day=20,
+        amount=None,
+        series="account_ending",
+        basis="Closed by 2026-11-20 · actual date unknown",
+        status="unknown",
+    )
+    chart.resize(width, height)
+    chart.set_snapshot(
+        _snapshot(
+            _series("source_observed", (_point("balance", amount=10000),)),
+            _series("account_ending", (sold, unknown)),
+            _series("ownership", (replace(sold, series="ownership"),)),
+        )
+    )
+    chart.show()
+    qtbot.wait(30)
+    lines = sorted(
+        (item for item in chart.plot.items() if isinstance(item, pg.InfiniteLine) and item.data(0)),
+        key=lambda line: line.value(),
+    )
+    assert len(lines) == 2
+    assert [line.value() for line in lines] == [sold.date.toordinal(), unknown.date.toordinal()]
+    assert all(line.pen.style() == Qt.DotLine and line.label.angle == 90 for line in lines)
+    assert "actual date unknown" in lines[-1].label.toPlainText()
+    assert chart.grab().save(str(journey_artifacts / f"ending-lines-{width}.png"))
+    chart.plot.setXRange(unknown.date.toordinal() - 6, unknown.date.toordinal(), padding=0)
+    qtbot.wait(20)
+    rectangle = lines[-1].label.mapRectToScene(lines[-1].label.boundingRect())
+    viewport = chart.plot.getViewBox().sceneBoundingRect()
+    assert rectangle.right() <= viewport.right() + 1
+    assert rectangle.top() >= viewport.top() - 1
+    assert chart.grab().save(str(journey_artifacts / f"ending-label-zoom-{width}.png"))
+
+
+def test_ending_label_preserves_literal_braces_in_names_and_evidence(chart):
+    point = _point("closure", amount=None, basis="Closed {case} at {value}")
+    line = _event_line(point, account_name="Retirement {IRA}")
+    chart.plot.addItem(line)
+    assert line.label.toPlainText() == "Retirement {IRA}\nClosed {case} at {value}"
+    assert "Retirement {IRA}" in line.toolTip() and "{value}" in line.toolTip()
+
+
+@pytest.mark.parametrize("size", [(900, 700), (1280, 800)])
+def test_yesterday_closure_label_does_not_collide_with_today_on_eight_year_axis(chart, qtbot, journey_artifacts, size):
+    today = date.today()
+    yesterday = today - timedelta(days=1)
+    point = replace(
+        _point("closed", amount=None, series="account_ending", basis=f"Closed by {yesterday} · actual date unknown"),
+        date=yesterday,
+    )
+    chart.resize(*size)
+    chart.set_snapshot(
+        _snapshot(
+            _series("account_ending", (point,)), start=date(2018, 1, 1), end=today + timedelta(days=1), as_of=today
+        )
+    )
+    chart.show()
+    for days in (None, 14):
+        start = today - timedelta(days=days) if days else date(2018, 1, 1)
+        chart.plot.setXRange(start.toordinal(), today.toordinal(), padding=0)
+        qtbot.wait(20)
+        line = next(
+            item for item in chart.plot.getPlotItem().items if isinstance(item, pg.InfiniteLine) and item.data(0)
+        )
+        event_rectangle = line.label.mapRectToScene(line.label.boundingRect())
+        today_rectangle = chart.today_line.label.mapRectToScene(chart.today_line.label.boundingRect())
+        assert not event_rectangle.intersects(today_rectangle)
+        assert line.value() == yesterday.toordinal()
+        assert event_rectangle.top() >= chart.plot.getViewBox().sceneBoundingRect().top() - 1
+        assert chart.grab().save(
+            str(journey_artifacts / f"yesterday-closure-{size[0]}-{'zoom' if days else 'all'}.png")
+        )
+    chart.resize(1280 if size[0] == 900 else 900, size[1])
+    qtbot.wait(20)
+    assert not line.label.mapRectToScene(line.label.boundingRect()).intersects(
+        chart.today_line.label.mapRectToScene(chart.today_line.label.boundingRect())
+    )
 
 
 @pytest.mark.parametrize("series_id", ["daily_reconstructed", "book"])

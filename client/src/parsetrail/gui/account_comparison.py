@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parsetrail.gui.account_charts import CalendarAxis, _amount
+from parsetrail.gui.account_charts import CalendarAxis, _amount, _event_line, _position_event_labels
 from parsetrail.gui.form_state import install_table_selection
 
 import pyqtgraph as pg  # isort: skip
@@ -52,6 +52,7 @@ VISIBLE_SERIES = frozenset(
         "reference_update",
         "tangible_observed",
         "tangible_estimated",
+        "account_ending",
     }
 )
 GAPS = frozenset(
@@ -148,7 +149,7 @@ class AccountComparison(QWidget):
         self.evidence_button = QPushButton("View evidence", self)
         self.evidence_button.clicked.connect(self._view_evidence)
         actions.addWidget(self.evidence_button)
-        self.coverage = QLabel("Select an account row for its coverage. Right-click a dot for evidence.", self)
+        self.coverage = QLabel("Shaded: coverage is not established for any selected account.", self)
         self.coverage.setWordWrap(True)
         actions.addWidget(self.coverage, 1)
         layout.addLayout(actions)
@@ -346,13 +347,13 @@ class AccountComparison(QWidget):
                     "Pan or scroll to zoom dates; all date axes stay locked. Right-click a dot for its evidence."
                 )
                 plot.setMouseEnabled(x=True, y=False)
-                plot.setMinimumHeight(180)
+                plot.setMinimumHeight(220 if stacked else 180)
                 plot.getAxis("left").setWidth(80)
                 plot.setLabel("left", "Value / amount owed")
                 plot.setLabel("bottom", "Calendar date")
                 plot.showGrid(x=True, y=True, alpha=0.15)
                 plot.getViewBox().sigXRangeChanged.connect(self._x_changed)
-                plot.getViewBox().sigResized.connect(self._position_cutoff_labels)
+                plot.getViewBox().sigResized.connect(self._position_plot_labels)
                 plot.scene().sigMouseClicked.connect(self._plot_clicked)
                 legend = (
                     plot.addLegend(offset=(6, 6), colCount=2, brush=pg.mkBrush(255, 255, 255, 215))
@@ -406,6 +407,15 @@ class AccountComparison(QWidget):
         legend_item = None
         for series in history.series:
             if series.series_id not in VISIBLE_SERIES:
+                continue
+            if series.series_id == "account_ending":
+                for point in series.points:
+                    line = _event_line(
+                        point,
+                        color=color,
+                        account_name=history.account_name if legend is not None else "",
+                    )
+                    plot.addItem(line, ignoreBounds=True)
                 continue
             groups = {}
             for point in series.points:
@@ -465,28 +475,54 @@ class AccountComparison(QWidget):
         if self.snapshot is None or not self._plots:
             return
         stacked = self.mode.currentData() == "stacked"
-        focus = self._focused_item()
-        items = list(zip(self._plots, self.snapshot.items, strict=True)) if stacked else [(self._plots[0], focus)]
-        for plot, item in items:
-            if item is None or item.history is None:
-                continue
-            for interval in item.history.intervals:
-                if interval.kind not in GAPS:
-                    continue
-                start, end = self._bounds()
-                lo = max(start, interval.start.toordinal() if interval.start else start)
-                hi = min(
-                    self.snapshot.end.toordinal(),
-                    interval.end.toordinal() if interval.end else self.snapshot.end.toordinal(),
+        if stacked:
+            groups = [
+                (plot, self._uncovered_ranges(item.history))
+                for plot, item in zip(self._plots, self.snapshot.items, strict=True)
+            ]
+        elif any(item.history is None for item in self.snapshot.items):
+            # An unavailable member cannot establish the universal claim that
+            # none of the selected accounts has coverage in a particular region.
+            groups = []
+        else:
+            ranges = None
+            for item in self.snapshot.items:
+                uncovered = self._uncovered_ranges(item.history)
+                ranges = (
+                    uncovered
+                    if ranges is None
+                    else [(max(a, c), min(b, d)) for a, b in ranges for c, d in uncovered if max(a, c) < min(b, d)]
                 )
-                if lo >= hi:
-                    continue
+            groups = [(self._plots[0], ranges or [])]
+        for plot, ranges in groups:
+            for lo, hi in ranges:
                 band = pg.LinearRegionItem(
                     (lo, hi), movable=False, brush=pg.mkBrush(90, 90, 90, 30), pen=pg.mkPen(None)
                 )
                 band.setZValue(-10)
                 plot.addItem(band, ignoreBounds=True)
                 self._bands.append((plot, band))
+
+    def _uncovered_ranges(self, history):
+        if history is None:
+            return []
+        start = self._bounds()[0]
+        end = min(self.snapshot.end.toordinal(), self.snapshot.as_of.toordinal() + 1)
+        ranges = []
+        for interval in history.intervals:
+            if interval.kind not in GAPS:
+                continue
+            lo = max(start, interval.start.toordinal() if interval.start else start)
+            hi = min(end, interval.end.toordinal() if interval.end else end)
+            if lo < hi:
+                ranges.append((lo, hi))
+        merged = []
+        for lo, hi in sorted(ranges):
+            if merged and lo <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
+            else:
+                merged.append((lo, hi))
+        return merged
 
     def _bounds(self):
         if self.snapshot is None:
@@ -517,11 +553,13 @@ class AccountComparison(QWidget):
             self._window = tuple(window)
             for plot in self._plots:
                 plot.setXRange(*window, padding=0)
-            self._position_cutoff_labels()
+            self._position_plot_labels()
         finally:
             self._syncing_range = False
 
-    def _position_cutoff_labels(self, *_args):
+    def _position_plot_labels(self, *_args):
+        for plot in self._plots:
+            _position_event_labels(plot)
         for plot, label, start, end in self._cutoff_labels:
             view = plot.getViewBox()
             (left, right), (_, top) = view.viewRange()
@@ -552,9 +590,18 @@ class AccountComparison(QWidget):
                 and any(p.references for s in item.history.series if s.series_id in VISIBLE_SERIES for p in s.points)
             )
         )
-        if item and item.overview and self.mode.currentData() == "overlay":
+        if self.mode.currentData() == "overlay":
+            unavailable = self.snapshot and any(item.history is None for item in self.snapshot.items)
             self.coverage.setText(
-                "Coverage shading: " + item.overview.account.name + " only. Right-click a dot for evidence."
+                "Coverage unavailable for a selected account; overlay shading omitted."
+                if unavailable
+                else "Shaded: coverage is not established for any selected account."
+                + (
+                    " Assets use ownership/value evidence; other accounts use source coverage."
+                    if self.snapshot
+                    and any(i.history and i.history.product_type == "tangible_asset" for i in self.snapshot.items)
+                    else ""
+                )
             )
         else:
             self.coverage.setText("Each chart retains its own coverage. Right-click a dot for evidence.")

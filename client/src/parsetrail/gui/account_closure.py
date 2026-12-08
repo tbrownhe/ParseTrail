@@ -686,7 +686,9 @@ class AccountClosure(QDialog):
         self.saved_context.setVisible(bool(current or snapshot.attention))
         self.saved_context.setText(
             (
-                f"Saved closure: {current.effective_date or 'date unknown'} · {current.date_basis}. Editing creates a retained correction.\n"
+                f"Saved closure: {current.effective_date or 'date unknown'}"
+                + (f" · {current.date_basis}" if current.effective_date else "")
+                + ". Editing creates a retained correction.\n"
                 if current
                 else ""
             )

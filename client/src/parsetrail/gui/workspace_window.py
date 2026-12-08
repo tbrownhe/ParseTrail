@@ -1275,10 +1275,32 @@ class WorkspaceWindow(QMainWindow):
             exec_disposable(dialog)
             if dialog.saved_changes:
                 self._refresh_changed_profile()
-        elif route == "account_closure":
-            self._close_account()
-        elif route == "account_edit":
-            self._edit_selected_account()
+        elif route in ("account_closure", "account_edit"):
+            # Event provenance names its own account. In a comparison it may
+            # differ from the list's current item; retain the exact return scope
+            # before opening that account's existing review/edit journey.
+            target = next(
+                (
+                    self.accounts_list.item(i)
+                    for i in range(self.accounts_list.count())
+                    if self.accounts_list.item(i).data(Qt.UserRole) == reference.account_id
+                ),
+                None,
+            )
+            if target is None:
+                QMessageBox.information(
+                    self, "Account unavailable", "Refresh Accounts to inspect this event's account."
+                )
+                return
+            self.navigation.setCurrentRow(self.ACCOUNTS)
+            if len(self.account_workspace.selected_ids) > 1:
+                self.account_workspace._open_comparison_account(reference.account_id)
+            else:
+                self.account_workspace.set_selected_ids((reference.account_id,), remember=True)
+            if route == "account_closure":
+                self._close_account()
+            else:
+                self._edit_selected_account()
         elif route == "valuation":
             self._open_tangible_assets(account_id=reference.account_id)
         elif route == "asset_event":

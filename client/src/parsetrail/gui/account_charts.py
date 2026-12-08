@@ -138,6 +138,67 @@ def _reference_label(reference) -> str:
     return _scope(reference.route).capitalize()
 
 
+def _event_line(point, *, color="#555555", account_name=""):
+    """Present an admitted dated event; the service owns its date meaning."""
+    caption = point.basis.replace(" · ", "\n")
+    if account_name:
+        name = account_name if len(account_name) <= 26 else account_name[:25] + "…"
+        caption = name + "\n" + caption
+    line = pg.InfiniteLine(
+        point.date.toordinal(),
+        angle=90,
+        pen=pg.mkPen(color, style=Qt.DotLine),
+        # InfLineLabel treats its label as a format string. Account names and
+        # retained event descriptions are literal user text, including braces.
+        label=caption.replace("{", "{{").replace("}", "}}"),
+        labelOpts={"position": 0.98, "color": color, "angle": 90, "anchors": [(1, 1), (1, 1)]},
+    )
+    line.setData(0, point)
+    line.setToolTip(f"{account_name + ' · ' if account_name else ''}{point.date}: {point.basis}")
+    return line
+
+
+def _position_event_labels(plot):
+    """Reserve visible caption pixels; event lines retain their exact dates.
+
+    The owning GUI view calls this after range/size changes. No callbacks or Qt
+    owners are retained here, and layout only uses the existing graphics items.
+    """
+    plot.getViewBox().updateMatrix()
+    items = plot.getPlotItem().items
+    events = [item for item in items if isinstance(item, pg.InfiniteLine) and item.data(0)]
+    left, right = plot.viewRange()[0]
+    occupied = []
+    for item in items:
+        if (
+            isinstance(item, pg.InfiniteLine)
+            and getattr(item, "label", None) is not None
+            and item.label.toPlainText() == "Today"
+            and left <= item.value() <= right
+        ):
+            item.label.updateTransform(force=True)
+            item.label.updatePosition()
+            occupied.append(item.label.mapRectToScene(item.label.boundingRect()).adjusted(-4, -2, 4, 2))
+    for line in sorted(events, key=lambda item: item.value(), reverse=True):
+        label = line.label
+        label.updateTransform(force=True)
+        height = max(1, label.textItem.boundingRect().height())
+        offset = 0
+        label.anchors = [(1, 1), (1, 1)]
+        label.updatePosition()
+        if not left <= line.value() <= right:
+            continue
+        rectangle = label.mapRectToScene(label.boundingRect())
+        for obstacle in sorted(occupied, key=lambda rect: rect.right(), reverse=True):
+            if rectangle.intersects(obstacle):
+                offset += rectangle.right() - obstacle.left() + 4
+                anchor = (1, 1 + offset / height)
+                label.anchors = [anchor, anchor]
+                label.updatePosition()
+                rectangle = label.mapRectToScene(label.boundingRect())
+        occupied.append(rectangle)
+
+
 class AccountHistoryChart(QWidget):
     """Reusable read-only chart, exact table and explicit reference handoff.
 
@@ -199,6 +260,8 @@ class AccountHistoryChart(QWidget):
         )
         self.plot.setFocusPolicy(Qt.NoFocus)
         self.plot.scene().sigMouseClicked.connect(self._plot_clicked)
+        self.plot.getViewBox().sigRangeChanged.connect(self._position_event_labels)
+        self.plot.getViewBox().sigResized.connect(self._position_event_labels)
         self.plot.setMinimumHeight(170)
         self.plot.setMouseEnabled(x=True, y=False)
         self.plot.showGrid(x=True, y=True, alpha=0.15)
@@ -425,7 +488,13 @@ class AccountHistoryChart(QWidget):
                 "no monthly period start or uninterrupted coverage is inferred."
             )
         plotted, omitted = 0, 0
-        ownership_caption = 0
+        ending_refs = {
+            reference
+            for series in visible_series
+            if series.series_id == "account_ending"
+            for point in series.points
+            for reference in point.references
+        }
         for series in visible_series:
             rows.extend(_Row(series.label, point, series.qualification) for point in series.points)
             for exact in (series.minimum_debit_minor, series.maximum_debit_minor):
@@ -450,17 +519,10 @@ class AccountHistoryChart(QWidget):
                 for point in points:
                     if point.debit_minor is None:
                         coordinates.append(None)
-                        if series.series_id == "ownership":
-                            self.plot.addItem(
-                                pg.InfiniteLine(
-                                    point.date.toordinal(),
-                                    angle=90,
-                                    pen=pg.mkPen("#555555", style=Qt.DotLine),
-                                    label=point.basis,
-                                    labelOpts={"position": 0.88 - 0.13 * (ownership_caption % 3), "color": "#333333"},
-                                )
-                            )
-                            ownership_caption += 1
+                        if series.series_id == "account_ending" or (
+                            series.series_id == "ownership" and not ending_refs.intersection(point.references)
+                        ):
+                            self.plot.addItem(_event_line(point), ignoreBounds=True)
                         continue
                     try:
                         value = float(point.debit_minor * direction) / 100
@@ -816,6 +878,10 @@ class AccountHistoryChart(QWidget):
             self._empty_label.setPos((start + cutoff) / 2, low + (high - low) * 0.6)
         if self._after_cutoff_label is not None:
             self._after_cutoff_label.setPos((data_cutoff + 1 + today) / 2, low + (high - low) * 0.9)
+        self._position_event_labels()
+
+    def _position_event_labels(self, *_args):
+        _position_event_labels(self.plot)
 
     def _selected_id(self):
         index = self.proxy.mapToSource(self.table.currentIndex())

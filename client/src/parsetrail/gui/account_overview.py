@@ -120,7 +120,8 @@ class AccountOverview(QWidget):
         closure_attention = getattr(snapshot, "closure_attention", ())
         self.closure_row.setVisible(closure is not None or bool(closure_attention))
         closure_text = (
-            f"Closed · {closure.effective_date or 'date unknown'} · {closure.date_basis}"
+            f"Closed · {closure.effective_date or 'date unknown'}"
+            + (f" · {closure.date_basis}" if closure.effective_date else "")
             if closure
             else "Review account closure"
         )
