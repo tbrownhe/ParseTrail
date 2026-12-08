@@ -300,6 +300,11 @@ implements the subsequent V2-3/4/5/6/UX refinement: audited irreversible consoli
 of compatible records of one actual account, original-owner evidence/journal history,
 conflict preflight, continuing identity in matching/reports and retained-number history.
 The first version excludes named loan, lifecycle and saved-reconciliation histories.
+The owner-selected [December 8 account identity continuity](docs/work/2026-12-08-account-continuity.md)
+adds explicit per-account cross-institution authority for compatible cash/card
+statement identities, preserving original owners and exact future matching scope.
+Preserving schema 49, metadata roundtrip, independent integrity, Windows native and
+fresh discovery checks pass; owner/platform/release acceptance remain separate.
 One compact import progress surface now surrounds account/review decisions, with
 guarded cancellation and final per-file outcomes. Fresh pre-release schema 28 replaces
 27 for new development profiles; existing owner trials remain pinned. Synthetic

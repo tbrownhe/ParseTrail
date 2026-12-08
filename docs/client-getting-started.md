@@ -267,6 +267,28 @@ This adds no financial transaction and cannot be undone in the application; keep
 backup first. The preview explains conflicts, such as duplicate openings, to correct
 before trying again. Use Transfers for payments or transfers between separate accounts.
 
+For the same underlying account appearing under different institution/statement
+identities, use **Accounts → Same account, different statement identity…** (also
+in **More**). Choose the record to use in account lists and its other record,
+inspect both originals and exact masked identity contexts, and supply a reason and
+supporting reference. Confirm explicitly that these are one underlying account
+and no funds moved between them. Matching balances or suffixes are supporting
+evidence, not proof. Existing opening/transfer/duplicate conflicts must be resolved
+first; known cash/card account-total products are supported in this phase.
+
+The continuing record includes both source histories; the other record leaves
+ordinary choices but remains retained. Reopen **Approved identities** to inspect
+the saved scope. Only those exact reviewed contexts gain future matching authority,
+with normal parser validation and abbreviated-number preferences still applied.
+Institutions themselves are not combined. There is no one-click undo; retain a
+verified backup. Rollovers between different accounts belong in Transfers.
+
+Account setup exports preserve these decisions in version-2 metadata JSON.
+Importing them displays the configured joins and requires a separate same-account
+confirmation. Select a join to inspect its context; **Show full account numbers
+and matching identities** reveals exact values for review. Configuration claims
+do not copy original documents or their source-backed proof.
+
 Supported Fidelity 401(k), Vanguard and Fidelity HSA period summaries use **Review
 statement value**. Their component totals remain evidence; recording the printed
 closing value adds no transactions, transfers or budget spending. The separate

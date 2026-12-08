@@ -7,7 +7,8 @@ Implementation: implemented; December 8 refinements complete.
 Automated verification: core/schema and combined native checks pass.
 Independent verification: integrity and design review pass with the findings below;
 fresh stock-client discovery completed; its modal original-viewer finding is resolved.
-Owner acceptance: pending. Live-profile migration/activation: not performed.
+Owner acceptance: user reported this phase settled on 2026-12-08 and selected
+identity continuity next. Live-profile migration/activation: not performed by agents.
 
 ## Journey and boundaries
 

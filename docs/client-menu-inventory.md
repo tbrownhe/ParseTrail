@@ -61,6 +61,14 @@ presentation choices rather than missing export implementation.
 
 ## Approved initial-release deferrals
 
+Accounts and the selected account's More menu include **Same account, different
+statement identity…** for explicit profile-local continuity across compatible
+cash/card statement contexts. It preserves physical source owners, requires exact
+identity review and attestation, and exposes Approved identities afterward.
+Future import/matching/manual assignment remains scoped to the approved context;
+institutions themselves stay distinct. Account setup version 2 preserves these
+metadata claims with separate confirmation. See the [continuity work record](work/2026-12-08-account-continuity.md).
+
 The current workspace order is Documents / Accounts / Review / Transfers / Budget /
 Reports. Review can post evidenced transfer and lender-payment sides with unresolved
 counterparts; Transfers resolves relationships separately, without another principal

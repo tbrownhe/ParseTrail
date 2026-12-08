@@ -104,7 +104,7 @@ original settings; application runtime contains no flat-format compatibility pat
 
 ## Profile format and lifecycle
 
-The current schema is revision 48. Format 34 is the owner-adopted Alembic baseline;
+The current schema is revision 49. Format 34 is the owner-adopted Alembic baseline;
 small forward changes migrate existing work through the registered revision chain.
 Exact unstamped format 34 receives verified migration metadata only
 through writable adoption. Read-only access never stamps or upgrades an older

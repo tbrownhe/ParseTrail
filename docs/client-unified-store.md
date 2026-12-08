@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 48 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 49 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -45,7 +45,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 48; check `SCHEMA_VERSION`
+The current development profile schema is revision 49; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -216,6 +216,14 @@ no writes, conflicts require omission, and nicknames never merge accounts. Alias
 context remains tied to the authored institution/kind/product/scope; incompatible
 metadata changes deactivate its matching use. CSV supplies no institution authority.
 Local export uses atomic replacement and account numbers remain private content.
+Profiles with continuity export version 2, retaining physical account metadata and
+an ordered identity-join forest with typed exact-context declarations. Import
+requires a separate same-account attestation and records `imported_configuration`
+claims without source or extraction proof. It grants exactly the declared scope,
+never extra member identities. Complete conflicting groups can be skipped; final
+group financial preflight covers dependent joins, and all writes remain atomic.
+Version-1 ordinary configuration remains readable and is still exported when no
+continuity decisions exist. Neither format carries journals or source documents.
 
 `core/migrations` is the current Alembic tree; its runner accepts only an explicit
 profile path and uses `v2_alembic_version`. It never imports the legacy Alembic
@@ -448,6 +456,28 @@ The account history exposes both records and masked retained identifiers. Workbo
 export includes profile-wide consolidation metadata separately from period postings.
 This decision adds no income, expense, transfer or opening and does not establish
 coverage or reconcile the combined history.
+
+**Same account, different statement identity…** is a distinct profile-local route
+for known checking/savings/cash/credit-card account-total records. It requires the
+same kind, currency, product and scope, existing consolidation conflict guards,
+an explicit same-underlying-account attestation and reason/reference. Schema 49
+adds immutable typed `AccountContinuityApprovals` and `AccountContinuityAliases`
+beside the unchanged prior consolidation records/digests. Exact source institution,
+identity/form, kind/product/currency/scope and supporting extraction identity are
+retained; authored/configuration claims remain distinct from retained source proof.
+Source schema leaves currency undeclared; the existing admitted accounting is USD,
+and the UI qualifies account-context currency rather than asserting source currency.
+
+Institutions and original physical owners remain unchanged. Each future trusted
+statement must independently establish the approved context. Import, remembered
+matching, batch assignment and manual source eligibility use exact grants; suffix
+preferences and collision handling still apply. A member identity grants no access
+to another product under the same member. Generic CSV manual assignment remains
+available. Legacy mismatched bindings stay historical and cannot gain matching
+authority through canonical projection. A revision-owned physical binding index
+preserves both physical and canonical owner without repeated per-group full reads.
+These retained joins have no automatic in-app reversal; dependent work and recovery
+must remain explicit. See [continuity verification](work/2026-12-08-account-continuity.md).
 
 At most one active opening may survive; duplicate openings require correction or
 withdrawal before consolidation. No opening stays unknown. Conflicting same-date
