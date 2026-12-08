@@ -3,7 +3,10 @@
 Date: 2026-12-07. Owner authorizes implementation through these two workflows,
 then owner review before identity continuity, grouped investment transfers or
 interest/payoff settlement work. ParseTrail is closed. Initial checkout is clean.
-Implementation: planned. Automated/native/independent verification: pending.
+Implementation: implemented; fresh discovery pending platform recovery.
+Automated verification: core/schema and combined native checks pass.
+Independent verification: integrity and design review pass with the findings below;
+fresh stock-client discovery blocked by black native screenshots/activation.
 Owner acceptance: pending. Live-profile migration/activation: not performed.
 
 ## Journey and boundaries
@@ -55,9 +58,9 @@ rollover parsing, investment transfer or interest accounting changes are selecte
 
 1. Commit this plan before source edits; preimplementation UI design review done.
 2. Ledger specialist owns comparison DTO/service, closure eligibility/date facts,
-   core history/position integration, preserving schema48 migration and core tests.
-   Expand closure CHECKs and add typed zero-reference facts, retaining every47 row
-   and digest. Freeze historical47 DDL so forward migrations stay exact. Reuse
+   core history/position integration, preserving schema 48 migration and core tests.
+   Expand closure CHECKs and add typed zero-reference facts, retaining every 47 row
+   and digest. Freeze historical 47 DDL so forward migrations stay exact. Reuse
    lifecycle effective date only as the explicitly labelled known-by status date
    for unknown actual closure; DTO actual date remains None. No compatibility
    fallback, database reset or live-profile mutation.
@@ -89,4 +92,62 @@ and rollback/restore/audit. Keep raw native exits, screenshots and tested limits
 
 ## Result
 
-Implementation and verification pending. Owner review follows the completed phase.
+Plan committed as 349d46a before source edits. Comparison uses one immutable batch
+snapshot for both renderings; selected IDs and full date context survive filtering,
+refresh, single-account drilldown/back and mode changes. Per-account mutation
+actions are disabled in comparison. Existing-zero closure bypasses search, requires
+owner closure confirmation and actual-date basis, and reuses the zero's typed proof.
+Schema 48 preserves all 47 rows/digests; actual unknown closure is None and the raw
+lifecycle date is explicitly status known by the review date. Overview, anchor
+history and Activity preserve this distinction.
+
+## Verification to date
+
+Windows x64, locked Python 3.13.15, Qt 6.11.2 and PyQtGraph 0.14.0; synthetic profiles,
+isolated preferences/catalog/keyring scopes, normal GC and native lifetime checks.
+
+- Core specialist: 140 broad checks passed in 67.98s; final zero/comparison and complete
+  forward-schema checks: 67 passed in 29.61s; final targeted 12 passed in 8.28s and guided
+  Activity route check passed in 1.93s. Raw exits 0.
+- Independent integrity: selected 26 checks passed in 18.65s; final phase 15 passed in
+  9.52s, raw 0. Negative probes verify 12-account fair 3,333 budgets (39,996 total),
+  canonical alias rejection and zero-proof audit enforcement. One finding fixed:
+  actual reopening had erased earlier unknown closure-date qualification. Active
+  closed phases now retain their bounded unknown interval while current status
+  correctly shows open after reopening. No unresolved financial findings.
+- Root native integrated zero/ordinary closure/comparison/workspace/anchor modules:
+  **52 passed in 39.15s, raw 0**. Artifacts `scratch/comparison-zero-integrated-native`.
+  Zero tests prove no search invocation, no new dated value/journal, supported
+  observation date unchanged, unknown/known correction and stale proof refusal.
+- Desktop comparison native 22 passed in 17.39s; final 8 passed in 5.45s after layout
+  and cutoff-label polish, raw 0. Actual wheel input on a nonfirst stacked panel
+  synchronizes every X axis; normal GUI-thread plot deletion verified. Existing
+  browser/source 18 passed in 15.43s. Artifacts `scratch/comparison-native-final2`
+  and `scratch/comparison-native-cutoff-final`. Known Windows COM diagnostic
+  0x8001010d printed; successful native runs exited 0, without suppressed GC/assertions.
+- Representative four-account read: 44 points, 78 SELECTs, no original reads; cold
+  16.2ms and warm 1.9ms on the isolated synthetic profile. Mode switching and
+  panning are presentation-only and do not reread SQL/originals.
+- Independent native screenshot review at 900x700 and 1280x800 confirms readable
+  palette/legend/scopes, per-panel coverage captions, compact overlay calendar
+  visibility and pale selection. Empty zero-history table and obsolete link
+  instructions removed. Historical-cutoff text now uses two lines anchored inside
+  the visible band, hides if space is insufficient, and retains a constant
+  data-through qualification. Native zoom and both presentation modes checked.
+  Independent design recheck confirms the cutoff label is fully visible and clear
+  of Today; no remaining visual finding in the inspected screenshot.
+- Fresh reviewer selected the stock synthetic workspace but could not interact:
+  CUA returned a black 1024x768 image, coordinate input geometry unavailable, and
+  failed to activate captured window. No tasks attempted; no usability acceptance
+  inferred. Owner asked to restore awake/unlocked visible desktop; response pending.
+  Normal close returned false. After verifying the exact owned idle synthetic PID,
+  executable and isolated profile arguments, it was force-stopped. Its raw exit
+  4294967295 reflects that forced teardown, not successful native shutdown. The
+  fresh walkthrough remains unverified; scripted native checks above do not replace it.
+
+No live-profile migration, identity continuity, grouped investment transfer, interest
+settlement or saved named group implemented. Owner review follows the completed phase.
+
+Logical commits: plan `349d46a`; core/schema `5c17ab3`; comparison UI `e18ef7e`.
+Zero-closure UI and lasting documentation are committed together after their focused
+and integrated checks above. All commit hooks run with writers, tests and apps stopped.

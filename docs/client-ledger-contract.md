@@ -519,6 +519,13 @@ See the [account-anchor record](work/2026-10-25-v2-account-anchors.md).
 
 Evidence-assisted financial-account closure records an explicitly confirmed
 closure date as known, approximate or inferred from linked other-account activity.
+An existing admitted statement/reviewed zero supplies a short path without a
+transaction search or a duplicate inferred-zero dated value. Its date, provenance
+and tracked scope remain unchanged. For this path the actual closure date may be
+unknown: closed status is known by the review date, which is not a historical
+closure cutoff. Earlier status remains explicitly uncertain where applicable,
+including after actual reopening. Withdrawal, rebind, scope or later evidence
+changes cannot grant continued authority to a stale zero reference.
 Linked rows remain source evidence: they may already have reviewed interpretations
 and their inclusion creates or reclassifies no transaction. A separate explicit
 choice records either an inferred zero remaining tracked balance as a nonposting
@@ -531,6 +538,13 @@ Tracking-only metadata cannot replace an active guided closure: its correction
 must use the guided workflow so an unknown terminal assertion cannot disappear.
 Later contradictory source activity requires review rather than silently revising
 the closure. See the [closure work record](work/2026-12-07-account-closure.md).
+
+Account comparison projects selected accounts independently under one consistent
+read revision and common inspection/range. Overlay/stacked presentation shares
+locked date axes while retaining per-account measure, coverage, unknowns and
+source references. It neither sums incompatible scopes nor infers transfers,
+account identity or new financial facts. See the
+[comparison/zero record](work/2026-12-07-comparison-zero-closure.md).
 
 Reviewed source closing values are nonposting points under finite family/kind/scope
 and sign rules. Capital One printed positive principal owed becomes negative debit;

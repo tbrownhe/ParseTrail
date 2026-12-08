@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -102,6 +103,7 @@ class AccountClosure(QDialog):
         self._close_requested = False
         self._date_edited = False
         self._last_step = self.FIND
+        self._zero_mode = False
         self.setWindowTitle("Close account")
         self.resize(900, 700)
         self.setMinimumSize(720, 600)
@@ -254,17 +256,26 @@ class AccountClosure(QDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(3)
-        layout.addWidget(
-            _label(
-                "Confirm that this account was closed. Linked activity suggests a date; a payoff alone does not prove closure."
-            )
+        self.details_intro = _label(
+            "Confirm that this account was closed. Linked activity suggests a date; a payoff alone does not prove closure."
         )
+        layout.addWidget(self.details_intro)
+        self.zero_fact = _label("", page)
+        self.zero_fact.hide()
+        layout.addWidget(self.zero_fact)
+        self.closed_confirmation = QCheckBox("I confirm this account is closed", page)
+        self.closed_confirmation.setAccessibleName("Confirm account is closed independently of its zero balance")
+        self.closed_confirmation.hide()
+        self.closed_confirmation.toggled.connect(self._draft_changed)
+        layout.addWidget(self.closed_confirmation)
         form = QFormLayout()
+        self.details_form = form
         self.effective_date = _day()
         self.effective_date.setMaximumDate(QDate.currentDate())
         self.effective_date.setAccessibleName("Account closure effective date")
         self.effective_date.dateChanged.connect(self._date_changed)
-        form.addRow("Closure date", self.effective_date)
+        self.actual_date_label = QLabel("Actual closure date", page)
+        form.addRow(self.actual_date_label, self.effective_date)
         self.date_basis = QComboBox(page)
         for text, value in (
             ("Choose date basis", None),
@@ -289,21 +300,28 @@ class AccountClosure(QDialog):
         form.addRow(self.remaining_label, self.remaining)
         self.reason = QLineEdit(page)
         self.reason.setMaxLength(500)
-        self.reason.setMaxLength(500)
         self.reason.setPlaceholderText("Why this account was closed, and how you established the date")
         self.reason.setAccessibleName("Required closure reason")
         self.reason.textChanged.connect(self._draft_changed)
         form.addRow("Reason", self.reason)
         layout.addLayout(form)
+        self.zero_status = _label("", page)
+        self.zero_status.hide()
+        layout.addWidget(self.zero_status)
         self.scope_note = _label(
             "Closure and an inferred terminal balance do not post money or erase reviewed-book residuals."
         )
         layout.addWidget(self.scope_note)
         self.evidence_summary = _label("No linked evidence; provide a known or approximate date.")
         layout.addWidget(self.evidence_summary)
+        self.history_heading = _label("Saved closure history", page)
+        layout.addWidget(self.history_heading)
         self.history = _table(("Date", "Date basis", "Remaining balance", "Reason"), "Saved account closure history")
         self.history.setSelectionMode(QAbstractItemView.SingleSelection)
         layout.addWidget(self.history, 1)
+        self.zero_empty_space = QWidget(page)
+        self.zero_empty_space.hide()
+        layout.addWidget(self.zero_empty_space, 1)
         self.tabs.addTab(page, "2 · Closure details")
 
     def _review_page(self):
@@ -331,12 +349,14 @@ class AccountClosure(QDialog):
         self._update_buttons()
 
     def _search_changed(self, *_args):
-        if self._setting or self.snapshot is None or self.jobs.writing:
+        if self._setting or self._zero_mode or self.snapshot is None or self.jobs.writing:
             return
         self._page = 0
         self._search()
 
     def _search(self):
+        if self._zero_mode:
+            return
         if self.start.date() > self.end.date():
             self.jobs.cancel_reads()
             self.candidates = ()
@@ -451,6 +471,13 @@ class AccountClosure(QDialog):
         self._update_buttons()
 
     def _valid_details(self):
+        if self._zero_mode:
+            return bool(
+                self.closed_confirmation.isChecked()
+                and self.reason.text().strip()
+                and self.date_basis.currentData() in {"known", "approximate", "unknown"}
+                and self.snapshot.zero_reference is not None
+            )
         return bool(
             self.reason.text().strip()
             and self.remaining.currentData()
@@ -462,10 +489,14 @@ class AccountClosure(QDialog):
         if self._setting:
             return
         problem = None
-        if step >= self.DETAILS and not (self.selected or self._no_match):
+        if step >= self.DETAILS and not (self._zero_mode or self.selected or self._no_match):
             problem = "Add matching evidence, or choose Continue without matching evidence."
         elif step == self.REVIEW and not self._valid_details():
-            problem = "Choose a date basis and remaining balance, and enter a reason before reviewing."
+            problem = (
+                "Confirm the account is closed, choose the actual closure date basis, and enter a reason."
+                if self._zero_mode
+                else "Choose a date basis and remaining balance, and enter a reason before reviewing."
+            )
         if problem:
             self.tabs.blockSignals(True)
             self.tabs.setCurrentIndex(self._last_step)
@@ -485,11 +516,13 @@ class AccountClosure(QDialog):
         self.review_notes.setText("Checking current evidence and proposed closure…")
         request = ClosureRequest(
             self.account_id,
-            self.effective_date.date().toPython(),
+            None
+            if self._zero_mode and self.date_basis.currentData() == "unknown"
+            else self.effective_date.date().toPython(),
             self.date_basis.currentData(),
-            self.remaining.currentData(),
+            "observed_zero" if self._zero_mode else self.remaining.currentData(),
             self.reason.text().strip(),
-            tuple(self.selected),
+            () if self._zero_mode else tuple(self.selected),
         )
         self.jobs.submit("preview", StoreCommand("preview_account_closure", (request,)))
 
@@ -581,32 +614,51 @@ class AccountClosure(QDialog):
         elif key == "preview":
             self.preview = result
             snap = result.snapshot
-            _fill(
-                self.review_table,
-                [
+            rows = [
+                ("Account", snap.account.name),
+                ("Actual closure date", result.request.effective_date or "Unknown"),
+                ("Date basis", result.request.date_basis),
+                ("Scope", snap.tracking_scope.replace("_", " ")),
+                ("Last known balance", account_amount(snap.balance_debit_minor, snap.account.kind, snap.currency)),
+                (
+                    "Balance date / last evidence",
+                    f"{snap.balance_date or 'Unknown'} / {snap.last_evidence_date or 'Unknown'}",
+                ),
+                (
+                    "Remaining tracked balance",
+                    "Zero — user-inferred" if result.request.balance_choice == "zero" else "Unknown",
+                ),
+                ("Linked transactions", len(result.selected_evidence)),
+                ("Linked total", _money(result.linked_total_minor)),
+                ("Unexplained difference", _money(result.gap_minor) if result.gap_minor is not None else "Unknown"),
+                (
+                    "Reviewed book position",
+                    account_amount(snap.position_debit_minor, snap.account.kind, snap.currency),
+                ),
+                ("Reason", result.request.reason),
+            ]
+            if result.request.balance_choice == "observed_zero":
+                zero = snap.zero_reference
+                rows = [
                     ("Account", snap.account.name),
-                    ("Closure date", result.request.effective_date),
+                    ("Account status", "Closed — explicitly confirmed"),
+                    ("Actual closure date", result.request.effective_date or "Unknown"),
                     ("Date basis", result.request.date_basis),
                     ("Scope", snap.tracking_scope.replace("_", " ")),
-                    ("Last known balance", account_amount(snap.balance_debit_minor, snap.account.kind, snap.currency)),
                     (
-                        "Balance date / last evidence",
-                        f"{snap.balance_date or 'Unknown'} / {snap.last_evidence_date or 'Unknown'}",
+                        "Existing zero",
+                        f"{'Statement' if zero.origin == 'statement' else 'Reviewed'} zero on {zero.date}",
                     ),
-                    (
-                        "Remaining tracked balance",
-                        "Zero — user-inferred" if result.request.balance_choice == "zero" else "Unknown",
-                    ),
-                    ("Linked transactions", len(result.selected_evidence)),
-                    ("Linked total", _money(result.linked_total_minor)),
-                    ("Unexplained difference", _money(result.gap_minor) if result.gap_minor is not None else "Unknown"),
+                    ("Balance treatment", "Keep existing zero; no new inferred balance"),
                     (
                         "Reviewed book position",
                         account_amount(snap.position_debit_minor, snap.account.kind, snap.currency),
                     ),
                     ("Reason", result.request.reason),
-                ],
-            )
+                ]
+                if result.request.effective_date is None:
+                    rows.insert(4, ("Closed status known by", result.status_as_of))
+            _fill(self.review_table, rows)
             self.review_notes.setText(
                 "\n".join(result.notes) or "Ready to record this reviewed closure. No accounting entries will change."
             )
@@ -622,16 +674,19 @@ class AccountClosure(QDialog):
         initial = self.snapshot is None
         self.snapshot = snapshot
         account = snapshot.account
+        current = snapshot.current
+        self._configure_zero_path(snapshot)
         self.header.setText(
             f"{account.name} · {account.kind} · {snapshot.tracking_scope.replace('_', ' ')}\nLast evidence: {snapshot.last_evidence_date or 'Unknown'} · Last known balance: {account_amount(snapshot.balance_debit_minor, account.kind, snapshot.currency)} at {snapshot.balance_date or 'Unknown date'}"
         )
-        self.source_button.setEnabled(bool(snapshot.balance_reference and snapshot.balance_reference.source_sha256))
+        reference = snapshot.zero_reference.reference if self._zero_mode else snapshot.balance_reference
+        self.source_button.setText("Show zero reference…" if self._zero_mode else "Show last evidence…")
+        self.source_button.setEnabled(bool(reference and (reference.source_sha256 or reference.value_id)))
         self.reopen_button.setVisible(bool(snapshot.lifecycle and snapshot.lifecycle.state == "closed"))
-        current = snapshot.current
         self.saved_context.setVisible(bool(current or snapshot.attention))
         self.saved_context.setText(
             (
-                f"Saved closure: {current.effective_date} · {current.date_basis}. Editing creates a retained correction.\n"
+                f"Saved closure: {current.effective_date or 'date unknown'} · {current.date_basis}. Editing creates a retained correction.\n"
                 if current
                 else ""
             )
@@ -641,16 +696,27 @@ class AccountClosure(QDialog):
             set_status(self.saved_context, "blocked", self.saved_context.text())
         _fill(
             self.history,
-            [(row.effective_date, row.date_basis, row.balance_choice, row.reason) for row in snapshot.history],
+            [
+                (row.effective_date or "Unknown", row.date_basis, row.balance_choice.replace("_", " "), row.reason)
+                for row in snapshot.history
+            ],
         )
         principal = snapshot.tracking_scope == "principal_component"
         self.remaining_label.setText("Remaining principal" if principal else "Remaining tracked balance")
         self.scope_note.setText(
-            "Only principal is tracked; accrued interest and other components are not assessed. " if principal else ""
+            "Only principal is tracked; accrued interest and other components are not assessed. "
+            if principal
+            else "Only the cash component is tracked; other holdings are not assessed. "
+            if snapshot.tracking_scope == "cash_component"
+            else ""
         )
         self.scope_note.setText(
             self.scope_note.text()
-            + "Closure and an inferred terminal balance do not post money or erase reviewed-book residuals."
+            + (
+                "The existing zero stays on its observation date. No new balance or journal is created."
+                if self._zero_mode
+                else "Closure and an inferred terminal balance do not post money or erase reviewed-book residuals."
+            )
         )
         self._setting = True
         if initial:
@@ -661,26 +727,93 @@ class AccountClosure(QDialog):
             if current:
                 self.selected = {row.row_id: row for row in current.evidence}
                 self._no_match = not bool(self.selected)
-                self.effective_date.setDate(QDate(current.effective_date))
+                if current.effective_date is not None:
+                    self.effective_date.setDate(QDate(current.effective_date))
                 self._date_edited = True
                 self.date_basis.setCurrentIndex(self.date_basis.findData(current.date_basis))
                 self.remaining.setCurrentIndex(self.remaining.findData(current.balance_choice))
                 self.reason.setText(current.reason)
         self._setting = False
-        self._selection_changed()
-        self._search()
+        if self._zero_mode:
+            self._update_buttons()
+        else:
+            self._selection_changed()
+            self._search()
+
+    def _configure_zero_path(self, snapshot):
+        previous = self._zero_mode
+        self._zero_mode = bool(
+            snapshot.zero_reference is not None
+            and not self.selected
+            and (snapshot.current is None or snapshot.current.balance_choice == "observed_zero")
+        )
+        old_setting, self._setting = self._setting, True
+        self.tabs.blockSignals(True)
+        try:
+            if previous != self._zero_mode:
+                choice = self.date_basis.currentData()
+                self.date_basis.clear()
+                self.date_basis.addItem("Choose date basis", None)
+                if not self._zero_mode:
+                    self.date_basis.addItem("Inferred from linked activity", "inferred")
+                self.date_basis.addItem("Known date", "known")
+                self.date_basis.addItem("Approximate date", "approximate")
+                if self._zero_mode:
+                    self.date_basis.addItem("Unknown actual closure date", "unknown")
+                self.date_basis.setCurrentIndex(max(0, self.date_basis.findData(choice)))
+            self.tabs.setTabVisible(self.FIND, not self._zero_mode)
+            self.tabs.setTabText(self.DETAILS, "1 · Closure details" if self._zero_mode else "2 · Closure details")
+            self.tabs.setTabText(self.REVIEW, "2 · Review and save" if self._zero_mode else "3 · Review and save")
+            if self._zero_mode:
+                if self.tabs.currentIndex() == self.FIND:
+                    self.tabs.setCurrentIndex(self.DETAILS)
+                self._last_step = self.tabs.currentIndex()
+            elif previous and not self._zero_mode:
+                self.tabs.setCurrentIndex(self.FIND)
+                self._last_step = self.FIND
+        finally:
+            self.tabs.blockSignals(False)
+            self._setting = old_setting
+        self.zero_fact.setVisible(self._zero_mode)
+        self.closed_confirmation.setVisible(self._zero_mode)
+        self.remaining.setVisible(not self._zero_mode)
+        self.remaining_label.setVisible(not self._zero_mode)
+        self.evidence_summary.setVisible(not self._zero_mode)
+        history_visible = not self._zero_mode or bool(snapshot.history)
+        self.history.setVisible(history_visible)
+        self.history_heading.setVisible(history_visible)
+        self.zero_empty_space.setVisible(not history_visible)
+        self.details_intro.setText(
+            "This account already has a supported zero balance. No payoff search is needed. A zero balance does not establish that the account was closed."
+            if self._zero_mode
+            else "Confirm that this account was closed. Linked activity suggests a date; a payoff alone does not prove closure."
+        )
+        if self._zero_mode:
+            zero = snapshot.zero_reference
+            adjective = "Zero observed" if zero.origin == "statement" else "Reviewed zero"
+            self.zero_fact.setText(f"{adjective} on {zero.date} · {zero.tracking_scope.replace('_', ' ')}")
+            self.reason.setPlaceholderText("Why you know the account is closed; the actual date may be unknown")
 
     def _update_buttons(self):
         pending = hasattr(self, "jobs") and self.jobs.pending
         writing = hasattr(self, "jobs") and self.jobs.writing
         step = self.tabs.currentIndex()
-        self.back.setEnabled(not writing and step > self.FIND)
+        unknown_date = self._zero_mode and self.date_basis.currentData() == "unknown"
+        self.effective_date.setVisible(not unknown_date)
+        self.actual_date_label.setVisible(not unknown_date)
+        self.zero_status.setVisible(self._zero_mode)
+        self.zero_status.setText(
+            "The actual closure date will remain unknown. Closed status is recorded as known by the review date; no historical closure date is invented."
+            if unknown_date
+            else "Choose the actual closure date independently of the zero observation date."
+        )
+        self.back.setEnabled(not writing and step > (self.DETAILS if self._zero_mode else self.FIND))
         self.next.setVisible(step < self.REVIEW)
         self.next.setText("Continue to closure details" if step == self.FIND else "Review closure")
         self.next.setEnabled(
             not writing
             and self.snapshot is not None
-            and (bool(self.selected) or self._no_match)
+            and (self._zero_mode or bool(self.selected) or self._no_match)
             and (step != self.DETAILS or self._valid_details())
         )
         self.confirm.setVisible(step == self.REVIEW)
@@ -689,6 +822,8 @@ class AccountClosure(QDialog):
         set_field_state(self.next, "ready" if self.next.isEnabled() else "blocked")
         for field in (self.reason, self.date_basis, self.remaining):
             valid = bool(field.text().strip()) if field is self.reason else field.currentData() is not None
+            if field is self.remaining and self._zero_mode:
+                valid = True
             if field is self.date_basis and field.currentData() == "inferred" and not self.selected:
                 valid = False
             set_field_state(field, "ready" if valid else "required")
@@ -762,7 +897,13 @@ class AccountClosure(QDialog):
         )
 
     def _open_last_source(self):
-        reference = self.snapshot.balance_reference if self.snapshot else None
+        reference = (
+            self.snapshot.zero_reference.reference
+            if self.snapshot and self._zero_mode
+            else self.snapshot.balance_reference
+            if self.snapshot
+            else None
+        )
         if reference and reference.source_sha256:
             navigate_to_original(
                 self,
@@ -770,6 +911,22 @@ class AccountClosure(QDialog):
                 profile=self.profile_path,
                 preferences_paths=self.preferences_paths,
             )
+        elif reference and reference.value_id:
+            from parsetrail.gui.account_anchors import AccountAnchors
+
+            view = AccountAnchors(
+                self.profile_path,
+                self.account_id,
+                self,
+                initial_tab="values",
+                focus_value_id=reference.value_id,
+                preferences_paths=self.preferences_paths,
+            )
+            try:
+                view.exec()
+            finally:
+                view.deleteLater()
+            self.reload()
 
     def reject(self):
         if self.jobs.writing:

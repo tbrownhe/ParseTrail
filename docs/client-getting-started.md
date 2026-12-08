@@ -140,8 +140,8 @@ different days do not trigger the default repeat rule.
 Accounts created separately on the Accounts page still need explicit document/row
 assignment. Creating or assigning an account adds no spending.
 
-Use **Accounts** to inspect one account at a time. Find an account in the list or
-compact selector, then choose **Overview**, **Activity** or **Documents**. Overview
+Use **Accounts** to inspect an account. Find it in the list or compact selector,
+then choose **Overview**, **Activity** or **Documents**. Overview
 leads with **Reconstructed daily balance**, using parsed statement balances and
 activity independently of categorization. Days without new evidence carry forward, including gaps
 in statement coverage. Reference dates and qualifications remain visible; a flat
@@ -193,6 +193,22 @@ applicable value or ownership history. Select a row to inspect its original or u
 the existing review/correction workflow. Its **Back to account workspace** action
 returns to your account context. Activity does not introduce a second staging area.
 
+Ctrl/Shift-click accounts in the list, or use **Select accounts…** at any window
+size, to enter **Compare accounts**. A compact table identifies each balance,
+measure and evidence/status qualification. **Overlaid charts** use distinct account
+colors and a legend; **Stacked charts** give each account its own Y scale. Date
+axes remain locked: pan or zoom any stacked plot to move all dates together.
+Changing chart mode retains the visible date window without rereading evidence.
+Use **Fit charts** to restore the common range. There is no combined total.
+
+Account filtering preserves selected IDs. **Open account** drills into one account;
+**Back to comparison** restores the prior selection, layout and date context. Source
+dots retain right-click evidence access, and **View evidence** supports the selected
+summary row. Overlay coverage shading belongs to the focused account; stacked
+panels show their own coverage. Comparisons are limited to 12 canonical accounts
+and 40,000 total points, at most 10,000 per account; material limits stay visible.
+No account is merged or financially reclassified by comparison.
+
 Use **Accounts → Close account…** (also in the selected account's **More…** menu)
 when an old financial account is closed but its final statement is missing. The
 guided search starts near its last evidence date and ranks other-account activity
@@ -202,6 +218,13 @@ Choose the closure date and whether it is known, approximate or inferred from
 linked activity, then explicitly choose **Zero (inferred)** or **Unknown** for the
 remaining tracked balance. Principal-only accounts make that choice for principal,
 not untracked interest or fees. Review the proposal and confirm once.
+
+If the service finds an existing supported zero, **Close account** skips searching.
+Inspect the zero's actual date/source and scope, confirm the account is closed,
+and choose a known, approximate or unknown actual closure date with a reason.
+Unknown hides the date editor; the review separately shows when closed status is
+known by. It keeps the existing zero on its original date and adds no inferred
+balance or journal. A zero balance alone does not establish account closure.
 
 Closure does not create or reclassify transactions. Its inferred terminal reference
 is separate from immutable statement observations and residual reviewed books.

@@ -120,16 +120,28 @@ class AccountOverview(QWidget):
         closure_attention = getattr(snapshot, "closure_attention", ())
         self.closure_row.setVisible(closure is not None or bool(closure_attention))
         closure_text = (
-            f"Closed · {closure.effective_date} · {closure.date_basis}" if closure else "Review account closure"
+            f"Closed · {closure.effective_date or 'date unknown'} · {closure.date_basis}"
+            if closure
+            else "Review account closure"
         )
         if closure:
             remaining = (
                 "Remaining principal" if snapshot.tracking_scope == "principal_component" else "Remaining balance"
             )
-            terminal = (
-                "zero inferred" if closure.balance_choice == "zero" and closure.terminal_value_active else "unknown"
-            )
+            if closure.balance_choice == "observed_zero":
+                zero = closure.zero_reference
+                terminal = (
+                    f"zero {'observed' if zero.origin == 'statement' else 'reviewed'} on {zero.date}"
+                    if zero is not None and closure.terminal_value_active
+                    else "unknown; prior zero reference needs review"
+                )
+            else:
+                terminal = (
+                    "zero inferred" if closure.balance_choice == "zero" and closure.terminal_value_active else "unknown"
+                )
             closure_text += f" · {remaining}: {terminal}"
+            if closure.effective_date is None:
+                closure_text += f" · Closed status known by {closure.status_as_of}"
         self.closure_summary.setText(closure_text + ("\n" + "\n".join(closure_attention) if closure_attention else ""))
         self.closure_summary.setStyleSheet(
             "background: #FFF4D6; color: #553A0D; padding: 4px;" if closure_attention else ""

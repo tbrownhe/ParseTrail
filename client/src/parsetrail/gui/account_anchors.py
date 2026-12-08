@@ -621,7 +621,7 @@ class AccountAnchors(QDialog):
             self._fill_sources()
             lifecycle = snapshot.lifecycle
             self.lifecycle_state.setText(
-                f"Latest saved tracking decision: {lifecycle.state}, effective {lifecycle.effective_date.isoformat()}; reason: {lifecycle.reason}."
+                f"Latest saved tracking decision: {lifecycle.state}, {self._lifecycle_date_text(lifecycle)}; reason: {lifecycle.reason}."
                 if lifecycle
                 else "Tracking open; no explicit lifecycle decision recorded."
             )
@@ -819,12 +819,19 @@ class AccountAnchors(QDialog):
         self._put(
             self.lifecycle_history,
             [
-                (row.revision_id, row.state, row.effective_date.isoformat(), row.reason, row.created_at)
+                (row.revision_id, row.state, self._lifecycle_date_text(row, compact=True), row.reason, row.created_at)
                 for row in self.snapshot.lifecycle_history
             ],
         )
         if self.lifecycle_history.rowCount():
             self.lifecycle_history.selectRow(0)
+
+    def _lifecycle_date_text(self, row, *, compact=False):
+        dates = self.snapshot.closure_dates if self.snapshot else ()
+        for revision, basis, _actual, known_by in dates:
+            if revision == row.revision_id and basis == "unknown":
+                return f"actual closure date unknown; closed status known by {known_by}"
+        return row.effective_date.isoformat() if compact else f"effective {row.effective_date.isoformat()}"
 
     def _selected(self, table, records):
         item = table.item(table.currentRow(), 0)
@@ -884,7 +891,7 @@ class AccountAnchors(QDialog):
     def _lifecycle_selected(self):
         row = self._selected(self.lifecycle_history, self.snapshot.lifecycle_history) if self.snapshot else None
         self.lifecycle_details.setPlainText(
-            f"{row.state} from {row.effective_date.isoformat()}; reason: {row.reason}.\n"
+            f"{row.state}; {self._lifecycle_date_text(row)}; reason: {row.reason}.\n"
             f"Version: {row.version}; prior: {row.prior_version or 'none'}. No journal posting."
             if row
             else "Select a tracking decision to inspect its retained history."

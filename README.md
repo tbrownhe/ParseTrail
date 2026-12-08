@@ -69,8 +69,12 @@ selected-account Overview, Activity and Documents, with reconstructed daily bala
 distinct observed/reviewed facts and tangible valuation/ownership charts. Exact
 details and existing
 review/correction actions remain available from the account context.
+Select multiple accounts to compare balances in overlaid or stacked charts with
+locked date axes, per-account measures and retained source navigation.
 Evidence-assisted account closure links final activity, records a qualified
 zero/unknown terminal balance and retains correction/reopening history.
+Accounts with an existing supported zero skip payoff searching and can retain an
+unknown actual closure date without inventing a new balance observation.
 Cross-account spending/net-worth plots and a budgeting dashboard follow in
 [ROADMAP](ROADMAP.md). Payoff estimates are deferred. Model training,
 a recurring-charge detector and desktop server login/contribution are deferred
@@ -134,7 +138,7 @@ Expensive operations use cancellable workers and reject stale completions.
 
 Money uses exact minor units, dates retain their meaning, and unknown stays
 unknown. Transfers and card repayments create no second expense. The profile
-has forward Alembic evolution from baseline 34; current format 47 carries forward
+has forward Alembic evolution from baseline 34; current format 48 carries forward
 without reset or reimport. See the [transaction architecture](docs/client-transaction-architecture.md),
 [single-store contract](docs/client-unified-store.md) and
 [profile lifecycle](docs/client-cutover.md).
