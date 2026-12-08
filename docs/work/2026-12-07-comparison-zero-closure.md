@@ -3,10 +3,10 @@
 Date: 2026-12-07. Owner authorizes implementation through these two workflows,
 then owner review before identity continuity, grouped investment transfers or
 interest/payoff settlement work. ParseTrail is closed. Initial checkout is clean.
-Implementation: implemented; fresh discovery pending platform recovery.
+Implementation: implemented; December 8 refinements complete.
 Automated verification: core/schema and combined native checks pass.
 Independent verification: integrity and design review pass with the findings below;
-fresh stock-client discovery blocked by black native screenshots/activation.
+fresh stock-client discovery completed; its modal original-viewer finding is resolved.
 Owner acceptance: pending. Live-profile migration/activation: not performed.
 
 ## Journey and boundaries
@@ -174,3 +174,118 @@ tests, native screenshots and independent review. After source freezes, retry th
 uncoached stock-client comparison and zero-closure discovery on the now-ready
 desktop. Record actual interaction and normal process shutdown separately from
 scripted Qt checks. All later identity, rollover and settlement work stays deferred.
+
+Follow-up implementation: overlay intersects merged/clipped uncovered intervals
+and no longer follows focused-row coverage. An unavailable member suppresses that
+universal gap claim and gets a visible qualification. Financial and tangible ending
+events share a dated, amount-free `account_ending` series. Financial facts reuse
+the lifecycle read with one join for date basis; consecutive same-state corrections
+replace their prior phase while actual reopenings retain earlier closed phases.
+No schema, journal, source-original or balance-reconstruction changes.
+
+Follow-up core verification: 60 isolated closure, zero-closure, workspace and
+comparison checks passed in 28.48s; Ruff passed. Eleven new cases cover all date
+bases/provenance, range and inspection cutoffs, protected-row parity, corrections,
+reopening, generic tracking events, and all five tangible ending kinds with
+effective-date correction/withdrawal. Gift received is excluded from endings.
+
+Independent follow-up review found no actionable financial-fact issue; its isolated
+closure suite passed 26 checks in 16.10s. It found two UI issues before discovery:
+literal braces in account/event names were interpreted by PyQtGraph formatting,
+and comparison closure evidence hit a single-selection guard. Both are corrected:
+captions retain literal braces, and evidence routes validate/drill into the
+referenced account while preserving Back to comparison context. The independent
+recheck passed 3 targeted offscreen cases in 4.08s with no further narrow finding.
+
+Final follow-up native comparison/chart/workspace regression: **62 passed in
+23.87s, raw exit 0**, with normal GC/assertions and the previously recorded COM
+startup diagnostic. Ruff check/format passed for all five GUI/test files. Native
+artifacts: `scratch/comparison-ending-verified`. Independent screenshot review at
+900x700 and 1280x800 found no blocking visual issue: rotated ending captions,
+same-date columns, right-edge zoom, unknown actual-date wording and stacked axes
+are readable. Dense nearby-date collisions and other scaling remain untested.
+
+Fresh-discovery retry: first isolated stock launch exited 2 (`catalog_cache_shape`)
+because a private generated catalog directory was inaccessible to the interactive
+user. Regenerated the synthetic fixture in that same interactive context, without
+changing permissions or application code, then launched stock `pythonw -m
+parsetrail` with every profile/settings/catalog/keyring scope isolated. Source and
+tests frozen throughout the walkthrough. No live profile involved.
+
+Additional read-only geometry review identified a near-Today label collision:
+on a multi-year range, yesterday and Today occupy nearly the same screen column.
+The existing exact-same-date reservation is insufficient. After the stock app
+closes, reserve label space by viewport distance and recheck zoom/resize at both
+sizes, without changing event dates or rereading data.
+
+December 8 stock discovery now has working screenshots and input. The unfamiliar
+reviewer discovered overlay/stacked comparison, identified Practice loan D as last
+reaching zero (2026-11-01), verified locked date ticks, and returned from history
+with comparison context retained. It found the supported-zero path and unknown
+actual-date choice without coaching. Material finding: Show zero reference opens
+the document behind the application-modal closure dialog; raising does not expose
+it until cancelling closure. A separate desktop specialist owns navigation/lifetime
+correction and focused regressions after the stock app closes. This usability
+outcome remains incomplete until rechecked.
+
+The first December 8 walkthrough completed both tasks without coaching at native
+1052x732 and 1920x1032. Saved closure retains actual date Unknown, status known by
+2026-12-08, and existing statement zero dated 2026-02-28. Reviewer inspected saved
+history and the qualified chart marker, then closed normally: raw exit 0. Read-only
+post-walkthrough audit passed; journal entries/postings/allocations and dated values
+match the baseline exactly. The native viewer-behind-modal finding remains open
+for correction/retest. Minor repeated unknown wording is being shortened.
+
+Other discovery observations: wheel input over stacked plots zooms (consistent
+with chart controls); the reviewer recovered using Fit charts and the page
+scrollbar. Long stacks require scrolling, with only the first panel visible in the
+smaller viewport. The synthetic statement's printed product name differs from its
+saved nickname; this is a fixture qualification, not an inferred identity claim.
+No owner comprehension or acceptance is inferred from agent discovery.
+
+The modal-original correction retains profile-session QObject ownership. A queued,
+parent-owned timer refreshes native transient ancestry using hide/show when that
+ancestry changes, then foregrounds only newly requested/reused windows. It avoids
+PDF callback reentrancy and unrelated activation. Independent review found no
+actionable lifetime issue; selected offscreen reuse/profile-switch/late-chooser
+checks passed 10 cases in 2.23s, while the implementation's full offscreen original
+navigation module passed 50 cases. Native verification is explicitly checking
+Win32 ownership/hit testing, repeated modal reuse and process shutdown.
+
+Final follow-up chart/closure integration: **77 native checks passed in 37.59s,
+raw exit 0**, including zero/ordinary closure modules and overview wording.
+Screen-pixel caption layout now runs on owner-bound range/resize callbacks and
+keeps Today, yesterday and nearby endings distinct without moving any dates.
+Eight-year and 14-day ranges, resize, both modes and both sizes verified; native
+artifacts `scratch/comparison-today-final`. An intermediate offscreen closure run
+exposed an unlabeled zero-guide attribute assumption in the new helper; fixed
+with guarded label access before the final combined pass. Primary inspected the
+final 900px single and comparison images and found no label overlap.
+
+Original navigation verification: **103 combined offscreen checks passed in
+16.04s**; strengthened native subprocess passed in 1.27s, **raw exit 0**. Native
+GW_OWNER and WindowFromPoint checks verify actual owner and hit target rather than
+Qt widget-only event delivery. Three modal execution/cancel/delete/reuse cycles
+preserve draft and the same independent PDF viewer; native owner detaches after
+origin destruction; PDF close/reopen and manager cleanup pass. Artifacts
+`scratch/modal-original-verified`. Independent settled-code review found no
+actionable lifetime/timing issue. Stock-client finding retest follows separately.
+
+Final stock-client targeted recheck passed at approximately 1913x1041. The original
+opens above the still-open closure draft and accepts native input. An unsaved
+Approximate date, selected date and distinctive reason survive viewer open/close
+unchanged. After cancelling closure with the viewer open, the profile-owned viewer
+remains independently usable. Duplicate unknown wording is removed; the chart
+still says Closed by 2026-12-08 with actual date unknown. No draft was saved.
+Viewer and workspace closed normally, raw exit 0, with no remaining pythonw windows.
+Final read-only audit again passed and protected financial rows match the baseline.
+This targeted regression is separate from the earlier uncoached discovery and
+does not establish owner acceptance or macOS behavior. No unresolved usability
+finding remains within these tested journeys. Other native scaling/platforms and
+very dense ending histories remain untested.
+
+December 8 commits: plan `a551f3c`, ending facts `4925f44`, chart/coverage/navigation
+`4098397`, modal original access `731ed5b`. Focused/native checks gated their logical
+hunks, with all writers, tests and source clients stopped for commit hooks. No live
+database migration or mutation was needed. The owner can review these refinements
+before any deferred identity, provider-continuity, rollover or settlement work.

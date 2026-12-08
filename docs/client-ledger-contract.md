@@ -545,6 +545,11 @@ locked date axes while retaining per-account measure, coverage, unknowns and
 source references. It neither sums incompatible scopes nor infers transfers,
 account identity or new financial facts. See the
 [comparison/zero record](work/2026-12-07-comparison-zero-closure.md).
+Overlay coverage bands require every selected account to lack established coverage;
+stacked plots retain per-account bands. Unavailable history cannot establish a
+shared gap. Closure chart events retain date basis and provenance. An unknown
+actual date may appear only as an explicitly labelled status-known-by marker,
+without inventing an actual closure date or moving its zero observation.
 
 Reviewed source closing values are nonposting points under finite family/kind/scope
 and sign rules. Capital One printed positive principal owed becomes negative debit;

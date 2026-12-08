@@ -204,8 +204,8 @@ Use **Fit charts** to restore the common range. There is no combined total.
 Account filtering preserves selected IDs. **Open account** drills into one account;
 **Back to comparison** restores the prior selection, layout and date context. Source
 dots retain right-click evidence access, and **View evidence** supports the selected
-summary row. Overlay coverage shading belongs to the focused account; stacked
-panels show their own coverage. Comparisons are limited to 12 canonical accounts
+summary row. Overlay shading marks dates where none of the selected accounts has
+coverage; stacked panels show their own coverage. Comparisons are limited to 12 canonical accounts
 and 40,000 total points, at most 10,000 per account; material limits stay visible.
 No account is merged or financially reclassified by comparison.
 
@@ -225,6 +225,10 @@ and choose a known, approximate or unknown actual closure date with a reason.
 Unknown hides the date editor; the review separately shows when closed status is
 known by. It keeps the existing zero on its original date and adds no inferred
 balance or journal. A zero balance alone does not establish account closure.
+
+Dotted ending markers have vertical labels on account charts. A closure with an
+unknown actual date is labelled **Closed by** its status-report date, with the
+actual date explicitly unknown; that marker is not an inferred closure date.
 
 Closure does not create or reclassify transactions. Its inferred terminal reference
 is separate from immutable statement observations and residual reviewed books.
