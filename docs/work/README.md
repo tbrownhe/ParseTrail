@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Account comparison and existing-zero closure](2026-12-07-comparison-zero-closure.md) | Accounts investigation and simple closure | Planned: locked-date overlay/stacked comparison, supported-zero short path and honest unknown closure dates; later identity/settlement work deferred. |
 | [Evidence-assisted account closure](2026-12-07-account-closure.md) | Financial-account lifecycle and evidence | Implemented and agent-verified: ranked evidence search, explicit zero/unknown terminal reference, preserving schema47, correction/reopening and later evidence notices; native, integrity and fresh discovery pass. |
 | [Chart evidence navigation](2026-12-07-chart-evidence-navigation.md) | Account chart evidence discovery | Implemented and agent-verified: dot context menu to supporting Documents, compact Today/zero guides, native regression and qualified fresh screenshot discovery. |
 | [EOD chart availability and guides](2026-12-06-chart-availability-guides.md) | Reliable account chart presentation | Implemented and agent-verified: exact sparse EOD curves, Wells uncertain-period context, black zero and green Today guides; core/native/independent checks pass. |
