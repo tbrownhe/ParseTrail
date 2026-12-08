@@ -10,6 +10,7 @@ outside the current board; use the relevant context, not historical logs.
 
 | Record | Roadmap scope | Implementation / evidence |
 | --- | --- | --- |
+| [Scoped account identity continuity](2026-12-08-account-continuity.md) | Accounts identity and import | Planned: explicit per-account cross-institution statement identities, preserved source owners and scoped future matching; no business genealogy. |
 | [Account comparison and existing-zero closure](2026-12-07-comparison-zero-closure.md) | Accounts investigation and simple closure | Implemented and native-tested: locked-date comparison, shared-gap shading, closure markers and supported-zero closure; fresh discovery and modal-evidence recheck passed. Owner review pending; later identity/settlement work deferred. |
 | [Evidence-assisted account closure](2026-12-07-account-closure.md) | Financial-account lifecycle and evidence | Implemented and agent-verified: ranked evidence search, explicit zero/unknown terminal reference, preserving schema47, correction/reopening and later evidence notices; native, integrity and fresh discovery pass. |
 | [Chart evidence navigation](2026-12-07-chart-evidence-navigation.md) | Account chart evidence discovery | Implemented and agent-verified: dot context menu to supporting Documents, compact Today/zero guides, native regression and qualified fresh screenshot discovery. |
