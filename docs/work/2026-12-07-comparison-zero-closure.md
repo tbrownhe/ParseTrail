@@ -151,3 +151,26 @@ settlement or saved named group implemented. Owner review follows the completed 
 Logical commits: plan `349d46a`; core/schema `5c17ab3`; comparison UI `e18ef7e`.
 Zero-closure UI and lasting documentation are committed together after their focused
 and integrated checks above. All commit hooks run with writers, tests and apps stopped.
+
+## December 8 follow-up plan
+
+Owner has exercised comparison and zero closure, requests these refinements, and
+confirms ParseTrail is closed and the desktop ready. Overlay coverage shading will
+show only intervals where none of the selected accounts has coverage; stacked
+charts retain their own coverage. Selection and chart focus must not alter overlay
+coverage. Unavailable/uncertain coverage stays qualified rather than asserting
+coverage. Tests cover disjoint, overlapping and fully uncovered intervals.
+
+Financial closures receive provenance-bearing chart events and vertical labels
+aligned with their dotted event line, shared with tangible ownership endings.
+Known/approximate actual dates remain distinguished. If actual closure date is
+unknown, a status-known-by marker must say so explicitly and must not imply an
+actual closure date or invent a balance cutoff. Corrections and reopenings must
+retain truthful history. No schema change is planned.
+
+Desktop owns chart presentation/tests, ledger owns financial history event facts
+and core tests, root owns integration/docs. Use synthetic isolated profiles, focused
+tests, native screenshots and independent review. After source freezes, retry the
+uncoached stock-client comparison and zero-closure discovery on the now-ready
+desktop. Record actual interaction and normal process shutdown separately from
+scripted Qt checks. All later identity, rollover and settlement work stays deferred.
