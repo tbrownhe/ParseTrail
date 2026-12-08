@@ -357,6 +357,18 @@ public key retained beside the candidate in ignored scratch storage.
 Read-only bounded recognition of the owner's named Vanguard CSV, Fidelity CSV and
 QFX each returns exactly the intended new parser. QIF remains outside implemented
 intake. No profile, source file, installed catalog or trust setting was changed.
-Installing this candidate requires the deliberate local-development public-trust
-addition and restart; owner confirmation is pending. This is local development
-activation, not production signing/publication.
+The owner then explicitly authorized installation of this local development
+catalog and public trust key. No source-running ParseTrail process was present.
+The installer verified the reviewed candidate digest, unchanged old catalog/trust,
+signature, all 23 preserved declarations/contexts and all four additions before
+publishing the merged trust file and catalog pointer atomically per file.
+
+Default app locations now select verified release 2 with 27 formats. Both previous
+trust keys and release 1 remain retained. Exact old trust, pointer, catalog and
+signature recovery copies were verified under the local app-data catalog-backups
+folder (`structured-imports-442f641f`). Reloading the installed catalog and bounded
+recognition of the three named inputs pass; their source bytes remain unchanged.
+No database was opened, no imports were persisted, and no preferences or Originals
+were modified. The app was left stopped for normal owner startup. QIF remains
+unsupported. This is local development activation, not production signing or
+publication, and does not establish financial acceptance of the new source facts.
