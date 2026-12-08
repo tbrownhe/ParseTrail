@@ -1,7 +1,7 @@
 # ParseTrail
 
 ParseTrail is a local-first personal-finance desktop application. It imports
-supported PDF and CSV statement formats into a local SQLite profile,
+supported PDF, CSV, OFX and QFX statement formats into a local SQLite profile,
 retains original evidence, and supports explicit account assignment, transaction
 review, corrections, transfers, tags, budgets and scoped ledger reports.
 Ordinary financial data and analysis stay on the user's device.
@@ -78,6 +78,10 @@ unknown actual closure date without inventing a new balance observation.
 Profile-local account continuity can join specific compatible statement identities
 across institutions after explicit review, retaining original owners and narrowly
 scoped future matching. Institutions themselves remain separate.
+The [effective-evidence contract](docs/client-evidence-selection.md) separates
+retained documents from financial use when overlapping exports supply better
+detail. Supporting evidence adds no money; saved reviews retain their financial
+basis. Structured investment records remain distinct from ordinary cash activity.
 Cross-account spending/net-worth plots and a budgeting dashboard follow in
 [ROADMAP](ROADMAP.md). Payoff estimates are deferred. Model training,
 a recurring-charge detector and desktop server login/contribution are deferred

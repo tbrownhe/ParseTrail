@@ -69,6 +69,14 @@ Future import/matching/manual assignment remains scoped to the approved context;
 institutions themselves stay distinct. Account setup version 2 preserves these
 metadata claims with separate confirmation. See the [continuity work record](work/2026-12-08-account-continuity.md).
 
+**Review evidence choices…** is available from Profile, Documents/import outcomes
+and the selected account's menu. It compares overlapping activity sets, preserves
+originals and saved financial roots, and explicitly selects effective/supporting
+evidence without posting money. Structured OFX/QFX and supported investment CSV
+originals provide read-only text and located parsed records. See the
+[effective-evidence contract](client-evidence-selection.md); grouped rollover
+posting remains later work.
+
 The current workspace order is Documents / Accounts / Review / Transfers / Budget /
 Reports. Review can post evidenced transfer and lender-payment sides with unresolved
 counterparts; Transfers resolves relationships separately, without another principal

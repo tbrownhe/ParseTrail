@@ -585,6 +585,15 @@ class AccountHistoryChart(QWidget):
                     "Source identity calculation reached its limit; saved decisions are retained. "
                     "Inspect source activity and Scope details. Earlier known history remains shown.",
                 )
+            elif (
+                reconstruction.uncertainty_reference
+                and reconstruction.uncertainty_reference.route == "evidence_choices"
+            ):
+                notes.insert(
+                    0,
+                    "Balance at cutoff unknown: review overlapping evidence choices above. "
+                    "Category review is separate; earlier known history remains shown.",
+                )
             elif reconstruction.uncertainty_reference:
                 notes.insert(
                     0,
@@ -626,6 +635,14 @@ class AccountHistoryChart(QWidget):
             and reconstruction.uncertainty_reference.route == "activity"
         ):
             summary = "Source identity calculation reached its limit. Saved decisions are retained; see Scope details."
+        elif (
+            reconstruction is not None
+            and reconstruction.uncertainty_reference
+            and reconstruction.uncertainty_reference.route == "evidence_choices"
+        ):
+            summary = (
+                "Balance at cutoff unknown: review overlapping evidence choices above. Category review is separate."
+            )
         elif reconstruction is not None and reconstruction.uncertainty_reference:
             summary = (
                 "Balance at cutoff unknown: check possible repeated source rows above. Category review is separate."

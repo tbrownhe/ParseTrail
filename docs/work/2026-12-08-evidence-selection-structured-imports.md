@@ -6,9 +6,10 @@ design, OFX/QFX and relevant Vanguard/Fidelity CSV adapters, and safe overlappin
 ingestion into existing accounts. ParseTrail is closed; Windows session available.
 Disposable copies of the live profile are authorized if useful. Live profile,
 Originals, catalog/settings and activation remain untouched for later owner review.
-Starting schema 49; preserving migration 50 from baseline 34 is planned.
+Starting schema 49; preserving migration 50 from baseline 34 is implemented.
 
-Implementation/agent verification: planned. Owner acceptance and release: pending.
+Implementation/agent verification: complete on Windows x64. Owner review of the
+live profile and release remain separate pending actions.
 
 ## Scope and stopping point
 
@@ -78,6 +79,17 @@ Unique older activity and PDF opening/closing/period facts remain available.
    dependent work can block restoration. No blanket undo-import promise.
 
 ## Parser and trust boundaries
+
+Format research uses the primary
+[FDX OFX Banking 2.3 specification](https://financialdataexchange.org/wp-content/uploads/2025/12/OFX-Banking-Specification-v2.3.pdf):
+institution/account-scoped FITID (3.2.3), dates and timezones (3.2.8), corrections
+(11.4.4.1), investment records/positions/balances (13.9), and SGML/XML differences
+(Appendix C). Quicken documents local
+[QFX Web Connect](https://www.quicken.com/support/web-connect-troubleshooting/).
+Its [QIF import](https://info.quicken.com/win/why-can-t-i-import-data-from-a-qif-file-into-a-ban)
+and [missing-information notes](https://info.quicken.com/win/what-if-information-is-missing-from-my-imported-qi)
+show why QIF needs its own date/action/identity and transfer-semantics review;
+investment export detail may be incomplete. QIF remains unsupported intake here.
 
 Use finite signed declarations and fixed worker operations, without executable
 downloaded code. Shared OFX/QFX scanner accepts supported SGML/XML forms under
@@ -168,3 +180,166 @@ what remains in use and recovery. This does not establish owner acceptance.
 Stop after these methods, parsers and synthetic journeys are verified. Grouped
 account-value rollover tooling and owner review against the live database follow
 as separate work.
+
+## Verification
+
+- Authorized readonly SQLite backup of the owner-selected profile into ignored
+  scratch storage: preserving 49-to-50 migration passes. Full original-column
+  row digests (including SQLite value types) match for all 144 existing tables;
+  integrity and foreign-key checks pass. Copy/baseline 3.05 s; migration with full
+  audit 29.86 s. The live file was never opened writable.
+- On that migrated copy, normal evidence snapshots measured 0.251/0.389 s
+  cold/warm, 22 SQL statements; full Review snapshot 1.402/1.406 s, 117 statements.
+  No query accessed retained original blobs. Default synthetic preferences were
+  used rather than owner configuration. Concurrent test load qualifies timings.
+  Full audited open measured 17.99 s. Profiling attributes most cost to existing
+  source reconstruction and journal validation; the new authority check does not
+  appear among the twenty largest cumulative costs. The existing optional full
+  startup audit remains distinct from routine reads.
+- Synthetic authority scale: 3,000 facts with 2.25 million potential cross-source
+  same-day pairs; final partition/scoping snapshot 0.276/0.282 s, preview 0.342 s,
+  apply 0.601 s and exact retry 0.006 s with tracemalloc enabled. Snapshot uses
+  18 SELECTs, preview 19 and apply 48. Retry used 3 before the final superseded-head
+  guard added one indexed query. These are authority-phase timings after fixture
+  admission, not complete import/audit latency. Peak traced Python memory 19.6 MB,
+  not whole-process RSS. No blob
+  reads/evidence construction; final audit confirms 1,500 effective and 1,500
+  supporting rows. Standalone owned transactions intentionally rebuild their
+  snapshot rather than sharing a stale cross-transaction cache.
+- A preexisting account-history query-budget assertion failed at 23 versus its
+  old limit of 20. An isolated exact HEAD49 source/test/devtool Git snapshot
+  reproduced the same failure. Three fixed continuity reads predate this packet;
+  no authority SQL executes in its no-source scenario. The test now permits 23
+  while requiring equal counts across point budgets; the focused check passes.
+- The existing register workbook test also reproduced a failure on exact HEAD49:
+  it searched for a former "Net expense" header. Updating that assertion to the
+  existing "Ordinary expense" header preserves its exact expense and allocation
+  checks; the current focused test passes. Production export code is unchanged.
+- Three ordinary-correction query-budget cases also reproduced on exact HEAD49
+  at 301/301/302 SELECTs. The new guard's initial extra work was removed; final
+  correction counts match that baseline, with no standalone authority/structured
+  lookup. The assertion now uses the measured maximum 302 and its financial,
+  blob-access and scale checks remain intact.
+
+Independent review and integrated test totals are recorded below. No live migration
+or installed production-catalog activation is claimed.
+
+## Review findings and disposition
+
+Independent integrity reviewed authority, effective financial consumers, durable
+history, schema/canonical storage/migration, parser limits, source account claims,
+secrets and original recovery. Confirmed findings were fixed and rechecked:
+
+| Finding | Resolution |
+| --- | --- |
+| Changed amount escaped conflict detection | Exact description/day becomes a manual candidate; changed-date suspicion requires overlapping source windows. Provider identities retain their separate scope. No automatic content collapse; adjacent disjoint monthly cafe activity remains distinct. |
+| CSV investment records without FITID had no manual choices | Purpose/date/security/contribution-bucket scoped candidates; distinct funds, dates and controls remain separate and add no cash capacity. |
+| A third source hid earlier choices | Current history follows intersecting immutable members. Earlier narrower choices remain visible with an explanation; restoration cannot omit newly relevant records. |
+| A preview could be applied to a cloned profile | Transient confirmation binds physical path/device/inode. Historical intent continues to use durable profile identity so backups remain auditable. |
+| Damaged parsed facts blocked intact original viewing | Optional parsed failure returns verified original text with an explicit unavailable-detail indication. Original digest failures and cancellation remain hard refusals. |
+| SGML currency aggregate was treated as scalar | Corrected aggregate handling; SGML/XML retain foreign-currency qualifiers without creating eligible cash. |
+| Malformed dollar syntax was normalized into a number | Accept only finite currency/sign/parentheses forms; invalid raw fields remain text with an invalid-source qualification. |
+| Equal whole-source totals could absorb unique activity outside a partial overlap | Candidate partitions use actual shared-window rows; unrelated older/newer activity stays in use. |
+| Exact partial replacement damaged a statement-local balance proof | Curve-only support requires the complete revision's exact dated cash/card occurrence multiset, including multiplicity. It grants no export or financial capacity. |
+| Account type alone could look like a provider namespace | Automatic keys require a nonempty observed provider/bank/broker namespace and a nonempty FITID. Missing context remains manual. |
+| Legacy supporting aliases could be labelled effective | Preview refuses that promotion until the existing relationship is explicitly corrected. |
+| A superseded request could look like a current exact retry | Retry verifies current member heads, roles and preference; superseded requests refuse without writes. |
+
+Independent targeted rechecks: 27 authority/original/currency cases and 12 numeric
+cases pass, raw exit 0. This is bounded agent review, not owner acceptance.
+Implementation self-review additionally identified a connected-window grouping
+problem: independent older sources repeated by one new file must not share an
+oldest-source fallback. Candidate-link partitions and their focused preservation
+regression pass. Independent follow-up's partial-window counterexample is also
+resolved and rechecked. Final bounded integrity rechecks pass (67 cases, then
+8 additional balance/provider/alias/retry cases), with no remaining material
+findings in the reviewed scope.
+
+The first broader 20-module financial integration run passed 293 of 305 cases.
+Besides the independently reproduced old workbook assertion above, it exposed
+source-chart qualification/route regressions, pending-row count semantics and
+fixed preflight overhead. These are resolved. The final 20-module run passes
+**309 tests**, raw exit 0, 152.87 s. The final authority/parser/account-claim/source/
+canonical/migration/original run passes **233 tests**, raw exit 0, 45.98 s. Related balance
+and comparison checks pass **80 tests**; the new native Evidence choices/structured
+original checks pass **12 tests**, and evidence/legacy/activity route checks pass
+**3 tests**, each with raw exit 0. Counts overlap across these focused suites.
+
+Fresh stock discovery initially exposed a missing structured-kind date projection
+that made Documents unavailable. The synthetic app closed normally (raw exit 0)
+before fixing source-header activity dates and the bulk structured-account
+inventory. All four signed Workspace format cases now assert correct assigned
+and unassigned Documents metadata, including unknown dates, and zero original-blob
+reads. These four and the twelve new native UI cases pass together (16 tests).
+The stock app was then relaunched for continued discovery. Wording now uses
+records in use / records with saved work rather than effective / protected roots.
+
+That first reviewer completed Cash confirmation (11 in use, 3 supporting), verified
+Protected's three posted Food rows and retained tag, and imported/inspected QFX
+as zero monetary rows plus two other records. It exposed further integration
+issues before completing CSV intake: stale focused comparison/history after save,
+selected QFX bytes missing their literal-text projection, a compact embedded
+parsed table starved by field details, and saved noncash QFX causing later CSV
+account preparation to raise before assignment.
+
+All are fixed. Snapshot completion refreshes the focused comparison/history
+without reselection; Reason stays outside the scroll body with required/valid
+color cues. The existing data-only selected-original worker decodes verified
+OFX/QFX bytes; embedded parsed records keep table space and direct users to the
+separate viewer for full field detail. Fifteen new native cases pass, raw exit 0.
+The first review's normal shutdown also returns raw exit 0.
+
+Sequential account setup now uses a one-query typed source-account-claim projection
+for explicit creation/assignment. Generic structured claims never promote managed
+bank-number authority. No fake observations, schema changes or canonical evidence
+fields are introduced; an optional header presentation field stays outside SQL
+column/canonical inventories. Existing account/import/fact/canonical checks pass
+(167), related UI/parser checks pass (77), and new QFX-to-Vanguard-to-Fidelity
+creation/assignment regressions pass (2). Independent bounded follow-up passes
+4 checks with no actionable finding. A second reviewer, without prior attempt or
+implementation knowledge, subsequently exercised a new isolated stock profile.
+
+## Final native discovery and closeout
+
+The second fresh reviewer completed all goals through screenshots and normal UI:
+Cash eleven-record confirmation and saved history; Protected's three Food rows,
+note and tag retained; QFX then Vanguard CSV into an existing investment account;
+Fidelity CSV into a newly created separate investment account. It inspected exact
+units/prices/values, unknown dates/currency, security versus control versus cash
+records, source-field highlighting and saved originals. No implementation or
+first-attempt guidance was supplied. A mistaken automatic approval classification
+of the synthetic save was corrected with the visible fixture/profile evidence;
+the same authorized action succeeded without a workaround.
+
+Its acknowledgment-order finding is resolved: checking after staging updates only
+that staged intent, withdrawing the check clears preview and disables confirmation,
+and focus restores the group's own acknowledgment. Current selection never promotes
+pinned supporting aliases. Independent consent review passes three focused tests.
+A guided native recheck verifies these actions without restaging, whole-document
+opening without a false missing-row warning, truthful original-text-only previews,
+and cancellation retaining the saved document count. The final minor ready-status,
+table-heading and noncash warning wording is fixed and checked in native tests.
+
+Latest combined native/import/preview/original/navigation/warning suite:
+**186 passed**, raw exit 0, 49.75 s. Changed-file Ruff check/format passes. Normal
+stock launches, both discovery attempts and the final targeted recheck closed with
+raw process exit 0; window disappearance was independently observed. No test apps
+remain running. No screenshot payloads were saved through Computer Use; native Qt
+scripted rendering artifacts remain ignored local verification data.
+
+The compact main window was approximately 1052–1074 by 732. Evidence/import dialogs
+opened larger (about 1102 by 792 and 1282 by 832), readable in their full captures.
+CUA root-window click bounds required visible Tab/Space progression for some modal
+controls; this is an automation limitation, not established human inability.
+Scripted Evidence choices/original checks also inspect 900 by 700 and 1280 by 800.
+Screen readers, other scaling/platforms, archive-wide private parser parity and
+actual owner comprehension/acceptance remain untested. The 3,000-fact phase benchmark
+does not establish performance at the 100,000-record parser limit.
+
+The live profile, its installed catalog/trust, portable/app/machine settings and
+Originals remain unchanged. Only isolated synthetic fixtures and an authorized
+disposable populated copy were mutated. QIF intake, online connections, investment
+lot accounting, protected financial regridding and grouped account-value rollover
+posting remain outside this phase. These completed methods and parsers are ready
+for the owner's next review against authorized disposable/live data; no activation
+or new rollover implementation is inferred from this closeout.

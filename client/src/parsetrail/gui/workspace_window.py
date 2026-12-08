@@ -61,6 +61,7 @@ from parsetrail.gui.batch_import import (
     BatchImportReport,
     BatchImportWorker,
     ImportProgress,
+    evidence_import_summary,
     import_automation_summary,
     import_failure_guidance,
     review_import_accounts,
@@ -258,6 +259,8 @@ class WorkspaceWindow(QMainWindow):
         self.restore_profile_action = profile_menu.addAction("Restore backup as new profile…")
         self.restore_profile_action.triggered.connect(self._restore_profile)
         self.recover_source_action = profile_menu.addAction("Save selected source original…")
+        self.evidence_choices_action = profile_menu.addAction("Review evidence choices…")
+        self.evidence_choices_action.triggered.connect(self._review_evidence_choices)
         self.recover_source_action.triggered.connect(self._recover_source_original)
         settings_menu = self.menuBar().addMenu("Settings")
         settings_menu.setToolTipsVisible(True)
@@ -397,6 +400,8 @@ class WorkspaceWindow(QMainWindow):
         self.source_values_action.triggered.connect(self._review_source_values)
         self.source_opening_action = accounts_menu.addAction("Review source-backed opening…")
         self.source_opening_action.triggered.connect(self._review_openings)
+        self.account_evidence_choices_action = accounts_menu.addAction("Review account evidence choices…")
+        self.account_evidence_choices_action.triggered.connect(self._review_account_evidence_choices)
         review_menu = self.menuBar().addMenu("Review")
         self.manage_tags_action = review_menu.addAction("Manage tags and kinds…")
         self.manage_tags_action.triggered.connect(self._manage_transaction_tags)
@@ -508,7 +513,17 @@ class WorkspaceWindow(QMainWindow):
         self.document_assign_action = document_menu.addAction(
             "Assign document accounts…", self.batch_accounts_button.click
         )
+        document_menu.addAction("Review evidence choices…", self._review_document_evidence_choices)
+        self.evidence_choices_button = QPushButton("Review evidence choices…")
+        self.evidence_choices_button.clicked.connect(self._review_evidence_choices)
+        imports.insertWidget(2, self.evidence_choices_button)
         document_layout.addLayout(imports)
+        self._evidence_summary_jobs = None
+        self.evidence_import_notice = QLabel()
+        self.evidence_import_notice.setWordWrap(True)
+        self.evidence_import_notice.setTextFormat(Qt.PlainText)
+        self.evidence_import_notice.hide()
+        document_layout.addWidget(self.evidence_import_notice)
         self.managed_import_note = QLabel(managed_import_policy())
         self.managed_import_note.setWordWrap(True)
         document_layout.addWidget(self.managed_import_note)
@@ -680,6 +695,7 @@ class WorkspaceWindow(QMainWindow):
         original_action.triggered.connect(self._open_original)
         self.related_menu.addSeparator()
         self.related_menu.addAction("Check possible repeated rows…", self._review_source_overlap)
+        self.related_menu.addAction("Review evidence choices…", self._review_document_evidence_choices)
         self.related_menu.addAction("Statement coverage and checks…", self._open_statement_coverage)
         related.setMenu(self.related_menu)
         review_heading.addWidget(related)
@@ -824,6 +840,7 @@ class WorkspaceWindow(QMainWindow):
         self.account_more_menu.addAction(self.source_values_action)
         self.account_more_menu.addAction(self.consolidate_accounts_action)
         self.account_more_menu.addAction(self.account_continuity_action)
+        self.account_more_menu.addAction(self.account_evidence_choices_action)
         self.account_more_menu.addAction(self.import_account_setup_action)
         self.account_more_menu.addAction(self.export_account_setup_action)
         self.account_workspace.header_actions.addWidget(self.account_more)
@@ -1278,6 +1295,8 @@ class WorkspaceWindow(QMainWindow):
             exec_disposable(dialog)
             if dialog.saved_changes:
                 self._refresh_changed_profile()
+        elif route == "evidence_choices":
+            self._review_evidence_choices(account_id=reference.account_id)
         elif route in ("account_closure", "account_edit"):
             # Event provenance names its own account. In a comparison it may
             # differ from the list's current item; retain the exact return scope
@@ -2459,6 +2478,8 @@ class WorkspaceWindow(QMainWindow):
             account_state = (
                 "Find the checking receipt to establish the accounting date and post the borrowing once."
                 if summary.pending_loan_setups
+                else "No ordinary transaction rows are eligible for review. Inspect the retained records and original."
+                if summary.document_kind == "structured_export" and not summary.row_count
                 else "No activity rows captured. Inspect source evidence and document checks before interpreting totals."
                 if not summary.row_count
                 else "Confirm the account before reviewing activity. Account assignment adds no spending."
@@ -2623,7 +2644,7 @@ class WorkspaceWindow(QMainWindow):
             self,
             "Select statements or exports",
             "",
-            "Supported sources (*.csv *.pdf);;CSV exports (*.csv);;PDF statements (*.pdf)",
+            "Supported sources (*.csv *.pdf *.ofx *.qfx);;Financial exports (*.ofx *.qfx *.csv);;PDF statements (*.pdf)",
             options=QFileDialog.ReadOnly,
         )
         if len(sources) == 1:
@@ -2817,6 +2838,11 @@ class WorkspaceWindow(QMainWindow):
                 return
             self._profile_job_handlers.clear()
             close_original_navigation(self)
+            if self._evidence_summary_jobs is not None:
+                self._evidence_summary_jobs.close()
+                self._evidence_summary_jobs.deleteLater()
+                self._evidence_summary_jobs = None
+            self.evidence_import_notice.hide()
             self.profile_jobs.deleteLater()
             self.profile_jobs = candidate
             installed = True
@@ -3470,11 +3496,14 @@ class WorkspaceWindow(QMainWindow):
             try:
                 report.exec()
                 review_loans, loan_sources = report.review_loan_setups, report.loan_sources
+                review_evidence = report.review_evidence_choices
             finally:
                 report.deleteLater()
             if review_loans:
                 self._pending_loan_setup_sources = loan_sources
                 QTimer.singleShot(0, self, self._review_batch_loan_setups)
+            elif review_evidence:
+                QTimer.singleShot(0, self, self._review_evidence_choices)
             return
         if result is not None:
             self._record_original_outcomes(((worker.source_path, result.organization),))
@@ -3486,6 +3515,7 @@ class WorkspaceWindow(QMainWindow):
             )
             self.status.setText(saved + " " + organization_summary(result.organization))
             self.status.setToolTip(result.organization.reason if result.organization is not None else "")
+            self._refresh_import_evidence_summary(result.source_sha256)
         elif isinstance(error, ImportSkipped):
             self.status.setText("File skipped; no new source saved. Choose another document to continue.")
             self._update_controls()
@@ -3614,6 +3644,62 @@ class WorkspaceWindow(QMainWindow):
         exec_disposable(dialog)
         if dialog.saved_changes:
             self.refresh()
+
+    def _review_evidence_choices(self, _checked=False, *, account_id=None, source_sha256=None) -> None:
+        from parsetrail.gui.evidence_choices import EvidenceChoices
+
+        protected_ids, protected_sources = set(), set()
+        if self._global_review is not None:
+            protected_ids.update(self._global_review.staged)
+            if self._global_review.has_unsaved_draft():
+                protected_ids.update(item.row_id for item in self._global_review.selected_items())
+        if self._review_has_draft() and self._review_source_id:
+            protected_sources.add(self._review_source_id)
+        dialog = EvidenceChoices(
+            self.workspace.profile_path,
+            self,
+            account_id=account_id,
+            source_sha256=source_sha256,
+            preferences_paths=self.workspace.preferences_paths,
+            ui_protected_fact_ids=tuple(sorted(protected_ids)),
+            ui_protected_sources=tuple(sorted(protected_sources)),
+        )
+        exec_disposable(dialog)
+        if dialog.saved_changes:
+            self._refresh_changed_profile()
+
+    def _refresh_import_evidence_summary(self, source_sha256):
+        if self._evidence_summary_jobs is not None:
+            self._evidence_summary_jobs.close()
+            self._evidence_summary_jobs.deleteLater()
+        self._evidence_summary_jobs = ProfileJobs(
+            self,
+            self.workspace.profile_path,
+            preferences_paths=self.workspace.preferences_paths,
+        )
+        self._evidence_summary_jobs.completed.connect(self._import_evidence_summary_loaded)
+        self._evidence_summary_jobs.failed.connect(self._import_evidence_summary_failed)
+        self.evidence_import_notice.setText("Saved import. Checking represented activity and evidence choices…")
+        self.evidence_import_notice.show()
+        self._evidence_summary_jobs.submit(
+            source_sha256, StoreCommand("evidence_authority_snapshot", kwargs={"source_sha256": source_sha256})
+        )
+
+    def _import_evidence_summary_loaded(self, source, snapshot):
+        self.evidence_import_notice.setText("Saved import · " + evidence_import_summary(snapshot, (source,)))
+        self._evidence_summary_jobs.close()
+
+    def _import_evidence_summary_failed(self, _key, _error):
+        self.evidence_import_notice.setText(
+            "Import saved. Evidence choices could not be checked here. Open Review evidence choices to reconcile current activity before posting."
+        )
+        self._evidence_summary_jobs.close()
+
+    def _review_account_evidence_choices(self) -> None:
+        self._review_evidence_choices(account_id=self.account_workspace.account_id)
+
+    def _review_document_evidence_choices(self) -> None:
+        self._review_evidence_choices(source_sha256=self._selected_source())
 
     def _set_abbreviated_matching(self, enabled: bool) -> None:
         error = ""
@@ -4130,6 +4216,8 @@ class WorkspaceWindow(QMainWindow):
             return False
         self.account_workspace.shutdown()
         self.import_settings_jobs.close()
+        if self._evidence_summary_jobs is not None:
+            self._evidence_summary_jobs.close()
         close_original_navigation(self)
         self._profile_job_handlers.clear()
         if not self.isVisible() and self.import_worker is None:
@@ -4183,6 +4271,8 @@ class WorkspaceWindow(QMainWindow):
             return
         self.account_workspace.shutdown()
         self.import_settings_jobs.close()
+        if self._evidence_summary_jobs is not None:
+            self._evidence_summary_jobs.close()
         close_original_navigation(self)
         self._profile_job_handlers.clear()
         self._closing = True

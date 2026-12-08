@@ -236,6 +236,7 @@ class AccountOverview(QWidget):
             reconstruction = getattr(snapshot, "reconstruction", None)
             uncertainty_reference = reconstruction.uncertainty_reference if reconstruction else None
             source_limit = uncertainty_reference and uncertainty_reference.route == "activity"
+            evidence_choice = uncertainty_reference and uncertainty_reference.route == "evidence_choices"
             anchors = reconstruction.anchor_points if reconstruction else ()
             amount = reconstruction.debit_minor if reconstruction else None
             reference = (
@@ -263,6 +264,8 @@ class AccountOverview(QWidget):
                 reference = (
                     "Source identity calculation reached its limit; saved decisions are retained"
                     if source_limit
+                    else "Overlapping evidence needs a choice; category review is separate"
+                    if evidence_choice
                     else "Source occurrence identity is unresolved; category review is separate"
                     if uncertainty_reference
                     else "Conflicting references; reconstruction unavailable"
@@ -329,6 +332,8 @@ class AccountOverview(QWidget):
             self.balance_reference.setText(
                 "Inspect source activity…"
                 if source_limit
+                else "Review evidence choices…"
+                if evidence_choice
                 else "Check possible repeated rows…"
                 if uncertainty_reference
                 else "Record balance reference…"
@@ -336,6 +341,8 @@ class AccountOverview(QWidget):
             self.balance_reference.setAccessibleName(
                 "Inspect source activity after the calculation limit"
                 if source_limit
+                else "Review overlapping evidence choices for this account"
+                if evidence_choice
                 else "Resolve possible repeated source rows for this account"
                 if uncertainty_reference
                 else "Record a dated balance reference for the selected account"

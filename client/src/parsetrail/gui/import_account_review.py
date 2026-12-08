@@ -304,7 +304,7 @@ class ImportAccountReview(QDialog):
         account_layout.setSizeConstraint(QLayout.SetMinimumSize)
         self.groups = QTableWidget(0, 3)
         self.groups.setAccessibleName("All account groups found in the document")
-        self.groups.setHorizontalHeaderLabels(("From the document", "Activity rows", "Chosen account"))
+        self.groups.setHorizontalHeaderLabels(("From the document", "Source records", "Chosen account"))
         self.groups.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.groups.setItemDelegate(_AccountSetupDelegate(self.groups))
         self.groups.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -599,7 +599,7 @@ class ImportAccountReview(QDialog):
         )
         self._rendering = True
         self.group_context.setText(
-            f"{group.source_label or 'Account not identified in source'} · {group.row_count} activity rows. "
+            f"{group.source_label or 'Account not identified in source'} · {group.row_count} source records. "
             + (
                 f"Supported amount: {_SCOPES[group.source_scope]}. "
                 if group.source_scope in _SCOPES
@@ -884,7 +884,7 @@ class ImportAccountReview(QDialog):
         account_lookup = {account.id: account for account in (*self.review.accounts, *accounts)}
         groups = {group.group_id: group for group in self.review.groups}
         self.assignment_summary.setPlainText(
-            f"Import assigns {next((candidate.row_count for candidate in self._matching if candidate.parser_id == self.preview.format_selector.currentData()), sum(group.row_count for group in self.review.groups))} activity rows across {len(choices)} document account groups and creates {len(accounts)} new accounts. Enabled automation can then post eligible loan payments or record statement values.\n"
+            f"Import assigns {next((candidate.row_count for candidate in self._matching if candidate.parser_id == self.preview.format_selector.currentData()), sum(group.row_count for group in self.review.groups))} source records across {len(choices)} document account groups and creates {len(accounts)} new accounts. Enabled automation can then post eligible loan payments or record statement values.\n"
             + "\n".join(
                 f"{groups[choice.group_id].source_label or 'Account not identified in source'} → "
                 + ("NEW " if choice.account_id in {account.id for account in accounts} else "EXISTING ")

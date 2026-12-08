@@ -39,6 +39,8 @@ def _money(minor: int | None) -> str:
 
 
 def _location(location) -> str:
+    if location.kind == "structured_span":
+        return f"Record {location.ordinal}, original bytes {location.start}–{location.end}"
     if location.kind == "pdf_line":
         return f"Page {location.page}, line {location.line}"
     if location.kind == "pdf_table_row":

@@ -307,7 +307,7 @@ def import_failure_guidance(code: str) -> str:
         "import_account_routing_conflict": "This file matches conflicting supported formats. No new source, account or assignment was saved. Use a supported original export or install an updated signed statement-format package before retrying.",
         "verified_catalog_missing": "Install a signed statement-format package from Documents before importing, then try again.",
         "source_unavailable": "The selected file could not be read. Check that it still exists and is accessible, then select it again.",
-        "unsupported_source_type": "Choose a supported CSV or PDF original. Other document types cannot be imported here.",
+        "unsupported_source_type": "Choose a supported CSV, PDF, OFX or QFX original. Other document types cannot be imported here.",
         "source_changed_since_preview": "The original changed after its preview. Nothing new was imported. Select it again to review the current bytes.",
         "catalog_selection_source_changed": "The original changed after its preview. Select it again and check a fresh preview before importing.",
         "catalog_selection_catalog_changed": "The installed statement formats changed after the preview. Select the document again to check a fresh preview.",
@@ -322,6 +322,25 @@ def import_failure_guidance(code: str) -> str:
         "The document could not be imported safely. Check the selected original and installed statement formats, then retry. Keep the details below if the problem continues.",
     )
     return f"{message}\n\nDetails: {code}"
+
+
+def evidence_import_summary(snapshot, sources) -> str:
+    """Describe admitted activity categories without counting supporting facts twice."""
+    sources = frozenset(sources)
+    groups = [group for group in snapshot.groups if any(fact.source_sha256 in sources for fact in group.facts)]
+    summaries = [item for item in snapshot.import_summaries if item.source_sha256 in sources]
+    pending = sum(group.state in {"pending", "protected"} for group in groups)
+    retained = {fact.fact_id for group in groups for fact in group.facts if fact.pinned}
+    return (
+        f"New activity: {sum(item.new_activity_count for item in summaries)} monetary rows · "
+        f"already represented: {sum(item.represented_activity_count for item in summaries)} · "
+        f"uncertain: {sum(item.pending_activity_count for item in summaries)} · "
+        f"{pending} evidence choice(s) need a decision. "
+        f"{sum(item.automatic_activity_count for item in summaries)} automatic unreviewed row choice(s) are included in already represented. "
+        f"Saved work retained on {len(retained)} protected financial rows. "
+        f"{sum(item.nonmonetary_fact_count for item in summaries)} other source record(s) retained without posting eligibility. "
+        "All originals and unique activity remain available. Evidence choices are separate from same-day possible repeats."
+    )
 
 
 class BatchImportWorker(QThread):
@@ -396,6 +415,8 @@ class BatchImportReport(QDialog):
     def __init__(self, result: BatchImportResult, parent=None, *, workspace=None):
         super().__init__(parent)
         self.jobs = None
+        self.evidence_jobs = None
+        self.review_evidence_choices = False
         self.review_loan_setups = False
         self.loan_sources = tuple(
             item.source_sha256
@@ -420,6 +441,14 @@ class BatchImportReport(QDialog):
         )
         summary.setWordWrap(True)
         layout.addWidget(summary)
+        self.evidence_notice = QLabel("Checking represented activity and evidence choices…")
+        self.evidence_notice.setWordWrap(True)
+        self.evidence_notice.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.evidence_notice)
+        self.evidence_action = QPushButton("Review evidence choices…")
+        self.evidence_action.clicked.connect(self._request_evidence_choices)
+        self.evidence_action.setEnabled(workspace is not None and bool(self.loan_sources))
+        layout.addWidget(self.evidence_action)
         pending = sum(
             getattr(item, "organization", None) is not None and item.organization.status == "pending"
             for item in result.files
@@ -520,6 +549,26 @@ class BatchImportReport(QDialog):
             self.jobs.failed.connect(self._loan_tasks_failed)
             sources = self.loan_sources
             self.jobs.submit("loan_tasks", StoreCommand("loan_setup_tasks", (sources,), {}))
+            self.evidence_jobs = ProfileJobs(
+                self, workspace.profile_path, preferences_paths=workspace.preferences_paths
+            )
+            self.evidence_jobs.completed.connect(self._evidence_loaded)
+            self.evidence_jobs.failed.connect(self._evidence_failed)
+            self.evidence_jobs.submit("evidence", StoreCommand("evidence_authority_snapshot"))
+        else:
+            self.evidence_notice.setText("No confirmed saved sources to check for evidence choices.")
+
+    def _evidence_loaded(self, _key, snapshot):
+        self.evidence_notice.setText(evidence_import_summary(snapshot, self.loan_sources))
+
+    def _evidence_failed(self, _key, _error):
+        self.evidence_notice.setText(
+            "Evidence choices could not be checked here. Imports remain saved. Use Review evidence choices to reconcile current activity before posting."
+        )
+
+    def _request_evidence_choices(self):
+        self.review_evidence_choices = True
+        self.accept()
 
     def _loan_tasks_loaded(self, _key, groups):
         count = len(groups)
@@ -544,11 +593,14 @@ class BatchImportReport(QDialog):
         self.accept()
 
     def reject(self):
-        if self.jobs is None or self.jobs.close():
+        if (self.jobs is None or self.jobs.close()) and (self.evidence_jobs is None or self.evidence_jobs.close()):
             super().reject()
 
     def closeEvent(self, event):
         if self.jobs is not None and not self.jobs.close():
+            event.ignore()
+            return
+        if self.evidence_jobs is not None and not self.evidence_jobs.close():
             event.ignore()
             return
         super().closeEvent(event)

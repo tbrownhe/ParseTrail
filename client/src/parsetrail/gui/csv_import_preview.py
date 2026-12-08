@@ -300,6 +300,9 @@ class CsvImportPreview(QDialog):
         self.attention_notice.setText("\n".join(warning_sections))
         self.attention_notice.setVisible(bool(warning_sections))
         statement = self.request.recognition.suffix == ".pdf"
+        structured = self.request.recognition.suffix in {".ofx", ".qfx"} or any(
+            getattr(row, "fact_kind", None) for row in candidate.preview_rows
+        )
         self.retained_format_notice.setText(
             "Check statement dates and amounts against your original. This import keeps the recognized statement format; "
             "changing it afterward is not supported yet. Cancel before importing if the preview does not match your original."
@@ -316,6 +319,11 @@ class CsvImportPreview(QDialog):
             if statement:
                 self.format_label.setText(
                     "PDF statement recognized by one signed route. Check the extracted rows and account assignments before importing."
+                )
+            elif structured:
+                self.format_label.setText(
+                    f"{self.request.recognition.suffix[1:].upper()} financial export recognized by one signed route. "
+                    "Cash activity, securities, balances and unsupported records retain separate meanings."
                 )
         complete = next(
             (
@@ -343,11 +351,12 @@ class CsvImportPreview(QDialog):
         )
         rows = complete.rows if complete is not None else candidate.preview_rows
         shown = f"all {len(rows)}" if len(rows) == candidate.row_count else f"{len(rows)} of {candidate.row_count}"
+        row_label = "source records" if structured else "extracted rows"
         self.interpretation.setText(
             f"From document: {institution_label(candidate.institution_key, self.institutions)} · "
-            f"{candidate.account_kind or 'Account type not identified'} · {candidate.row_count} extracted rows\n"
+            f"{candidate.account_kind or 'Account type not identified'} · {candidate.row_count} {row_label}\n"
             f"{'Statement period' if statement else 'Activity dates'}: {_date(candidate.start, statement=statement)} to {_date(candidate.end, statement=statement)}. "
-            f"Showing {shown} extracted rows; this is not a reviewed spending total."
+            f"Showing {shown} {row_label}; this is not a reviewed spending total."
         )
         self.rows_model.replace(rows, statement=statement)
         self.mapping.setText(
@@ -361,6 +370,12 @@ class CsvImportPreview(QDialog):
             + f"\nDate role: {(candidate.date_role or 'not specified').replace('_', ' ')} · Date format: {_date_format(candidate.date_format)} · "
             f"Money format: {_money_format(candidate.money_format)}."
         )
+        if structured:
+            self.mapping.setText(
+                "Exact source decimals are shown with currency and record kind. Only supported cash activity can become "
+                "ordinary review candidates. Securities, account-value movements, balances and unsupported records "
+                "remain evidence; no trade cash or spending is inferred. Export dates do not prove complete coverage."
+            )
         self.details.setPlainText(
             f"Format: {candidate.parser_id}\nRevision: {candidate.revision}\nDefinition SHA-256: {candidate.definition_sha256}\n"
             f"Source SHA-256: {self.request.recognition.source_sha256}\n"

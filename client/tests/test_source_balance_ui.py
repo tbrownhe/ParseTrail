@@ -83,7 +83,7 @@ def test_unreviewed_statement_balance_and_calendar_cutoff(qtbot, qapp, tmp_path,
         assert store.connection.execute("SELECT COUNT(*) FROM JournalEntries").fetchone() == (0,)
 
 
-@pytest.mark.parametrize("route_name", ["source_overlap", "activity"])
+@pytest.mark.parametrize("route_name", ["source_overlap", "activity", "evidence_choices"])
 def test_source_identity_unknown_routes_to_evidence_instead_of_balance_entry(qtbot, tmp_path, monkeypatch, route_name):
     workspace, paths = occu_workspace(tmp_path, inactive_savings=True, count=1)
     assert workspace.import_files(paths, review_import=choose_occu).files[0].status == "imported"
@@ -99,6 +99,8 @@ def test_source_identity_unknown_routes_to_evidence_instead_of_balance_entry(qtb
             QTimer.singleShot(0, self.reject)
 
     monkeypatch.setattr("parsetrail.gui.workspace_window.SourceOverlapReview", RepeatReview)
+    evidence_opened = []
+    monkeypatch.setattr(window, "_review_evidence_choices", lambda **scope: evidence_opened.append(scope))
     try:
         wait_for_inventory(window)
         window.navigation.setCurrentRow(window.ACCOUNTS)
@@ -110,15 +112,23 @@ def test_source_identity_unknown_routes_to_evidence_instead_of_balance_entry(qtb
         view.overview.set_snapshot(replace(view._overview, reconstruction=state))
         button = view.overview.balance_reference
         assert button.isVisible()
-        assert button.text() == (
-            "Check possible repeated rows…" if route_name == "source_overlap" else "Inspect source activity…"
+        assert (
+            button.text()
+            == {
+                "source_overlap": "Check possible repeated rows…",
+                "activity": "Inspect source activity…",
+                "evidence_choices": "Review evidence choices…",
+            }[route_name]
         )
         assert (
-            "category review is separate" if route_name == "source_overlap" else "reached its limit"
+            "category review is separate" if route_name != "activity" else "reached its limit"
         ) in view.overview.fact_labels[0].text()
         button.click()
         if route_name == "source_overlap":
             assert opened == [(workspace.profile_path, "synthetic-source-row")]
+        elif route_name == "evidence_choices":
+            assert evidence_opened == [{"account_id": "occu-checking"}]
+            assert not opened
         else:
             settled(qtbot, view, "overview", "activity")
             assert not opened and view.tabs.currentIndex() == view.ACTIVITY

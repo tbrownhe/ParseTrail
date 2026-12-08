@@ -13,6 +13,13 @@ profile through direct checkout startup. It adds no 1.x database replay or categ
 carry-forward. Historical archive comparisons are read-only parser evidence.
 Ordinary financial documents and analysis stay local.
 
+The [structured-import and effective-evidence contract](client-evidence-selection.md)
+adds bounded OFX/QFX and fixed Vanguard/Fidelity activity CSV handlers. Structured
+schema-4 facts coexist with unchanged schema-3 extractions; investment activity,
+positions and account-value movements remain distinct from eligible cash rows.
+Support depends on admitted signed declarations, not a filename extension alone.
+QIF implementation and online banking are deferred.
+
 ## Target and distribution
 
 Parent-side channel occurrence matching shares immutable coarse peer inventories

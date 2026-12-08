@@ -40,6 +40,15 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 
 ## V2 review stability and migration baseline
 
+[Effective evidence and structured imports](docs/work/2026-12-08-evidence-selection-structured-imports.md)
+is implemented through synthetic verification: preserving schema 50, explicit
+effective/supporting activity sets, retained saved-work roots, bounded OFX/QFX
+and Vanguard/Fidelity CSV adapters. Independent integrity, Windows native and fresh
+discovery checks pass; the disposable populated migration preserves all prior
+table contents. Live profile/catalog remain unchanged. Grouped account-value rollovers follow after
+owner review of this foundation. QIF implementation, online banking and a
+securities/lot ledger remain outside this phase.
+
 [Accounts workspace](docs/work/2026-12-06-accounts-workspace.md) is implemented:
 selected-account Overview / Activity / Documents, distinct observed and reviewed
 history, tangible valuation/ownership charts and existing workflow links. Scoped

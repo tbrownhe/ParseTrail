@@ -51,6 +51,8 @@ def _context(target):
         place = f"CSV record {location.row}"
         if getattr(location, "column", None):
             place += f", column {location.column}"
+    elif getattr(location, "kind", None) == "structured_span":
+        place = f"record {location.ordinal}, original bytes {location.start}–{location.end}"
     else:
         place = "full document; location unavailable"
     amount = getattr(target, "printed_amount_minor", None)
@@ -384,7 +386,7 @@ class OriginalNavigationManager(QObject):
     def _open(self, target, selected_path=None, expected_sha256=None, saved=None):
         if self._closed:
             return
-        if target.suffix not in (".pdf", ".csv"):
+        if target.suffix not in (".pdf", ".csv", ".ofx", ".qfx"):
             self._notice(
                 f"This {target.suffix} original has no in-app document viewer. No original was opened.\n\n"
                 + _context(target)

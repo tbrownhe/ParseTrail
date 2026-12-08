@@ -206,7 +206,12 @@ rows. Safe filing on other platforms remains a separate gate and retains intake
 when safe cleanup is unavailable. Recursive import scope is explicit; no folder
 watcher or cleanup journal is implied.
 
-**Open original** uses retained bytes in a built-in read-only PDF/CSV viewer.
+**Open original** uses retained bytes in a built-in read-only PDF/text viewer.
+OFX/QFX and supported structured CSV exports provide literal Original text and
+Parsed records with located fields. Installed signed declarations determine
+supported formats. The [evidence choices contract](../docs/client-evidence-selection.md)
+explains how overlapping documents remain retained while only selected evidence
+contributes financial capacity.
 **See in original document** resolves selected SQL provenance to original
 locations. These paths avoid reparsing every source and reject stale reads on
 selection/profile changes. PDFs use memory-backed devices with explicit

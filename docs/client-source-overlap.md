@@ -8,6 +8,11 @@ implementation, review and verification.
 
 ## Contract and boundaries
 
+The separate [effective-evidence workflow](client-evidence-selection.md) handles
+cross-document activity sets and aggregate-to-detail alternatives. It does not
+broaden this same-day pair rule or silently change saved repeat aliases. Both
+layers must permit a monetary occurrence before new financial consumption.
+
 The current store provides a read-only inventory of activity-row candidates
 from different saved sources explicitly bound to the same financial account.
 Overlap rule 3 requires the same signed exact amount and the same immutable source

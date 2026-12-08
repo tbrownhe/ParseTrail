@@ -9,7 +9,7 @@ evidence belong in [packet records](work/README.md).
 [transaction roadmap](client-transaction-architecture.md) defines complete SQL
 facts/durable candidates, separate posted journals and profile-owned reads with
 changed verification boundaries. First implemented in format 32, the current
-model is schema 49 with format 34 as its forward Alembic baseline. Normal paths
+model is schema 50 with format 34 as its forward Alembic baseline. Normal paths
 use admitted SQL facts. There is no per-click archive replay. Dated populated/native
 verification and earlier disposable handoffs retain their latency/platform
 qualifications in the linked work record; they do not establish owner acceptance
@@ -45,7 +45,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 49; check `SCHEMA_VERSION`
+The current development profile schema is revision 50; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -57,6 +57,20 @@ Pre-34 and 1.x profiles remain refused without migrations or aliases. Difficult
 restructuring/reset requires explicit owner authorization, never an automatic
 reset. Current migrations do not import or depend on the retired 1.x migration
 environment.
+
+Revision 50 widens the finite source envelope for OFX/QFX and structured CSV
+records, preserving every schema-3 extraction and canonical fingerprint. Typed
+`SourceStructuredFacts` and `SourceStructuredFields` retain exact source values,
+roles and locations. Eligible supported cash projects to ordinary observations;
+investment records and duplicate supporting descriptions add no cash capacity.
+
+Append-only `EvidenceAuthoritySets`, requests, revisions and members retain
+explicit effective/supporting choices. `CurrentEvidenceAuthorityRows` and indexed
+effective-occurrence views serve routine readers. The preserving migration adds
+no choices, bindings, accounts or journals. The
+[effective-evidence contract](client-evidence-selection.md) defines scope,
+saved-work protection and dependency-checked confirmation. This is cross-document
+evidence selection; parser-upgrade extraction-head activation remains separate.
 
 Revision 48 expands the closure decision checks and adds typed immutable
 `AccountClosureZeroReferences` pointing to an existing source section or independent

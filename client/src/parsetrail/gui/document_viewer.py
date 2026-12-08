@@ -1,4 +1,4 @@
-"""Read-only original PDF/CSV viewing from verified bytes, entirely in memory."""
+"""Read-only PDF and original-text viewing from verified bytes, in memory."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import io
 import re
 import time
 import weakref
+from decimal import Decimal
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -20,15 +21,17 @@ from PySide6.QtCore import (
     QModelIndex,
     QObject,
     QPointF,
+    QSortFilterProxyModel,
     Qt,
     QThread,
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QGridLayout,
@@ -42,6 +45,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -60,6 +64,8 @@ except ImportError:
 MAX_CSV_ROWS = 100_000
 MAX_CSV_COLUMNS = 256
 MAX_CSV_CELLS = 500_000
+MAX_STRUCTURED_RECORDS = 10_000
+MAX_ORIGINAL_TEXT_CHARACTERS = 2_000_000
 MAX_AUTO_HIGHLIGHT_PAGES = 100
 MAX_AUTO_HIGHLIGHT_TEXT = 200_000
 MAX_AUTO_HIGHLIGHT_DESCRIPTION = 1024
@@ -176,6 +182,74 @@ class _CsvModel(QAbstractTableModel):
         return row[index.column()] if index.column() < len(row) else ""
 
 
+def _record_value(record, role, default=None):
+    value = getattr(record, role, None)
+    return value if value is not None else default
+
+
+class _StructuredModel(QAbstractTableModel):
+    HEADERS = (
+        "Record",
+        "Activity kind",
+        "Source date",
+        "Exact amount",
+        "Currency",
+        "Source account",
+        "Use / qualification",
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.records = ()
+
+    def replace(self, records=()):
+        self.beginResetModel()
+        self.records = tuple(records)
+        self.endResetModel()
+
+    def rowCount(self, _parent=QModelIndex()):
+        return len(self.records)
+
+    def columnCount(self, _parent=QModelIndex()):
+        return len(self.HEADERS)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role == Qt.DisplayRole:
+            return self.HEADERS[section] if orientation == Qt.Horizontal else str(section + 1)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        record = self.records[index.row()]
+        if role == Qt.UserRole:
+            return index.row()
+        if role == Qt.TextAlignmentRole and index.column() == 3:
+            return int(Qt.AlignRight | Qt.AlignVCenter)
+        if role not in (Qt.DisplayRole, Qt.ToolTipRole):
+            return None
+        return (
+            record.record_type,
+            record.fact_kind.replace("_", " "),
+            _record_value(record, "primary_date", "Unknown"),
+            _record_value(record, "amount_decimal", "Unknown"),
+            record.currency or "Unknown",
+            record.source_account or "Unknown",
+            (record.noncandidate_reason or "Retained evidence").replace("_", " "),
+        )[index.column()]
+
+
+class _StructuredProxy(QSortFilterProxyModel):
+    def lessThan(self, left, right):
+        if left.column() == 3:
+            values = (left.data(), right.data())
+
+            def key(value):
+                return (value == "Unknown", Decimal(0) if value == "Unknown" else Decimal(value))
+
+            return key(values[0]) < key(values[1])
+        return super().lessThan(left, right)
+
+
 class DocumentView(QWidget):
     """Reusable read-only rendering content; owns its native PDF resources."""
 
@@ -197,6 +271,8 @@ class DocumentView(QWidget):
         self._saved: SavedImport | OriginalDocumentBytes | None = saved
         self._initial_page = initial_page
         self._navigation_target = navigation_target
+        self._structured = False
+        self._structured_source = b""
         self._csv_truncated = False
         self._navigation_generation = 0
         self._search_generation = 0
@@ -332,6 +408,73 @@ class DocumentView(QWidget):
         self.csv_cell.setMaximumHeight(90)
         csv_layout.addWidget(self.csv_cell)
         self.body.addWidget(self.csv_panel)
+        self.structured_tabs = QTabWidget()
+        self.original_text = QPlainTextEdit()
+        self.original_text.setReadOnly(True)
+        self.original_text.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.original_text.setAccessibleName("Read-only original text; markup is displayed as text")
+        original_panel = QWidget()
+        original_layout = QVBoxLayout(original_panel)
+        original_layout.setContentsMargins(0, 0, 0, 0)
+        self.original_notice = QLabel()
+        self.original_notice.setWordWrap(True)
+        self.original_notice.setTextFormat(Qt.PlainText)
+        original_layout.addWidget(self.original_notice)
+        original_layout.addWidget(self.original_text, 1)
+        self.structured_tabs.addTab(original_panel, "Original text")
+        parsed = QWidget()
+        parsed_layout = QVBoxLayout(parsed)
+        self.record_search = QLineEdit()
+        self.record_search.setPlaceholderText("Filter parsed records")
+        self.record_search.setAccessibleName("Filter parsed records by any displayed field")
+        parsed_layout.addWidget(self.record_search)
+        self.records_model = _StructuredModel(self)
+        self.records_proxy = _StructuredProxy(self)
+        self.records_proxy.setSourceModel(self.records_model)
+        self.records_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self.records_proxy.setFilterKeyColumn(-1)
+        self.record_search.textChanged.connect(self.records_proxy.setFilterFixedString)
+        self.records_table = QTableView()
+        self.records_table.setModel(self.records_proxy)
+        self.records_table.setEditTriggers(QTableView.NoEditTriggers)
+        self.records_table.setSelectionBehavior(QTableView.SelectRows)
+        self.records_table.setSelectionMode(QTableView.SingleSelection)
+        self.records_table.setAlternatingRowColors(True)
+        self.records_table.setSortingEnabled(True)
+        self.records_table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+        self.records_table.horizontalHeader().setDefaultSectionSize(150)
+        self.records_table.selectionModel().currentChanged.connect(self._selected_record)
+        self.records_table.setAccessibleName("Parsed source records; cash and noncash activity remain distinct")
+        self.records_table.setMinimumHeight(96)
+        parsed_layout.addWidget(self.records_table, 1)
+        self.record_details_panel = QWidget()
+        record_detail_layout = QVBoxLayout(self.record_details_panel)
+        record_detail_layout.setContentsMargins(0, 0, 0, 0)
+        self.record_fields = QComboBox()
+        self.record_fields.setAccessibleName("Parsed field and original source location")
+        field_row = QHBoxLayout()
+        field_row.addWidget(self.record_fields, 1)
+        self.show_field_button = QPushButton("Show field in original text")
+        self.show_field_button.clicked.connect(self._show_structured_field)
+        field_row.addWidget(self.show_field_button)
+        record_detail_layout.addLayout(field_row)
+        self.record_details = QPlainTextEdit()
+        self.record_details.setReadOnly(True)
+        self.record_details.setMaximumHeight(170)
+        self.record_details.setAccessibleName(
+            "Exact parsed fields, raw values and byte or field locations; select to copy"
+        )
+        record_detail_layout.addWidget(self.record_details)
+        parsed_layout.addWidget(self.record_details_panel)
+        if embedded:
+            self.record_details_panel.hide()
+            note = QLabel("Open separately for exact fields and source locations.")
+            note.setWordWrap(True)
+            note.setTextFormat(Qt.PlainText)
+            parsed_layout.addWidget(note)
+        self.structured_tabs.addTab(parsed, "Parsed records")
+        self.body.addWidget(self.structured_tabs)
+        QShortcut(QKeySequence.Copy, self.records_table, activated=self._copy_structured_cells)
         layout.addWidget(self.body, 1)
         self.status = QLabel("Loading original document…")
         self.status.setWordWrap(True)
@@ -374,7 +517,7 @@ class DocumentView(QWidget):
         saved = self._saved
         if (
             not isinstance(saved, (SavedImport, OriginalDocumentBytes))
-            or saved.suffix not in (".pdf", ".csv")
+            or saved.suffix not in (".pdf", ".csv", ".ofx", ".qfx")
             or type(saved.source) is not bytes
             or not 0 < len(saved.source) <= MAX_SOURCE_BYTES
             or hashlib.sha256(saved.source).hexdigest()
@@ -385,6 +528,13 @@ class DocumentView(QWidget):
             )
         ):
             self._fail("The retained original failed its integrity or size check. Reopen it to retry.")
+            return
+        if (
+            saved.suffix in {".ofx", ".qfx"}
+            or getattr(saved, "parsed_records", ())
+            or getattr(saved, "parsed_records_unavailable", False)
+        ):
+            self._load_structured(saved)
             return
         if saved.suffix == ".csv":
             reader = _CsvReader(saved.source)
@@ -563,6 +713,9 @@ class DocumentView(QWidget):
         self._zoom(1.2)
 
     def _find_previous(self) -> None:
+        if self._structured:
+            self._find_original_text(backward=True)
+            return
         if not self.ready or self.search_model is None:
             return
         if self._search_timer.isActive() or self.search_model.searchString() != self.find_text.text():
@@ -571,6 +724,9 @@ class DocumentView(QWidget):
         self._find_result(-1)
 
     def _find_next(self) -> None:
+        if self._structured:
+            self._find_original_text()
+            return
         if not self.ready or self.search_model is None:
             return
         if self._search_timer.isActive() or self.search_model.searchString() != self.find_text.text():
@@ -626,12 +782,19 @@ class DocumentView(QWidget):
             self.page_text.setPlainText(text or "No selectable text on this page; it may be scanned.")
 
     def _focus_find(self) -> None:
+        if self.ready and self._structured:
+            self.find_text.setFocus()
+            self.find_text.selectAll()
+            return
         if self.ready and self.pdf_view is not None:
             self._cancel_auto_description("Automatic description highlight cleared for manual search.")
             self.find_text.setFocus()
             self.find_text.selectAll()
 
     def _search(self) -> None:
+        if self._structured:
+            self._find_original_text(reset=True)
+            return
         if not self.ready or self.search_model is None:
             return
         self._search_timer.stop()
@@ -713,6 +876,157 @@ class DocumentView(QWidget):
             self.navigate_target(self._navigation_target)
         self.load_finished.emit(True)
 
+    def _load_structured(self, saved):
+        text = getattr(saved, "original_text", None)
+        if text is None:
+            self._fail("The original's text could not be decoded safely. Reopen it to retry.")
+            return
+        self._structured = True
+        self._structured_source = saved.source
+        self.original_text.setPlainText(text[:MAX_ORIGINAL_TEXT_CHARACTERS])
+        records = getattr(saved, "parsed_records", ())
+        self.records_model.replace(records[:MAX_STRUCTURED_RECORDS])
+        self.structured_tabs.setTabVisible(1, bool(records))
+        self.original_notice.setText(
+            "Parsed records could not be verified. The intact original is shown."
+            if getattr(saved, "parsed_records_unavailable", False)
+            else "Original text preview. Parsed details are not loaded in this view."
+            if not records
+            else ""
+        )
+        self.original_notice.setVisible(bool(self.original_notice.text()))
+        self.body.setCurrentWidget(self.structured_tabs)
+        self.pending, self.ready, self.error = False, True, None
+        self.find_controls.show()
+        self.find_controls.setEnabled(True)
+        self.find_previous.setEnabled(True)
+        self.find_next.setEnabled(True)
+        limits = []
+        if len(text) > MAX_ORIGINAL_TEXT_CHARACTERS:
+            limits.append(f"Text viewer limit: first {MAX_ORIGINAL_TEXT_CHARACTERS:,} characters displayed.")
+        if len(records) > MAX_STRUCTURED_RECORDS:
+            limits.append(f"Parsed viewer limit: first {MAX_STRUCTURED_RECORDS:,} records displayed.")
+        self.status.setText(
+            (
+                "Parsed records unavailable; retained parsed evidence could not be verified. "
+                "The intact original is shown. "
+                if getattr(saved, "parsed_records_unavailable", False)
+                else f"Original {saved.suffix[1:].upper()} · {len(records)} retained parsed record(s). "
+                "Cash, securities, balances and unsupported records keep their source meanings. "
+            )
+            + " ".join(limits)
+        )
+        self.scope.setText(
+            "Read-only text; markup and references are never executed or followed. Full document may contain other accounts."
+        )
+        if self._navigation_target is not None:
+            self.navigate_target(self._navigation_target)
+        self.load_finished.emit(True)
+
+    def _find_original_text(self, *, backward=False, reset=False):
+        if not self.ready or not self._structured:
+            return
+        self._search_timer.stop()
+        query = self.find_text.text()
+        if not query:
+            self.find_count.clear()
+            return
+        self.structured_tabs.setCurrentIndex(0)
+        flags = QTextDocument.FindBackward if backward else QTextDocument.FindFlags()
+        if reset:
+            cursor = self.original_text.textCursor()
+            cursor.movePosition(QTextCursor.End if backward else QTextCursor.Start)
+            self.original_text.setTextCursor(cursor)
+        found = self.original_text.find(query, flags)
+        if not found:
+            cursor = self.original_text.textCursor()
+            cursor.movePosition(QTextCursor.End if backward else QTextCursor.Start)
+            self.original_text.setTextCursor(cursor)
+            found = self.original_text.find(query, flags)
+        self.find_count.setText("Match selected" if found else "No match in displayed text")
+        self.find_previous.setEnabled(True)
+        self.find_next.setEnabled(True)
+
+    def _selected_record(self, index, _previous=QModelIndex()):
+        self.record_fields.clear()
+        if not index.isValid():
+            self.record_details.clear()
+            return
+        source_index = self.records_proxy.mapToSource(index)
+        record = self.records_model.records[source_index.row()]
+        lines = [
+            f"Record: {record.record_type} · {record.fact_kind.replace('_', ' ')}",
+            f"Fact identifier: {record.fact_id}",
+            f"Use: {record.noncandidate_reason or 'Retained evidence'}",
+        ]
+        for field in record.fields:
+            value = (
+                field.text
+                if field.value_kind == "text"
+                else field.decimal
+                if field.value_kind == "decimal"
+                else field.iso
+            )
+            lines.extend(("", f"{field.source_name} ({field.role}): {value}", f"Raw: {field.raw}"))
+            for location in field.locations:
+                if getattr(location, "kind", None) == "structured_span":
+                    label = f"{field.source_name} · bytes {location.start}–{location.end} · record {location.ordinal}"
+                else:
+                    label = f"{field.source_name} · CSV record {getattr(location, 'row', '?')}" + (
+                        f", column {location.column}" if getattr(location, "column", None) else ""
+                    )
+                self.record_fields.addItem(label, location)
+                lines.append("Location: " + label)
+        self.record_details.setPlainText("\n".join(lines))
+        self.show_field_button.setEnabled(self.record_fields.count() > 0)
+
+    def _copy_structured_cells(self):
+        indexes = self.records_table.selectedIndexes()
+        if not indexes:
+            return
+        rows = sorted({index.row() for index in indexes})
+        columns = sorted({index.column() for index in indexes})
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, delimiter="\t", lineterminator="\n")
+        writer.writerows([self.records_proxy.index(row, column).data() for column in columns] for row in rows)
+        QApplication.clipboard().setText(output.getvalue())
+
+    def _show_structured_field(self):
+        location = self.record_fields.currentData()
+        if location is not None:
+            self._locate_structured(location)
+
+    def _locate_structured(self, location):
+        if getattr(location, "kind", None) != "structured_span":
+            self.status.setText(
+                "This field uses CSV record/column locations. Its exact record and raw field remain available in Parsed records."
+            )
+            return False
+        from parsetrail.core.source_originals import original_byte_selection
+
+        try:
+            start, end = original_byte_selection(
+                self._structured_source, self._saved.suffix, location.start, location.end
+            )
+        except (ValueError, UnicodeError):
+            self.status.setText("The recorded byte span could not be selected in the decoded original text.")
+            return False
+        if end > self.original_text.document().characterCount() - 1:
+            self.status.setText(
+                "The recorded field is beyond the displayed text limit. Its raw value and byte span remain available in Parsed records."
+            )
+            return False
+        cursor = self.original_text.textCursor()
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.KeepAnchor)
+        self.original_text.setTextCursor(cursor)
+        self.original_text.centerCursor()
+        self.structured_tabs.setCurrentIndex(0)
+        self.status.setText(
+            f"Recorded original bytes {location.start}–{location.end} selected. Field paths and full raw values remain in Parsed records."
+        )
+        return True
+
     def navigate_target(self, target) -> None:
         """Apply only a recorded locator; a new target supersedes pending search."""
         self._navigation_target = target
@@ -739,7 +1053,11 @@ class DocumentView(QWidget):
         location = target.location
         qualification = list(target.qualifications)
         located = False
-        if self.pdf_document is not None:
+        if getattr(target, "whole_document", False):
+            qualification.append("No specific row or field was requested.")
+            if self._csv_truncated:
+                qualification.append("Viewer limit reached: only part of this CSV is displayed.")
+        elif self.pdf_document is not None:
             page = getattr(location, "page", None)
             if type(page) is int and 1 <= page <= self.pdf_document.pageCount():
                 self._applying_target = True
@@ -752,6 +1070,12 @@ class DocumentView(QWidget):
                 located = True
             else:
                 qualification.insert(0, "Recorded page is missing or outside this PDF. Showing the full document.")
+        elif self._structured:
+            located = self._locate_structured(location)
+            qualification.insert(
+                0,
+                "Recorded field selected." if located else "Recorded source field remains available in Parsed records.",
+            )
         else:
             if not self.csv_model.source_record_numbers:
                 self.csv_model.source_record_numbers = True
@@ -972,6 +1296,11 @@ class DocumentView(QWidget):
         self.csv_cell.clear()
         self.password.clear()
         self.csv_model.replace()
+        self._structured_source = b""
+        self.original_text.clear()
+        self.records_model.replace()
+        self.record_details.clear()
+        self.record_fields.clear()
         for connection in self._host_connections:
             QObject.disconnect(connection)
         self._host_connections.clear()

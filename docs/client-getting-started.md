@@ -64,6 +64,25 @@ return to compact progress. The previous file's rows are never shown while the n
 file is read. Cancel preserves completed imports and waits for the actual outcome;
 the final report lists each file's result.
 
+Installed formats can also support local OFX/QFX and Vanguard/Fidelity investment
+CSV exports. Choose the account explicitly when the export does not establish a
+trusted association. Trades, positions and account-value movements are retained
+as evidence; their dollar values do not automatically become cash transactions.
+Open a structured original to inspect literal text and its parsed records.
+
+When documents overlap, use **Review evidence choices…** in Documents or Profile;
+the Accounts menu offers the selected account's scope. Compare current and
+suggested records and inspect their originals. Stage the intended choice, enter
+a reason, preview all selected changes, then confirm. Supporting evidence adds
+no money, and choosing evidence does not post transactions. Saved categories,
+tags and journals protect their original financial rows. Blocked changes explain
+the work that must be resolved first; all originals remain available.
+
+History retains earlier choices, including when a later import changes the set.
+A narrower historical choice cannot be restored while omitting newly relevant
+evidence: stage a current choice and compare the complete set instead. The
+separate same-day repeated-transactions workflow remains available.
+
 Large batches automatically budget up to eight background preparations. Change
 **Settings → Import workers** to select a smaller explicit limit. Account questions
 and saved imports still follow your file order; a newly created account is available

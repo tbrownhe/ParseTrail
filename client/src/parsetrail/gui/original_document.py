@@ -13,6 +13,8 @@ from shiboken6 import isValid
 
 from parsetrail.core.original_document import read_selected_original
 from parsetrail.core.profile_commands import StoreCommand
+from parsetrail.core.profile_store import SavedImport
+from parsetrail.core.source_originals import prepare_original_view
 from parsetrail.gui.document_viewer import DocumentView, DocumentViewer, show_saved_document
 from parsetrail.gui.gui_lifetime import clear_exception_tracebacks
 from parsetrail.gui.profile_jobs import ProfileJobs
@@ -61,6 +63,11 @@ class _OriginalReader(QThread):
                     if self.selected_path is not None
                     else self.saved
                 )
+                if (
+                    isinstance(self.result, SavedImport)
+                    and getattr(self.result.evidence.payload, "kind", "") == "structured_export"
+                ):
+                    self.result = prepare_original_view(self.result)
         except Exception as exc:
             self.error = exc
 
