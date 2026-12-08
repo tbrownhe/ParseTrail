@@ -343,3 +343,20 @@ lot accounting, protected financial regridding and grouped account-value rollove
 posting remain outside this phase. These completed methods and parsers are ready
 for the owner's next review against authorized disposable/live data; no activation
 or new rollover implementation is inferred from this closeout.
+
+## Installed-catalog follow-up
+
+The owner subsequently reported no catalog entry for the local exports. Read-only
+inspection confirms the default installed catalog still has its original 23
+formats; the four new declarations were only in isolated test catalogs. A complete
+27-format local development candidate now preserves every installed declaration
+and its account context unchanged, adding the four structured declarations. Its
+signature/admission verifies; its one-use signing key was discarded, with only the
+public key retained beside the candidate in ignored scratch storage.
+
+Read-only bounded recognition of the owner's named Vanguard CSV, Fidelity CSV and
+QFX each returns exactly the intended new parser. QIF remains outside implemented
+intake. No profile, source file, installed catalog or trust setting was changed.
+Installing this candidate requires the deliberate local-development public-trust
+addition and restart; owner confirmation is pending. This is local development
+activation, not production signing/publication.
