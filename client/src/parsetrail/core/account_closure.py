@@ -62,7 +62,8 @@ def _status_day():
 
 def _source_state(store, account, scope):
     from parsetrail.core.account_source_balances import source_daily_model
-    from parsetrail.core.account_workspace import _SOURCE_FROM, _SOURCE_WHERE, _observed, _sections, _value_rows
+    from parsetrail.core.account_structured_activity import records as structured_records
+    from parsetrail.core.account_workspace import _SOURCE_FROM, _SOURCE_WHERE, _all_observed, _sections, _value_rows
 
     sections = _sections(store, scope)
     activity = store.connection.execute(
@@ -74,6 +75,7 @@ def _source_state(store, account, scope):
         (scope,),
     ).fetchone()[0]
     days = [date.fromisoformat(row[5]) for row in sections if row[5] and row[7] in {"observed", "derived"}]
+    days.extend(r.date for r in structured_records(store, scope) if r.date is not None)
     if activity:
         days.append(date.fromisoformat(activity))
     last = max(days, default=None)
@@ -107,7 +109,7 @@ def _source_state(store, account, scope):
         None,
         include_closures=False,
     )
-    observed, _ = _observed(account, sections)
+    observed, _ = _all_observed(store, account, scope, sections)
     references = model.reconstruction.anchor_points
     latest_reference = max(references or observed, key=lambda point: point.date, default=None)
     reference = latest_reference.references[0] if latest_reference and latest_reference.references else None
@@ -333,7 +335,8 @@ def attention(store, account_id, record, *, as_of=None):
     if record is None:
         return ()
     as_of = as_of or date.today()
-    from parsetrail.core.account_workspace import _SOURCE_FROM, _SOURCE_WHERE, _observed, _sections
+    from parsetrail.core.account_structured_activity import records as structured_records
+    from parsetrail.core.account_workspace import _SOURCE_FROM, _SOURCE_WHERE, _all_observed, _sections
 
     scope = json.dumps(store.account_members(account_id))
     boundary = record.zero_reference.date if record.zero_reference else record.effective_date
@@ -351,13 +354,23 @@ def attention(store, account_id, record, *, as_of=None):
         (scope, boundary.isoformat(), as_of.isoformat()),
     ).fetchone()
     account = store._financial_account_index()[account_id]
-    observed, _ = _observed(account, _sections(store, scope))
+    observed, _ = _all_observed(store, account, scope, _sections(store, scope))
+    later_structured = any(
+        r.fact_kind in {"security_activity", "monetary_activity", "account_value_movement"}
+        and r.date is not None
+        and boundary < r.date <= as_of
+        for r in structured_records(store, scope)
+    )
     notes = []
     if record.zero_reference is not None and record.zero_reference.date > as_of:
         notes.append(
             "The retained zero observation is later than this inspection date; no earlier zero balance is asserted."
         )
-    if later or any(p.date > boundary and p.date <= as_of and p.debit_minor not in (None, 0) for p in observed):
+    if (
+        later
+        or later_structured
+        or any(p.date > boundary and p.date <= as_of and p.debit_minor not in (None, 0) for p in observed)
+    ):
         notes.append(
             "Later source evidence conflicts with this closure. Review the inferred closure; it has not been changed automatically."
         )
@@ -750,17 +763,23 @@ def confirm(store, prepared):
     )
     if request.balance_choice == "observed_zero":
         zero = state.zero_reference
-        store.connection.execute(
-            "INSERT INTO AccountClosureZeroReferences VALUES (?,?,?,?,?,?)",
-            (
-                lifecycle.revision_id,
-                zero.source_section_id,
-                zero.value_id,
-                zero.date.isoformat(),
-                zero.tracking_scope,
-                zero.origin,
-            ),
-        )
+        if zero.origin == "structured":
+            store.connection.execute(
+                "INSERT INTO AccountClosureStructuredZeroReferences VALUES (?,?,?,?)",
+                (lifecycle.revision_id, zero.structured_fact_id, zero.date.isoformat(), zero.tracking_scope),
+            )
+        else:
+            store.connection.execute(
+                "INSERT INTO AccountClosureZeroReferences VALUES (?,?,?,?,?,?)",
+                (
+                    lifecycle.revision_id,
+                    zero.source_section_id,
+                    zero.value_id,
+                    zero.date.isoformat(),
+                    zero.tracking_scope,
+                    zero.origin,
+                ),
+            )
     return next(item for item in records(store, request.account_id) if item.revision_id == lifecycle.revision_id)
 
 

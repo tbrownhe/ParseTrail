@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 
 from parsetrail.core.account_closure_schema import SQL as ACCOUNT_CLOSURE_SQL
+from parsetrail.core.account_closure_schema import STRUCTURED_SQL as ACCOUNT_CLOSURE_STRUCTURED_SQL
 from parsetrail.core.account_continuity_schema import SQL as ACCOUNT_CONTINUITY_SQL
 from parsetrail.core.asset_claim_schema import SQL as ASSET_CLAIM_SQL
 from parsetrail.core.asset_disposition_schema import SQL as ASSET_DISPOSITION_SQL
@@ -651,6 +652,7 @@ SQL = (
     + ASSET_CLAIM_SQL
     + ASSET_VALUE_SQL
     + ACCOUNT_CLOSURE_SQL
+    + ACCOUNT_CLOSURE_STRUCTURED_SQL
     + ACCOUNT_CONTINUITY_SQL
     + EVIDENCE_AUTHORITY_SQL
 )

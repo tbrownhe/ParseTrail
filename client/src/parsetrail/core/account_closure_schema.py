@@ -36,3 +36,15 @@ CREATE TABLE AccountClosureZeroReferences (
 """
 
 TABLES = frozenset({"AccountClosureReviews", "AccountClosureEvidence", "AccountClosureZeroReferences"})
+
+# Kept separate so historical migration48 continues installing its exact schema.
+STRUCTURED_SQL = """
+CREATE TABLE AccountClosureStructuredZeroReferences (
+    lifecycle_revision_id INTEGER PRIMARY KEY REFERENCES AccountClosureReviews(lifecycle_revision_id),
+    fact_id INTEGER NOT NULL REFERENCES SourceStructuredFacts(fact_id),
+    zero_date TEXT NOT NULL,
+    tracking_scope TEXT NOT NULL CHECK(tracking_scope='account_total')
+);
+CREATE INDEX account_closure_structured_zero_fact ON AccountClosureStructuredZeroReferences(fact_id,lifecycle_revision_id);
+"""
+STRUCTURED_TABLES = frozenset({"AccountClosureStructuredZeroReferences"})

@@ -13,6 +13,8 @@ class ClosureZeroReference:
     source_section_id: int | None = None
     value_id: int | None = None
     basis: str = ""
+    structured_fact_id: int | None = None
+    source_format: str | None = None
 
 
 @dataclass(frozen=True)

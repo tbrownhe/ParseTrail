@@ -78,7 +78,8 @@ def _records(store):
             "UNION SELECT left_row_id FROM SourceOverlapReviews UNION SELECT right_row_id FROM SourceOverlapReviews "
             "UNION SELECT row_id FROM PendingTransferReviews UNION SELECT row_id FROM ZeroAmountReviews "
             "UNION SELECT row_id FROM LoanNoticeReviews "
-            "UNION SELECT outgoing_row_id FROM TransferPairReviews UNION SELECT incoming_row_id FROM TransferPairReviews"
+            "UNION SELECT outgoing_row_id FROM TransferPairReviews UNION SELECT incoming_row_id FROM TransferPairReviews "
+            "UNION SELECT fact_id FROM AccountClosureStructuredZeroReferences"
         )
     }
     structured = {}
@@ -228,7 +229,7 @@ def _records(store):
                 currency,
                 description,
                 None,
-                False,
+                local in pinned,
                 authority,
                 bool(preferred),
                 reason,

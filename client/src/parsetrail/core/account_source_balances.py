@@ -273,9 +273,9 @@ def source_daily_model(
         AccountDailyBalanceResidual,
         AccountWorkspacePoint,
         AccountWorkspaceReference,
+        _all_observed,
         _cancel,
         _coverage,
-        _observed,
         _reviewed_points,
     )
     from parsetrail.core.financial_bindings import REFERENCE_SQL
@@ -291,7 +291,7 @@ def source_daily_model(
         "End-of-day references include that date's activity; days without captured changes carry forward",
         "Statement projections are alternatives, never added together; complete account history is not established",
     ]
-    observed, _unsupported = _observed(account, sections)
+    observed, _unsupported = _all_observed(store, account, scope, sections)
     reviewed = tuple(
         p for p in _reviewed_points(values) if p.tracking_scope == account.tracking_scope and p.date <= as_of
     )
@@ -303,7 +303,7 @@ def source_daily_model(
         (row[9], row[11], row[12], row[2], row[4]) for row in values if row[8] == "source" and row[10] != "active"
     }
     raw_sections = tuple(row for row in sections if (row[1], row[13], row[14], row[5], row[3]) not in suppressed)
-    raw, _unsupported = _observed(account, raw_sections)
+    raw, _unsupported = _all_observed(store, account, scope, raw_sections)
     raw = tuple(point for point in raw if point.date <= as_of)
     # Use section identities directly: source identities may themselves contain colons.
     raw_by_id = {point.point_id: point for point in raw}

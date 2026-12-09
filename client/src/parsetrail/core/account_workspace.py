@@ -24,6 +24,7 @@ class AccountWorkspaceReference:
     entry_key: str | None = None
     value_id: int | None = None
     event_id: str | None = None
+    structured_node_reference: str | None = None
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,7 @@ class AccountActivityRow:
     recorded_at: str | None = None
     nominal_event_date: date | None = None
     tracking_scope: str = "account_total"
+    source_details: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -326,6 +328,13 @@ def _observed(account, sections):
             )
         )
     return _mark_conflicts(points), unsupported
+
+
+def _all_observed(store, account, scope, sections):
+    from parsetrail.core.account_structured_activity import observed_points
+
+    points, unsupported = _observed(account, sections)
+    return _mark_conflicts((*points, *observed_points(store, account, scope))), unsupported
 
 
 def _mark_conflicts(points):
@@ -829,7 +838,7 @@ def overview(store, account_id, *, as_of):
     _day(as_of)
     account, members, scope = _scope(store, account_id)
     sections, values, lifecycle = _sections(store, scope), _value_rows(store, scope), _lifecycle_rows(store, scope)
-    observed, unsupported = _observed(account, sections)
+    observed, unsupported = _all_observed(store, account, scope, sections)
     latest_observed, observed_status = _latest(observed, as_of)
     latest_values, value_status = _latest(_reviewed_points(values), as_of)
     coverage = _coverage(sections)
@@ -842,6 +851,20 @@ def overview(store, account_id, *, as_of):
         + _SOURCE_WHERE,
         (scope,),
     ).fetchone()
+    from parsetrail.core.account_structured_activity import records as structured_records
+
+    structured = structured_records(store, scope)
+    structured_last = max(
+        (
+            r.date
+            for r in structured
+            if r.date is not None
+            and r.fact_kind in {"security_activity", "monetary_activity", "account_value_movement"}
+        ),
+        default=None,
+    )
+    if structured_last is not None and (latest_activity is None or structured_last.isoformat() > latest_activity):
+        latest_activity = structured_last.isoformat()
     next_day = as_of + timedelta(days=1) if as_of < date.max else None
     recorded = _totals(store, scope, end=next_day)
     opening_status, opening = _opening(store, account, members, scope, sections, values, lifecycle, as_of)
@@ -1323,7 +1346,7 @@ def history(store, account_id, *, start, end, as_of=None, point_budget=1000, can
             )
         )
         intervals.extend(_chart_source_coverage(store, scope, sections, start, upper))
-        observed, unsupported = _observed(account, sections)
+        observed, unsupported = _all_observed(store, account, scope, sections)
         series.append(
             _series(
                 "source_observed",
@@ -1556,6 +1579,9 @@ def _activity_queries(scope, tangible):
     # Columns: id,date,kind,description,amount,status,owner,source,row,entry,value,
     # event,recorded_at,nominal_event_date,tracking_scope.
     if not tangible:
+        from parsetrail.core.account_structured_activity import activity_query
+
+        add(activity_query())
         add(
             "SELECT 'source:'||o.row_id id,o.observed_date day,'source_activity' kind,"
             "COALESCE(o.description_text,'Description not printed') description,o.amount_minor amount,"
@@ -1670,6 +1696,8 @@ def activity_page(
         "acquisition",
         "valuation",
         "ownership",
+        "investment_activity",
+        "portfolio_observation",
     }
     if (
         type(offset) is not int
@@ -1711,6 +1739,7 @@ def activity_page(
     ).fetchone()
     _cancel(cancelled)
     rows = []
+    structured_by_reference = None
     for row in store.connection.execute(
         cte + "SELECT * FROM activity" + where + " ORDER BY day DESC,id ASC LIMIT ? OFFSET ?", (*args, limit, offset)
     ):
@@ -1732,6 +1761,27 @@ def activity_page(
             tracking_scope,
         ) = row
         references = []
+        details = ()
+        if kind in {"investment_activity", "portfolio_observation"}:
+            if structured_by_reference is None:
+                from parsetrail.core.account_structured_activity import records as structured_records
+
+                structured_by_reference = {r.reference: r for r in structured_records(store, scope)}
+            record = structured_by_reference[source_row]
+            description, details = record.description, record.details
+            amount = record.portfolio_minor
+            if amount is not None:
+                day = record.portfolio_date.isoformat()
+                status = "Observed portfolio total; not a posting"
+            references.append(
+                AccountWorkspaceReference(
+                    "original",
+                    owner,
+                    source,
+                    structured_node_reference=source_row,
+                )
+            )
+            source = None
         if source:
             references.append(AccountWorkspaceReference("original", owner, source, source_row, entry))
         if kind == "source_activity":
@@ -1755,6 +1805,7 @@ def activity_page(
                 recorded,
                 date.fromisoformat(nominal) if nominal else None,
                 tracking_scope,
+                details,
             )
         )
     _cancel(cancelled)

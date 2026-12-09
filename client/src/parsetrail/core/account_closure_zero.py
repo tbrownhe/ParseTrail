@@ -8,6 +8,13 @@ from parsetrail.core.account_workspace import AccountWorkspaceReference
 
 
 def facts(reference):
+    if reference.origin == "structured":
+        return (
+            "structured-zero-1",
+            reference.structured_fact_id,
+            reference.date.isoformat(),
+            reference.tracking_scope,
+        )
     return (
         reference.source_section_id,
         reference.value_id,
@@ -95,16 +102,59 @@ def read(store, revision_ids):
             ClosureZeroReference(date.fromisoformat(raw_day), scope, origin, reference, section, value, basis),
             active,
         )
+    structured = tuple(
+        store.connection.execute(
+            "SELECT r.lifecycle_revision_id,r.fact_id,r.zero_date,r.tracking_scope,a.key "
+            "FROM AccountClosureStructuredZeroReferences r JOIN AccountLifecycleDecisions l "
+            "ON l.revision_id=r.lifecycle_revision_id JOIN Accounts a ON a.id=l.account_id "
+            "WHERE r.lifecycle_revision_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(revision_ids),),
+        )
+    )
+    if structured:
+        from parsetrail.core.account_structured_activity import historical_zeros
+
+        records = historical_zeros(store, tuple(row[1] for row in structured))
+        for revision, local, raw_day, scope, owner in structured:
+            record = records.get(local)
+            if (
+                revision in result
+                or record is None
+                or record.portfolio_minor != 0
+                or record.portfolio_date.isoformat() != raw_day
+                or scope != "account_total"
+            ):
+                from parsetrail.core.profile_store import ProfileFormatError
+
+                raise ProfileFormatError("account_closure_zero_history_integrity")
+            reference = AccountWorkspaceReference(
+                "original",
+                owner,
+                record.source_sha256,
+                structured_node_reference=record.portfolio_node_reference,
+            )
+            result[revision] = (
+                ClosureZeroReference(
+                    record.portfolio_date,
+                    scope,
+                    "structured",
+                    reference,
+                    basis=record.source_format + " observed portfolio zero at its stated as-of date",
+                    structured_fact_id=local,
+                    source_format=record.source_format,
+                ),
+                record.current and record.effective and identities.get(record.account_id, record.account_id) == owner,
+            )
     return result
 
 
 def eligible(store, account, scope, balance_date, balance):
-    from parsetrail.core.account_workspace import _observed, _reviewed_points, _sections, _value_rows
+    from parsetrail.core.account_workspace import _all_observed, _reviewed_points, _sections, _value_rows
 
     if balance != 0 or balance_date is None:
         return None
     sections = _sections(store, scope)
-    observed, _ = _observed(account, sections)
+    observed, _ = _all_observed(store, account, scope, sections)
     own_values = {
         row[0]
         for row in store.connection.execute(
@@ -121,6 +171,21 @@ def eligible(store, account, scope, balance_date, balance):
         return None
     for point in points:
         reference = point.references[0]
+        if reference.structured_node_reference is not None:
+            from parsetrail.core.account_structured_activity import records
+
+            record = next(
+                r for r in records(store, scope) if r.portfolio_node_reference == reference.structured_node_reference
+            )
+            return ClosureZeroReference(
+                point.date,
+                point.tracking_scope,
+                "structured",
+                reference,
+                basis=record.source_format + " observed portfolio zero at its stated as-of date",
+                structured_fact_id=record.local_id,
+                source_format=record.source_format,
+            )
         if reference.value_id is not None:
             if (
                 reference.source_sha256
