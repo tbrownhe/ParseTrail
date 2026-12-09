@@ -6,6 +6,7 @@ import pytest
 from parsetrail.core.evidence_reference import decode_source_allocation
 from parsetrail.core.original_navigation import OriginalNodeRequest
 from parsetrail.core.profile_store import ProfileStore
+from parsetrail.gui import original_navigation
 from parsetrail.gui.account_activity import AccountActivity
 from parsetrail.gui.account_closure import AccountClosure
 from parsetrail.gui.workspace_window import WorkspaceWindow
@@ -19,6 +20,21 @@ from .test_account_workspace_ui import dispose, settled
 from .test_document_browser import wait_for_inventory
 
 
+def real_original(qtbot, owner, workspace, expected):
+    manager = original_navigation.navigation_manager(
+        owner, profile=workspace.profile_path, preferences_paths=workspace.preferences_paths
+    )
+    qtbot.waitUntil(
+        lambda: any(op.viewer is not None and op.viewer.ready for op in manager.operations.values()),
+        timeout=15000,
+    )
+    assert not manager.choices, "A unique source field should open directly, without errors or a location chooser"
+    viewer = next(op.viewer for op in manager.operations.values() if op.viewer is not None)
+    qtbot.waitUntil(lambda: viewer.original_text.textCursor().selectedText() == expected, timeout=15000)
+    assert viewer.isVisible()
+    return manager, viewer
+
+
 @pytest.mark.parametrize("size", [(900, 700), (1280, 800)])
 def test_qfx_activity_and_observation_are_distinct_and_open_exact_source(
     qtbot, qapp, tmp_path, journey_artifacts, monkeypatch, size
@@ -29,9 +45,15 @@ def test_qfx_activity_and_observation_are_distinct_and_open_exact_source(
     window.show()
     captures = JourneyArtifacts(journey_artifacts, qapp, size)
     requests = []
+    navigate = original_navigation.navigate_to_original
+
+    def inspect(parent, selected, **kwargs):
+        requests.extend(selected)
+        return navigate(parent, selected, **kwargs)
+
     monkeypatch.setattr(
         "parsetrail.gui.original_navigation.navigate_to_original",
-        lambda _parent, selected, **_kwargs: requests.extend(selected),
+        inspect,
     )
     try:
         wait_for_inventory(window)
@@ -56,16 +78,23 @@ def test_qfx_activity_and_observation_are_distinct_and_open_exact_source(
         )
         activity.table.selectRow(row_index)
         assert activity.table.item(row_index, 3).text() == "—"
-        assert "No account-balance movement applied" in activity.details.toPlainText()
+        assert activity.details.toPlainText().startswith(
+            "Investment evidence only; no account-balance movement applied."
+        )
+        assert activity.table.columnWidth(2) >= 200
         assert "12.345" in activity.details.toPlainText()
         assert "2025-07-29" in activity.details.toPlainText()
         captures.capture("02-qfx-investment-evidence", window)
         first_button = activity.actions.itemAt(0).widget()
         qtbot.mouseClick(first_button, Qt.LeftButton)
         assert isinstance(requests[-1], OriginalNodeRequest)
+        manager, viewer = real_original(qtbot, window, workspace, "OUT")
+        captures.capture("02b-actual-transfer-original", viewer)
         with ProfileStore.open(workspace.profile_path, read_only=True) as store:
             targets = store.transaction_original_targets((requests[-1],))
             assert targets.targets[0].location.kind == "structured_span"
+            assert len(targets.targets) == 1
+        manager.close()
         assert (window.width(), window.height()) == size
     finally:
         dispose(qtbot, window)
@@ -78,9 +107,15 @@ def test_qfx_zero_closure_preserves_unknown_date_and_all_financial_records(
     workspace = make_workspace(tmp_path)
     before = protected(workspace.profile_path)
     requests = []
+    navigate = original_navigation.navigate_to_original
+
+    def inspect(parent, selected, **kwargs):
+        requests.extend(selected)
+        return navigate(parent, selected, **kwargs)
+
     monkeypatch.setattr(
         "parsetrail.gui.account_closure.navigate_to_original",
-        lambda _parent, selected, **_kwargs: requests.extend(selected),
+        inspect,
     )
     captures = JourneyArtifacts(journey_artifacts, qapp, size)
     view = dialog_for(qtbot, workspace, "retirement")
@@ -95,6 +130,9 @@ def test_qfx_zero_closure_preserves_unknown_date_and_all_financial_records(
         assert requests[-1].reference == decode_source_allocation(
             view.snapshot.zero_reference.reference.structured_node_reference
         )
+        manager, viewer = real_original(qtbot, view, workspace, "0.00")
+        captures.capture("03a-actual-zero-original", viewer)
+        manager.close()
         view.closed_confirmation.setChecked(True)
         view.date_basis.setCurrentIndex(view.date_basis.findData("unknown"))
         view.reason.setText("Provider confirms account closed; actual closing date unavailable")
@@ -131,3 +169,23 @@ def test_activity_kind_labels_remain_readable(qtbot):
         assert view.kind.itemText(2) == "Portfolio balance evidence"
     finally:
         dispose_dialog(qtbot, view)
+
+
+def test_structured_locator_crosses_scalar_boundary_without_admitting_full_evidence():
+    from parsetrail.core.original_navigation import OriginalResolution, OriginalTarget
+    from parsetrail.core.profile_service import _data
+    from parsetrail.core.source_evidence import StructuredSpan
+    from parsetrail.core.structured_import import parse_structured
+
+    from devtools.parser_engine_pilot.structured_fixtures import definition
+
+    from .qfx_account_helpers import source
+
+    location = StructuredSpan(kind="structured_span", start=1, end=4, ordinal=1)
+    resolution = OriginalResolution("synthetic", (OriginalTarget("a" * 64, ".qfx", location),))
+    assert _data(resolution) is resolution
+    evidence = parse_structured(definition(".qfx"), source(), suffix=".qfx")
+    with pytest.raises(TypeError, match="profile_command_requires_data"):
+        _data(evidence)
+    with pytest.raises(TypeError, match="profile_command_requires_data"):
+        _data(evidence.payload.facts[0])

@@ -138,7 +138,7 @@ class AccountOverview(QWidget):
             if closure.balance_choice == "observed_zero":
                 zero = closure.zero_reference
                 terminal = (
-                    f"{zero_reference_label(zero).lower()} on {zero.date}"
+                    f"{zero_reference_label(zero)} on {zero.date}"
                     if zero is not None and closure.terminal_value_active
                     else "unknown; prior zero reference needs review"
                 )
@@ -278,7 +278,7 @@ class AccountOverview(QWidget):
                     if reconstruction.status == "conflict"
                     else "No eligible balance reference through cutoff"
                 )
-            titles = ("Reconstructed daily balance", "Latest statement balance / value", "Reviewed book position")
+            titles = ("Reconstructed daily balance", "Latest observed balance / value", "Reviewed book position")
             primary = (
                 f"{money(amount)} · as of {snapshot.as_of} · "
                 + (
@@ -293,7 +293,7 @@ class AccountOverview(QWidget):
                 f"{money(observed[0].debit_minor)} · {observed[0].date} · {snapshot.observed_status.replace('_', ' ')}"
                 + (f" · {len(observed)} observations" if len(observed) > 1 else "")
                 if observed
-                else "No imported statement balance"
+                else "No imported balance observation"
             )
             groups = (
                 primary,
@@ -301,7 +301,7 @@ class AccountOverview(QWidget):
                 (f"{money(snapshot.position_debit_minor)} · opening {snapshot.opening_status.replace('_', ' ')}",),
             )
             self.scope.setText(
-                f"Pending activity (all dates): {snapshot.pending_activity_all_dates} · Source cutoff: {snapshot.latest_source_cutoff or 'Unknown'}"
+                f"Pending transaction reviews (all dates): {snapshot.pending_activity_all_dates} · Statement coverage through: {snapshot.latest_source_cutoff or 'Unknown'}"
             )
             detail_lines = [
                 "End-of-day reconstruction from parsed source facts, independent of transaction categorization.",

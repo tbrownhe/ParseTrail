@@ -27,6 +27,20 @@ def _kind_label(kind):
     return _KIND_LABELS.get(kind, kind.replace("_", " "))
 
 
+def _table_kind(kind):
+    return {"investment_activity": "Investment", "portfolio_observation": "Portfolio value"}.get(
+        kind, _kind_label(kind)
+    )
+
+
+def _status_label(row):
+    if row.kind == "investment_activity":
+        return "Evidence only"
+    if row.kind == "portfolio_observation":
+        return "Observed value" if row.debit_minor is not None else "Total unavailable"
+    return row.status.replace("_", " ")
+
+
 class _AmountItem(QTableWidgetItem):
     def __init__(self, text, amount):
         super().__init__(text)
@@ -110,10 +124,10 @@ class AccountActivity(QWidget):
         for index, row in enumerate(page.rows):
             values = (
                 str(row.date or "Unknown"),
-                _kind_label(row.kind),
+                _table_kind(row.kind),
                 row.description,
                 "—" if row.kind == "investment_activity" else account_amount(row.debit_minor, kind, currency),
-                row.status.replace("_", " "),
+                _status_label(row),
                 row.tracking_scope.replace("_", " "),
             )
             for column, text in enumerate(values):
@@ -126,7 +140,7 @@ class AccountActivity(QWidget):
                     else QTableWidgetItem(text)
                 )
                 item.setData(Qt.UserRole, row.row_id)
-                item.setToolTip(text)
+                item.setToolTip(row.status if column == 4 else text)
                 self.table.setItem(index, column, item)
         self.table.setSortingEnabled(True)
         for index in range(self.table.rowCount()):
@@ -172,13 +186,28 @@ class AccountActivity(QWidget):
         if row is None:
             self.details.clear()
             return
-        self.details.setPlainText(
-            f"Effective {_kind_label(row.kind).lower()} date: {row.date or 'Unknown'}\n"
-            f"Nominal event date: {row.nominal_event_date or 'Not applicable'} · Recorded: {row.recorded_at or 'Unknown'}\n"
-            f"{row.description}\n"
-            + ("\n".join(row.source_details) + "\n" if getattr(row, "source_details", ()) else "")
-            + f"Row reference: {row.row_id}"
-        )
+        if row.kind in {"investment_activity", "portfolio_observation"}:
+            qualification = (
+                "Investment evidence only; no account-balance movement applied."
+                if row.kind == "investment_activity"
+                else "Observed portfolio value; no journal posted."
+                if row.debit_minor is not None
+                else "Portfolio total unavailable; no balance observation applied."
+            )
+            self.details.setPlainText(
+                qualification
+                + "\n"
+                + row.description
+                + "\n"
+                + "\n".join(getattr(row, "source_details", ()))
+                + f"\nSource record reference: {row.row_id}"
+            )
+        else:
+            self.details.setPlainText(
+                f"Effective {_kind_label(row.kind).lower()} date: {row.date or 'Unknown'}\n"
+                f"Nominal event date: {row.nominal_event_date or 'Not applicable'} · Recorded: {row.recorded_at or 'Unknown'}\n"
+                f"{row.description}\nRow reference: {row.row_id}"
+            )
         labels = {
             "original": "Open original…",
             "review": "Review / correct…",

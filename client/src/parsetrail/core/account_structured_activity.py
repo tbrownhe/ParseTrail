@@ -29,6 +29,7 @@ class StructuredAccountRecord:
     portfolio_node_reference: str | None
     effective: bool
     current: bool
+    original_node_reference: str | None = None
 
 
 FROM_SQL = (
@@ -87,6 +88,19 @@ _ACTIONS = {
 def _one(fields, name, kind):
     found = [field for field in fields if field[0] == name]
     return found[0] if len(found) == 1 and found[0][1] == kind else None
+
+
+def _original_field(fields, record_type):
+    """Inspect a unique record-local field, never shared account metadata."""
+    for name in ("TOTAL", "TFERACTION", "UNITS", "DTTRADE"):
+        matches = [
+            field
+            for field in fields
+            if field[0].startswith("/" + record_type + "/") and field[0].rsplit("/", 1)[-1] == name
+        ]
+        if len(matches) == 1 and matches[0][6]:
+            return matches[0][7]
+    return None
 
 
 def _build(row, fields):
@@ -187,6 +201,7 @@ def _build(row, fields):
         total[7] if portfolio else None,
         bool(effective),
         bool(current),
+        _original_field(fields, record_type),
     )
 
 
@@ -216,6 +231,7 @@ def records(store, scope):
             "('amount','units','unit_price','trade_date','settlement_date','as_of_date','security_id') "
             "OR sf.source_name LIKE '%/TFERACTION' OR sf.source_name LIKE '%/INV401KSOURCE' "
             "OR sf.source_name LIKE '%/INCOMETYPE' OR sf.source_name IN ('/INV401KBAL/TOTAL','/DTASOF','/INVACCTFROM/ACCTID') "
+            "OR sf.source_name LIKE '%/TOTAL' OR sf.source_name LIKE '%/UNITS' OR sf.source_name LIKE '%/DTTRADE' "
             "OR sf.source_name LIKE '%/CURSYM' OR sf.source_name LIKE '%/CURRATE' "
             "OR sf.role IN ('corrected_transaction_id','correction_action','reversal_transaction_id')) "
             "LEFT JOIN SourceFactNodes fn ON fn.node_id=sf.field_id WHERE "

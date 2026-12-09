@@ -267,6 +267,7 @@ def _data(value, *, evidence_access=False, authorization_preferences=None):
             "CsvRow",
             "XlsxCell",
             "XlsxRow",
+            "StructuredSpan",
         }
     ):
         for name in type(value).model_fields:

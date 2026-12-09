@@ -2266,7 +2266,7 @@ class WorkspaceWindow(QMainWindow):
                 if self._document_filter_state.active_count
                 else f"{total} saved documents · select one to continue"
                 if total
-                else "No documents yet. Import a bank statement PDF or a supported CSV export to begin."
+                else "No documents yet. Import a supported PDF statement, CSV, OFX or QFX export to begin."
                 if self._catalog_available
                 else "First install a signed statement-format package using Install statement formats above."
             )

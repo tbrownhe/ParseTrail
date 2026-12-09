@@ -25,6 +25,35 @@ def imported(store, content=None, *, owner="retirement", product="investment"):
     return evidence
 
 
+def test_original_navigation_skips_ambiguous_totals_including_invalid_duplicates(tmp_path):
+    from parsetrail.core.evidence_reference import decode_source_allocation
+    from parsetrail.core.original_navigation import OriginalNodeRequest
+
+    content = source().replace(b"<TOTAL>200</TOTAL>", b"<TOTAL>200</TOTAL><TOTAL>bad</TOTAL>")
+    with ProfileStore.create(tmp_path / "profile.db") as store:
+        imported(store, content)
+        page = store.account_activity_page("retirement", kinds=("investment_activity",))
+        purchase = next(row for row in page.rows if "purchase" in row.description.lower())
+        reference = purchase.references[0].structured_node_reference
+        targets = store.transaction_original_targets((OriginalNodeRequest(decode_source_allocation(reference)),))
+        assert len(targets.targets) == 1
+        location = targets.targets[0].location
+        assert content[location.start : location.end] == b"2"  # unique source units, not a disputed total
+        assert "Source total: bad" in purchase.source_details
+
+
+def test_original_navigation_without_unique_record_field_uses_whole_document(tmp_path):
+    content = source().replace(b"</INVTRANLIST>", b"<UNKNOWN><NOTE>Fictional note</NOTE></UNKNOWN></INVTRANLIST>")
+    with ProfileStore.create(tmp_path / "profile.db") as store:
+        evidence = imported(store, content)
+        page = store.account_activity_page("retirement", kinds=("investment_activity",))
+        unknown = next(row for row in page.rows if row.description == "Unknown")
+        assert unknown.references[0].structured_node_reference is None
+        assert unknown.references[0].source_sha256 == evidence.source_sha256
+        assert unknown.references[0].row_id is None
+        assert unknown.debit_minor is None
+
+
 def test_visible_activity_is_not_cash_or_a_portfolio_delta(tmp_path):
     with ProfileStore.create(tmp_path / "profile.db") as store:
         evidence = imported(store)

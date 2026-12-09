@@ -1778,7 +1778,7 @@ def activity_page(
                     "original",
                     owner,
                     source,
-                    structured_node_reference=source_row,
+                    structured_node_reference=record.original_node_reference,
                 )
             )
             source = None
