@@ -2,10 +2,12 @@
 
 Date: 2026-12-08. Owner selected Vanguard QFX instead of the experimental CSV
 importer; broader investment-account accounting remains deferred.
-Implementation: planned; source-running client closure requested.
-Verification: not performed for this packet.
-Independent design: scoped review in progress.
-Owner acceptance and live activation: pending, separate from agent verification.
+Implementation: complete; source changes committed in logical tested chunks.
+Verification: focused, related integration, populated-copy preservation, native
+Windows checks and fresh discovery plus targeted recheck pass.
+Independent design and financial review: complete within this bounded slice.
+Owner acceptance: not performed. Daily-profile migration/restoration: not performed.
+Installed local development catalog: updated and verified. Release: not authorized.
 
 ## Outcome and boundaries
 
@@ -95,4 +97,135 @@ focused declaration/intake checks. Ledger specialist: structured SQL projections
 account readers and preserving closure proof schema. UI design and independent
 financial/native review remain distinct from implementation and owner acceptance.
 
-Results, measured limits and final activation status will be recorded here.
+## Verification
+
+- Plan committed before source work (`9be4251`). Parser retirement committed as
+  `ff93c94` after 58 focused checks and 74 catalog/admission/pipeline checks
+  (one skip), raw exits 0. OFX SGML/XML, QFX and Fidelity CSV extraction
+  fingerprints remain exact. A frozen admitted CSV remains reconstructable,
+  inspectable and auditable with decoder entry points disabled.
+- Independent financial review identified nested as-of date handling, currency
+  qualifiers, mutable binding dependence in historical proofs, and original
+  navigation pointing to the fact rather than TOTAL. All are fixed and bounded
+  counterexamples rechecked; 25 independent focused checks pass, raw exit 0.
+  Subsequent implementation tests add checking-account isolation and further
+  closure protection cases.
+- Native-capable offscreen Accounts/closure integration: 16 pass, raw exit 0,
+  including 900x700 and 1280x800 QFX activity, exact original handoff, explicit
+  closure confirmation and unknown actual date, with unchanged financial rows.
+  These are not native screenshot discovery or owner acceptance.
+- Authorized readonly SQLite snapshot of the owner's populated format-50 profile
+  migrated only in ignored scratch storage. Original-column row/type digests
+  match for all 152 pre-existing tables; foreign-key checks and full audit pass.
+  Copy/digest 3.257 s; migration including required admission/audit 24.412 s.
+  Importing the owner's named QFX into that disposable copy makes activity and
+  the dated zero visible and permits an explicitly synthetic unknown-date
+  closure. No ordinary observations, drafts, journals, postings or dated values
+  are added. Nothing is copied back to the daily profile.
+- On that populated copy, combined overview/activity/closure routine reads take
+  0.1214 s cold and 0.1093 s warm, 64 SELECT/WITH queries per run, with original
+  and definition BLOB reads denied. These samples are headless readers, not full
+  native painting latency, and do not claim performance at parser resource limits.
+- Broader related financial integration initially passes 187 cases with one
+  fixed-query-budget regression: an unnecessary structured query for ordinary
+  cash history. The reader now skips incompatible accounts using the owned account
+  index. All 32 new core checks plus the original populated query-budget test
+  pass (33), raw exit 0. The existing query budget was preserved.
+
+The initial catalog candidate was prepared and verified without activation:
+local release 3, 26 definitions, preserving every other installed definition/context
+exactly and retiring only Vanguard CSV. Its bounded offline prior-definition
+reader adds no runtime compatibility handler. The final committed-source candidate
+and actual activation are recorded below.
+
+## Integrated review, refinements and closeout
+
+Core implementation committed as `b986e52`; Accounts UI committed as `455e8ae`.
+Related financial regression covers account workspaces/source families, comparison,
+daily balances, evidence authority, migrations and structured imports. The sole
+extra-query regression above is fixed without relaxing the existing budget.
+
+Fresh stock-client Windows discovery used a new entirely fictional profile,
+locked `pythonw`, isolated profile/app/machine settings, catalog, trust, OS data
+directories and null keyring. Without implementation guidance, the reviewer
+imported QFX into the existing fictional account, found its activity/value evidence,
+inspected the original through Documents, cancelled and reopened closure, saved
+Unknown actual date and verified retained history. It correctly distinguished
+investment evidence, observed zero, unknown books and incomplete coverage.
+
+The fresh attempt exposed an actual navigation failure that mocked handoff tests
+missed: the profile service's finite scalar/location boundary did not allow
+`StructuredSpan`. Add only that frozen locator; full structured evidence remains
+restricted to explicit inspection operations. Investment original links now select
+a unique record-local TOTAL, transfer action, units or trade-date field, avoiding
+shared account metadata. Ambiguous/missing useful fields fall back to whole-document
+inspection. Independent review caught invalid duplicate fields omitted from this
+uniqueness check; raw source-name projection now includes those fields too.
+
+Native screenshots also exposed collapsed Description columns. Compact Type/Status
+labels retain useful description width, and the no-balance-movement qualification
+appears first in selected details. Overview now says Latest observed balance/value,
+distinguishes statement coverage from the QFX date, and names pending transaction
+reviews separately from investment evidence. Empty-state and unsupported-format
+copy now include OFX/QFX. Raw original XML remains literal and horizontally
+scrollable; no speculative pretty-printing changes source offsets.
+
+These fixes are committed as `67fd9f4`. Verification after the service/navigation
+changes: 138 affected service/original/workspace/structured/closure/migration checks
+pass, raw exit 0; 27 focused reader/viewer checks pass after the malformed-duplicate
+refinement, raw exit 0. Counts overlap. The final combined native Windows run
+passes **17 tests**, raw exit 0, including actual actor-to-manager-to-viewer
+navigation at 900x700 and 1280x800. It selects exact OUT and 0.00 source text,
+opens directly without a chooser/error, preserves cancellation and closes native
+resources normally. Windows native pytest emits diagnostic `0x8001010d` during
+the initial inventory event wait, continues all checks and exits 0; it is recorded
+rather than suppressed. The stock pythonw discovery/recheck stderr is empty.
+
+Independent integrity rechecks the narrow location boundary, exact source-field
+selection, invalid duplicates and whole-document fallback, with no remaining
+actionable finding. Independent static review of the final native renderings
+resolves the compact-layout and qualification findings at both sizes; long security
+IDs may still elide, with full details/original available. No remaining significant
+visual finding was reported in that bounded review.
+
+A guided native recheck of the fresh attempt verifies Activity Open original
+highlights OUT and Closure Show zero reference highlights 0.00. Saved Unknown-date
+closure and reason remain intact; no new decisions were saved. Both stock launches
+closed normally with raw process exit 0 and observed window disappearance. This
+targeted recheck is separate from the uncoached discovery and owner acceptance.
+
+The final readers also pass on the already migrated/closed populated disposable
+copy: 0.1297 s cold and 0.1141 s warm for overview/activity/closure together, 91
+SELECT/WITH queries per run, with original/definition BLOB reads denied. This state
+includes retained closure-proof/history checks, unlike the earlier open-account
+64-query sample. Actual QFX original resolution produces one exact field target
+that crosses the ordinary service boundary. These are routine headless measurements,
+not full painting/startup timings or resource-limit certification.
+
+## Local catalog activation and owner handoff
+
+After all stock test apps stopped, installed development release 3 selects 26
+formats, removing only Vanguard CSV. All other signed definitions/contexts remain
+exact. Final catalog SHA-256 is
+`fa7cd7b651c914fe547047d434fbb7afdbc002716942bfc3821b99fd606def21`, tied to source
+`67fd9f4bfad14de4f6944189c1b7589e3909bc83`. The one-use local signing key was
+discarded; only its public key was added to existing public trust. This is local
+development activation, not production signing/publication.
+
+Verified exact prior trust, pointer, catalog and signature are retained in local
+app-data `catalog-backups/qfx-cutover-8ec7adaa`. An initial activation attempt
+refused the retired operation while checking the old pointer and restored the
+previous configuration. The offline retirement installer now uses its bounded,
+exact prior-definition reader only for that transition, followed by normal strict
+runtime admission of the new catalog. Final strict reload and recognition of the
+owner's named QFX pass. No runtime compatibility handler remains.
+
+The daily database is confirmed unchanged at format 50. No backup was restored,
+no owner account was closed, and no Originals or profile settings were changed.
+The owner can restore their pre-CSV backup, open the chosen profile normally
+(which applies the registered preserving 50-to-51 migration), and import QFX into
+the existing Vanguard account. The later dated zero may support closed status
+with Unknown actual date; it does not reconcile the grouped rollover or establish
+an earlier zero. Broader investment-account accounting and grouped rollover
+postings remain deferred. Other platforms, screen readers and actual owner
+acceptance remain untested.

@@ -45,7 +45,7 @@ or a shipped release.
 
 ## Profile format and lifecycle
 
-The current development profile schema is revision 50; check `SCHEMA_VERSION`
+The current development profile schema is revision 51; check `SCHEMA_VERSION`
 in `profile_store.py` when opening a packet. Format markers, exact table and
 foreign-key shapes, append-only triggers and SQLite integrity are checked before
 writable use. Older disposable pilots, 1.x, unknown, damaged and newer shapes
@@ -71,6 +71,14 @@ no choices, bindings, accounts or journals. The
 [effective-evidence contract](client-evidence-selection.md) defines scope,
 saved-work protection and dependency-checked confirmation. This is cross-document
 evidence selection; parser-upgrade extraction-head activation remains separate.
+
+Revision 51 adds immutable `AccountClosureStructuredZeroReferences` for exact
+structured portfolio-zero proof facts. Existing closure rows and hashes stay
+unchanged. Its scoped SQL readers expose QFX activity as evidence and explicit
+dated portfolio totals as observations; neither grants cash or posting capacity.
+Unknown actual closure dates remain separate from the dated proof and reported
+closed status. Saved proof facts are pinned for evidence selection, with current
+supersession/rebinding reported independently of historical proof validity.
 
 Revision 48 expands the closure decision checks and adds typed immutable
 `AccountClosureZeroReferences` pointing to an existing source section or independent

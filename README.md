@@ -82,6 +82,10 @@ The [effective-evidence contract](docs/client-evidence-selection.md) separates
 retained documents from financial use when overlapping exports supply better
 detail. Supporting evidence adds no money; saved reviews retain their financial
 basis. Structured investment records remain distinct from ordinary cash activity.
+Vanguard transaction exports use QFX; its experimental CSV importer is retired.
+Accounts exposes QFX investment evidence and supported dated portfolio totals.
+An observed QFX zero can support account closure with an unknown actual closure
+date, without creating a historical zero or posting money.
 Cross-account spending/net-worth plots and a budgeting dashboard follow in
 [ROADMAP](ROADMAP.md). Payoff estimates are deferred. Model training,
 a recurring-charge detector and desktop server login/contribution are deferred
@@ -145,7 +149,7 @@ Expensive operations use cancellable workers and reject stale completions.
 
 Money uses exact minor units, dates retain their meaning, and unknown stays
 unknown. Transfers and card repayments create no second expense. The profile
-has forward Alembic evolution from baseline 34; current format 49 carries forward
+has forward Alembic evolution from baseline 34; current format 51 carries forward
 without reset or reimport. See the [transaction architecture](docs/client-transaction-architecture.md),
 [single-store contract](docs/client-unified-store.md) and
 [profile lifecycle](docs/client-cutover.md).

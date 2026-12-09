@@ -64,11 +64,19 @@ return to compact progress. The previous file's rows are never shown while the n
 file is read. Cancel preserves completed imports and waits for the actual outcome;
 the final report lists each file's result.
 
-Installed formats can also support local OFX/QFX and Vanguard/Fidelity investment
-CSV exports. Choose the account explicitly when the export does not establish a
+Installed formats can also support local OFX/QFX and Fidelity investment CSV
+exports. Use QFX for Vanguard transaction exports; Vanguard CSV intake is not
+supported. Choose the account explicitly when the export does not establish a
 trusted association. Trades, positions and account-value movements are retained
 as evidence; their dollar values do not automatically become cash transactions.
 Open a structured original to inspect literal text and its parsed records.
+
+In Accounts, Activity includes investment evidence with its original details.
+Those records do not automatically change the balance. An explicit supported
+QFX portfolio total appears at its stated as-of date. If it reports zero, Close
+account can reuse that observation without searching for a payoff. Confirm closed
+status separately and choose Unknown actual closure date when appropriate; the
+zero observation is never moved back to the last transfer date.
 
 When documents overlap, use **Review evidence choices…** in Documents or Profile;
 the Accounts menu offers the selected account's scope. Compare current and

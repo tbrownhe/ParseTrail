@@ -62,7 +62,10 @@ accounting authority.
 ## Structured source contract
 
 Finite signed declarations select fixed local handlers for OFX/QFX statement
-files and the supported Vanguard/Fidelity CSV layouts. OFX 1.x SGML and 2.x XML
+files and the supported Fidelity CSV layout. Vanguard transaction intake uses
+QFX; its experimental CSV importer is retired because QFX provides clearer
+transaction semantics. Previously admitted CSV facts and originals remain
+inspectable without the retired parser. OFX 1.x SGML and 2.x XML
 share bounded parsing; file contents cannot perform network, payment or external
 file actions. DTDs, external entities, ambiguous encodings and malformed supported
 structure are refused. Unknown financial records within usable account documents
@@ -91,3 +94,25 @@ never as active web content. Typed account claims support explicit setup without
 becoming managed bank-number authority. QIF, online
 connections, securities/lot accounting and grouped rollover posting are outside
 this contract's initial implementation.
+
+## QFX account presentation and closure
+
+Accounts Activity exposes OFX/QFX investment evidence separately from postings.
+Source totals, transferred units, unit prices, security identifiers and date roles
+remain discoverable. A purchase or reinvestment total is not an account-value
+increase; a security transfer's units times price is not observed cash.
+
+For a compatible account-total investment account, an unambiguous exact-USD
+`INV401KBAL/TOTAL` with its response-level `DTASOF` and retained field locations
+can supply an observed portfolio value. Invalid, ambiguous, unsupported-currency
+or supporting controls cannot establish that value. Same-day competing values
+remain conflicts. The point supplies no market-value changes or verified period
+coverage, and its original action targets the precise retained balance field.
+
+The existing observed-zero closure path may retain this structured proof with
+Unknown actual closure date. The zero stays on its observed date; closed status
+is recorded separately. Closure adds no journal, cash observation or inferred
+historical zero. Typed immutable references preserve the proof, and active proof
+facts are protected during evidence selection. Supersession or rebinding can
+invalidate current use and prompt review while leaving history auditable. See
+[the implementation record](work/2026-12-08-qfx-account-closure.md).

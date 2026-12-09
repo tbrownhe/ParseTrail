@@ -43,9 +43,17 @@ packet active. Tests, platform evidence and human acceptance live in linked reco
 [Effective evidence and structured imports](docs/work/2026-12-08-evidence-selection-structured-imports.md)
 is implemented through synthetic verification: preserving schema 50, explicit
 effective/supporting activity sets, retained saved-work roots, bounded OFX/QFX
-and Vanguard/Fidelity CSV adapters. Independent integrity, Windows native and fresh
+and initially Vanguard/Fidelity CSV adapters. Independent integrity, Windows native and fresh
 discovery checks pass; the disposable populated migration preserves all prior
-table contents. Live profile/catalog remain unchanged. Grouped account-value rollovers follow after
+table contents. The owner subsequently authorized local development catalog activation.
+The [QFX account-closure follow-up](docs/work/2026-12-08-qfx-account-closure.md)
+retires new Vanguard CSV intake in favor of QFX, exposes nonposting investment
+evidence and explicit dated portfolio totals, and retains structured observed-zero
+closure proofs through preserving schema 51. Independent financial/design review,
+native Windows and fresh discovery/recheck pass. The local development catalog
+is updated; the daily profile remains unmigrated and unchanged for the owner's
+pre-CSV backup restore and QFX import.
+Grouped account-value rollovers follow after
 owner review of this foundation. QIF implementation, online banking and a
 securities/lot ledger remain outside this phase.
 

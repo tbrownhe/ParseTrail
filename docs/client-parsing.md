@@ -14,7 +14,8 @@ carry-forward. Historical archive comparisons are read-only parser evidence.
 Ordinary financial documents and analysis stay local.
 
 The [structured-import and effective-evidence contract](client-evidence-selection.md)
-adds bounded OFX/QFX and fixed Vanguard/Fidelity activity CSV handlers. Structured
+adds bounded OFX/QFX and a fixed Fidelity activity CSV handler. Vanguard activity
+uses QFX; its experimental CSV handler is retired. Structured
 schema-4 facts coexist with unchanged schema-3 extractions; investment activity,
 positions and account-value movements remain distinct from eligible cash rows.
 Support depends on admitted signed declarations, not a filename extension alone.
