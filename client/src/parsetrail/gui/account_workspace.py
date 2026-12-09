@@ -509,7 +509,15 @@ class AccountWorkspace(QWidget):
         self.activity.set_kinds(
             ("acquisition", "valuation", "ownership")
             if tangible
-            else ("source_activity", "journal", "dated_value", "lifecycle", "opening")
+            else (
+                "source_activity",
+                "investment_activity",
+                "portfolio_observation",
+                "journal",
+                "dated_value",
+                "lifecycle",
+                "opening",
+            )
         )
         if tangible and self.tabs.currentIndex() == self.DOCUMENTS:
             self.tabs.setCurrentIndex(self.OVERVIEW)

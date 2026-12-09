@@ -26,9 +26,9 @@ from PySide6.QtWidgets import (
 )
 
 from parsetrail.core.account_closure_types import ClosureRequest
-from parsetrail.core.original_navigation import OriginalDocumentRequest, OriginalRowRequest
+from parsetrail.core.original_navigation import OriginalDocumentRequest, OriginalNodeRequest, OriginalRowRequest
 from parsetrail.core.profile_commands import StoreCommand
-from parsetrail.gui.account_overview import account_amount
+from parsetrail.gui.account_overview import account_amount, zero_reference_label
 from parsetrail.gui.account_workspace import _ScrollSafeDateEdit
 from parsetrail.gui.evidence_preview import _money
 from parsetrail.gui.form_state import install_form_styles, install_review_tabs, set_field_state, set_status
@@ -647,7 +647,7 @@ class AccountClosure(QDialog):
                     ("Scope", snap.tracking_scope.replace("_", " ")),
                     (
                         "Existing zero",
-                        f"{'Statement' if zero.origin == 'statement' else 'Reviewed'} zero on {zero.date}",
+                        f"{zero_reference_label(zero)} on {zero.date}",
                     ),
                     ("Balance treatment", "Keep existing zero; no new inferred balance"),
                     (
@@ -792,8 +792,12 @@ class AccountClosure(QDialog):
         )
         if self._zero_mode:
             zero = snapshot.zero_reference
-            adjective = "Zero observed" if zero.origin == "statement" else "Reviewed zero"
+            adjective = zero_reference_label(zero)
             self.zero_fact.setText(f"{adjective} on {zero.date} · {zero.tracking_scope.replace('_', ' ')}")
+            if zero.origin == "structured":
+                self.zero_fact.setText(
+                    f"{adjective}: {snapshot.currency} 0.00 on {zero.date}. Actual closure date is separate."
+                )
             self.reason.setPlaceholderText("Why you know the account is closed; the actual date may be unknown")
 
     def _update_buttons(self):
@@ -907,9 +911,17 @@ class AccountClosure(QDialog):
             else None
         )
         if reference and reference.source_sha256:
+            if getattr(reference, "structured_node_reference", None):
+                from parsetrail.core.evidence_reference import decode_source_allocation
+
+                request = OriginalNodeRequest(
+                    decode_source_allocation(reference.structured_node_reference), "Observed portfolio balance"
+                )
+            else:
+                request = OriginalDocumentRequest(reference.source_sha256, "Last account balance before closure")
             navigate_to_original(
                 self,
-                (OriginalDocumentRequest(reference.source_sha256, "Last account balance before closure"),),
+                (request,),
                 profile=self.profile_path,
                 preferences_paths=self.preferences_paths,
             )

@@ -17,6 +17,15 @@ from PySide6.QtWidgets import (
 
 from parsetrail.gui.account_overview import account_amount
 
+_KIND_LABELS = {
+    "investment_activity": "Investment evidence",
+    "portfolio_observation": "Portfolio balance evidence",
+}
+
+
+def _kind_label(kind):
+    return _KIND_LABELS.get(kind, kind.replace("_", " "))
+
 
 class _AmountItem(QTableWidgetItem):
     def __init__(self, text, amount):
@@ -69,7 +78,8 @@ class AccountActivity(QWidget):
         layout.addWidget(self.table, 1)
         self.details = QPlainTextEdit(self)
         self.details.setReadOnly(True)
-        self.details.setMaximumHeight(95)
+        self.details.setMinimumHeight(95)
+        self.details.setMaximumHeight(145)
         self.details.setAccessibleName("Activity date and provenance details")
         layout.addWidget(self.details)
         self.actions = QHBoxLayout()
@@ -100,9 +110,9 @@ class AccountActivity(QWidget):
         for index, row in enumerate(page.rows):
             values = (
                 str(row.date or "Unknown"),
-                row.kind.replace("_", " "),
+                _kind_label(row.kind),
                 row.description,
-                account_amount(row.debit_minor, kind, currency),
+                "—" if row.kind == "investment_activity" else account_amount(row.debit_minor, kind, currency),
                 row.status.replace("_", " "),
                 row.tracking_scope.replace("_", " "),
             )
@@ -145,7 +155,7 @@ class AccountActivity(QWidget):
         self.kind.clear()
         self.kind.addItem("All activity", ())
         for value in kinds:
-            self.kind.addItem(value.replace("_", " ").capitalize(), (value,))
+            self.kind.addItem(_kind_label(value).capitalize(), (value,))
         index = self.kind.findData(current)
         self.kind.setCurrentIndex(max(0, index))
         self.kind.blockSignals(False)
@@ -163,9 +173,11 @@ class AccountActivity(QWidget):
             self.details.clear()
             return
         self.details.setPlainText(
-            f"Effective {row.kind.replace('_', ' ')} date: {row.date or 'Unknown'}\n"
+            f"Effective {_kind_label(row.kind).lower()} date: {row.date or 'Unknown'}\n"
             f"Nominal event date: {row.nominal_event_date or 'Not applicable'} · Recorded: {row.recorded_at or 'Unknown'}\n"
-            f"{row.description}\nRow reference: {row.row_id}"
+            f"{row.description}\n"
+            + ("\n".join(row.source_details) + "\n" if getattr(row, "source_details", ()) else "")
+            + f"Row reference: {row.row_id}"
         )
         labels = {
             "original": "Open original…",

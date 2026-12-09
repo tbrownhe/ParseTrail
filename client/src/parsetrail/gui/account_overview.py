@@ -26,6 +26,12 @@ def account_amount(minor, kind, currency="USD"):
     return f"{currency} {_money(amount)}" + (" owed" if kind == "liability" else "")
 
 
+def zero_reference_label(reference):
+    if reference.origin == "structured":
+        return f"{getattr(reference, 'source_format', None) or 'Export'} observed zero"
+    return "Zero observed" if reference.origin == "statement" else "Reviewed zero"
+
+
 class AccountOverview(QWidget):
     routeRequested = Signal(object)
 
@@ -132,7 +138,7 @@ class AccountOverview(QWidget):
             if closure.balance_choice == "observed_zero":
                 zero = closure.zero_reference
                 terminal = (
-                    f"zero {'observed' if zero.origin == 'statement' else 'reviewed'} on {zero.date}"
+                    f"{zero_reference_label(zero).lower()} on {zero.date}"
                     if zero is not None and closure.terminal_value_active
                     else "unknown; prior zero reference needs review"
                 )

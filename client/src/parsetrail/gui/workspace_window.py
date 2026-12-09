@@ -1212,12 +1212,17 @@ class WorkspaceWindow(QMainWindow):
             from parsetrail.core.original_navigation import (
                 OriginalDocumentRequest,
                 OriginalJournalRequest,
+                OriginalNodeRequest,
                 OriginalRowRequest,
             )
             from parsetrail.gui.original_navigation import navigate_to_original
 
             context = f"Account {self.account_workspace.identity.text()} · inspection {self.account_workspace.as_of.date().toString('yyyy-MM-dd')}"
-            if reference.row_id:
+            if getattr(reference, "structured_node_reference", None):
+                from parsetrail.core.evidence_reference import decode_source_allocation
+
+                request = OriginalNodeRequest(decode_source_allocation(reference.structured_node_reference), context)
+            elif reference.row_id:
                 request = OriginalRowRequest(reference.row_id, reference.source_sha256, context)
             elif reference.entry_key:
                 request = OriginalJournalRequest(reference.entry_key, context)
