@@ -11,7 +11,7 @@ from parsetrail.core.import_accounts import ImportAccountChoice, prepare_import_
 from parsetrail.core.profile_commands import CompoundCommand, read_compound, write_compound
 from parsetrail.core.profile_store import FinancialAccount, ProfileStore
 from parsetrail.core.source_facts import read_source_structured_account_claims
-from parsetrail.core.structured_import import FIDELITY_ACTIVITY, VANGUARD_POSITIONS, parse_structured
+from parsetrail.core.structured_import import FIDELITY_ACTIVITY, parse_structured
 from parsetrail.core.workspace import Workspace
 from scripts.catalog_release import signed_catalog_bytes
 
@@ -22,7 +22,7 @@ from .scoped_preferences_helpers import isolated_preferences
 FIXTURES = Path(__file__).parents[2] / "devtools/parser_engine_pilot/structured_definitions"
 
 
-def test_qfx_then_both_csv_exports_reach_explicit_account_review_and_creation(tmp_path):
+def test_qfx_then_another_qfx_and_fidelity_csv_reach_explicit_account_review_and_creation(tmp_path):
     private = Ed25519PrivateKey.generate()
     public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     workspace = Workspace.create(
@@ -43,12 +43,9 @@ def test_qfx_then_both_csv_exports_reach_explicit_account_review_and_creation(tm
     cases = (
         ("qfx_local_file", ".qfx", investment_source().replace(b"FAKE-ACCOUNT-A", b"123456789012"), first, True),
         (
-            "vanguard_retirement_csv",
-            ".csv",
-            csv_source(
-                VANGUARD_POSITIONS,
-                [("PLAN-FAKE", "Fictional plan", "Fictional fund", "2.00001", "4.25", "100000.00", "")],
-            ),
+            "qfx_local_file",
+            ".qfx",
+            investment_source().replace(b"FAKE-ACCOUNT-A", b"123456789099"),
             first,
             False,
         ),

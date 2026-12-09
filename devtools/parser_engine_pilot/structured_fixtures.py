@@ -84,6 +84,18 @@ def investment_source():
     )
 
 
+def investment_position_source():
+    source = investment_source()
+    start = source.index(b"<INVTRANLIST>")
+    end = source.index(b"</INVTRANLIST>") + len(b"</INVTRANLIST>")
+    return (
+        source[:start] + b"<INVPOSLIST><POSMF><INVPOS><SECID><UNIQUEID>FICTIONAL-FUND</UNIQUEID>"
+        b"<UNIQUEIDTYPE>OTHER</UNIQUEIDTYPE></SECID><UNITS>2.000001</UNITS>"
+        b"<UNITPRICE>50.25</UNITPRICE><MKTVAL>100000.00</MKTVAL>"
+        b"</INVPOS></POSMF></INVPOSLIST>" + source[end:]
+    )
+
+
 def csv_source(header, rows):
     output = io.StringIO(newline="")
     writer = csv.writer(output)

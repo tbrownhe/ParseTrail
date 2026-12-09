@@ -224,9 +224,7 @@ def test_original_cursor_offsets_account_for_crlf_unicode_and_integrity():
         prepare_original_view(SimpleNamespace(source=source, definition=b"changed", evidence=evidence, suffix=".ofx"))
 
 
-@pytest.mark.parametrize(
-    "parser_id", ["ofx_local_file", "qfx_local_file", "vanguard_retirement_csv", "fidelity_retirement_csv"]
-)
+@pytest.mark.parametrize("parser_id", ["ofx_local_file", "qfx_local_file", "fidelity_retirement_csv"])
 def test_all_committed_declarations_signed_workspace_interactive_and_unbound_import(tmp_path, parser_id):
     from pathlib import Path
 
@@ -235,7 +233,7 @@ def test_all_committed_declarations_signed_workspace_interactive_and_unbound_imp
     from parsetrail.core.data_catalog import key_id_for_public_key
     from parsetrail.core.import_accounts import ImportAccountChoice, prepare_import_accounts
     from parsetrail.core.profile_store import FinancialAccount, ProfileStore
-    from parsetrail.core.structured_import import FIDELITY_ACTIVITY, VANGUARD_POSITIONS
+    from parsetrail.core.structured_import import FIDELITY_ACTIVITY
     from parsetrail.core.workspace import Workspace
     from scripts.catalog_release import signed_catalog_bytes
 
@@ -253,10 +251,6 @@ def test_all_committed_declarations_signed_workspace_interactive_and_unbound_imp
         if suffix == ".ofx"
         else investment_source()
         if suffix == ".qfx"
-        else csv_source(
-            VANGUARD_POSITIONS, [("PLAN-FICTION", "Fictional plan", "Fund Z", "2.00001", "5.25", "100000.00", "")]
-        )
-        if parser_id == "vanguard_retirement_csv"
         else csv_source(
             FIDELITY_ACTIVITY,
             [
@@ -318,13 +312,7 @@ def test_all_committed_declarations_signed_workspace_interactive_and_unbound_imp
         assert summary.bound_account_names == ("Fictional account",)
         assert summary.associated_account_ids == ("selected",)
         assert summary.has_identified_accounts and summary.association_complete
-        expected_start = (
-            None
-            if parser_id == "vanguard_retirement_csv"
-            else date(2026, 12, 1)
-            if suffix in {".ofx", ".qfx"}
-            else date(2026, 1, 2)
-        )
+        expected_start = date(2026, 12, 1) if suffix in {".ofx", ".qfx"} else date(2026, 1, 2)
         assert summary.start == expected_start
         assert not any("SourceOriginals" in query for query in queries)
     workspace, path = create("unbound")
@@ -371,3 +359,103 @@ def test_ofx_card_signs_remain_raw_and_review_uses_existing_liability_convention
         assert rows[0].amount_minor == -1234 and "expense" in rows[0].allowed_purposes
         assert rows[1].amount_minor == 1234 and "expense" not in rows[1].allowed_purposes
         assert rows[0].posting_candidate == "2026-12-01" and rows[0].date_provenance == "observed"
+
+
+def test_retired_vanguard_intake_refuses_but_admitted_sql_evidence_remains_auditable(tmp_path, monkeypatch):
+    from parsetrail.core import source_evidence as m
+    from parsetrail.core import source_pipeline, structured_import
+    from parsetrail.core.catalog_admission import admit_pilot_definition
+    from parsetrail.core.format_recognition import recognize_catalog_source
+    from parsetrail.core.profile_store import ProfileStore
+
+    from devtools.parser_engine_pilot.structured_fixtures import csv_source
+
+    from .test_catalog_import import _verified_catalog
+
+    # Frozen synthetic output from the retired adapter, not a compatibility
+    # parser. Its pre-retirement fingerprint protects the exact stored shape.
+    columns = (
+        ("Plan Number", "plan_id", "PLAN-FAKE", "text"),
+        ("Plan Name", "plan_name", "Fictional plan", "text"),
+        ("Fund Name", "security_name", "Fictional fund", "text"),
+        ("Shares", "units", "2.000001", "decimal"),
+        ("Price", "unit_price", "50.25", "decimal"),
+        ("Total Value", "amount", "100000.00", "decimal"),
+    )
+    source = csv_source(
+        tuple(name for name, *_ in columns) + ("",),
+        [tuple(raw for _, _, raw, _ in columns) + ("",)],
+    )
+    declaration = definition(".csv", "vanguard_activity_csv_v1")
+    digest = hashlib.sha256(source).hexdigest()
+    unknown = m.DateValue(raw=None, iso=None, provenance="unknown", locations=())
+    evidence = m.SourceEvidence(
+        schema_version=4,
+        source_sha256=digest,
+        definition_sha256=hashlib.sha256(declaration).hexdigest(),
+        parser_id="synthetic_structured_csv",
+        definition_revision="1",
+        engine_version="structured-facts-v1",
+        extractor_version="python-csv-structured-v1",
+        payload=m.StructuredExportPayload(
+            kind="structured_export",
+            activity_start=unknown,
+            activity_end=unknown,
+            rows=(),
+            facts=(
+                m.StructuredFactEvidence(
+                    fact_id=hashlib.sha256(f"{digest}:structured-record-v1:1".encode()).hexdigest(),
+                    occurrence=0,
+                    fact_kind="position",
+                    record_type="csv_position",
+                    source_account="PLAN-FAKE",
+                    source_account_form="opaque",
+                    fields=tuple(
+                        m.StructuredFieldEvidence(
+                            role=role,
+                            source_name=name,
+                            value_kind=kind,
+                            raw=raw,
+                            **{kind: raw},
+                            locations=(m.CsvCell(kind="csv_cell", row=2, column=column),),
+                        )
+                        for column, (name, role, raw, kind) in enumerate(columns, 1)
+                    ),
+                    noncandidate_reason="investment_interpretation_required",
+                ),
+            ),
+            dispositions=(
+                m.SourceDisposition(code="structured_table_header", location=m.CsvRow(kind="csv_row", row=1)),
+            ),
+        ),
+    )
+    fingerprint = extraction_fingerprint(evidence)
+    assert fingerprint.hex() == "d705f711030db974d80fd3a1fe99ec4f78b3d21adc8274854e19d25e5cf6866c"
+    path = tmp_path / "previously-admitted.db"
+    with ProfileStore.create(path) as store:
+        store.import_source(source, declaration, evidence, suffix=".csv")
+
+    with pytest.raises(ValueError):
+        admit_pilot_definition(declaration)
+    with pytest.raises(ValueError):
+        parse_structured(declaration, source, suffix=".csv")
+    catalog = _verified_catalog((definition(".csv", "fidelity_activity_csv_v1"),))
+    assert not recognize_catalog_source(source, catalog=catalog, suffix=".csv").candidates
+
+    def no_decoder(*_args, **_kwargs):
+        raise AssertionError("Retained SQL evidence must not invoke any parser")
+
+    monkeypatch.setattr(structured_import, "parse_structured", no_decoder)
+    monkeypatch.setattr(source_pipeline, "build_source_evidence", no_decoder)
+    with ProfileStore.open(path, read_only=True) as store:
+        saved = store.load_import(digest)
+        assert saved.source == source and saved.definition == declaration
+        assert saved.evidence == evidence and extraction_fingerprint(saved.evidence) == fingerprint
+        original = store.load_original(digest)
+        assert original.source == source and len(original.parsed_records) == 1
+        assert original.parsed_records[0].record_type == "csv_position"
+        assert len(original.parsed_records[0].fields) == 6
+        assert not original.parsed_records_unavailable
+        store.audit_profile()
+        assert store.connection.execute("SELECT count(*) FROM SourceObservations").fetchone() == (0,)
+        assert store.connection.execute("SELECT count(*) FROM JournalEntries").fetchone() == (0,)

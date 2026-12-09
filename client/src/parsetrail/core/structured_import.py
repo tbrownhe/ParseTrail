@@ -16,20 +16,7 @@ from parsetrail.core.structured_text import decode_original_text
 from parsetrail.core.structured_values import exact_decimal, exact_minor, source_date, unique_field
 
 ENGINE_VERSION = "structured-facts-v1"
-OPERATIONS = {"ofx_statement_file_v1", "vanguard_activity_csv_v1", "fidelity_activity_csv_v1"}
-VANGUARD_POSITIONS = ("Plan Number", "Plan Name", "Fund Name", "Shares", "Price", "Total Value", "")
-VANGUARD_ACTIVITY = (
-    "Account Number",
-    "Trade Date",
-    "Run Date",
-    "Transaction Activity",
-    "Transaction Description",
-    "Investment Name",
-    "Share Price",
-    "Transaction Shares",
-    "Dollar Amount",
-    "",
-)
+OPERATIONS = {"ofx_statement_file_v1", "fidelity_activity_csv_v1"}
 FIDELITY_ACTIVITY = (
     "Date",
     "Plan name",
@@ -50,7 +37,7 @@ class StructuredDefinition(BaseModel):
     parser_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{2,79}$")
     revision: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")
     suffix: Literal[".ofx", ".qfx", ".csv"]
-    operation: Literal["ofx_statement_file_v1", "vanguard_activity_csv_v1", "fidelity_activity_csv_v1"]
+    operation: Literal["ofx_statement_file_v1", "fidelity_activity_csv_v1"]
 
     @model_validator(mode="after")
     def source_kind(self):
@@ -410,7 +397,7 @@ def _ofx(source, suffix, source_hash):
     return facts, rows, dispositions
 
 
-def _csv(source, operation, source_hash):
+def _csv(source, source_hash):
     text = decode_original_text(source, ".csv")
     if len(text) > 16 * 1024 * 1024:
         raise ValueError("source_size")
@@ -427,10 +414,7 @@ def _csv(source, operation, source_hash):
             )
             continue
         row = tuple(values)
-        supported = (
-            (VANGUARD_POSITIONS, VANGUARD_ACTIVITY) if operation == "vanguard_activity_csv_v1" else (FIDELITY_ACTIVITY,)
-        )
-        if row in supported:
+        if row == FIDELITY_ACTIVITY:
             header = row
             dispositions.append(
                 m.SourceDisposition(code="structured_table_header", location=m.CsvRow(kind="csv_row", row=row_number))
@@ -439,34 +423,18 @@ def _csv(source, operation, source_hash):
         if header is None or len(row) != len(header) or (header[-1] == "" and row[-1] != ""):
             raise ValueError("csv_header_or_width")
         ordinal += 1
-        position = header == VANGUARD_POSITIONS
         fields = []
         for column, (name, raw) in enumerate(zip(header, row, strict=True), 1):
             if not name:
                 continue
             role = {
-                "Plan Number": "plan_id",
                 "Plan number": "plan_id",
-                "Plan Name": "plan_name",
                 "Plan name": "plan_name",
-                "Account Number": "plan_wrapper_id",
-                "Trade Date": "trade_date",
-                "Run Date": "run_date",
                 "Date": "activity_date",
-                "Shares": "units",
-                "Transaction Shares": "units",
                 "Shares/units": "units",
-                "Price": "unit_price",
-                "Share Price": "unit_price",
-                "Total Value": "amount",
-                "Dollar Amount": "amount",
                 "Amount": "amount",
-                "Transaction Activity": "transaction_type",
                 "Transaction type": "transaction_type",
-                "Transaction Description": "description",
                 "Transaction description": "description",
-                "Fund Name": "security_name",
-                "Investment Name": "security_name",
                 "Investment": "security_name",
                 "Source": "contribution_source",
                 "Contributed by": "contributor",
@@ -489,16 +457,16 @@ def _csv(source, operation, source_hash):
                     m.CsvCell(kind="csv_cell", row=row_number, column=column),
                     kind=kind,
                     csv_style=True,
-                    padded=operation == "vanguard_activity_csv_v1",
+                    padded=False,
                 )
             )
-        account_field = next((field for field in fields if field.role in {"plan_id", "plan_wrapper_id"}), None)
+        account_field = next((field for field in fields if field.role == "plan_id"), None)
         account = account_field.text if account_field else None
         fact, _ = _fact(
             source_hash,
             ordinal,
-            "csv_position" if position else "csv_investment_activity",
-            "position" if position else "security_activity",
+            "csv_investment_activity",
+            "security_activity",
             fields,
             account,
             None,
@@ -519,7 +487,7 @@ def parse_structured(definition, source, *, suffix):
     facts, rows, dispositions = (
         _ofx(source, suffix, source_hash)
         if declaration.operation == "ofx_statement_file_v1"
-        else _csv(source, declaration.operation, source_hash)
+        else _csv(source, source_hash)
     )
     # Equal contents remain separate located occurrences. External IDs never
     # replace these immutable IDs or implicitly mutate a previous source.

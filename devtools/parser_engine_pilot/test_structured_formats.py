@@ -1,10 +1,17 @@
 """Finite adapters, exact source facts and adversarial local file refusals."""
 
 import pytest
-from parsetrail.core.structured_import import FIDELITY_ACTIVITY, VANGUARD_POSITIONS, parse_structured
+from parsetrail.core.extraction_canonical import extraction_fingerprint
+from parsetrail.core.structured_import import FIDELITY_ACTIVITY, parse_structured
 from parsetrail.core.structured_values import exact_decimal, exact_minor
 
-from devtools.parser_engine_pilot.structured_fixtures import bank_source, csv_source, definition, investment_source
+from devtools.parser_engine_pilot.structured_fixtures import (
+    bank_source,
+    csv_source,
+    definition,
+    investment_position_source,
+    investment_source,
+)
 
 
 @pytest.mark.parametrize("xml", [False, True])
@@ -63,16 +70,16 @@ def test_investment_total_is_never_cash_and_quantity_is_exact():
     assert next(field.decimal for field in fact.fields if field.role == "unit_price") == "6.169996915"
 
 
-def test_csv_positions_and_plan_wrappers_remain_nonposting():
-    source = csv_source(
-        VANGUARD_POSITIONS, [("PLAN-FAKE", "Fictional plan", "Fictional fund", "2.000001", "50.25", "100000.00", "")]
-    )
-    result = parse_structured(definition(".csv", "vanguard_activity_csv_v1"), source, suffix=".csv")
+def test_qfx_positions_remain_distinct_from_cash_and_do_not_supply_activity_dates():
+    result = parse_structured(definition(".qfx"), investment_position_source(), suffix=".qfx")
     fact = result.payload.facts[0]
-    assert fact.fact_kind == "position" and fact.source_account_form == "opaque"
-    assert fact.currency is None and not result.payload.rows
+    assert fact.fact_kind == "position" and fact.source_account_form == "full"
+    assert fact.currency == "USD" and not result.payload.rows
     assert result.payload.activity_start.provenance == "unknown"
     assert next(field.decimal for field in fact.fields if field.role == "amount") == "100000.00"
+
+
+def test_fidelity_csv_plan_wrapper_remains_nonposting():
     source = csv_source(
         FIDELITY_ACTIVITY,
         [
@@ -93,6 +100,51 @@ def test_csv_positions_and_plan_wrappers_remain_nonposting():
     result = parse_structured(definition(".csv", "fidelity_activity_csv_v1"), source, suffix=".csv")
     assert result.payload.activity_start.iso == "2026-01-02"
     assert next(field.decimal for field in result.payload.facts[0].fields if field.role == "amount") == "-12.34"
+
+
+def test_supported_format_canonical_outputs_are_unchanged_by_csv_retirement():
+    source = csv_source(
+        FIDELITY_ACTIVITY,
+        [
+            (
+                "1/2/2026",
+                "Fictional plan",
+                "PLAN-FAKE",
+                "BUY",
+                "Fictional activity",
+                "Fund Z",
+                "Employee",
+                "Self",
+                "0.0123456",
+                "(12.34)",
+            )
+        ],
+    )
+    cases = (
+        (definition(), bank_source(), ".ofx", "04a994605d0ede0a8dbe78b24d80bfd990edc0881c7124f0cbd02812d1e20f3f"),
+        (
+            definition(),
+            bank_source(xml=True),
+            ".ofx",
+            "9879e6b331d618a03dcea030f699d3931667a553e2b1f4b85d7e78b1c3451dc1",
+        ),
+        (
+            definition(".qfx"),
+            investment_source(),
+            ".qfx",
+            "b302b4e26246ccdce1bc1212f74ee784c18b62f31b3b0d1d6fd4fd5bf9487ad1",
+        ),
+        (
+            definition(".csv", "fidelity_activity_csv_v1"),
+            source,
+            ".csv",
+            "307f40b62d10c585a930e27e814d5428824abc1e8d40bf304869132a8177e678",
+        ),
+    )
+    # Captured before retirement from all supported adapter paths.
+    for declaration, content, suffix, fingerprint in cases:
+        evidence = parse_structured(declaration, content, suffix=suffix)
+        assert extraction_fingerprint(evidence).hex() == fingerprint
 
 
 @pytest.mark.parametrize(
